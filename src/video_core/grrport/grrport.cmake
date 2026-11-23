@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 GRRport
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-target_sources(shadps4 PRIVATE
+target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/capture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/capture.h
     ${CMAKE_CURRENT_LIST_DIR}/capture_math.h
@@ -316,5 +316,5 @@ grrport_add_shader(effector.comp effector_comp)
 grrport_add_shader(soft_body.comp soft_body_comp)
 grrport_add_shader(soft_body_write.comp soft_body_write_comp)
 add_custom_target(grrport_shaders DEPENDS ${GRRPORT_SHADER_HEADERS})
-target_include_directories(shadps4 PRIVATE ${GRRPORT_SHADER_INCLUDE})
-add_dependencies(shadps4 grrport_shaders)
+target_include_directories(grrport PRIVATE ${GRRPORT_SHADER_INCLUDE})
+add_dependencies(grrport grrport_shaders)

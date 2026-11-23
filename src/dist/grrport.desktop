@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=GRRport
+Exec=grrport
+Terminal=false
+Type=Application
+Icon=grrport
+Comment=Native port of Gravity Rush Remastered
+Categories=Game;
+StartupWMClass=grrport;

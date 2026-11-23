@@ -7,13 +7,13 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>English</string>
     <key>CFBundleExecutable</key>
-    <string>shadps4</string>
+    <string>grrport</string>
     <key>CFBundleIdentifier</key>
-    <string>com.shadps4-emu.shadps4</string>
+    <string>io.github.junminlee2004.grrport</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>shadps4</string>
+    <string>GRRport</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

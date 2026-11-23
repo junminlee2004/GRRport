@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 GRRport
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-target_sources(shadps4 PRIVATE
+target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/language.cpp
     ${CMAKE_CURRENT_LIST_DIR}/language.h)
 
@@ -12,4 +12,4 @@ cmrc_add_resource_library(grrport-languages
     ALIAS res::grrport_languages
     NAMESPACE grrport_languages
     ${GRRPORT_LANGUAGES})
-target_link_libraries(shadps4 PRIVATE res::grrport_languages)
+target_link_libraries(grrport PRIVATE res::grrport_languages)
