@@ -19,13 +19,15 @@ class CodeGenerator;
 // gave its index buffer, through a table indexed by that serial: no game memory is written.
 namespace GrrPort::Grr::Meshes {
 
-/// A vertex in the renderer's buffer: the position and the first texture coordinates, with room
-/// for more attributes. Indices are 32 bits each.
+/// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
+/// and their weights in 255ths (zeros for other meshes), the first texture coordinates, and the
+/// normal in 127ths (zeros for a mesh without normals). Indices are 32 bits each.
 struct Vertex {
     std::array<float, 3> position;
-    u32 reserved;
+    std::array<u8, 4> bones;
     std::array<float, 2> texcoord;
-    std::array<u32, 2> spare;
+    std::array<u8, 4> weights;
+    std::array<s8, 4> normal;
 };
 static_assert(sizeof(Vertex) == 32);
 
@@ -34,6 +36,8 @@ struct Resident {
     u32 first_vertex;
     u32 first_index;
     u32 index_count;
+    /// Its vertices hold the bones and weights of its skin.
+    bool skinned;
 };
 
 /// When the executable loads: observes the mesh builds and frees.
@@ -75,8 +79,12 @@ struct Stats {
     u32 collisions;
     /// Indices outside every draw of their mesh and past its vertices, written as 0.
     u64 padding;
-    /// Meshes without texture coordinates in a format the renderer reads.
+    /// Meshes without texture coordinates in a format the renderer reads, and without normals in
+    /// one; skinned meshes, and those whose skin is in another format or names a bone past 255.
     u32 no_texcoord;
+    u32 no_normal;
+    u32 skinned;
+    u32 bad_skin;
 };
 Stats TakeStats();
 

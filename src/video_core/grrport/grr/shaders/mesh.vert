@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // A mesh of the game drawn with its item's World * ViewProj; the world position, for the face
-// normal, comes back through the inverse of the camera's view-projection.
+// normal, comes back through the inverse of the camera's view-projection. A contour shell is first
+// pushed out along its normals as the game's contour vertex shaders do (G_CH_Contour_Export_vso,
+// G_CH_Contour_Export_Skin_vso).
 
 layout(push_constant) uniform Constants {
     // The inverse of the game's view-projection in its order: rows load as columns, as the
@@ -19,22 +22,46 @@ layout(location = 1) in vec4 world_view_proj0;
 layout(location = 2) in vec4 world_view_proj1;
 layout(location = 3) in vec4 world_view_proj2;
 layout(location = 4) in vec4 world_view_proj3;
-// The draw's queue category and texture descriptor.
-layout(location = 5) in uvec2 category_texture;
+// The draw's queue category and flags, texture descriptor, first bone row and bone count.
+layout(location = 5) in uvec4 draw;
 layout(location = 6) in vec2 texcoord;
+layout(location = 7) in uvec4 bone_index;
+layout(location = 8) in vec4 bone_weight;
+// A contour shell's plane in the mesh's space; its two widths, colour (RGBA8) and cut, as bits.
+layout(location = 9) in vec4 contour_plane;
+layout(location = 10) in uvec4 contour;
+layout(location = 11) in vec4 vertex_normal;
+
+// Scene::DrawContour.
+const uint DrawContour = 0x80000000u;
+
+#include "skin.glsl"
 
 layout(location = 0) out vec3 world_position;
 layout(location = 1) out vec2 uv;
-layout(location = 2) flat out uvec2 draw_category_texture;
+// The draw's queue category and flags, texture descriptor, and a contour shell's colour and cut.
+layout(location = 2) flat out uvec4 material;
 
 void main() {
     const mat4 world_view_proj =
         mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);
-    vec4 clip = world_view_proj * vec4(position, 1.0);
+    vec3 posed = position;
+    vec3 normal = vertex_normal.xyz;
+    // A draw of a mesh without skin has no bones (Scene::NoBones).
+    if (draw.z != 0xffffffffu) {
+        SkinWithNormal(posed, normal, bone_index, bone_weight, draw.z, draw.w);
+    }
+    if ((draw.x & DrawContour) != 0u) {
+        // Out by the depth past the plane, less the part of it between the two widths.
+        const float depth = -dot(contour_plane, vec4(posed, 1.0));
+        posed += normal * (depth - clamp(depth - uintBitsToFloat(contour.x), 0.0,
+                                         uintBitsToFloat(contour.y)));
+    }
+    vec4 clip = world_view_proj * vec4(posed, 1.0);
     const vec4 world = pc.inverse_view_proj * clip;
     world_position = world.xyz / world.w;
     uv = texcoord;
-    draw_category_texture = category_texture;
+    material = uvec4(draw.xy, contour.zw);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
     gl_Position = clip;

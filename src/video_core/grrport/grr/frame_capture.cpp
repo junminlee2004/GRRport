@@ -41,11 +41,22 @@ constexpr u64 OverflowBlock = 0x2c60;
 constexpr u64 CategoryCounts = 0x4b58;
 constexpr size_t Categories = 0x46;
 
-// An item: its class's vtable, its instance count, its draw object (FUN_00669830) and its vertex
-// constants {constant block, offset in it, size}.
+// An item: its class's vtable, its instance count, its draw object (FUN_00669830), the skin's
+// vertex binding of a skinned item, the descriptor {constant block, offset, size} of its bones
+// (VS slot 2, FUN_00670730) and of its vertex constants.
 constexpr u64 ItemInstances = 0x12;
 constexpr u64 ItemDrawObject = 0x18;
+constexpr u64 ItemSkin = 0x28;
+constexpr u64 ItemBones = 0x30;
 constexpr u64 ItemConstants = 0x48;
+// A bone: 3 rows of 4 floats.
+constexpr u32 BoneBytes = 48;
+// The characters' vertex constants (G_CH_Main_2, categories 0x1c and 0x1d): 3 rows of a World
+// relative to the camera, which lights them, then the World * ViewProj their geometry shader
+// applies to the skinned position.
+constexpr u64 CharacterWorldViewProj = 48;
+// Palettes a frame copies once however many items draw with them.
+constexpr u32 PaletteCache = 64;
 
 // A draw object, as FUN_00670750 draws it: its mesh, how many times the draw repeats, and the
 // index range: the base, the first index after it and the count.
@@ -83,6 +94,23 @@ constexpr std::array<MeshItemClass, 48> MeshItemClasses{{
     {0x1ac7790, 0x1258f00, 0x80}, {0x1ac77c0, 0x1259370, 0x78}, {0x1adc4c0, 0x12cc270, 0},
 }};
 static_assert(std::ranges::is_sorted(MeshItemClasses, {}, &MeshItemClass::vtable));
+// The classes of the contour shells (G_CH_Contour), drawn by FUN_0124e540, FUN_0124e5b0 and
+// FUN_0124e720: when an item is drawn, FUN_0044f820, FUN_0044f5e0 or FUN_0044fa70 writes into its
+// vertex constants the plane and the widths its vertex shader pushes the shell out by: the item's
+// scale times the plane at +0x90, and times the widths at +0x7c and +0x80. Its pixel shader draws
+// the colour of its pixel constants (+0x60) times their alpha; the first class's
+// (G_CH_Contour_PT_fso) only where its texture's alpha reaches the first value of its second pixel
+// constants (+0xb8).
+constexpr std::array<u64, 3> ContourClasses{0x1ac70a0, 0x1ac7100, 0x1ac7130};
+constexpr u64 CutContourClass = 0x1ac70a0;
+constexpr u64 ContourScale = 0x78;
+constexpr u64 ContourWidths = 0x7c;
+constexpr u64 ContourPlane = 0x90;
+constexpr u64 ItemPixelConstants = 0x60;
+constexpr u64 ContourCutConstants = 0xb8;
+// The character classes (categories 0x1c and 0x1d, G_CH_Main_2): their pixel shaders take their
+// texture's colour without its alpha.
+constexpr std::array<u64, 2> CharacterClasses{0x1ac7190, 0x1ac7220};
 constexpr u64 VtableDraw = 0x10;
 // The executable's addresses above are its load address plus this.
 constexpr u64 ImageBase = 0x400000;
@@ -267,11 +295,71 @@ u32 FindTexture(u64 item, const MeshItemClass& item_class) {
     return texture != 0 ? Textures::Find(texture) : 0;
 }
 
+// What a draw adds to its queue category: flags, and a contour shell's push, colour and cut.
+struct Extra {
+    u32 flags = 0;
+    std::array<float, 4> contour_plane{};
+    float contour_width = 0.0f;
+    float contour_range = 0.0f;
+    u32 contour_colour = 0;
+    float contour_cut = 0.0f;
+};
+
+// The first 4 values of the pixel constants whose descriptor is at item + offset; false when they
+// are not in the frame's constant memory.
+bool ReadPixelConstants(u64 item, u64 offset, u64 block, u64 overflow,
+                        std::array<float, 4>& values) {
+    const u64 constants = Read<u64>(item + offset);
+    if (constants == 0 || (constants != block && constants != overflow) ||
+        Read<u32>(item + offset + 12) < sizeof(values)) {
+        return false;
+    }
+    values = Read<std::array<float, 4>>(Read<u64>(constants) + Read<s32>(item + offset + 8));
+    return true;
+}
+
+// The flags of an item's draw and, for a contour shell, its push, colour and cut.
+Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overflow) {
+    Extra extra;
+    if (std::ranges::find(CharacterClasses, item_class.vtable) != CharacterClasses.end()) {
+        extra.flags = Scene::DrawOpaque;
+        return extra;
+    }
+    if (std::ranges::find(ContourClasses, item_class.vtable) == ContourClasses.end()) {
+        return extra;
+    }
+    const float scale = Read<float>(item + ContourScale);
+    const auto plane = Read<std::array<float, 4>>(item + ContourPlane);
+    const auto widths = Read<std::array<float, 2>>(item + ContourWidths);
+    extra.flags = Scene::DrawContour;
+    for (u32 i = 0; i < 4; i++) {
+        extra.contour_plane[i] = scale * plane[i];
+    }
+    extra.contour_width = scale * widths[0];
+    extra.contour_range = scale * widths[1] - scale * widths[0];
+    // Black when the colour is not found.
+    extra.contour_colour = 0xff000000u;
+    std::array<float, 4> colour;
+    if (ReadPixelConstants(item, ItemPixelConstants, block, overflow, colour)) {
+        for (u32 i = 0; i < 3; i++) {
+            const float value = std::clamp(colour[i] * colour[3], 0.0f, 1.0f);
+            extra.contour_colour |= static_cast<u32>(std::lround(value * 255.0f)) << (i * 8);
+        }
+    }
+    std::array<float, 4> cut;
+    if (item_class.vtable == CutContourClass &&
+        ReadPixelConstants(item, ContourCutConstants, block, overflow, cut)) {
+        extra.contour_cut = cut[0];
+    }
+    return extra;
+}
+
 // Where an item's draw lies in the renderer's mesh buffers.
 struct MeshRange {
     u32 index_count;
     u32 first_index;
     s32 vertex_offset;
+    bool skinned;
 };
 
 enum class Found {
@@ -299,6 +387,7 @@ Found FindMeshRange(u64 item, MeshRange& range) {
         .index_count = index_count,
         .first_index = resident.first_index + static_cast<u32>(first_index),
         .vertex_offset = static_cast<s32>(resident.first_vertex),
+        .skinned = resident.skinned,
     };
     return Found::Range;
 }
@@ -319,13 +408,59 @@ struct Output {
     Scene::DrawCommand* commands;
     Scene::Draw* casters;
     Scene::DrawCommand* cascade_commands;
+    u8* bone_rows;
+    // The palettes copied this frame: their address and first row.
+    std::array<std::pair<u64, u32>, PaletteCache> palettes{};
+    u32 palette_count = 0;
 };
 
-void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture) {
+struct Bones {
+    u32 first = Scene::NoBones;
+    u32 count = 0;
+};
+
+// The bones a skinned item draws with, copied into the frame's bone rows once a frame.
+Bones CaptureBones(Output& out, u64 item, const MeshRange& range) {
+    Scene::Header& header = out.header;
+    const u64 palette = Read<u64>(item + ItemBones);
+    const u32 count = Read<u32>(item + ItemBones + 12) / BoneBytes;
+    if (!range.skinned || Read<u64>(item + ItemSkin) == 0 || palette == 0 || count == 0) {
+        return {};
+    }
+    const u64 address = Read<u64>(palette) + Read<s32>(item + ItemBones + 8);
+    for (u32 i = 0; i < out.palette_count; i++) {
+        if (out.palettes[i].first == address) {
+            return {out.palettes[i].second, count};
+        }
+    }
+    if (header.bone_rows + count * 3 > Scene::MaxBoneRows) {
+        header.lost_bones++;
+        return {};
+    }
+    const u32 first = header.bone_rows;
+    std::memcpy(out.bone_rows + first * 16ull, reinterpret_cast<const void*>(address),
+                count * BoneBytes);
+    header.bone_rows += count * 3;
+    if (out.palette_count < PaletteCache) {
+        out.palettes[out.palette_count++] = {address, first};
+    }
+    return {first, count};
+}
+
+void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture,
+             Bones bones = {}, const Extra& extra = {}) {
+    out.header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{
         .world_view_proj = world_view_proj,
-        .category = category,
+        .category = category | extra.flags,
         .texture = texture,
+        .bones = bones.first,
+        .bone_count = bones.count,
+        .contour_plane = extra.contour_plane,
+        .contour_width = extra.contour_width,
+        .contour_range = extra.contour_range,
+        .contour_colour = extra.contour_colour,
+        .contour_cut = extra.contour_cut,
     };
     std::memcpy(&out.draws[out.header.draws++], &draw, sizeof(draw));
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
@@ -413,10 +548,6 @@ bool IsAffine(const Matrix& m) {
 // Draws a shadow caster item into the cascades its mask names, each instance with its World.
 void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
     Scene::Header& header = out.header;
-    if (category == SkinnedCasters || category == TexturedSkinnedCasters) {
-        header.skinned_casters++;
-        return;
-    }
     const bool vegetation = category == VegetationCasters;
     const u32 mask = Read<u32>(item + (vegetation ? VegetationMask : CasterMask)) &
                      ((1u << header.cascades) - 1);
@@ -432,13 +563,21 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
         return;
     }
     const u32 texture = FindTexture(item, *item_class);
+    const Bones bones = vegetation ? Bones{} : CaptureBones(out, item, range);
+    header.skinned_casters += bones.first != Scene::NoBones ? 1 : 0;
     const u32 first_caster = header.casters;
     for (u32 n = 0; n < instances && header.casters < Scene::MaxCasters; n++) {
         const Matrix world = Read<Matrix>(address + first + n * stride);
         if (!IsAffine(world)) {
             continue;
         }
-        const Scene::Draw draw{.world_view_proj = world, .category = category, .texture = texture};
+        const Scene::Draw draw{
+            .world_view_proj = world,
+            .category = category,
+            .texture = texture,
+            .bones = bones.first,
+            .bone_count = bones.count,
+        };
         std::memcpy(&out.casters[header.casters++], &draw, sizeof(draw));
     }
     if (header.casters == first_caster) {
@@ -544,6 +683,7 @@ void Capture(u64 packet) {
         .casters = reinterpret_cast<Scene::Draw*>(slot + Scene::CasterDrawsOffset),
         .cascade_commands =
             reinterpret_cast<Scene::DrawCommand*>(slot + Scene::CasterCommandsOffset),
+        .bone_rows = slot + Scene::BonesOffset,
     };
     g_drawn = {};
     g_not_drawn = {};
@@ -579,6 +719,9 @@ void Capture(u64 packet) {
         const Matrix first = Read<Matrix>(address);
         const bool two = size >= 2 * sizeof(Matrix);
         const Matrix second = two ? Read<Matrix>(address + sizeof(Matrix)) : Matrix{};
+        const bool character = size >= CharacterWorldViewProj + sizeof(Matrix);
+        const Matrix character_wvp =
+            character ? Read<Matrix>(address + CharacterWorldViewProj) : Matrix{};
         Matrix world_view_proj;
         std::array<float, 3> position;
         if (two && IsProduct(first, header.view_proj, second)) {
@@ -588,6 +731,9 @@ void Capture(u64 packet) {
         } else if (IsWorldViewProj(first, inverse, position)) {
             header.wvp_only++;
             world_view_proj = first;
+        } else if (character && IsWorldViewProj(character_wvp, inverse, position)) {
+            header.character_layout++;
+            world_view_proj = character_wvp;
         } else {
             header.other_layout++;
             continue;
@@ -599,7 +745,9 @@ void Capture(u64 packet) {
                 header.overflow++;
             } else if (FindMeshRange(item, header, range)) {
                 const u32 first_draw = header.draws;
-                AddDraw(out, world_view_proj, category, FindTexture(item, *item_class));
+                AddDraw(out, world_view_proj, category, FindTexture(item, *item_class),
+                        CaptureBones(out, item, range),
+                        FindExtra(item, *item_class, block, overflow));
                 AddCommand(out, range, first_draw);
                 continue;
             }
@@ -649,23 +797,28 @@ void Report(u64 packet) {
         LOG_INFO(Render_Vulkan,
                  "GRRport: capture {:.3f} ms; last frame {} keys, {} in the Z prepass or casting "
                  "shadows; drawn once: {} World and World * ViewProj, {} World * ViewProj alone, "
-                 "{} other constants, {} without constants, {} of a mesh class; {} instanced "
-                 "items, {} without a known layout, {} instances not matching; {} draws in {} "
-                 "commands; {} meshes not resident, {} bad ranges, {} past the limit; {} frames "
-                 "skipped for want of a slot",
+                 "{} as characters, {} other constants, {} without constants, {} of a mesh class; "
+                 "{} instanced items, {} without a known layout, {} instances not matching; {} "
+                 "draws in {} commands; {} meshes not resident, {} bad ranges, {} past the limit; "
+                 "{} frames skipped for want of a slot",
                  std::chrono::duration<double, std::milli>(g_capture).count() / ReportPeriod,
                  g_last.keys, g_last.prepass, g_last.world_and_wvp, g_last.wvp_only,
-                 g_last.other_layout, g_last.no_constants, g_last.mesh_items, g_last.instanced,
-                 g_last.unknown_instances, g_last.bad_instances, g_last.draws, g_last.commands,
-                 g_last.not_resident, g_last.bad_range, g_last.overflow, SceneRing::Skipped());
+                 g_last.character_layout, g_last.other_layout, g_last.no_constants,
+                 g_last.mesh_items, g_last.instanced, g_last.unknown_instances,
+                 g_last.bad_instances, g_last.draws, g_last.commands, g_last.not_resident,
+                 g_last.bad_range, g_last.overflow, SceneRing::Skipped());
         LOG_INFO(Render_Vulkan, "GRRport: drawn by category{}; crosses by category{}",
                  Largest(g_drawn), Largest(g_not_drawn));
         LOG_INFO(Render_Vulkan,
                  "GRRport: shadows: {} cascades; {} caster items in {} draws, commands per cascade "
-                 "{} {} {} {}; {} skinned casters left out, {} without a mesh, mask or World",
+                 "{} {} {} {}; {} of them skinned, {} without a mesh, mask or World",
                  g_last.cascades, g_last.caster_items, g_last.casters, g_last.cascade_commands[0],
                  g_last.cascade_commands[1], g_last.cascade_commands[2], g_last.cascade_commands[3],
                  g_last.skinned_casters, g_last.lost_casters);
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: skinning: {} skinned draws, {} bone rows, {} items whose bones found no "
+                 "room",
+                 g_last.skinned_draws, g_last.bone_rows, g_last.lost_bones);
     }
     g_capture = {};
 }

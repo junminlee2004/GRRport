@@ -4,9 +4,10 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 
-// Meshes with their texture, cut where its alpha is under one half, lit by the game's light from
-// the face normal and shadowed by the cascade that holds the point. A draw without a texture
-// samples descriptor 0, white, and shows the tint of its queue category.
+// Meshes with their texture, cut where its alpha is under one half unless the draw is opaque, lit
+// by the game's light from the face normal and shadowed by the cascade that holds the point. A
+// draw without a texture samples descriptor 0, white, and shows the tint of its queue category. A
+// contour shell draws its back faces in its colour where its texture's alpha reaches its cut.
 
 layout(set = 0, binding = 0) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
@@ -23,7 +24,14 @@ layout(set = 1, binding = 1) uniform sampler2DArrayShadow shadow_map;
 
 layout(location = 0) in vec3 world_position;
 layout(location = 1) in vec2 uv;
-layout(location = 2) flat in uvec2 draw_category_texture;
+// The draw's queue category and flags, texture descriptor, and a contour shell's colour (RGBA8) and
+// cut.
+layout(location = 2) flat in uvec4 material;
+
+// Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque.
+const uint CategoryBits = 0xffu;
+const uint DrawContour = 0x80000000u;
+const uint DrawOpaque = 0x40000000u;
 
 layout(location = 0) out vec4 colour;
 
@@ -61,14 +69,22 @@ float Shadow(vec3 position) {
 }
 
 void main() {
-    const uint texture_index = draw_category_texture.y;
+    const uint flags = material.x;
+    const uint texture_index = material.y;
     const vec4 base =
         texture(sampler2D(textures[nonuniformEXT(texture_index)], linear_sampler), uv);
-    if (base.a < 0.5) {
+    if ((flags & DrawContour) != 0u) {
+        if (gl_FrontFacing || base.a < uintBitsToFloat(material.w)) {
+            discard;
+        }
+        colour = vec4(unpackUnorm4x8(material.z).rgb, 1.0);
+        return;
+    }
+    if (base.a < 0.5 && (flags & DrawOpaque) == 0u) {
         discard;
     }
     const vec3 tint = texture_index == 0u
-                          ? mix(vec3(0.8), CategoryColour(draw_category_texture.x), 0.35)
+                          ? mix(vec3(0.8), CategoryColour(flags & CategoryBits), 0.35)
                           : vec3(1.0);
     vec3 normal = normalize(cross(dFdx(world_position), dFdy(world_position)));
     if (dot(normal, frame.eye.xyz - world_position) < 0.0) {

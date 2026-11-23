@@ -48,6 +48,12 @@ constexpr u64 StreamSlots = 0x50;
 constexpr u64 MeshVertexSlots = 0x50 + 0xc;
 constexpr u64 MeshSharps = 0x50 + 0x18;
 constexpr u64 MeshIndexBuffer = 0x168;
+// A skinned mesh's skin object, whose vertex binding at +0x48 holds the weights (BLENDWEIGHT, slot
+// 1, 32_32_32_32 FLOAT) and bone indices (BLENDINDICES, slot 7, 16_16_16_16 SINT) of each vertex.
+constexpr u64 MeshSkin = 0x178;
+constexpr u64 SkinBinding = 0x48;
+constexpr u32 WeightSlot = 1;
+constexpr u32 BoneSlot = 7;
 constexpr u64 MeshSerial = 0x170;
 constexpr u64 MeshIndex32 = 0x174;
 // A buffer record: the address, then the size in bytes.
@@ -66,12 +72,13 @@ constexpr u64 ListCount = 0x94;
 constexpr u32 FixedPointFirst = 0x1d;
 constexpr u32 FixedPointLast = 0x20;
 
-// The binding slot of the first texture coordinates (TEXCOORD0 in Cg's attribute numbering, which
-// the meshes' slots follow: position 0, normal 2, colour 3).
+// The binding slots of the normal and of the first texture coordinates (TEXCOORD0 in Cg's attribute
+// numbering, which the meshes' slots follow: position 0, normal 2, colour 3).
+constexpr u32 NormalSlot = 2;
 constexpr u32 TexcoordSlot = 8;
 
-// V# formats: positions in 16_16_16_16, 32_32_32 or 32_32_32_32 FLOAT; texture coordinates in
-// 16_16 of any number format but SNORM_NZ, or 32_32 FLOAT.
+// V# formats: positions and normals in 16_16_16_16, 32_32_32 or 32_32_32_32 FLOAT; texture
+// coordinates in 16_16 of any number format but SNORM_NZ, or 32_32 FLOAT.
 constexpr u32 NumberUnorm = 0;
 constexpr u32 NumberSnorm = 1;
 constexpr u32 NumberUscaled = 2;
@@ -150,6 +157,29 @@ std::array<float, 3> ReadPosition(const Sharp& position, u32 v) {
     return Read<std::array<float, 3>>(address);
 }
 
+// Whether a position or normal is in a format the renderer reads; bytes is the size of one.
+bool VectorFormat(const Sharp& sharp, u32& bytes) {
+    bytes = sharp.data_format == Data16x4 ? 8 : 12;
+    return sharp.number_format == NumberFloat &&
+           (sharp.data_format == Data16x4 || sharp.data_format == Data32x3 ||
+            sharp.data_format == Data32x4) &&
+           sharp.stride >= bytes && sharp.base != 0;
+}
+
+// The normal of vertex v in 127ths.
+std::array<s8, 4> ReadNormal(const Sharp& normal, u32 v) {
+    const auto n = ReadPosition(normal, v);
+    const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (!(length > 1e-6f)) {
+        return {};
+    }
+    std::array<s8, 4> packed{};
+    for (u32 i = 0; i < 3; i++) {
+        packed[i] = static_cast<s8>(std::lround(std::clamp(n[i] / length, -1.0f, 1.0f) * 127.0f));
+    }
+    return packed;
+}
+
 bool TexcoordFormat(const Sharp& texcoord) {
     if (texcoord.base == 0 || texcoord.stride < 4) {
         return false;
@@ -176,6 +206,49 @@ float ConvertTexcoord(u16 raw, u32 number_format) {
     default:
         return HalfToFloat(raw);
     }
+}
+
+// The skin of a skinned mesh: weights and bone indices per vertex, or none.
+struct Skin {
+    Sharp weights;
+    Sharp bones;
+};
+
+bool ReadSkin(u64 mesh, Skin& skin) {
+    const u64 object = Read<u64>(mesh + MeshSkin);
+    if (object == 0) {
+        return false;
+    }
+    const u64 binding = object + SkinBinding;
+    skin.weights = ReadSharp(binding + 0x18 + WeightSlot * 16);
+    skin.bones = ReadSharp(binding + 0x18 + BoneSlot * 16);
+    return true;
+}
+
+bool SkinFormat(const Skin& skin) {
+    return skin.weights.base != 0 && skin.bones.base != 0 && skin.weights.data_format == Data32x4 &&
+           skin.weights.number_format == NumberFloat && skin.bones.data_format == Data16x4 &&
+           skin.bones.number_format == NumberSint && skin.weights.stride >= 16 &&
+           skin.bones.stride >= 8;
+}
+
+// The bones and weights vertex v follows; the first bone alone past the skin's records. False when
+// it names a bone past 255.
+bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones, std::array<u8, 4>& weights) {
+    if (v >= skin.weights.records || v >= skin.bones.records) {
+        bones = {};
+        weights = {255, 0, 0, 0};
+        return true;
+    }
+    const auto w = Read<std::array<float, 4>>(skin.weights.base + u64{v} * skin.weights.stride);
+    const auto b = Read<std::array<s16, 4>>(skin.bones.base + u64{v} * skin.bones.stride);
+    bool ok = true;
+    for (u32 i = 0; i < 4; i++) {
+        ok &= b[i] >= 0 && b[i] <= 255;
+        bones[i] = static_cast<u8>(std::clamp<s32>(b[i], 0, 255));
+        weights[i] = static_cast<u8>(std::clamp(w[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+    }
+    return ok;
 }
 
 // The texture coordinates of vertex v, times scale.
@@ -218,6 +291,7 @@ struct Job {
     u32 serial;
     u32 vertices;
     u32 indices;
+    bool skinned;
     // The positions, then the indices.
     std::vector<u8> data;
 };
@@ -306,15 +380,13 @@ void Register(u64 mesh) {
     }
     const u32 vertex_slots = Read<u32>(mesh + MeshVertexSlots);
     const Sharp position = ReadSharp(mesh + MeshSharps);
+    const Sharp normal = ReadSharp(mesh + MeshSharps + NormalSlot * 16);
     const Sharp texcoord = ReadSharp(mesh + MeshSharps + TexcoordSlot * 16);
     const u64 index_address = Read<u64>(index_record);
     const u32 indices = Read<u32>(index_record + RecordBytes) >> (wide ? 2 : 1);
-    const u32 position_bytes = position.data_format == Data16x4 ? 8 : 12;
-    if (position.number_format != NumberFloat ||
-        (position.data_format != Data16x4 && position.data_format != Data32x3 &&
-         position.data_format != Data32x4) ||
-        position.stride < position_bytes || position.records == 0 || position.base == 0 ||
-        index_address == 0 || indices == 0) {
+    u32 position_bytes;
+    if (!VectorFormat(position, position_bytes) || position.records == 0 || index_address == 0 ||
+        indices == 0) {
         if (g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
             LogMesh("not taken (format)", mesh, serial, position, indices, wide);
         }
@@ -337,12 +409,23 @@ void Register(u64 mesh) {
     const bool has_texcoord = ((vertex_slots >> TexcoordSlot) & 1) != 0 &&
                               TexcoordFormat(texcoord) && texcoord.records >= position.records;
     const float scale = TexcoordScale(mesh);
+    u32 normal_bytes;
+    const bool has_normal = ((vertex_slots >> NormalSlot) & 1) != 0 &&
+                            VectorFormat(normal, normal_bytes) &&
+                            normal.records >= position.records;
+    Skin skin{};
+    const bool has_skin = ReadSkin(mesh, skin);
+    bool skinned = has_skin && SkinFormat(skin);
     u8* out = job.data.data();
     for (u32 v = 0; v < position.records; v++) {
-        const Vertex vertex{
+        Vertex vertex{
             .position = ReadPosition(position, v),
             .texcoord = has_texcoord ? ReadTexcoord(texcoord, v, scale) : std::array<float, 2>{},
+            .normal = has_normal ? ReadNormal(normal, v) : std::array<s8, 4>{},
         };
+        if (skinned) {
+            skinned = ReadVertexSkin(skin, v, vertex.bones, vertex.weights);
+        }
         std::memcpy(out, &vertex, sizeof(vertex));
         out += sizeof(vertex);
     }
@@ -367,6 +450,10 @@ void Register(u64 mesh) {
     std::scoped_lock lock{g_mutex};
     g_counts.padding += padding;
     g_counts.no_texcoord += has_texcoord ? 0 : 1;
+    g_counts.no_normal += has_normal ? 0 : 1;
+    g_counts.skinned += skinned ? 1 : 0;
+    job.skinned = skinned;
+    g_counts.bad_skin += has_skin && !skinned ? 1 : 0;
     if (bad != 0) {
         g_counts.bad_indices++;
         return;
@@ -610,6 +697,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
             .first_vertex = static_cast<u32>(vertex_offset / sizeof(Vertex)),
             .first_index = static_cast<u32>(index_offset / 4),
             .index_count = job.indices,
+            .skinned = job.skinned,
         };
         g_resident_count++;
         g_vertex_used += vertex_bytes;

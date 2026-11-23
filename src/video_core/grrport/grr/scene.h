@@ -21,15 +21,30 @@ struct Marker {
 static_assert(sizeof(Marker) == 16);
 
 /// One mesh draw: the item's World * ViewProj in the game's order (a row vector times it gives
-/// clip space with depth from -w to w), its queue category and the descriptor of its texture, read
-/// as instance attributes.
+/// clip space with depth from -w to w), its queue category and flags, the descriptor of its
+/// texture, for a skinned mesh the first row of its bones in the frame's bone rows and their count
+/// (NoBones for others), and for a contour shell the plane and the two widths of its push, its
+/// colour (RGBA8) and the alpha of its texture under which it is cut, read as instance attributes.
 struct Draw {
     std::array<float, 16> world_view_proj;
     u32 category;
     u32 texture;
-    std::array<u32, 2> padding;
+    u32 bones;
+    u32 bone_count;
+    std::array<float, 4> contour_plane;
+    float contour_width;
+    float contour_range;
+    u32 contour_colour;
+    float contour_cut;
 };
-static_assert(sizeof(Draw) == 80);
+inline constexpr u32 NoBones = ~0u;
+static_assert(sizeof(Draw) == 112);
+/// Flags above the queue category's 8 bits. A contour shell (G_CH_Contour): its back faces, pushed
+/// out along the normals, draw a character's outline. A draw whose pixel shader takes its
+/// texture's colour without the alpha (G_CH_Main_2).
+inline constexpr u32 CategoryBits = 0xff;
+inline constexpr u32 DrawContour = 1u << 31;
+inline constexpr u32 DrawOpaque = 1u << 30;
 
 /// VkDrawIndexedIndirectCommand.
 struct DrawCommand {
@@ -71,7 +86,11 @@ inline constexpr u64 CasterDrawsOffset = FrameOffset + 512;
 inline constexpr u64 CasterCommandsOffset = CasterDrawsOffset + MaxCasters * sizeof(Draw);
 /// The commands of cascade c start at CasterCommandsOffset + c * CascadeCommandsBytes.
 inline constexpr u64 CascadeCommandsBytes = MaxCasters * sizeof(DrawCommand);
-inline constexpr u64 PacketBytes = CasterCommandsOffset + MaxCascades * CascadeCommandsBytes;
+/// The frame's bones: 3 rows of 4 floats each, a 3 x 4 matrix that maps a column vector.
+inline constexpr u32 MaxBoneRows = 0x10000;
+inline constexpr u64 BonesOffset =
+    (CasterCommandsOffset + MaxCascades * CascadeCommandsBytes + 255) & ~255ull;
+inline constexpr u64 PacketBytes = BonesOffset + MaxBoneRows * 16ull;
 static_assert(sizeof(FrameConstants) <= CasterDrawsOffset - FrameOffset);
 
 /// What the render thread reads on the CPU, kept in ordinary memory beside the ring slot.
@@ -94,6 +113,8 @@ struct Header {
     /// constants have another layout, and those without constants in the frame's constant memory.
     u32 world_and_wvp = 0;
     u32 wvp_only = 0;
+    /// Items whose constants hold 3 rows of a World, then World * ViewProj (the characters).
+    u32 character_layout = 0;
     u32 other_layout = 0;
     u32 no_constants = 0;
     /// Items drawn once with World * ViewProj that are of a mesh class (drawn by FUN_00670750).
@@ -114,11 +135,15 @@ struct Header {
     std::array<std::array<float, 16>, MaxCascades> cascade_view_proj{};
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
-    /// Shadow caster items: drawn, skinned ones (categories 2 and 4), and ones without a resident
-    /// mesh, an affine World or room.
+    /// Shadow caster items: drawn, skinned ones among them, and ones without a resident mesh, an
+    /// affine World or room.
     u32 caster_items = 0;
     u32 skinned_casters = 0;
     u32 lost_casters = 0;
+    /// Bone rows in the slot; skinned draws, and skinned items whose bones found no room.
+    u32 bone_rows = 0;
+    u32 skinned_draws = 0;
+    u32 lost_bones = 0;
 };
 
 } // namespace GrrPort::Grr::Scene

@@ -341,8 +341,9 @@ bool Thread::CreatePipelines() {
             .inputRate = vk::VertexInputRate::eInstance,
         },
     };
-    // The position and texture coordinates; World * ViewProj as four rows, then the category and
-    // the texture.
+    // The position and texture coordinates; World * ViewProj as four rows, then the category, the
+    // texture and the bones; the bones and weights of the vertex; a contour shell's plane, then its
+    // widths, colour and cut as bits; the vertex's normal.
     const auto row = [](u32 index) {
         return vk::VertexInputAttributeDescription{
             .location = 1 + index,
@@ -364,7 +365,7 @@ bool Thread::CreatePipelines() {
         vk::VertexInputAttributeDescription{
             .location = 5,
             .binding = 1,
-            .format = vk::Format::eR32G32Uint,
+            .format = vk::Format::eR32G32B32A32Uint,
             .offset = offsetof(Scene::Draw, category),
         },
         vk::VertexInputAttributeDescription{
@@ -372,6 +373,36 @@ bool Thread::CreatePipelines() {
             .binding = 0,
             .format = vk::Format::eR32G32Sfloat,
             .offset = offsetof(Meshes::Vertex, texcoord),
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 7,
+            .binding = 0,
+            .format = vk::Format::eR8G8B8A8Uint,
+            .offset = offsetof(Meshes::Vertex, bones),
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 8,
+            .binding = 0,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .offset = offsetof(Meshes::Vertex, weights),
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 9,
+            .binding = 1,
+            .format = vk::Format::eR32G32B32A32Sfloat,
+            .offset = offsetof(Scene::Draw, contour_plane),
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 10,
+            .binding = 1,
+            .format = vk::Format::eR32G32B32A32Uint,
+            .offset = offsetof(Scene::Draw, contour_width),
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 11,
+            .binding = 0,
+            .format = vk::Format::eR8G8B8A8Snorm,
+            .offset = offsetof(Meshes::Vertex, normal),
         },
     };
     const vk::PipelineVertexInputStateCreateInfo mesh_input{
@@ -501,6 +532,12 @@ bool Thread::CreateShadows() {
             .descriptorCount = 1,
             .stageFlags = vk::ShaderStageFlagBits::eFragment,
         },
+        vk::DescriptorSetLayoutBinding{
+            .binding = 2,
+            .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eVertex,
+        },
     };
     frame_set_layout =
         d.device
@@ -511,6 +548,7 @@ bool Thread::CreateShadows() {
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 1},
     };
     frame_pool = d.device
                      .createDescriptorPool({.maxSets = 1,
@@ -529,6 +567,7 @@ bool Thread::CreateShadows() {
     }
     frame_set = sets[0];
     const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
+    const vk::DescriptorBufferInfo bones_info{ring.buffer, 0, Scene::MaxBoneRows * 16ull};
     const vk::DescriptorImageInfo shadow_info{
         .sampler = shadow_sampler,
         .imageView = shadow_map.view,
@@ -548,6 +587,13 @@ bool Thread::CreateShadows() {
             .descriptorCount = 1,
             .descriptorType = vk::DescriptorType::eCombinedImageSampler,
             .pImageInfo = &shadow_info,
+        },
+        vk::WriteDescriptorSet{
+            .dstSet = frame_set,
+            .dstBinding = 2,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
+            .pBufferInfo = &bones_info,
         },
     };
     d.device.updateDescriptorSets(writes, {}, dl);
@@ -585,7 +631,8 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
     const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + Scene::CasterDrawsOffset};
     const std::array sets{Textures::Set(), frame_set};
-    const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
+    const std::array<u32, 2> frame_offsets{static_cast<u32>(packet.offset + Scene::FrameOffset),
+                                           static_cast<u32>(packet.offset + Scene::BonesOffset)};
     for (u32 c = 0; c < header.cascades; c++) {
         // The mesh pass reads no layer of a cascade without casters.
         if (header.cascade_commands[c] == 0) {
@@ -603,7 +650,8 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, area, dl);
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offset, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets,
+                               dl);
         cmd.bindVertexBuffers(0, buffers, offsets, dl);
         cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
         const Constants constants{.matrix = header.cascade_view_proj[c], .eye = header.eye};
@@ -635,11 +683,11 @@ bool Thread::Init() {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory allocator for the renderer");
         return false;
     }
-    ring = memory->CreateBuffer(SceneRing::Slots * SceneRing::SlotBytes,
-                                vk::BufferUsageFlagBits::eVertexBuffer |
-                                    vk::BufferUsageFlagBits::eIndirectBuffer |
-                                    vk::BufferUsageFlagBits::eUniformBuffer,
-                                Placement::Upload);
+    ring = memory->CreateBuffer(
+        SceneRing::Slots * SceneRing::SlotBytes,
+        vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eIndirectBuffer |
+            vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eStorageBuffer,
+        Placement::Upload);
     if (ring.mapped == nullptr) {
         LOG_ERROR(Render_Vulkan, "GRRport: no scene ring");
         return false;
@@ -773,8 +821,11 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     if (header.commands != 0) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
         const std::array sets{Textures::Set(), frame_set};
-        const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offset, dl);
+        const std::array<u32, 2> frame_offsets{
+            static_cast<u32>(packet.offset + Scene::FrameOffset),
+            static_cast<u32>(packet.offset + Scene::BonesOffset)};
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets,
+                               dl);
         const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
         const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + Scene::DrawsOffset};
         cmd.bindVertexBuffers(0, buffers, offsets, dl);
@@ -899,11 +950,12 @@ void Thread::Report() {
              "GRRport: meshes: {} resident ({:.1f} MB of positions, {:.1f} MB of indices), {} "
              "uploaded since the last report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} "
              "without data, {} in other formats, {} with bad indices, {} too large, {} without "
-             "room, {} table collisions, {} without texture coordinates; {} padding indices; "
-             "renderer memory {:.0f} MB",
+             "room, {} table collisions, {} without texture coordinates, {} without normals; {} "
+             "padding indices; {} skinned, {} drawn without their skin; renderer memory {:.0f} MB",
              m.resident, m.vertex_bytes * Mb, m.index_bytes * Mb, m.uploaded, m.uploaded_bytes * Mb,
              m.waiting, m.waiting_bytes * Mb, m.no_data, m.other_format, m.bad_indices, m.too_large,
-             m.no_room, m.collisions, m.no_texcoord, m.padding, memory->DeviceBudget().own * Mb);
+             m.no_room, m.collisions, m.no_texcoord, m.no_normal, m.padding, m.skinned, m.bad_skin,
+             memory->DeviceBudget().own * Mb);
     const Textures::Stats t = Textures::TakeStats();
     LOG_INFO(Render_Vulkan,
              "GRRport: textures: {} resident ({:.1f} MB of images), {} uploaded since the last "
