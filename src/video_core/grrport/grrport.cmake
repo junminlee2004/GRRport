@@ -29,12 +29,6 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/frame_stats.h
     ${CMAKE_CURRENT_LIST_DIR}/glass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/glass.h
-    ${CMAKE_CURRENT_LIST_DIR}/grr/device.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/grr/device.h
-    ${CMAKE_CURRENT_LIST_DIR}/grr/frame_capture.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/grr/frame_capture.h
-    ${CMAKE_CURRENT_LIST_DIR}/grr/renderer.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/grr/renderer.h
     ${CMAKE_CURRENT_LIST_DIR}/grrport.cpp
     ${CMAKE_CURRENT_LIST_DIR}/grrport.h
     ${CMAKE_CURRENT_LIST_DIR}/hooks.cpp
@@ -321,6 +315,7 @@ grrport_add_shader(skin.comp skin_comp)
 grrport_add_shader(effector.comp effector_comp)
 grrport_add_shader(soft_body.comp soft_body_comp)
 grrport_add_shader(soft_body_write.comp soft_body_write_comp)
+include(${CMAKE_CURRENT_LIST_DIR}/grr/grr.cmake)
 add_custom_target(grrport_shaders DEPENDS ${GRRPORT_SHADER_HEADERS})
 target_include_directories(grrport PRIVATE ${GRRPORT_SHADER_INCLUDE})
 add_dependencies(grrport grrport_shaders)
