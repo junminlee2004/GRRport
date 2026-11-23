@@ -49,6 +49,8 @@ grr_add_shader(debug.vert grr_debug_vert)
 grr_add_shader(debug.frag grr_debug_frag)
 grr_add_shader(mesh.vert grr_mesh_vert)
 grr_add_shader(mesh.frag grr_mesh_frag)
+grr_add_shader(shadow.vert grr_shadow_vert)
+grr_add_shader(shadow.frag grr_shadow_frag)
 foreach(BITS 32 64 128)
     grr_add_shader(detile.comp grr_detile_micro_${BITS}_comp
                    BITS_PER_PIXEL=${BITS} IS_MACRO_TILED=0)

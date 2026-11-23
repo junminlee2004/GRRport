@@ -6,8 +6,9 @@
 #include <array>
 #include "common/types.h"
 
-// One frame's scene, as the capture writes it for the renderer: the markers, then the draws, then
-// their indirect commands, which the GPU reads in the ring slot.
+// One frame's scene, as the capture writes it for the renderer: the markers, the draws and their
+// indirect commands, the frame's constants, and the shadow casters' draws and each cascade's
+// commands, which the GPU reads in the ring slot.
 namespace GrrPort::Grr::Scene {
 
 /// The world position of one item the renderer does not draw, read as a vertex attribute.
@@ -40,12 +41,38 @@ struct DrawCommand {
 };
 static_assert(sizeof(DrawCommand) == 20);
 
+/// The shadow pass (FUN_00674b30) draws one cascade, or four.
+inline constexpr u32 MaxCascades = 4;
+
+/// What the shaders read of a frame: each cascade's view-projection in the game's order (a row
+/// vector times it gives the light's clip space, depth from -w to w), the direction the light
+/// travels, the eye, the cascade count, and a bit per cascade with casters, whose layer the frame
+/// draws; a cascade without casters lights what it holds.
+struct FrameConstants {
+    std::array<std::array<float, 16>, MaxCascades> cascade_view_proj;
+    std::array<float, 4> light_direction;
+    std::array<float, 4> eye;
+    u32 cascades;
+    u32 cascades_with_casters;
+    std::array<u32, 2> padding;
+};
+static_assert(sizeof(FrameConstants) % 16 == 0);
+
 /// The queue holds at most this many keys (FUN_006705a0).
 inline constexpr u32 MaxMarkers = 0x8000;
 inline constexpr u32 MaxDraws = 8192;
+/// Caster draws hold World in place of World * ViewProj.
+inline constexpr u32 MaxCasters = 4096;
 inline constexpr u64 DrawsOffset = MaxMarkers * sizeof(Marker);
 inline constexpr u64 CommandsOffset = DrawsOffset + MaxDraws * sizeof(Draw);
-inline constexpr u64 PacketBytes = CommandsOffset + MaxDraws * sizeof(DrawCommand);
+inline constexpr u64 FrameOffset =
+    (CommandsOffset + MaxDraws * sizeof(DrawCommand) + 255) & ~255ull;
+inline constexpr u64 CasterDrawsOffset = FrameOffset + 512;
+inline constexpr u64 CasterCommandsOffset = CasterDrawsOffset + MaxCasters * sizeof(Draw);
+/// The commands of cascade c start at CasterCommandsOffset + c * CascadeCommandsBytes.
+inline constexpr u64 CascadeCommandsBytes = MaxCasters * sizeof(DrawCommand);
+inline constexpr u64 PacketBytes = CasterCommandsOffset + MaxCascades * CascadeCommandsBytes;
+static_assert(sizeof(FrameConstants) <= CasterDrawsOffset - FrameOffset);
 
 /// What the render thread reads on the CPU, kept in ordinary memory beside the ring slot.
 struct Header {
@@ -59,7 +86,7 @@ struct Header {
     u32 draws = 0;
     u32 commands = 0;
     /// Queue keys walked; of their items, those of the Z prepass, which repeats opaque items, and
-    /// the vegetation shadow casters.
+    /// the shadow casters of a frame without a shadow pass.
     u32 keys = 0;
     u32 prepass = 0;
     /// Of the other items drawn once: those whose constants begin with World and
@@ -81,6 +108,17 @@ struct Header {
     u32 not_resident = 0;
     u32 bad_range = 0;
     u32 overflow = 0;
+    /// The cascades the frame's shadow pass draws, 0 when it has none, and their view-projections;
+    /// the caster draws, one per instance, and each cascade's commands.
+    u32 cascades = 0;
+    std::array<std::array<float, 16>, MaxCascades> cascade_view_proj{};
+    u32 casters = 0;
+    std::array<u32, MaxCascades> cascade_commands{};
+    /// Shadow caster items: drawn, skinned ones (categories 2 and 4), and ones without a resident
+    /// mesh, an affine World or room.
+    u32 caster_items = 0;
+    u32 skinned_casters = 0;
+    u32 lost_casters = 0;
 };
 
 } // namespace GrrPort::Grr::Scene

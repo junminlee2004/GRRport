@@ -22,6 +22,8 @@
 #include "video_core/grrport/grr/shaders/grr_debug_vert.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
+#include "video_core/grrport/grr/shaders/grr_shadow_frag.h"
+#include "video_core/grrport/grr/shaders/grr_shadow_vert.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
@@ -36,11 +38,13 @@ namespace {
 constexpr u32 ReportFrames = 600;
 // Frames recorded while the GPU still draws earlier ones.
 constexpr u32 SlotCount = 2;
-// A start and an end timestamp per frame.
-constexpr u32 Timestamps = 2;
+// Timestamps per frame: its start, the end of its uploads and shadow passes, and its end.
+constexpr u32 Timestamps = 3;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
 constexpr u32 GridVertices = 2 * 2 * 101 + 2 * 3;
 constexpr u32 CrossVertices = 2 * 3;
+// The shadow map: one layer of this size per cascade, as the game's (renderer +0xf578).
+constexpr u32 ShadowSize = 2048;
 
 using Ms = std::chrono::duration<double, std::milli>;
 
@@ -74,7 +78,9 @@ private:
     vk::Pipeline CreatePipeline(std::span<const u32> vertex_code,
                                 std::span<const u32> fragment_code,
                                 const vk::PipelineVertexInputStateCreateInfo& vertex_input,
-                                vk::PrimitiveTopology topology);
+                                vk::PrimitiveTopology topology, bool shadow = false);
+    bool CreateShadows();
+    void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     bool CreatePipelines();
     bool CreateDepth();
     bool Recreate();
@@ -94,6 +100,18 @@ private:
     vk::PipelineLayout layout;
     vk::Pipeline lines;
     vk::Pipeline meshes;
+    vk::Pipeline shadows;
+    // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
+    // the set the mesh pass reads the frame's constants and the shadow map from.
+    Image shadow_map;
+    std::array<vk::ImageView, Scene::MaxCascades> shadow_layers{};
+    std::array<vk::Framebuffer, Scene::MaxCascades> shadow_framebuffers{};
+    vk::RenderPass shadow_pass;
+    vk::Sampler shadow_sampler;
+    vk::DescriptorSetLayout frame_set_layout;
+    vk::DescriptorPool frame_pool;
+    vk::DescriptorSet frame_set;
+    bool shadow_layout_set = false;
     vk::CommandPool pool;
     vk::QueryPool timestamps;
     std::array<Slot, SlotCount> slots{};
@@ -110,6 +128,7 @@ private:
     u32 commands = 0;
     Ms cpu{};
     double gpu_ms = 0.0;
+    double before_scene_ms = 0.0;
     u32 timed = 0;
 };
 
@@ -181,7 +200,7 @@ bool Thread::CreateRenderPass() {
 vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                     std::span<const u32> fragment_code,
                                     const vk::PipelineVertexInputStateCreateInfo& vertex_input,
-                                    vk::PrimitiveTopology topology) {
+                                    vk::PrimitiveTopology topology, bool shadow) {
     const auto& dl = d.dispatch;
     const vk::ShaderModule vertex =
         d.device
@@ -208,9 +227,13 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     };
     const vk::PipelineInputAssemblyStateCreateInfo assembly{.topology = topology};
     const vk::PipelineViewportStateCreateInfo viewport{.viewportCount = 1, .scissorCount = 1};
+    // Shadow casters move their depth away from the light by a constant and a slope.
     const vk::PipelineRasterizationStateCreateInfo raster{
         .polygonMode = vk::PolygonMode::eFill,
         .cullMode = vk::CullModeFlagBits::eNone,
+        .depthBiasEnable = shadow,
+        .depthBiasConstantFactor = shadow ? 2.0f : 0.0f,
+        .depthBiasSlopeFactor = shadow ? 2.5f : 0.0f,
         .lineWidth = 1.0f,
     };
     const vk::PipelineMultisampleStateCreateInfo multisample{
@@ -226,7 +249,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                           vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
     };
     const vk::PipelineColorBlendStateCreateInfo blend_state{
-        .attachmentCount = 1,
+        .attachmentCount = shadow ? 0u : 1u,
         .pAttachments = &blend,
     };
     const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
@@ -246,7 +269,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .pColorBlendState = &blend_state,
         .pDynamicState = &dynamic_state,
         .layout = layout,
-        .renderPass = render_pass,
+        .renderPass = shadow ? shadow_pass : render_pass,
     };
     const auto [result, pipeline] = d.device.createGraphicsPipeline({}, info, nullptr, dl);
     d.device.destroyShaderModule(vertex, nullptr, dl);
@@ -263,12 +286,12 @@ bool Thread::CreatePipelines() {
         .stageFlags = vk::ShaderStageFlagBits::eVertex,
         .size = sizeof(Constants),
     };
-    const vk::DescriptorSetLayout set_layout = Textures::SetLayout();
+    const std::array set_layouts{Textures::SetLayout(), frame_set_layout};
     layout = d.device
                  .createPipelineLayout(
                      {
-                         .setLayoutCount = 1,
-                         .pSetLayouts = &set_layout,
+                         .setLayoutCount = static_cast<u32>(set_layouts.size()),
+                         .pSetLayouts = set_layouts.data(),
                          .pushConstantRangeCount = 1,
                          .pPushConstantRanges = &range,
                      },
@@ -359,7 +382,239 @@ bool Thread::CreatePipelines() {
     };
     meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList);
-    return lines && meshes;
+    // The casters read World where the meshes read World * ViewProj.
+    shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
+                             vk::PrimitiveTopology::eTriangleList, true);
+    return lines && meshes && shadows;
+}
+
+bool Thread::CreateShadows() {
+    const auto& dl = d.dispatch;
+    shadow_map = memory->CreateImage(DepthFormat, {ShadowSize, ShadowSize},
+                                     vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                         vk::ImageUsageFlagBits::eSampled,
+                                     vk::ImageAspectFlagBits::eDepth, Scene::MaxCascades);
+    if (!shadow_map.image) {
+        return false;
+    }
+    const vk::AttachmentDescription attachment{
+        .format = DepthFormat,
+        .samples = vk::SampleCountFlagBits::e1,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
+        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
+        .initialLayout = vk::ImageLayout::eUndefined,
+        .finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const vk::AttachmentReference reference{
+        .attachment = 0,
+        .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+    };
+    const vk::SubpassDescription subpass{
+        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
+        .pDepthStencilAttachment = &reference,
+    };
+    // A layer is written once the previous frame's mesh pass has read it, and read by this frame's
+    // mesh pass once written.
+    const std::array dependencies{
+        vk::SubpassDependency{
+            .srcSubpass = VK_SUBPASS_EXTERNAL,
+            .dstSubpass = 0,
+            .srcStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+            .dstStageMask = vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                            vk::PipelineStageFlagBits::eLateFragmentTests,
+            .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                             vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+        },
+        vk::SubpassDependency{
+            .srcSubpass = 0,
+            .dstSubpass = VK_SUBPASS_EXTERNAL,
+            .srcStageMask = vk::PipelineStageFlagBits::eLateFragmentTests,
+            .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+        },
+    };
+    shadow_pass = d.device
+                      .createRenderPass(
+                          {
+                              .attachmentCount = 1,
+                              .pAttachments = &attachment,
+                              .subpassCount = 1,
+                              .pSubpasses = &subpass,
+                              .dependencyCount = static_cast<u32>(dependencies.size()),
+                              .pDependencies = dependencies.data(),
+                          },
+                          nullptr, dl)
+                      .value;
+    for (u32 c = 0; c < Scene::MaxCascades; c++) {
+        shadow_layers[c] =
+            d.device
+                .createImageView(
+                    {
+                        .image = shadow_map.image,
+                        .viewType = vk::ImageViewType::e2D,
+                        .format = DepthFormat,
+                        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, c, 1},
+                    },
+                    nullptr, dl)
+                .value;
+        shadow_framebuffers[c] = d.device
+                                     .createFramebuffer(
+                                         {
+                                             .renderPass = shadow_pass,
+                                             .attachmentCount = 1,
+                                             .pAttachments = &shadow_layers[c],
+                                             .width = ShadowSize,
+                                             .height = ShadowSize,
+                                             .layers = 1,
+                                         },
+                                         nullptr, dl)
+                                     .value;
+    }
+    // Nearest comparisons: the mesh pass filters four of them itself.
+    shadow_sampler = d.device
+                         .createSampler(
+                             {
+                                 .magFilter = vk::Filter::eNearest,
+                                 .minFilter = vk::Filter::eNearest,
+                                 .mipmapMode = vk::SamplerMipmapMode::eNearest,
+                                 .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+                                 .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+                                 .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+                                 .compareEnable = VK_TRUE,
+                                 .compareOp = vk::CompareOp::eLessOrEqual,
+                             },
+                             nullptr, dl)
+                         .value;
+    const std::array bindings{
+        vk::DescriptorSetLayoutBinding{
+            .binding = 0,
+            .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
+        vk::DescriptorSetLayoutBinding{
+            .binding = 1,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
+    };
+    frame_set_layout =
+        d.device
+            .createDescriptorSetLayout(
+                {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
+                nullptr, dl)
+            .value;
+    const std::array sizes{
+        vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1},
+    };
+    frame_pool = d.device
+                     .createDescriptorPool({.maxSets = 1,
+                                            .poolSizeCount = static_cast<u32>(sizes.size()),
+                                            .pPoolSizes = sizes.data()},
+                                           nullptr, dl)
+                     .value;
+    if (!shadow_pass || !shadow_sampler || !frame_set_layout || !frame_pool) {
+        return false;
+    }
+    const auto [result, sets] = d.device.allocateDescriptorSets(
+        {.descriptorPool = frame_pool, .descriptorSetCount = 1, .pSetLayouts = &frame_set_layout},
+        dl);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    frame_set = sets[0];
+    const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
+    const vk::DescriptorImageInfo shadow_info{
+        .sampler = shadow_sampler,
+        .imageView = shadow_map.view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const std::array writes{
+        vk::WriteDescriptorSet{
+            .dstSet = frame_set,
+            .dstBinding = 0,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
+            .pBufferInfo = &frame_info,
+        },
+        vk::WriteDescriptorSet{
+            .dstSet = frame_set,
+            .dstBinding = 1,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .pImageInfo = &shadow_info,
+        },
+    };
+    d.device.updateDescriptorSets(writes, {}, dl);
+    return true;
+}
+
+// Records the depth of the frame's casters into each cascade the frame's shadow pass draws.
+void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
+    const auto& dl = d.dispatch;
+    const Scene::Header& header = *packet.header;
+    if (!shadow_layout_set) {
+        // Layers no frame drew stay readable by the mesh pass.
+        shadow_layout_set = true;
+        const vk::ImageMemoryBarrier barrier{
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            .image = shadow_map.image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, Scene::MaxCascades},
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
+                            vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier, dl);
+    }
+    if (header.cascades == 0) {
+        return;
+    }
+    const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
+    const vk::Viewport viewport{
+        .y = static_cast<float>(ShadowSize),
+        .width = static_cast<float>(ShadowSize),
+        .height = -static_cast<float>(ShadowSize),
+        .maxDepth = 1.0f,
+    };
+    const vk::Rect2D area{.extent = {ShadowSize, ShadowSize}};
+    const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
+    const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + Scene::CasterDrawsOffset};
+    const std::array sets{Textures::Set(), frame_set};
+    const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
+    for (u32 c = 0; c < header.cascades; c++) {
+        // The mesh pass reads no layer of a cascade without casters.
+        if (header.cascade_commands[c] == 0) {
+            continue;
+        }
+        cmd.beginRenderPass(
+            {
+                .renderPass = shadow_pass,
+                .framebuffer = shadow_framebuffers[c],
+                .renderArea = area,
+                .clearValueCount = 1,
+                .pClearValues = &clear,
+            },
+            vk::SubpassContents::eInline, dl);
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
+        cmd.setViewport(0, viewport, dl);
+        cmd.setScissor(0, area, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offset, dl);
+        cmd.bindVertexBuffers(0, buffers, offsets, dl);
+        cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
+        const Constants constants{.matrix = header.cascade_view_proj[c], .eye = header.eye};
+        cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
+                          &constants, dl);
+        cmd.drawIndexedIndirect(ring.buffer,
+                                packet.offset + Scene::CasterCommandsOffset +
+                                    c * Scene::CascadeCommandsBytes,
+                                header.cascade_commands[c], sizeof(Scene::DrawCommand), dl);
+        cmd.endRenderPass(dl);
+    }
 }
 
 bool Thread::CreateDepth() {
@@ -382,13 +637,15 @@ bool Thread::Init() {
     }
     ring = memory->CreateBuffer(SceneRing::Slots * SceneRing::SlotBytes,
                                 vk::BufferUsageFlagBits::eVertexBuffer |
-                                    vk::BufferUsageFlagBits::eIndirectBuffer,
+                                    vk::BufferUsageFlagBits::eIndirectBuffer |
+                                    vk::BufferUsageFlagBits::eUniformBuffer,
                                 Placement::Upload);
     if (ring.mapped == nullptr) {
         LOG_ERROR(Render_Vulkan, "GRRport: no scene ring");
         return false;
     }
-    if (!Meshes::Create(d, *memory, SlotCount) || !Textures::Create(d, *memory, SlotCount)) {
+    if (!Meshes::Create(d, *memory, SlotCount) || !Textures::Create(d, *memory, SlotCount) ||
+        !CreateShadows()) {
         return false;
     }
     swapchain = std::make_unique<Swapchain>(d);
@@ -483,6 +740,11 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     }
     Meshes::Upload(cmd, slot_index, frame, completed);
     Textures::Upload(cmd, slot_index, frame, completed);
+    RecordShadows(cmd, packet);
+    if (timestamps) {
+        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
+                           Timestamps * slot_index + 1, dl);
+    }
     const vk::Extent2D extent = swapchain->Extent();
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{0.08f, 0.08f, 0.1f, 1.0f}}},
@@ -510,8 +772,9 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     Constants constants{.matrix = header.inverse_view_proj, .eye = header.eye};
     if (header.commands != 0) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, Textures::Set(), {},
-                               dl);
+        const std::array sets{Textures::Set(), frame_set};
+        const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offset, dl);
         const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
         const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + Scene::DrawsOffset};
         cmd.bindVertexBuffers(0, buffers, offsets, dl);
@@ -537,7 +800,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     cmd.endRenderPass(dl);
     if (timestamps) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
-                           Timestamps * slot_index + 1, dl);
+                           Timestamps * slot_index + 2, dl);
     }
     (void)cmd.end(dl);
 }
@@ -552,8 +815,9 @@ void Thread::ReadTimes(u32 slot_index) {
     const vk::Result result = d.device.getQueryPoolResults(
         timestamps, Timestamps * slot_index, Timestamps, sizeof(ticks), ticks.data(), sizeof(u64),
         vk::QueryResultFlagBits::e64, d.dispatch);
-    if (result == vk::Result::eSuccess && ticks[1] >= ticks[0]) {
-        gpu_ms += static_cast<double>(ticks[1] - ticks[0]) * d.timestamp_period * 1e-6;
+    if (result == vk::Result::eSuccess && ticks[2] >= ticks[1] && ticks[1] >= ticks[0]) {
+        gpu_ms += static_cast<double>(ticks[2] - ticks[0]) * d.timestamp_period * 1e-6;
+        before_scene_ms += static_cast<double>(ticks[1] - ticks[0]) * d.timestamp_period * 1e-6;
         timed++;
     }
 }
@@ -622,10 +886,12 @@ void Thread::Frame(const SceneRing::Packet& packet) {
 void Thread::Report() {
     LOG_INFO(Render_Vulkan,
              "GRRport: renderer: {} frames drawn, {} captured frames not drawn, {} captures "
-             "skipped for want of a slot; render thread {:.3f} ms, GPU {:.3f} ms per frame; "
-             "{} mesh draws by {} commands in 1 indirect draw, {} item crosses",
+             "skipped for want of a slot; render thread {:.3f} ms, GPU {:.3f} ms per frame, "
+             "{:.3f} ms of it uploads and shadows; {} mesh draws by {} commands in 1 indirect "
+             "draw, {} item crosses",
              frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
-             timed != 0 ? gpu_ms / timed : 0.0, draws, commands, markers);
+             timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0, draws,
+             commands, markers);
     const Meshes::Stats m = Meshes::TakeStats();
     memory->Refresh(frame);
     constexpr double Mb = 1.0 / (1 << 20);
@@ -651,6 +917,7 @@ void Thread::Report() {
     not_drawn = 0;
     cpu = {};
     gpu_ms = 0.0;
+    before_scene_ms = 0.0;
     timed = 0;
 }
 

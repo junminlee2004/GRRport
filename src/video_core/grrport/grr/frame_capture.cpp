@@ -87,11 +87,31 @@ constexpr u64 VtableDraw = 0x10;
 // The executable's addresses above are its load address plus this.
 constexpr u64 ImageBase = 0x400000;
 
-// The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0),
-// and the vegetation shadow casters, whose draw (FUN_01259370) writes the light's matrix their
-// constants begin with.
+// The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
-constexpr u32 ShadowCasterCategory = 0x2c;
+
+// The frame packet's shadow pass (FUN_00674b30, run when +0x300 is set): its mode, 2 for four
+// cascades, else one, the light's orthographic view-projection, and each cascade's crop, which
+// scales and moves the light's clip space in x and y. The pass binds both to the casters.
+constexpr u64 ShadowsOn = 0x300;
+constexpr u64 ShadowMode = 0x430;
+constexpr u64 LightViewProj = 0x500;
+constexpr u64 CascadeCrop = 0x8b0;
+constexpr u64 CascadeStride = 0x3a0;
+// The categories the shadow pass draws into the cascades their item's mask names: World at the
+// constants' start and the mask at +0x78 (1, 3 with a texture), skinned (2, 4), and vegetation
+// (0x2c, FUN_01259150) with the mask at +0x84 and 0x60-byte instance records after a 0x40-byte
+// header its draw (FUN_01259370) writes, World at +0x20 in a record.
+constexpr u32 StaticCasters = 1;
+constexpr u32 SkinnedCasters = 2;
+constexpr u32 TexturedCasters = 3;
+constexpr u32 TexturedSkinnedCasters = 4;
+constexpr u32 VegetationCasters = 0x2c;
+constexpr u64 CasterMask = 0x78;
+constexpr u64 VegetationMask = 0x84;
+constexpr u64 VegetationHeader = 0x40;
+constexpr u64 VegetationRecord = 0x60;
+constexpr u64 VegetationWorld = 0x20;
 // The longest instance record the search tries; category 0x2a's (FUN_00445210) is 0xc0 bytes.
 constexpr u32 MaxInstanceStride = 0x200;
 
@@ -254,29 +274,41 @@ struct MeshRange {
     s32 vertex_offset;
 };
 
-// The range of a resident mesh the item draws; header counts why there is none.
-bool FindMeshRange(u64 item, Scene::Header& header, MeshRange& range) {
+enum class Found {
+    Range,
+    NotResident,
+    BadRange,
+};
+
+// The range of a resident mesh the item draws.
+Found FindMeshRange(u64 item, MeshRange& range) {
     const u64 draw_object = Read<u64>(item + ItemDrawObject);
     const u64 mesh = draw_object != 0 ? Read<u64>(draw_object + DrawMesh) : 0;
     Meshes::Resident resident;
     if (mesh == 0 || !Meshes::Find(mesh, resident)) {
-        header.not_resident++;
-        return false;
+        return Found::NotResident;
     }
     const s64 first_index =
         s64{Read<s32>(draw_object + DrawIndexBase)} + Read<s32>(draw_object + DrawFirstIndex);
     const u32 index_count = Read<u32>(draw_object + DrawIndexCount);
     if (Read<u16>(draw_object + DrawRepeats) == 0 || index_count == 0 || first_index < 0 ||
         first_index + index_count > resident.index_count) {
-        header.bad_range++;
-        return false;
+        return Found::BadRange;
     }
     range = {
         .index_count = index_count,
         .first_index = resident.first_index + static_cast<u32>(first_index),
         .vertex_offset = static_cast<s32>(resident.first_vertex),
     };
-    return true;
+    return Found::Range;
+}
+
+// As FindMeshRange, counting in header why there is no range.
+bool FindMeshRange(u64 item, Scene::Header& header, MeshRange& range) {
+    const Found found = FindMeshRange(item, range);
+    header.not_resident += found == Found::NotResident ? 1 : 0;
+    header.bad_range += found == Found::BadRange ? 1 : 0;
+    return found == Found::Range;
 }
 
 // The ring slot of one frame, which the CPU only writes, in order.
@@ -285,6 +317,8 @@ struct Output {
     Scene::Marker* markers;
     Scene::Draw* draws;
     Scene::DrawCommand* commands;
+    Scene::Draw* casters;
+    Scene::DrawCommand* cascade_commands;
 };
 
 void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture) {
@@ -371,8 +405,111 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     }
 }
 
+bool IsAffine(const Matrix& m) {
+    return std::abs(m[3]) < 1e-4f && std::abs(m[7]) < 1e-4f && std::abs(m[11]) < 1e-4f &&
+           std::abs(m[15] - 1.0f) < 1e-4f;
+}
+
+// Draws a shadow caster item into the cascades its mask names, each instance with its World.
+void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
+    Scene::Header& header = out.header;
+    if (category == SkinnedCasters || category == TexturedSkinnedCasters) {
+        header.skinned_casters++;
+        return;
+    }
+    const bool vegetation = category == VegetationCasters;
+    const u32 mask = Read<u32>(item + (vegetation ? VegetationMask : CasterMask)) &
+                     ((1u << header.cascades) - 1);
+    const u32 instances = vegetation ? std::max<u32>(Read<u16>(item + ItemInstances), 1) : 1;
+    const u64 first = vegetation ? VegetationHeader + VegetationWorld : 0;
+    const u64 stride = vegetation ? VegetationRecord : 0;
+    const MeshItemClass* const item_class = FindClass(item);
+    MeshRange range;
+    if (item_class == nullptr || mask == 0 ||
+        first + (instances - 1) * stride + sizeof(Matrix) > size ||
+        FindMeshRange(item, range) != Found::Range) {
+        header.lost_casters++;
+        return;
+    }
+    const u32 texture = FindTexture(item, *item_class);
+    const u32 first_caster = header.casters;
+    for (u32 n = 0; n < instances && header.casters < Scene::MaxCasters; n++) {
+        const Matrix world = Read<Matrix>(address + first + n * stride);
+        if (!IsAffine(world)) {
+            continue;
+        }
+        const Scene::Draw draw{.world_view_proj = world, .category = category, .texture = texture};
+        std::memcpy(&out.casters[header.casters++], &draw, sizeof(draw));
+    }
+    if (header.casters == first_caster) {
+        header.lost_casters++;
+        return;
+    }
+    const Scene::DrawCommand command{
+        .index_count = range.index_count,
+        .instance_count = header.casters - first_caster,
+        .first_index = range.first_index,
+        .vertex_offset = range.vertex_offset,
+        .first_instance = first_caster,
+    };
+    for (u32 c = 0; c < header.cascades; c++) {
+        if (((mask >> c) & 1) == 0 || header.cascade_commands[c] == Scene::MaxCasters) {
+            continue;
+        }
+        Scene::DrawCommand* const commands = out.cascade_commands + c * Scene::MaxCasters;
+        std::memcpy(&commands[header.cascade_commands[c]++], &command, sizeof(command));
+    }
+    header.caster_items++;
+}
+
+// a * b, with element (r, c) at r * 4 + c.
+Matrix Multiply(const Matrix& a, const Matrix& b) {
+    Matrix product{};
+    for (u32 r = 0; r < 4; r++) {
+        for (u32 c = 0; c < 4; c++) {
+            for (u32 k = 0; k < 4; k++) {
+                product[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
+            }
+        }
+    }
+    return product;
+}
+
+// The frame's constants: each cascade of its shadow pass as the light's view-projection times the
+// cascade's crop, and the light's direction, that of rising depth in its clip space.
+Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
+    Scene::FrameConstants frame{};
+    if (Read<u8>(packet + ShadowsOn) != 0) {
+        header.cascades = Read<u32>(packet + ShadowMode) == 2 ? Scene::MaxCascades : 1;
+    }
+    const Matrix light = Read<Matrix>(packet + LightViewProj);
+    for (u32 c = 0; c < header.cascades; c++) {
+        frame.cascade_view_proj[c] =
+            Multiply(light, Read<Matrix>(packet + CascadeCrop + c * CascadeStride));
+    }
+    Inverse inverse{};
+    if (header.cascades != 0 && Invert(light, inverse)) {
+        const double length = std::sqrt(inverse[8] * inverse[8] + inverse[9] * inverse[9] +
+                                        inverse[10] * inverse[10]);
+        if (length > 0.0) {
+            frame.light_direction = {static_cast<float>(inverse[8] / length),
+                                     static_cast<float>(inverse[9] / length),
+                                     static_cast<float>(inverse[10] / length), 0.0f};
+        }
+    }
+    frame.eye = header.eye;
+    frame.cascades = header.cascades;
+    header.cascade_view_proj = frame.cascade_view_proj;
+    return frame;
+}
+
+bool IsCasterCategory(u32 category) {
+    return category == StaticCasters || category == SkinnedCasters || category == TexturedCasters ||
+           category == TexturedSkinnedCasters || category == VegetationCasters;
+}
+
 // Writes the camera, a draw per item of a mesh class whose mesh is resident, and a marker per
-// other item with World * ViewProj into a ring slot.
+// other item with World * ViewProj into a ring slot, with the frame's shadow casters.
 void Capture(u64 packet) {
     const auto start = std::chrono::steady_clock::now();
     if (!g_checked) {
@@ -398,11 +535,15 @@ void Capture(u64 packet) {
     const u64 block = Read<u64>(packet + ConstantBlock);
     const u64 overflow = Read<u64>(packet + OverflowBlock);
     header.keys = std::min(Read<u32>(packet + QueueCount), Scene::MaxMarkers);
+    Scene::FrameConstants frame = CaptureCascades(packet, header);
     Output out{
         .header = header,
         .markers = reinterpret_cast<Scene::Marker*>(slot),
         .draws = reinterpret_cast<Scene::Draw*>(slot + Scene::DrawsOffset),
         .commands = reinterpret_cast<Scene::DrawCommand*>(slot + Scene::CommandsOffset),
+        .casters = reinterpret_cast<Scene::Draw*>(slot + Scene::CasterDrawsOffset),
+        .cascade_commands =
+            reinterpret_cast<Scene::DrawCommand*>(slot + Scene::CasterCommandsOffset),
     };
     g_drawn = {};
     g_not_drawn = {};
@@ -410,7 +551,8 @@ void Capture(u64 packet) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
         const u32 category = static_cast<u32>(key >> 24) & 0xff;
-        if (category == PrepassCategory || category == ShadowCasterCategory) {
+        const bool caster = IsCasterCategory(category);
+        if (category == PrepassCategory || (caster && header.cascades == 0)) {
             header.prepass++;
             continue;
         }
@@ -421,6 +563,10 @@ void Capture(u64 packet) {
         }
         const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
         const u32 size = Read<u32>(item + ItemConstants + 12);
+        if (caster) {
+            CaptureCaster(out, item, category, address, size);
+            continue;
+        }
         const u16 instances = Read<u16>(item + ItemInstances);
         if (instances > 1) {
             CaptureInstances(out, item, category, address, size, instances);
@@ -462,6 +608,10 @@ void Capture(u64 packet) {
         const Scene::Marker marker{position[0], position[1], position[2], category};
         std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
+    for (u32 c = 0; c < header.cascades; c++) {
+        frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;
+    }
+    std::memcpy(slot + Scene::FrameOffset, &frame, sizeof(frame));
     SceneRing::Publish(++g_frame, header);
     g_last = header;
     g_capture += std::chrono::steady_clock::now() - start;
@@ -510,6 +660,12 @@ void Report(u64 packet) {
                  g_last.not_resident, g_last.bad_range, g_last.overflow, SceneRing::Skipped());
         LOG_INFO(Render_Vulkan, "GRRport: drawn by category{}; crosses by category{}",
                  Largest(g_drawn), Largest(g_not_drawn));
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: shadows: {} cascades; {} caster items in {} draws, commands per cascade "
+                 "{} {} {} {}; {} skinned casters left out, {} without a mesh, mask or World",
+                 g_last.cascades, g_last.caster_items, g_last.casters, g_last.cascade_commands[0],
+                 g_last.cascade_commands[1], g_last.cascade_commands[2], g_last.cascade_commands[3],
+                 g_last.skinned_casters, g_last.lost_casters);
     }
     g_capture = {};
 }

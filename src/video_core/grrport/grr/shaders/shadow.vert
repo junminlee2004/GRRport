@@ -1,0 +1,36 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+
+// A shadow caster of the game drawn into one cascade: its World, then the cascade's
+// view-projection, both in the game's order.
+
+layout(push_constant) uniform Constants {
+    // The cascade's view-projection: rows load as columns, as World does below.
+    mat4 cascade_view_proj;
+    vec4 eye;
+    uint kind;
+} pc;
+
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec4 world0;
+layout(location = 2) in vec4 world1;
+layout(location = 3) in vec4 world2;
+layout(location = 4) in vec4 world3;
+// The caster's queue category and texture descriptor.
+layout(location = 5) in uvec2 category_texture;
+layout(location = 6) in vec2 texcoord;
+
+layout(location = 0) out vec2 uv;
+layout(location = 1) flat out uint texture_index;
+
+void main() {
+    const mat4 world = mat4(world0, world1, world2, world3);
+    vec4 clip = pc.cascade_view_proj * (world * vec4(position, 1.0));
+    uv = texcoord;
+    texture_index = category_texture.y;
+    // The game's depth runs from -w to w; Vulkan's from 0 to w.
+    clip.z = (clip.z + clip.w) * 0.5;
+    gl_Position = clip;
+}
