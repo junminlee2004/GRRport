@@ -12,6 +12,7 @@
 #include "core/memory.h"
 #include "video_core/grrport/capture.h"
 #include "video_core/grrport/emulated_gpu.h"
+#include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grrport.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/meshes.h"
@@ -65,7 +66,8 @@ void PS4_SYSV_ABI OnNextContext(u32, const Hooks::Registers*, u64) {
 } // namespace
 
 void Install(VAddr module_base) {
-    if (module_base != MemoryPatcher::g_eboot_address || !Common::IsGravityRush2()) {
+    const bool grr = Common::IsGravityRushRemastered();
+    if (module_base != MemoryPatcher::g_eboot_address || (!grr && !Common::IsGravityRush2())) {
         return;
     }
     void* area =
@@ -80,6 +82,10 @@ void Install(VAddr module_base) {
         return;
     }
     Xbyak::CodeGenerator c(StubAreaSize, area);
+    if (grr) {
+        Grr::FrameCapture::Install(module_base, c, StubAreaSize);
+        return;
+    }
     const Hooks::Result frame =
         Hooks::ObserveEntry(module_base, FrameGraph, c, StubAreaSize, &OnFrameGraph, 0);
     if (frame != Hooks::Result::Hooked && frame != Hooks::Result::Chained) {

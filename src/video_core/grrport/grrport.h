@@ -9,7 +9,8 @@
 // shaders, apart from the emulated GPU.
 namespace GrrPort {
 
-/// Installs the hooks when module_base is the Gravity Rush 2 executable.
+/// Installs the hooks when module_base is the Gravity Rush 2 or Gravity Rush Remastered
+/// executable.
 void Install(VAddr module_base);
 
 } // namespace GrrPort
