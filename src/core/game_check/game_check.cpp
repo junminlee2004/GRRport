@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <SDL3/SDL_messagebox.h>
+#include <cmrc/cmrc.hpp>
 #include <fmt/format.h>
 
 #include "common/gravity_rush.h"
@@ -15,11 +16,15 @@
 #include "core/game_check/game_check.h"
 #include "core/language/language.h"
 
+CMRC_DECLARE(grrport_patches);
+
 namespace GrrPort::GameCheck {
 
 namespace {
 
 using Core::FileSys::IBackend;
+
+constexpr const char* PatchFile = "src/resources/patches/GravityRushRemastered-Orbis.xml";
 
 constexpr std::array UpdateSuffixes{"-patch", "-UPDATE"};
 
@@ -131,7 +136,8 @@ std::string TitleId() {
 }
 
 std::string_view PatchXml() {
-    return {};
+    const cmrc::file file = cmrc::grrport_patches::get_filesystem().open(PatchFile);
+    return std::string_view{file.begin(), file.size()};
 }
 
 } // namespace GrrPort::GameCheck

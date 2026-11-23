@@ -28,7 +28,7 @@ bool LooseFiles();
 /// The title ID of the game Find found, such as CUSA01130.
 std::string TitleId();
 
-/// The patch XML built into the executable, empty while Gravity Rush Remastered has none.
+/// The Gravity Rush Remastered patch XML built into the executable.
 std::string_view PatchXml();
 
 } // namespace GrrPort::GameCheck
