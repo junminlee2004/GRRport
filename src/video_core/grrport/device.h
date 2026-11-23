@@ -20,6 +20,8 @@ struct Device {
     vk::Device device;
     vk::Queue queue;
     u32 queue_family = 0;
+    /// The Vulkan version the instance asked for, which the allocator also uses.
+    u32 api_version = VK_API_VERSION_1_3;
     /// Nanoseconds per timestamp tick, or 0 when the queue has no timestamps.
     double timestamp_period = 0.0;
     /// The device reports the process's memory use and budget (VK_EXT_memory_budget).

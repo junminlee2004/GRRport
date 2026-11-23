@@ -150,6 +150,7 @@ bool CreateInstance(Device& d) {
         return false;
     }
     d.instance = instance;
+    d.api_version = ApiVersion;
     d.dispatch.init(instance);
     if (validation) {
         LOG_INFO(Render_Vulkan, "GRRport: the validation layer checks the renderer");

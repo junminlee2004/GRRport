@@ -83,7 +83,7 @@ bool Memory::Create() {
         .preferredLargeHeapBlockSize = BlockSize,
         .pVulkanFunctions = &functions,
         .instance = d.instance,
-        .vulkanApiVersion = VK_API_VERSION_1_3,
+        .vulkanApiVersion = d.api_version,
     };
     if (vmaCreateAllocator(&info, &allocator) != VK_SUCCESS) {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory allocator");
