@@ -17,7 +17,6 @@
 
 #include "GRRport.h"
 #include "common/arch.h"
-#include "common/key_manager.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/path_util.h"
@@ -155,9 +154,6 @@ int main(int argc, char* argv[]) {
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
 
     IPC::Instance().Init();
-
-    // Initialize key manager
-    KeyManager::GetInstance()->LoadFromFile();
 
     // Load configurations
     EmulatorSettings.Load();
