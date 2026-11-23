@@ -13,6 +13,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/frame_capture.h"
+#include "video_core/grrport/grr/meshes.h"
 #include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/grr/scene.h"
 #include "video_core/grrport/grr/scene_ring.h"
@@ -39,22 +40,75 @@ constexpr u64 OverflowBlock = 0x2c60;
 constexpr u64 CategoryCounts = 0x4b58;
 constexpr size_t Categories = 0x46;
 
-// An item's vertex constants: {constant block, offset in it, size}, bound to slot 1 by the
-// category draws (FUN_00654780).
+// An item: its class's vtable, its instance count, its draw object (FUN_00669830) and its vertex
+// constants {constant block, offset in it, size}.
+constexpr u64 ItemInstances = 0x12;
+constexpr u64 ItemDrawObject = 0x18;
 constexpr u64 ItemConstants = 0x48;
+
+// A draw object, as FUN_00670750 draws it: its mesh, how many times the draw repeats, and the
+// index range: the base, the first index after it and the count.
+constexpr u64 DrawMesh = 0x18;
+constexpr u64 DrawRepeats = 0x2c;
+constexpr u64 DrawIndexBase = 0x30;
+constexpr u64 DrawFirstIndex = 0x90;
+constexpr u64 DrawIndexCount = 0x94;
+
+// The item classes whose draw (vtable +0x10, called by FUN_006765e0) passes the item to
+// FUN_00670750, itself or in every case of a switch on the item's +0xa bits: their vtable and
+// that draw, read from the executable's relocations.
+struct MeshItemClass {
+    u64 vtable;
+    u64 draw;
+};
+constexpr std::array<MeshItemClass, 48> MeshItemClasses{{
+    {0x1ac6d90, 0x12447f0}, {0x1ac6df0, 0x1244c90}, {0x1ac6e20, 0x1245340}, {0x1ac6e50, 0x1245bd0},
+    {0x1ac6e80, 0x1245e10}, {0x1ac6eb0, 0x1246560}, {0x1ac6ee0, 0x1246f50}, {0x1ac6f10, 0x12480c0},
+    {0x1ac6f40, 0x1249440}, {0x1ac6f70, 0x1249640}, {0x1ac6fa0, 0x12499f0}, {0x1ac6fd0, 0x1249f90},
+    {0x1ac7000, 0x124b600}, {0x1ac7030, 0x124b890}, {0x1ac7070, 0x124cdf0}, {0x1ac70a0, 0x124e540},
+    {0x1ac7100, 0x124e5b0}, {0x1ac7130, 0x124e720}, {0x1ac7190, 0x124e790}, {0x1ac71c0, 0x1250180},
+    {0x1ac7220, 0x12505b0}, {0x1ac7250, 0x1252220}, {0x1ac72e0, 0x1252550}, {0x1ac7310, 0x1252c00},
+    {0x1ac7340, 0x1253440}, {0x1ac7370, 0x1253630}, {0x1ac73a0, 0x1253b20}, {0x1ac73d0, 0x12544b0},
+    {0x1ac7400, 0x1254600}, {0x1ac7430, 0x1254a50}, {0x1ac7460, 0x12553d0}, {0x1ac7490, 0x12556e0},
+    {0x1ac74f0, 0x12568d0}, {0x1ac7520, 0x1256c40}, {0x1ac7550, 0x1256e10}, {0x1ac75b0, 0x1256ee0},
+    {0x1ac75e0, 0x12570d0}, {0x1ac7610, 0x12572c0}, {0x1ac7640, 0x1257630}, {0x1ac7670, 0x1257d50},
+    {0x1ac76a0, 0x1257e40}, {0x1ac76d0, 0x12589a0}, {0x1ac7700, 0x1258d60}, {0x1ac7730, 0x1258df0},
+    {0x1ac7760, 0x1258e40}, {0x1ac7790, 0x1258f00}, {0x1ac77c0, 0x1259370}, {0x1adc4c0, 0x12cc270},
+}};
+static_assert(std::ranges::is_sorted(MeshItemClasses, {}, &MeshItemClass::vtable));
+constexpr u64 VtableDraw = 0x10;
+// The executable's addresses above are its load address plus this.
+constexpr u64 ImageBase = 0x400000;
+
+// The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0),
+// and the vegetation shadow casters, whose draw (FUN_01259370) writes the light's matrix their
+// constants begin with.
+constexpr u32 PrepassCategory = 0x42;
+constexpr u32 ShadowCasterCategory = 0x2c;
+// The longest instance record the search tries; category 0x2a's (FUN_00445210) is 0xc0 bytes.
+constexpr u32 MaxInstanceStride = 0x200;
 
 // 3D frames between two reports, 10 s at the game's 60 frames per second.
 constexpr u32 ReportPeriod = 600;
 
 using Matrix = std::array<float, 16>;
+using Inverse = std::array<double, 16>;
+
+u64 g_module_base = 0;
 
 // Draw thread only.
 u32 g_frames = 0;
 u64 g_frame = 0;
 // The renderer runs and takes one scene per 3D frame.
 bool g_render = false;
+// The mesh item classes' draws hold the expected code: checked at the first capture, once the
+// executable's data is relocated.
+bool g_checked = false;
+bool g_mesh_items = false;
 std::chrono::nanoseconds g_capture{};
 Scene::Header g_last{};
+std::array<u32, Categories> g_drawn{};
+std::array<u32, Categories> g_not_drawn{};
 
 template <typename T>
 T Read(u64 address) {
@@ -83,16 +137,237 @@ bool IsProduct(const Matrix& a, const Matrix& b, const Matrix& product) {
     return true;
 }
 
-// Writes the camera and one marker per item whose constants begin with World and
-// World * ViewProj into a ring slot.
+// The inverse of m by cofactors, false when m is singular.
+bool Invert(const Matrix& m, Inverse& out) {
+    std::array<double, 16> a;
+    std::ranges::copy(m, a.begin());
+    Inverse inv;
+    inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] +
+             a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+    inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] -
+             a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+    inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] +
+             a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+    inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] -
+              a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+    inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] -
+             a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+    inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] +
+             a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+    inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] -
+             a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+    inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] +
+              a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+    inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] +
+             a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+    inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] -
+             a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+    inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] +
+              a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+    inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] -
+              a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+    inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] -
+             a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+    inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] +
+             a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+    inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] -
+              a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+    inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] +
+              a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
+    const double determinant = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+    if (std::abs(determinant) < 1e-30) {
+        return false;
+    }
+    for (u32 i = 0; i < 16; i++) {
+        out[i] = inv[i] / determinant;
+    }
+    return true;
+}
+
+// Whether m = W * ViewProj for an affine W (last column 0, 0, 0, 1), given ViewProj's inverse;
+// position receives W's translation.
+bool IsWorldViewProj(const Matrix& m, const Inverse& inverse, std::array<float, 3>& position) {
+    for (u32 r = 0; r < 4; r++) {
+        double sum = 0.0;
+        double magnitude = 0.0;
+        for (u32 k = 0; k < 4; k++) {
+            const double term = m[r * 4 + k] * inverse[k * 4 + 3];
+            sum += term;
+            magnitude += std::abs(term);
+        }
+        if (std::abs(sum - (r == 3 ? 1.0 : 0.0)) > 1e-3 * (1.0 + magnitude)) {
+            return false;
+        }
+    }
+    for (u32 c = 0; c < 3; c++) {
+        double sum = 0.0;
+        for (u32 k = 0; k < 4; k++) {
+            sum += m[12 + k] * inverse[k * 4 + c];
+        }
+        position[c] = static_cast<float>(sum);
+    }
+    return true;
+}
+
+// Whether the mesh item classes' vtables hold the expected draws.
+bool CheckMeshItems() {
+    for (const MeshItemClass& item_class : MeshItemClasses) {
+        const u64 vtable = g_module_base + item_class.vtable - ImageBase;
+        if (Read<u64>(vtable + VtableDraw) != g_module_base + item_class.draw - ImageBase) {
+            LOG_ERROR(Render_Vulkan,
+                      "GRRport: the item class at {:#x} does not have the expected draw; meshes "
+                      "are not drawn",
+                      item_class.vtable);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool IsMeshItem(u64 item) {
+    return g_mesh_items &&
+           std::ranges::binary_search(MeshItemClasses, Read<u64>(item) - g_module_base + ImageBase,
+                                      {}, &MeshItemClass::vtable);
+}
+
+// Where an item's draw lies in the renderer's mesh buffers.
+struct MeshRange {
+    u32 index_count;
+    u32 first_index;
+    s32 vertex_offset;
+};
+
+// The range of a resident mesh the item draws; header counts why there is none.
+bool FindMeshRange(u64 item, Scene::Header& header, MeshRange& range) {
+    const u64 draw_object = Read<u64>(item + ItemDrawObject);
+    const u64 mesh = draw_object != 0 ? Read<u64>(draw_object + DrawMesh) : 0;
+    Meshes::Resident resident;
+    if (mesh == 0 || !Meshes::Find(mesh, resident)) {
+        header.not_resident++;
+        return false;
+    }
+    const s64 first_index =
+        s64{Read<s32>(draw_object + DrawIndexBase)} + Read<s32>(draw_object + DrawFirstIndex);
+    const u32 index_count = Read<u32>(draw_object + DrawIndexCount);
+    if (Read<u16>(draw_object + DrawRepeats) == 0 || index_count == 0 || first_index < 0 ||
+        first_index + index_count > resident.index_count) {
+        header.bad_range++;
+        return false;
+    }
+    range = {
+        .index_count = index_count,
+        .first_index = resident.first_index + static_cast<u32>(first_index),
+        .vertex_offset = static_cast<s32>(resident.first_vertex),
+    };
+    return true;
+}
+
+// The ring slot of one frame, which the CPU only writes, in order.
+struct Output {
+    Scene::Header& header;
+    Scene::Marker* markers;
+    Scene::Draw* draws;
+    Scene::DrawCommand* commands;
+};
+
+void AddDraw(Output& out, const Matrix& world_view_proj, u32 category) {
+    const Scene::Draw draw{.world_view_proj = world_view_proj, .category = category};
+    std::memcpy(&out.draws[out.header.draws++], &draw, sizeof(draw));
+    g_drawn[std::min<size_t>(category, Categories - 1)]++;
+}
+
+// Draws range once per draw from first_draw on.
+void AddCommand(Output& out, const MeshRange& range, u32 first_draw) {
+    const Scene::DrawCommand command{
+        .index_count = range.index_count,
+        .instance_count = out.header.draws - first_draw,
+        .first_index = range.first_index,
+        .vertex_offset = range.vertex_offset,
+        .first_instance = first_draw,
+    };
+    std::memcpy(&out.commands[out.header.commands++], &command, sizeof(command));
+}
+
+// The stride of the instance records from address and the offset in them of World followed by
+// World * ViewProj, checked on the first, second and last instance.
+bool FindInstanceLayout(u64 address, u32 size, u32 instances, const Matrix& view_proj, u32& stride,
+                        u32& offset) {
+    const auto holds_pair = [&view_proj](u64 record) {
+        return IsProduct(Read<Matrix>(record), view_proj, Read<Matrix>(record + sizeof(Matrix)));
+    };
+    constexpr u32 PairBytes = 2 * sizeof(Matrix);
+    for (u32 o = 0; o + PairBytes <= std::min(size, MaxInstanceStride); o += 16) {
+        if (!holds_pair(address + o)) {
+            continue;
+        }
+        for (u32 s = o + PairBytes; s <= MaxInstanceStride; s += 16) {
+            if (u64{instances - 1} * s + o + PairBytes > size) {
+                break;
+            }
+            if (holds_pair(address + s + o) && holds_pair(address + u64{instances - 1} * s + o)) {
+                stride = s;
+                offset = o;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Draws each instance of an instanced mesh item with its own World * ViewProj.
+void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size, u32 instances) {
+    Scene::Header& header = out.header;
+    header.instanced++;
+    u32 stride = 0;
+    u32 offset = 0;
+    if (!IsMeshItem(item) ||
+        !FindInstanceLayout(address, size, instances, header.view_proj, stride, offset)) {
+        header.unknown_instances++;
+        return;
+    }
+    MeshRange range;
+    if (!FindMeshRange(item, header, range)) {
+        return;
+    }
+    const u32 first_draw = header.draws;
+    for (u32 n = 0; n < instances; n++) {
+        if (header.draws == Scene::MaxDraws) {
+            header.overflow++;
+            break;
+        }
+        const u64 record = address + u64{n} * stride + offset;
+        const Matrix world_view_proj = Read<Matrix>(record + sizeof(Matrix));
+        if (!IsProduct(Read<Matrix>(record), header.view_proj, world_view_proj)) {
+            header.bad_instances++;
+            continue;
+        }
+        AddDraw(out, world_view_proj, category);
+    }
+    if (header.draws != first_draw) {
+        AddCommand(out, range, first_draw);
+    }
+}
+
+// Writes the camera, a draw per item of a mesh class whose mesh is resident, and a marker per
+// other item with World * ViewProj into a ring slot.
 void Capture(u64 packet) {
     const auto start = std::chrono::steady_clock::now();
+    if (!g_checked) {
+        g_checked = true;
+        g_mesh_items = CheckMeshItems();
+    }
     u8* const slot = SceneRing::Begin();
     if (slot == nullptr) {
         return;
     }
     Scene::Header header{};
     header.view_proj = Read<Matrix>(packet + ViewProj);
+    Inverse inverse{};
+    if (Invert(header.view_proj, inverse)) {
+        for (u32 i = 0; i < 16; i++) {
+            header.inverse_view_proj[i] = static_cast<float>(inverse[i]);
+        }
+    }
     const auto eye = Read<std::array<float, 3>>(packet + CameraPosition);
     header.eye = {eye[0], eye[1], eye[2], 1.0f};
     const u64 keys = Read<u64>(packet + Keys);
@@ -100,68 +375,118 @@ void Capture(u64 packet) {
     const u64 block = Read<u64>(packet + ConstantBlock);
     const u64 overflow = Read<u64>(packet + OverflowBlock);
     header.keys = std::min(Read<u32>(packet + QueueCount), Scene::MaxMarkers);
-    auto* const markers = reinterpret_cast<Scene::Marker*>(slot);
+    Output out{
+        .header = header,
+        .markers = reinterpret_cast<Scene::Marker*>(slot),
+        .draws = reinterpret_cast<Scene::Draw*>(slot + Scene::DrawsOffset),
+        .commands = reinterpret_cast<Scene::DrawCommand*>(slot + Scene::CommandsOffset),
+    };
+    g_drawn = {};
+    g_not_drawn = {};
     for (u32 i = 0; i < header.keys; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
+        const u32 category = static_cast<u32>(key >> 24) & 0xff;
+        if (category == PrepassCategory || category == ShadowCasterCategory) {
+            header.prepass++;
+            continue;
+        }
         const u64 constants = Read<u64>(item + ItemConstants);
         if (constants == 0 || (constants != block && constants != overflow)) {
             header.no_constants++;
             continue;
         }
         const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
-        if (Read<u32>(item + ItemConstants + 12) < 2 * sizeof(Matrix)) {
+        const u32 size = Read<u32>(item + ItemConstants + 12);
+        const u16 instances = Read<u16>(item + ItemInstances);
+        if (instances > 1) {
+            CaptureInstances(out, item, category, address, size, instances);
+            continue;
+        }
+        if (size < sizeof(Matrix)) {
             header.other_layout++;
             continue;
         }
-        const Matrix world = Read<Matrix>(address);
-        const Matrix world_view_proj = Read<Matrix>(address + sizeof(Matrix));
+        const Matrix first = Read<Matrix>(address);
+        const bool two = size >= 2 * sizeof(Matrix);
+        const Matrix second = two ? Read<Matrix>(address + sizeof(Matrix)) : Matrix{};
+        Matrix world_view_proj;
         std::array<float, 3> position;
-        if (IsProduct(world, header.view_proj, world_view_proj)) {
-            header.row_major++;
-            position = {world[12], world[13], world[14]};
-        } else if (IsProduct(header.view_proj, world, world_view_proj)) {
-            header.column_major++;
-            position = {world[3], world[7], world[11]};
+        if (two && IsProduct(first, header.view_proj, second)) {
+            header.world_and_wvp++;
+            world_view_proj = second;
+            position = {first[12], first[13], first[14]};
+        } else if (IsWorldViewProj(first, inverse, position)) {
+            header.wvp_only++;
+            world_view_proj = first;
         } else {
             header.other_layout++;
             continue;
         }
-        markers[header.markers++] = {position[0], position[1], position[2],
-                                     static_cast<u32>(key >> 24) & 0xff};
+        if (IsMeshItem(item)) {
+            header.mesh_items++;
+            MeshRange range;
+            if (header.draws == Scene::MaxDraws) {
+                header.overflow++;
+            } else if (FindMeshRange(item, header, range)) {
+                const u32 first_draw = header.draws;
+                AddDraw(out, world_view_proj, category);
+                AddCommand(out, range, first_draw);
+                continue;
+            }
+        }
+        g_not_drawn[std::min<size_t>(category, Categories - 1)]++;
+        const Scene::Marker marker{position[0], position[1], position[2], category};
+        std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
     SceneRing::Publish(++g_frame, header);
     g_last = header;
     g_capture += std::chrono::steady_clock::now() - start;
 }
 
+// The five categories with the most items in counts, as " category:count".
+std::string Largest(const std::array<u32, Categories>& counts) {
+    std::array<std::pair<u32, u32>, Categories> sorted{};
+    for (u32 i = 0; i < Categories; i++) {
+        sorted[i] = {counts[i], i};
+    }
+    std::ranges::sort(sorted, std::greater{});
+    std::string largest;
+    for (size_t i = 0; i < 5 && sorted[i].first != 0; i++) {
+        largest += fmt::format(" {:#04x}:{}", sorted[i].second, sorted[i].first);
+    }
+    return largest;
+}
+
 // Logs the render queue's size per category and the camera of one frame, and what the captures
 // since the last report found.
 void Report(u64 packet) {
-    std::array<std::pair<u32, u32>, Categories> counts{};
+    std::array<u32, Categories> counts{};
     u32 used = 0;
     for (u32 i = 0; i < Categories; i++) {
-        counts[i] = {Read<u32>(packet + CategoryCounts + i * 4), i};
-        used += counts[i].first != 0 ? 1 : 0;
-    }
-    std::ranges::sort(counts, std::greater{});
-    std::string largest;
-    for (size_t i = 0; i < 5 && counts[i].first != 0; i++) {
-        largest += fmt::format(" {:#04x}:{}", counts[i].second, counts[i].first);
+        counts[i] = Read<u32>(packet + CategoryCounts + i * 4);
+        used += counts[i] != 0 ? 1 : 0;
     }
     const auto eye = Read<std::array<float, 3>>(packet + CameraPosition);
     LOG_INFO(Render_Vulkan,
              "GRRport: 3D frame: {} queue keys in {} categories, the largest{}; camera at "
              "({:.1f}, {:.1f}, {:.1f})",
-             Read<u32>(packet + QueueCount), used, largest, eye[0], eye[1], eye[2]);
+             Read<u32>(packet + QueueCount), used, Largest(counts), eye[0], eye[1], eye[2]);
     if (g_render) {
         LOG_INFO(Render_Vulkan,
-                 "GRRport: capture {:.3f} ms; last frame {} markers of {} keys: World and "
-                 "World * ViewProj {} row-major, {} column-major, {} other constants, {} without "
-                 "constants; {} frames skipped for want of a slot",
+                 "GRRport: capture {:.3f} ms; last frame {} keys, {} in the Z prepass or casting "
+                 "shadows; drawn once: {} World and World * ViewProj, {} World * ViewProj alone, "
+                 "{} other constants, {} without constants, {} of a mesh class; {} instanced "
+                 "items, {} without a known layout, {} instances not matching; {} draws in {} "
+                 "commands; {} meshes not resident, {} bad ranges, {} past the limit; {} frames "
+                 "skipped for want of a slot",
                  std::chrono::duration<double, std::milli>(g_capture).count() / ReportPeriod,
-                 g_last.markers, g_last.keys, g_last.row_major, g_last.column_major,
-                 g_last.other_layout, g_last.no_constants, SceneRing::Skipped());
+                 g_last.keys, g_last.prepass, g_last.world_and_wvp, g_last.wvp_only,
+                 g_last.other_layout, g_last.no_constants, g_last.mesh_items, g_last.instanced,
+                 g_last.unknown_instances, g_last.bad_instances, g_last.draws, g_last.commands,
+                 g_last.not_resident, g_last.bad_range, g_last.overflow, SceneRing::Skipped());
+        LOG_INFO(Render_Vulkan, "GRRport: drawn by category{}; crosses by category{}",
+                 Largest(g_drawn), Largest(g_not_drawn));
     }
     g_capture = {};
 }
@@ -183,6 +508,7 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
 } // namespace
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
+    g_module_base = module_base;
     const Hooks::Result result =
         Hooks::ObserveEntry(module_base, DrawFrame, c, capacity, &OnDrawFrame, 0);
     if (result != Hooks::Result::Hooked && result != Hooks::Result::Chained) {
@@ -191,6 +517,9 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     LOG_INFO(Render_Vulkan, "GRRport: observing Gravity Rush Remastered's 3D frames");
     if (Renderer::Wanted()) {
+        if (!Meshes::Install(module_base, c, capacity)) {
+            return true;
+        }
         g_render = true;
         Renderer::Start();
     }

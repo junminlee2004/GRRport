@@ -90,6 +90,10 @@ std::string Missing(const Device& d, vk::PhysicalDevice gpu) {
     AppendMissing(missing, chain.get<vk::PhysicalDeviceFeatures2>().features, Needs10);
     AppendMissing(missing, chain.get<Features11>(), Needs11);
     AppendMissing(missing, chain.get<Features12>(), Needs12);
+    const vk::FormatProperties depth = gpu.getFormatProperties(DepthFormat, d.dispatch);
+    if (!(depth.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment)) {
+        Append(missing, "D32_SFLOAT depth attachments");
+    }
     const auto [result, available] = gpu.enumerateDeviceExtensionProperties(nullptr, d.dispatch);
     for (const char* extension : NeededExtensions) {
         const bool found =

@@ -1,0 +1,574 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <fmt/format.h>
+
+#include "common/logging/log.h"
+#include "video_core/grrport/grr/meshes.h"
+#include "video_core/grrport/hooks.h"
+
+// After vk_common.h, which sets the Vulkan header options.
+#include <vk_mem_alloc.h>
+
+namespace GrrPort::Grr::Meshes {
+
+namespace {
+
+// FUN_00429f60(result, ?, mesh) builds one mesh of a .gfx file (FUN_00429d20): its vertex buffer
+// and binding at +0x50, its index buffer at +0x168. FUN_0042ab10(result, ?, file) frees the
+// buffers of a file's meshes, FUN_0042ae20(result, ?, mesh) those of one mesh.
+constexpr Hooks::Entry Build{0x429f60, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry FreeFile{0x42ab10, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry FreeMesh{0x42ae20, 6, Hooks::FramePrologueR14};
+
+// A .gfx file's mesh table: the count and the offset from the file's base of its entries, 10
+// pointers each, the mesh first.
+constexpr u64 FileMeshCount = 0x18;
+constexpr u64 FileMeshOffset = 0x1c;
+constexpr u64 FileBase = 0x90;
+constexpr u64 FileEntryBytes = 0x50;
+
+// A mesh. Its first stream record: the element count, formats and slots. Its vertex binding
+// (FUN_0041cc10): the per-vertex slots and a V# per slot. Its index buffer (FUN_00415a60): the
+// buffer record, the serial of its creation and whether its indices are 32-bit.
+constexpr u64 MeshStream = 0x180;
+constexpr u64 StreamElements = 0x2a;
+constexpr u64 StreamFormats = 0x30;
+constexpr u64 StreamSlots = 0x50;
+constexpr u64 MeshVertexSlots = 0x50 + 0xc;
+constexpr u64 MeshSharps = 0x50 + 0x18;
+constexpr u64 MeshIndexBuffer = 0x168;
+constexpr u64 MeshSerial = 0x170;
+constexpr u64 MeshIndex32 = 0x174;
+// A buffer record: the address, then the size in bytes.
+constexpr u64 RecordBytes = 0x8;
+// A mesh's index lists, the draw objects of its items (FUN_00670750): their count and pointers.
+// A list's mesh, its first index in the index buffer, and the first index and count of its draw
+// after that.
+constexpr u64 MeshListCount = 0x1a;
+constexpr u64 MeshLists = 0x200;
+constexpr u64 ListMesh = 0x18;
+constexpr u64 ListBase = 0x30;
+constexpr u64 ListFirst = 0x90;
+constexpr u64 ListCount = 0x94;
+
+// The V# number and data formats of positions: 16_16_16_16, 32_32_32 and 32_32_32_32 FLOAT.
+constexpr u32 NumberFloat = 7;
+constexpr u32 Data16x4 = 12;
+constexpr u32 Data32x3 = 13;
+constexpr u32 Data32x4 = 14;
+
+// Resident meshes, and the table of their serials: an entry holds serial << 32, the ready bit
+// once the mesh is uploaded, and its handle + 1. The table outlasts 2^18 index buffer creations.
+constexpr u32 Capacity = 1u << 16;
+constexpr u32 TableBits = 18;
+constexpr u32 TableMask = (1u << TableBits) - 1;
+constexpr u64 ReadyBit = 1ull << 31;
+constexpr u64 HandleMask = ReadyBit - 1;
+
+constexpr u64 VertexBytes = 128_MB;
+constexpr u64 IndexBytes = 64_MB;
+// The upload budget of one frame.
+constexpr u64 StagingBytes = 32_MB;
+constexpr u32 LoggedRejects = 6;
+
+template <typename T>
+T Read(u64 address) {
+    T value;
+    std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(T));
+    return value;
+}
+
+struct Sharp {
+    u64 base;
+    u32 stride;
+    u32 records;
+    u32 data_format;
+    u32 number_format;
+};
+
+Sharp ReadSharp(u64 address) {
+    const auto words = Read<std::array<u32, 4>>(address);
+    return {
+        .base = words[0] | (u64{words[1] & 0xfff} << 32),
+        .stride = (words[1] >> 16) & 0x3fff,
+        .records = words[2],
+        .data_format = (words[3] >> 15) & 0xf,
+        .number_format = (words[3] >> 12) & 0x7,
+    };
+}
+
+float HalfToFloat(u16 half) {
+    const u32 sign = u32{half & 0x8000u} << 16;
+    const u32 exponent = (half >> 10) & 0x1f;
+    const u32 mantissa = half & 0x3ff;
+    if (exponent == 0) {
+        // Zero or subnormal: mantissa * 2^-24.
+        const float value = static_cast<float>(mantissa) * (1.0f / 16777216.0f);
+        return sign != 0 ? -value : value;
+    }
+    const u32 bits = exponent == 31 ? sign | 0x7f800000u | (mantissa << 13)
+                                    : sign | ((exponent + 112) << 23) | (mantissa << 13);
+    return std::bit_cast<float>(bits);
+}
+
+// The position of vertex v as x, y, z, 1.
+std::array<float, 4> ReadPosition(const Sharp& position, u32 v) {
+    const u64 address = position.base + u64{v} * position.stride;
+    if (position.data_format == Data16x4) {
+        const auto xyz = Read<std::array<u16, 3>>(address);
+        return {HalfToFloat(xyz[0]), HalfToFloat(xyz[1]), HalfToFloat(xyz[2]), 1.0f};
+    }
+    const auto xyz = Read<std::array<float, 3>>(address);
+    return {xyz[0], xyz[1], xyz[2], 1.0f};
+}
+
+u64 Entry(u32 serial, u32 handle) {
+    return (u64{serial} << 32) | (handle + 1);
+}
+
+struct Job {
+    u32 handle;
+    u32 serial;
+    u32 vertices;
+    u32 indices;
+    // The positions, then the indices.
+    std::vector<u8> data;
+};
+
+std::array<std::atomic<u64>, 1u << TableBits> g_table{};
+// Written by the render thread before the ready bit, read by the draw thread after it.
+std::array<Resident, Capacity> g_resident{};
+
+// Guards the handles, the jobs, the unloaded handles and the counters below.
+std::mutex g_mutex;
+std::vector<u32> g_free;
+u32 g_unused = 0;
+std::deque<Job> g_jobs;
+u64 g_job_bytes = 0;
+std::vector<u32> g_unloaded;
+Stats g_counts{};
+std::atomic<u32> g_logged_rejects{0};
+
+// Render thread only.
+struct Allocation {
+    VmaVirtualAllocation vertices = VK_NULL_HANDLE;
+    VmaVirtualAllocation indices = VK_NULL_HANDLE;
+    u32 vertex_bytes = 0;
+    u32 index_bytes = 0;
+};
+struct Retiring {
+    u32 handle;
+    // The last frame that can draw the mesh.
+    u64 frame;
+};
+const Device* g_device = nullptr;
+Buffer g_vertex_buffer;
+Buffer g_index_buffer;
+std::vector<Buffer> g_staging;
+VmaVirtualBlock g_vertex_block = VK_NULL_HANDLE;
+VmaVirtualBlock g_index_block = VK_NULL_HANDLE;
+std::array<Allocation, Capacity> g_allocations{};
+std::vector<Retiring> g_retiring;
+u32 g_resident_count = 0;
+u64 g_vertex_used = 0;
+u64 g_index_used = 0;
+bool g_logged_full = false;
+
+void LogMesh(const char* what, u64 mesh, u32 serial, const Sharp& position, u32 indices,
+             bool wide) {
+    const u64 stream = Read<u64>(mesh + MeshStream);
+    const u32 elements = stream != 0 ? std::min<u32>(Read<u16>(stream + StreamElements), 16) : 0;
+    std::string layout;
+    for (u32 i = 0; i < elements; i++) {
+        layout += fmt::format(" {:#x}@{}", Read<u32>(stream + StreamFormats + i * 4),
+                              Read<u32>(stream + StreamSlots + i * 4));
+    }
+    LOG_INFO(Render_Vulkan,
+             "GRRport: {} mesh {:#x} serial {}: slot 0 format {}/{} stride {}, {} vertices; {} "
+             "{}-bit indices in {} lists; elements (format@slot){}",
+             what, mesh, serial, position.data_format, position.number_format, position.stride,
+             position.records, indices, wide ? 32 : 16, Read<u16>(mesh + MeshListCount), layout);
+}
+
+// Marks the indices the mesh's lists draw. False when a list is not the mesh's.
+bool MarkDrawn(u64 mesh, std::vector<u8>& drawn) {
+    const u32 lists = Read<u16>(mesh + MeshListCount);
+    for (u32 l = 0; l < lists; l++) {
+        const u64 list = Read<u64>(mesh + MeshLists + l * 8);
+        if (list == 0 || Read<u64>(list + ListMesh) != mesh) {
+            return false;
+        }
+        const s64 begin = s64{Read<s32>(list + ListBase)} + Read<s32>(list + ListFirst);
+        const s64 end = std::min<s64>(begin + Read<u32>(list + ListCount), drawn.size());
+        for (s64 i = std::max<s64>(begin, 0); i < end; i++) {
+            drawn[i] = 1;
+        }
+    }
+    return true;
+}
+
+// Copies the positions and indices of the mesh the game just built into a job.
+void Register(u64 mesh) {
+    const u64 index_record = Read<u64>(mesh + MeshIndexBuffer);
+    const u32 serial = Read<u32>(mesh + MeshSerial);
+    const bool wide = Read<u32>(mesh + MeshIndex32) != 0;
+    if (index_record == 0 || serial == 0 || (Read<u32>(mesh + MeshVertexSlots) & 1) == 0) {
+        std::scoped_lock lock{g_mutex};
+        g_counts.no_data++;
+        return;
+    }
+    const Sharp position = ReadSharp(mesh + MeshSharps);
+    const u64 index_address = Read<u64>(index_record);
+    const u32 indices = Read<u32>(index_record + RecordBytes) >> (wide ? 2 : 1);
+    const u32 position_bytes = position.data_format == Data16x4 ? 8 : 12;
+    if (position.number_format != NumberFloat ||
+        (position.data_format != Data16x4 && position.data_format != Data32x3 &&
+         position.data_format != Data32x4) ||
+        position.stride < position_bytes || position.records == 0 || position.base == 0 ||
+        index_address == 0 || indices == 0) {
+        if (g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
+            LogMesh("not taken (format)", mesh, serial, position, indices, wide);
+        }
+        std::scoped_lock lock{g_mutex};
+        g_counts.other_format++;
+        return;
+    }
+    // Indices outside every list's draw are padding, never drawn, and are written as 0. When the
+    // lists are not the mesh's, every index counts as drawn.
+    std::vector<u8> drawn(indices, 0);
+    if (!MarkDrawn(mesh, drawn)) {
+        std::ranges::fill(drawn, u8{1});
+    }
+    Job job{
+        .serial = serial,
+        .vertices = position.records,
+        .indices = indices,
+        .data = std::vector<u8>(u64{position.records} * PositionBytes + u64{indices} * 4),
+    };
+    u8* out = job.data.data();
+    for (u32 v = 0; v < position.records; v++) {
+        const std::array<float, 4> xyzw = ReadPosition(position, v);
+        std::memcpy(out, xyzw.data(), PositionBytes);
+        out += PositionBytes;
+    }
+    u32 bad = 0;
+    u32 padding = 0;
+    for (u32 i = 0; i < indices; i++) {
+        u32 index =
+            wide ? Read<u32>(index_address + i * 4ull) : Read<u16>(index_address + i * 2ull);
+        if (index >= position.records) {
+            bad += drawn[i];
+            padding += 1 - drawn[i];
+            index = 0;
+        }
+        std::memcpy(out, &index, 4);
+        out += 4;
+    }
+    if (bad != 0 && g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
+        LogMesh("not taken (indices)", mesh, serial, position, indices, wide);
+        LOG_INFO(Render_Vulkan, "GRRport: {} drawn indices past the vertices, {} padding", bad,
+                 padding);
+    }
+    std::scoped_lock lock{g_mutex};
+    g_counts.padding += padding;
+    if (bad != 0) {
+        g_counts.bad_indices++;
+        return;
+    }
+    if (g_free.empty() && g_unused == Capacity) {
+        g_counts.no_room++;
+        return;
+    }
+    if (g_free.empty()) {
+        job.handle = g_unused++;
+    } else {
+        job.handle = g_free.back();
+        g_free.pop_back();
+    }
+    u64 empty = 0;
+    if (!g_table[serial & TableMask].compare_exchange_strong(empty, Entry(serial, job.handle),
+                                                             std::memory_order_acq_rel)) {
+        g_free.push_back(job.handle);
+        g_counts.collisions++;
+        return;
+    }
+    g_job_bytes += job.data.size();
+    g_jobs.push_back(std::move(job));
+}
+
+// Stops drawing the mesh the game is freeing, and hands its handle to the render thread.
+void Unregister(u64 mesh) {
+    if (Read<u64>(mesh + MeshIndexBuffer) == 0) {
+        return;
+    }
+    const u32 serial = Read<u32>(mesh + MeshSerial);
+    std::atomic<u64>& entry = g_table[serial & TableMask];
+    u64 value = entry.load(std::memory_order_acquire);
+    if (value == 0 || (value >> 32) != serial ||
+        !entry.compare_exchange_strong(value, 0, std::memory_order_acq_rel)) {
+        return;
+    }
+    std::scoped_lock lock{g_mutex};
+    g_unloaded.push_back(static_cast<u32>(value & HandleMask) - 1);
+}
+
+void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
+    if (arguments->rdx != 0) {
+        Register(arguments->rdx);
+    }
+}
+
+void PS4_SYSV_ABI OnFreeFile(u32, const Hooks::Registers* registers, u64) {
+    const u64 file = registers->rdx;
+    if (file == 0) {
+        return;
+    }
+    const s32 count = Read<s32>(file + FileMeshCount);
+    const u64 entries = Read<u64>(file + FileBase) + Read<s32>(file + FileMeshOffset);
+    for (s32 i = 0; i < count; i++) {
+        const u64 mesh = Read<u64>(entries + i * FileEntryBytes);
+        if (mesh != 0) {
+            Unregister(mesh);
+        }
+    }
+}
+
+void PS4_SYSV_ABI OnFreeMesh(u32, const Hooks::Registers* registers, u64) {
+    if (registers->rdx != 0) {
+        Unregister(registers->rdx);
+    }
+}
+
+// Frees the memory of the unloaded meshes no frame in flight draws.
+void Retire(u64 frame, u64 completed) {
+    std::vector<u32> unloaded;
+    {
+        std::scoped_lock lock{g_mutex};
+        unloaded.swap(g_unloaded);
+    }
+    // The scene this frame draws was taken before the unload; the one the capture was writing
+    // during it is drawn by the next frame at the latest.
+    for (const u32 handle : unloaded) {
+        g_retiring.push_back({handle, frame + 1});
+    }
+    std::erase_if(g_retiring, [completed](const Retiring& r) {
+        if (completed < r.frame) {
+            return false;
+        }
+        Allocation& allocation = g_allocations[r.handle];
+        if (allocation.vertices != VK_NULL_HANDLE) {
+            vmaVirtualFree(g_vertex_block, allocation.vertices);
+            vmaVirtualFree(g_index_block, allocation.indices);
+            g_vertex_used -= allocation.vertex_bytes;
+            g_index_used -= allocation.index_bytes;
+            g_resident_count--;
+        }
+        allocation = {};
+        std::scoped_lock lock{g_mutex};
+        g_free.push_back(r.handle);
+        return true;
+    });
+}
+
+// Drops a job that will never be uploaded; its handle is retired with the unloaded ones.
+void Drop(const Job& job, u64 frame) {
+    u64 value = Entry(job.serial, job.handle);
+    if (g_table[job.serial & TableMask].compare_exchange_strong(value, 0,
+                                                                std::memory_order_acq_rel)) {
+        g_retiring.push_back({job.handle, frame});
+    }
+}
+
+} // namespace
+
+bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
+    const auto ok = [](Hooks::Result r) {
+        return r == Hooks::Result::Hooked || r == Hooks::Result::Chained;
+    };
+    if (!ok(Hooks::ObserveReturn(module_base, Build, c, capacity, &OnBuilt, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, FreeFile, c, capacity, &OnFreeFile, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, FreeMesh, c, capacity, &OnFreeMesh, 0))) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the mesh build or free is not the expected code");
+        return false;
+    }
+    return true;
+}
+
+bool Find(u64 mesh, Resident& resident) {
+    const u32 serial = Read<u32>(mesh + MeshSerial);
+    const u64 value = g_table[serial & TableMask].load(std::memory_order_acquire);
+    if ((value >> 32) != serial || (value & ReadyBit) == 0) {
+        return false;
+    }
+    resident = g_resident[(value & HandleMask) - 1];
+    return true;
+}
+
+bool Create(const Device& device, Memory& memory, u32 slots) {
+    g_device = &device;
+    g_vertex_buffer = memory.CreateBuffer(
+        VertexBytes, vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eTransferDst,
+        Placement::Device);
+    g_index_buffer = memory.CreateBuffer(
+        IndexBytes, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eTransferDst,
+        Placement::Device);
+    for (u32 i = 0; i < slots; i++) {
+        g_staging.push_back(memory.CreateBuffer(StagingBytes, vk::BufferUsageFlagBits::eTransferSrc,
+                                                Placement::Staging));
+    }
+    const VmaVirtualBlockCreateInfo vertex_info{.size = VertexBytes};
+    const VmaVirtualBlockCreateInfo index_info{.size = IndexBytes};
+    if (!g_vertex_buffer.buffer || !g_index_buffer.buffer ||
+        std::ranges::any_of(g_staging, [](const Buffer& b) { return b.mapped == nullptr; }) ||
+        vmaCreateVirtualBlock(&vertex_info, &g_vertex_block) != VK_SUCCESS ||
+        vmaCreateVirtualBlock(&index_info, &g_index_block) != VK_SUCCESS) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no memory for the meshes");
+        return false;
+    }
+    LOG_INFO(Render_Vulkan,
+             "GRRport: meshes: {} MB of positions, {} MB of indices, {} MB of staging per frame",
+             VertexBytes >> 20, IndexBytes >> 20, StagingBytes >> 20);
+    return true;
+}
+
+void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
+    Retire(frame, completed);
+
+    std::vector<Job> jobs;
+    u64 staged = 0;
+    {
+        std::scoped_lock lock{g_mutex};
+        while (!g_jobs.empty()) {
+            const u64 bytes = g_jobs.front().data.size();
+            if (bytes > StagingBytes) {
+                g_counts.too_large++;
+            } else if (staged + bytes > StagingBytes) {
+                break;
+            } else {
+                staged += bytes;
+            }
+            g_job_bytes -= bytes;
+            jobs.push_back(std::move(g_jobs.front()));
+            g_jobs.pop_front();
+        }
+    }
+
+    const auto& dl = g_device->dispatch;
+    const Buffer& staging = g_staging[slot];
+    u64 offset = 0;
+    std::vector<const Job*> uploaded;
+    for (const Job& job : jobs) {
+        if (job.data.size() > StagingBytes) {
+            Drop(job, frame);
+            continue;
+        }
+        // A mesh freed since its build is retired with the unloaded ones.
+        if (g_table[job.serial & TableMask].load(std::memory_order_acquire) !=
+            Entry(job.serial, job.handle)) {
+            continue;
+        }
+        const u32 vertex_bytes = job.vertices * PositionBytes;
+        const u32 index_bytes = job.indices * 4;
+        const VmaVirtualAllocationCreateInfo vertex_info{.size = vertex_bytes,
+                                                         .alignment = PositionBytes};
+        const VmaVirtualAllocationCreateInfo index_info{.size = index_bytes, .alignment = 4};
+        Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
+        VkDeviceSize vertex_offset = 0;
+        VkDeviceSize index_offset = 0;
+        if (vmaVirtualAllocate(g_vertex_block, &vertex_info, &allocation.vertices,
+                               &vertex_offset) != VK_SUCCESS) {
+            allocation.vertices = VK_NULL_HANDLE;
+        } else if (vmaVirtualAllocate(g_index_block, &index_info, &allocation.indices,
+                                      &index_offset) != VK_SUCCESS) {
+            vmaVirtualFree(g_vertex_block, allocation.vertices);
+            allocation.vertices = VK_NULL_HANDLE;
+        }
+        if (allocation.vertices == VK_NULL_HANDLE) {
+            if (!g_logged_full) {
+                g_logged_full = true;
+                LOG_WARNING(Render_Vulkan, "GRRport: the mesh buffers are full");
+            }
+            {
+                std::scoped_lock lock{g_mutex};
+                g_counts.no_room++;
+            }
+            Drop(job, frame);
+            continue;
+        }
+        std::memcpy(staging.mapped + offset, job.data.data(), job.data.size());
+        const vk::BufferCopy vertex_copy{
+            .srcOffset = offset,
+            .dstOffset = vertex_offset,
+            .size = vertex_bytes,
+        };
+        cmd.copyBuffer(staging.buffer, g_vertex_buffer.buffer, vertex_copy, dl);
+        const vk::BufferCopy index_copy{
+            .srcOffset = offset + vertex_bytes,
+            .dstOffset = index_offset,
+            .size = index_bytes,
+        };
+        cmd.copyBuffer(staging.buffer, g_index_buffer.buffer, index_copy, dl);
+        offset += job.data.size();
+        g_allocations[job.handle] = allocation;
+        g_resident[job.handle] = {
+            .first_vertex = static_cast<u32>(vertex_offset / PositionBytes),
+            .first_index = static_cast<u32>(index_offset / 4),
+            .index_count = job.indices,
+        };
+        g_resident_count++;
+        g_vertex_used += vertex_bytes;
+        g_index_used += index_bytes;
+        uploaded.push_back(&job);
+    }
+    if (uploaded.empty()) {
+        return;
+    }
+    const vk::MemoryBarrier barrier{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eVertexAttributeRead | vk::AccessFlagBits::eIndexRead,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eVertexInput, {}, barrier, nullptr, nullptr, dl);
+    // A mesh freed during the upload keeps its memory until it is retired.
+    for (const Job* job : uploaded) {
+        u64 value = Entry(job->serial, job->handle);
+        g_table[job->serial & TableMask].compare_exchange_strong(value, value | ReadyBit,
+                                                                 std::memory_order_release);
+    }
+    std::scoped_lock lock{g_mutex};
+    g_counts.uploaded += static_cast<u32>(uploaded.size());
+    g_counts.uploaded_bytes += offset;
+}
+
+vk::Buffer VertexBuffer() {
+    return g_vertex_buffer.buffer;
+}
+
+vk::Buffer IndexBuffer() {
+    return g_index_buffer.buffer;
+}
+
+Stats TakeStats() {
+    std::scoped_lock lock{g_mutex};
+    Stats stats = g_counts;
+    stats.resident = g_resident_count;
+    stats.waiting = static_cast<u32>(g_jobs.size());
+    stats.waiting_bytes = g_job_bytes;
+    stats.vertex_bytes = g_vertex_used;
+    stats.index_bytes = g_index_used;
+    g_counts.uploaded = 0;
+    g_counts.uploaded_bytes = 0;
+    return stats;
+}
+
+} // namespace GrrPort::Grr::Meshes

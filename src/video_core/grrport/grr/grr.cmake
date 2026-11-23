@@ -8,6 +8,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/device.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
+    ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/meshes.h
     ${CMAKE_CURRENT_LIST_DIR}/renderer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/renderer.h
     ${CMAKE_CURRENT_LIST_DIR}/scene.h
@@ -41,3 +43,5 @@ endfunction()
 
 grr_add_shader(debug.vert grr_debug_vert)
 grr_add_shader(debug.frag grr_debug_frag)
+grr_add_shader(mesh.vert grr_mesh_vert)
+grr_add_shader(mesh.frag grr_mesh_frag)

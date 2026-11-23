@@ -12,7 +12,7 @@
 namespace GrrPort::Grr::SceneRing {
 
 inline constexpr u32 Slots = 4;
-inline constexpr u64 SlotBytes = 1_MB;
+inline constexpr u64 SlotBytes = 2_MB;
 static_assert(Scene::PacketBytes <= SlotBytes);
 
 /// Hands the ring's memory to the draw thread: Slots slots of SlotBytes, mapped at cpu.

@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <cstddef>
+#include "common/types.h"
+#include "video_core/grrport/memory.h"
+
+namespace Xbyak {
+class CodeGenerator;
+}
+
+// The meshes of Gravity Rush Remastered's .gfx files in the renderer's memory. When the game builds
+// a mesh, its positions and indices are copied out; the render thread uploads them once into one
+// vertex buffer and one index buffer. When the game frees a mesh, it stops being drawn at once,
+// and its memory is freed once no frame in flight draws it. A mesh is found by the serial the game
+// gave its index buffer, through a table indexed by that serial: no game memory is written.
+namespace GrrPort::Grr::Meshes {
+
+/// Positions are 16 bytes each (x, y, z, 1), indices 32 bits each.
+inline constexpr u32 PositionBytes = 16;
+
+/// Where a resident mesh lies in the renderer's buffers, in positions and in indices.
+struct Resident {
+    u32 first_vertex;
+    u32 first_index;
+    u32 index_count;
+};
+
+/// When the executable loads: observes the mesh builds and frees.
+bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
+
+/// Draw thread: where the mesh at mesh lies. False while it is not resident.
+bool Find(u64 mesh, Resident& resident);
+
+/// Render thread: creates the vertex and index buffers and a staging buffer for each of slots
+/// frame slots.
+bool Create(const Device& device, Memory& memory, u32 slots);
+
+/// Render thread, before the frame's draws, outside a render pass: frees the meshes the game freed
+/// once frames up to completed no longer draw them, and records into cmd the uploads of the meshes
+/// built since, staged in slot's staging buffer. frame counts the render thread's frames; each
+/// frame draws the scene it took before this call.
+void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed);
+
+vk::Buffer VertexBuffer();
+vk::Buffer IndexBuffer();
+
+struct Stats {
+    u32 resident;
+    u32 waiting;
+    u64 waiting_bytes;
+    u64 vertex_bytes;
+    u64 index_bytes;
+    /// Since the last call.
+    u32 uploaded;
+    u64 uploaded_bytes;
+    /// Since the start: meshes without index data or position slot, with positions in another
+    /// format, with indices past their vertices, too large for a frame's staging, with no room
+    /// left in the buffers or in the handles, and with the table entry of a resident mesh.
+    u32 no_data;
+    u32 other_format;
+    u32 bad_indices;
+    u32 too_large;
+    u32 no_room;
+    u32 collisions;
+    /// Indices outside every draw of their mesh and past its vertices, written as 0.
+    u64 padding;
+};
+Stats TakeStats();
+
+} // namespace GrrPort::Grr::Meshes
