@@ -13,7 +13,7 @@
 LANGUAGE LANG_NEUTRAL, 0x8
 
 // ICON
-IDI_ICON1 ICON "gravity_rush_2.ico"
+IDI_ICON1 ICON "gravity_rush_remastered.ico"
 
 // VERSION
 VS_VERSION_INFO VERSIONINFO
