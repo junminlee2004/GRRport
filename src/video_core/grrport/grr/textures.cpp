@@ -1,0 +1,891 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+#include "common/logging/log.h"
+#include "video_core/amdgpu/pixel_format.h"
+#include "video_core/amdgpu/resource.h"
+#include "video_core/amdgpu/tiling.h"
+#include "video_core/grrport/grr/shaders/grr_detile_macro_128_comp.h"
+#include "video_core/grrport/grr/shaders/grr_detile_macro_32_comp.h"
+#include "video_core/grrport/grr/shaders/grr_detile_macro_64_comp.h"
+#include "video_core/grrport/grr/shaders/grr_detile_micro_128_comp.h"
+#include "video_core/grrport/grr/shaders/grr_detile_micro_32_comp.h"
+#include "video_core/grrport/grr/shaders/grr_detile_micro_64_comp.h"
+#include "video_core/grrport/grr/textures.h"
+#include "video_core/grrport/hooks.h"
+#include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/texture_cache/tile.h"
+
+namespace GrrPort::Grr::Textures {
+
+namespace {
+
+// FUN_00415e60(owner, texture, gnf, index, ?) builds a texture object from texture index of GNF
+// data (FUN_0041bd20): its memory record at +0x18, the serial of its creation at +0x20 and its T#
+// at +0x28, whose data the memory holds. FUN_0041c040(texture, owner) frees the memory and clears
+// the serial.
+constexpr Hooks::Entry Build{0x415e60, 6, Hooks::FramePrologueR14};
+// push rbp; mov rbp, rsp; push rbx.
+constexpr Hooks::Entry Free{0x41c040, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
+
+constexpr u64 TextureMemory = 0x18;
+constexpr u64 TextureSerial = 0x20;
+constexpr u64 TextureSharp = 0x28;
+// A buffer record: the address, then the size in bytes.
+constexpr u64 RecordBytes = 0x8;
+
+// Resident textures, and the table of their serials: an entry holds serial << 32, the ready bit
+// once the texture is uploaded, and its handle + 1, which is its descriptor.
+constexpr u32 Capacity = Descriptors - 1;
+constexpr u32 TableBits = 16;
+constexpr u32 TableMask = (1u << TableBits) - 1;
+constexpr u64 ReadyBit = 1ull << 31;
+constexpr u64 HandleMask = ReadyBit - 1;
+
+// The upload budget of one frame and the most detiles it records. Each upload in the staging
+// buffer holds the detile parameters, then the texture data.
+constexpr u64 StagingBytes = 32_MB;
+constexpr u32 DetilesPerFrame = 256;
+constexpr u64 ParamsBytes = 256;
+constexpr u64 Alignment = 256;
+// The workgroups of one detile dispatch: the least maxComputeWorkGroupCount[0] Vulkan allows.
+constexpr u32 GroupsPerDispatch = 65535;
+constexpr u32 LoggedRejects = 8;
+
+// The tilings the detile shaders convert, and the bits per texel or block of each shader.
+constexpr std::array<AmdGpu::TileMode, 4> TileModes{
+    AmdGpu::TileMode::Display1DThin,
+    AmdGpu::TileMode::Display2DThin,
+    AmdGpu::TileMode::Thin1DThin,
+    AmdGpu::TileMode::Thin2DThin,
+};
+constexpr std::array<u32, 3> BlockBits{32, 64, 128};
+
+// detile.comp's parameters. For block-compressed formats the pitch and height count blocks.
+struct DetileParams {
+    u32 bank_swizzle;
+    u32 micro_tiled_mips;
+    u32 num_mips;
+    std::array<VideoCore::MipInfo, VideoCore::MAX_MIPS> mips;
+};
+static_assert(sizeof(DetileParams) <= ParamsBytes);
+
+namespace LiverpoolToVK = Vulkan::LiverpoolToVK;
+
+template <typename T>
+T Read(u64 address) {
+    T value;
+    std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(T));
+    return value;
+}
+
+u64 AlignUp(u64 value, u64 alignment) {
+    return (value + alignment - 1) & ~(alignment - 1);
+}
+
+// A texture's data, as its T# lays it out, and its image.
+struct Layout {
+    vk::Format format;
+    vk::ComponentMapping mapping;
+    vk::Extent2D extent;
+    // The levels of the data, and of the image: at most a full chain.
+    u32 data_levels;
+    u32 levels;
+    u32 bits;
+    bool block;
+    AmdGpu::TileMode tile_mode;
+    u32 bank_swizzle;
+    u32 size;
+    u32 micro_tiled_mips;
+    std::array<VideoCore::MipInfo, VideoCore::MAX_MIPS> mips;
+};
+
+enum class Kind {
+    Converted,
+    Not2d,
+    Unsupported,
+};
+
+bool ValidSwizzle(AmdGpu::CompSwizzle swizzle) {
+    const u32 raw = static_cast<u32>(swizzle);
+    return raw <= 1 || (raw >= 4 && raw <= 7);
+}
+
+bool Tiled(AmdGpu::TileMode tile_mode) {
+    return tile_mode != AmdGpu::TileMode::DisplayLinearAligned;
+}
+
+// Whether the renderer converts the texture sharp describes, and its layout when it does.
+Kind Describe(const AmdGpu::Image& sharp, Layout& layout) {
+    if (sharp.GetType() != AmdGpu::ImageType::Color2D || sharp.NumLayers() != 1 ||
+        sharp.base_level != 0 || sharp.alt_tile_mode != 0 || sharp.Address() == 0) {
+        return Kind::Not2d;
+    }
+    const AmdGpu::TileMode tile_mode = sharp.GetTileMode();
+    if ((Tiled(tile_mode) && std::ranges::find(TileModes, tile_mode) == TileModes.end()) ||
+        static_cast<u32>(sharp.GetDataFmt()) >= 64 ||
+        static_cast<u32>(sharp.GetNumberFmt()) >= 16) {
+        return Kind::Unsupported;
+    }
+    const AmdGpu::CompMapping select = sharp.DstSelect();
+    layout.format = LiverpoolToVK::surface_format_table[LiverpoolToVK::GetSurfaceFormatTableIndex(
+        sharp.GetDataFmt(), sharp.GetNumberFmt())];
+    layout.bits = AmdGpu::NumBitsPerBlock(sharp.GetDataFmt());
+    if (layout.format == vk::Format::eUndefined ||
+        std::ranges::find(BlockBits, layout.bits) == BlockBits.end() || !ValidSwizzle(select.r) ||
+        !ValidSwizzle(select.g) || !ValidSwizzle(select.b) || !ValidSwizzle(select.a)) {
+        return Kind::Unsupported;
+    }
+    layout.mapping = LiverpoolToVK::ComponentMapping(select);
+    layout.extent = {static_cast<u32>(sharp.width) + 1, static_cast<u32>(sharp.height) + 1};
+    layout.data_levels = std::max(sharp.NumLevels(), 1u);
+    layout.levels = std::min<u32>(
+        layout.data_levels, std::bit_width(std::max(layout.extent.width, layout.extent.height)));
+    layout.block = AmdGpu::IsBlockCoded(sharp.GetDataFmt());
+    layout.tile_mode = tile_mode;
+    layout.bank_swizzle = sharp.GetBankSwizzle();
+    VideoCore::ComputeImageSize(sharp.Pitch(), layout.extent.height, 1, layout.data_levels, 1,
+                                layout.bits, 1, layout.block, sharp.pow2pad != 0, false, tile_mode,
+                                AmdGpu::GetArrayMode(tile_mode), &layout.size,
+                                &layout.micro_tiled_mips, layout.mips.data());
+    return Kind::Converted;
+}
+
+u64 Entry(u32 serial, u32 handle) {
+    return (u64{serial} << 32) | (handle + 1);
+}
+
+struct Job {
+    u32 handle;
+    u32 serial;
+    Layout layout;
+    std::vector<u8> data;
+};
+
+std::array<std::atomic<u64>, 1u << TableBits> g_table{};
+
+// Guards the handles, the jobs, the unloaded handles and the counters below.
+std::mutex g_mutex;
+std::vector<u32> g_free;
+u32 g_unused = 0;
+std::deque<Job> g_jobs;
+u64 g_job_bytes = 0;
+std::vector<u32> g_unloaded;
+Stats g_counts{};
+std::atomic<u32> g_logged_rejects{0};
+
+// Render thread only.
+struct Slot {
+    Buffer staging;
+    Buffer scratch;
+    vk::DescriptorPool pool;
+};
+struct Retiring {
+    u32 handle;
+    // The last frame that can sample the texture.
+    u64 frame;
+};
+const Device* g_device = nullptr;
+Memory* g_memory = nullptr;
+std::vector<Slot> g_slots;
+std::array<Image, Capacity> g_images{};
+std::vector<Retiring> g_retiring;
+vk::DescriptorSetLayout g_set_layout;
+vk::DescriptorPool g_set_pool;
+vk::DescriptorSet g_set;
+vk::Sampler g_sampler;
+Image g_white;
+bool g_white_cleared = false;
+vk::DescriptorSetLayout g_detile_set_layout;
+vk::PipelineLayout g_detile_layout;
+std::array<std::array<vk::Pipeline, BlockBits.size()>, TileModes.size()> g_detile{};
+std::unordered_map<VkFormat, bool> g_format_support;
+u32 g_resident_count = 0;
+u64 g_image_bytes = 0;
+
+void LogReject(const char* what, u64 texture, const AmdGpu::Image& sharp) {
+    if (g_logged_rejects.fetch_add(1, std::memory_order_relaxed) >= LoggedRejects) {
+        return;
+    }
+    LOG_INFO(Render_Vulkan,
+             "GRRport: texture {:#x} not taken ({}): type {}, {}x{}, {} levels, {} layers, data "
+             "format {}, number format {}, tile mode {}",
+             texture, what, static_cast<u32>(sharp.GetType()), sharp.width + 1, sharp.height + 1,
+             sharp.NumLevels(), sharp.NumLayers(), static_cast<u32>(sharp.GetDataFmt()),
+             static_cast<u32>(sharp.GetNumberFmt()), static_cast<u32>(sharp.GetTileMode()));
+}
+
+// Copies the data of the texture the game just built into a job.
+void Register(u64 texture) {
+    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u64 record = Read<u64>(texture + TextureMemory);
+    if (serial == 0 || record == 0) {
+        std::scoped_lock lock{g_mutex};
+        g_counts.no_data++;
+        return;
+    }
+    const auto sharp = Read<AmdGpu::Image>(texture + TextureSharp);
+    Layout layout{};
+    const Kind kind = Describe(sharp, layout);
+    if (kind != Kind::Converted) {
+        LogReject(kind == Kind::Not2d ? "not a 2D image" : "format or tiling", texture, sharp);
+        std::scoped_lock lock{g_mutex};
+        (kind == Kind::Not2d ? g_counts.not_2d : g_counts.unsupported)++;
+        return;
+    }
+    const u64 memory = Read<u64>(record);
+    const u64 memory_bytes = Read<u32>(record + RecordBytes);
+    const u64 data = sharp.Address();
+    if (data < memory || data + layout.size > memory + memory_bytes) {
+        LogReject("past its memory", texture, sharp);
+        std::scoped_lock lock{g_mutex};
+        g_counts.past_memory++;
+        return;
+    }
+    Job job{
+        .serial = serial,
+        .layout = layout,
+        .data = std::vector<u8>(layout.size),
+    };
+    std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
+    std::scoped_lock lock{g_mutex};
+    if (g_free.empty() && g_unused == Capacity) {
+        g_counts.no_room++;
+        return;
+    }
+    if (g_free.empty()) {
+        job.handle = g_unused++;
+    } else {
+        job.handle = g_free.back();
+        g_free.pop_back();
+    }
+    u64 empty = 0;
+    if (!g_table[serial & TableMask].compare_exchange_strong(empty, Entry(serial, job.handle),
+                                                             std::memory_order_acq_rel)) {
+        g_free.push_back(job.handle);
+        g_counts.collisions++;
+        return;
+    }
+    g_job_bytes += job.data.size();
+    g_jobs.push_back(std::move(job));
+}
+
+// Stops sampling the texture the game is freeing, and hands its handle to the render thread.
+void Unregister(u64 texture) {
+    const u32 serial = Read<u32>(texture + TextureSerial);
+    if (serial == 0) {
+        return;
+    }
+    std::atomic<u64>& entry = g_table[serial & TableMask];
+    u64 value = entry.load(std::memory_order_acquire);
+    if (value == 0 || (value >> 32) != serial ||
+        !entry.compare_exchange_strong(value, 0, std::memory_order_acq_rel)) {
+        return;
+    }
+    std::scoped_lock lock{g_mutex};
+    g_unloaded.push_back(static_cast<u32>(value & HandleMask) - 1);
+}
+
+void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
+    if (arguments->rsi != 0) {
+        Register(arguments->rsi);
+    }
+}
+
+void PS4_SYSV_ABI OnFree(u32, const Hooks::Registers* registers, u64) {
+    if (registers->rdi != 0) {
+        Unregister(registers->rdi);
+    }
+}
+
+void WriteDescriptor(u32 descriptor, vk::ImageView view) {
+    const vk::DescriptorImageInfo info{
+        .imageView = view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const vk::WriteDescriptorSet write{
+        .dstSet = g_set,
+        .dstBinding = 0,
+        .dstArrayElement = descriptor,
+        .descriptorCount = 1,
+        .descriptorType = vk::DescriptorType::eSampledImage,
+        .pImageInfo = &info,
+    };
+    g_device->device.updateDescriptorSets(write, {}, g_device->dispatch);
+}
+
+// Frees the images of the unloaded textures no frame in flight samples.
+void Retire(u64 frame, u64 completed) {
+    std::vector<u32> unloaded;
+    {
+        std::scoped_lock lock{g_mutex};
+        unloaded.swap(g_unloaded);
+    }
+    // The scene this frame draws was taken before the unload; the one the capture was writing
+    // during it is drawn by the next frame at the latest.
+    for (const u32 handle : unloaded) {
+        g_retiring.push_back({handle, frame + 1});
+    }
+    std::erase_if(g_retiring, [completed](const Retiring& r) {
+        if (completed < r.frame) {
+            return false;
+        }
+        Image& image = g_images[r.handle];
+        if (image.image) {
+            WriteDescriptor(r.handle + 1, g_white.view);
+            g_image_bytes -= image.size;
+            g_memory->Destroy(image);
+            g_resident_count--;
+        }
+        image = {};
+        std::scoped_lock lock{g_mutex};
+        g_free.push_back(r.handle);
+        return true;
+    });
+}
+
+// Drops a job whose texture will not be converted; its handle is retired with the unloaded ones.
+void Drop(const Job& job, u64 frame) {
+    u64 value = Entry(job.serial, job.handle);
+    if (g_table[job.serial & TableMask].compare_exchange_strong(value, 0,
+                                                                std::memory_order_acq_rel)) {
+        g_retiring.push_back({job.handle, frame});
+    }
+}
+
+// Whether the GPU samples and fills images of format, asked once per format.
+bool FormatSupported(vk::Format format) {
+    const auto [it, inserted] = g_format_support.try_emplace(static_cast<VkFormat>(format), false);
+    if (inserted) {
+        const auto features = g_device->gpu.getFormatProperties(format, g_device->dispatch);
+        const auto needed =
+            vk::FormatFeatureFlagBits::eSampledImage | vk::FormatFeatureFlagBits::eTransferDst;
+        it->second = (features.optimalTilingFeatures & needed) == needed;
+    }
+    return it->second;
+}
+
+vk::Pipeline DetilePipeline(const Layout& layout) {
+    const auto mode = std::ranges::find(TileModes, layout.tile_mode) - TileModes.begin();
+    const auto bits = std::ranges::find(BlockBits, layout.bits) - BlockBits.begin();
+    return g_detile[mode][bits];
+}
+
+// Records the detile of the staged data of layout at data into slot's scratch at destination.
+void RecordDetile(vk::CommandBuffer cmd, Slot& slot, const Layout& layout, u64 params, u64 data,
+                  u64 destination) {
+    const auto& dl = g_device->dispatch;
+    const auto [result, sets] = g_device->device.allocateDescriptorSets(
+        {.descriptorPool = slot.pool, .descriptorSetCount = 1, .pSetLayouts = &g_detile_set_layout},
+        dl);
+    if (result != vk::Result::eSuccess) {
+        return;
+    }
+    const std::array buffers{
+        vk::DescriptorBufferInfo{slot.staging.buffer, data, layout.size},
+        vk::DescriptorBufferInfo{slot.scratch.buffer, destination, layout.size},
+        vk::DescriptorBufferInfo{slot.staging.buffer, params, sizeof(DetileParams)},
+    };
+    std::array<vk::WriteDescriptorSet, 3> writes{};
+    for (u32 i = 0; i < writes.size(); i++) {
+        writes[i] = vk::WriteDescriptorSet{
+            .dstSet = sets[0],
+            .dstBinding = i,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eStorageBuffer,
+            .pBufferInfo = &buffers[i],
+        };
+    }
+    g_device->device.updateDescriptorSets(writes, {}, dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, DetilePipeline(layout), dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, g_detile_layout, 0, sets[0], {}, dl);
+    // One invocation per texel or block, 64 a group; tiled sizes are whole 8x8 tiles.
+    const u32 groups = layout.size / (layout.bits / 8) / 64;
+    for (u32 base = 0; base < groups; base += GroupsPerDispatch) {
+        cmd.dispatchBase(base, 0, 0, std::min(GroupsPerDispatch, groups - base), 1, 1, dl);
+    }
+}
+
+bool CreateDetile(const Device& d) {
+    const auto& dl = d.dispatch;
+    std::array<vk::DescriptorSetLayoutBinding, 3> bindings{};
+    for (u32 i = 0; i < bindings.size(); i++) {
+        bindings[i] = vk::DescriptorSetLayoutBinding{
+            .binding = i,
+            .descriptorType = vk::DescriptorType::eStorageBuffer,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute,
+        };
+    }
+    g_detile_set_layout =
+        d.device
+            .createDescriptorSetLayout(
+                {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
+                nullptr, dl)
+            .value;
+    g_detile_layout =
+        d.device
+            .createPipelineLayout({.setLayoutCount = 1, .pSetLayouts = &g_detile_set_layout},
+                                  nullptr, dl)
+            .value;
+    if (!g_detile_set_layout || !g_detile_layout) {
+        return false;
+    }
+    for (size_t m = 0; m < TileModes.size(); m++) {
+        const AmdGpu::TileMode tile_mode = TileModes[m];
+        const AmdGpu::ArrayMode array_mode = AmdGpu::GetArrayMode(tile_mode);
+        const auto micro_tile_mode = AmdGpu::GetMicroTileMode(tile_mode);
+        const bool macro = AmdGpu::IsMacroTiled(array_mode);
+        for (size_t b = 0; b < BlockBits.size(); b++) {
+            const u32 bits = BlockBits[b];
+            // detile.comp's specialisation for one sample, detiling.
+            std::array<u32, 12> constants{1, static_cast<u32>(micro_tile_mode),
+                                          AmdGpu::GetMicroTileThickness(array_mode), 0};
+            if (macro) {
+                const auto macro_tile_mode = AmdGpu::CalculateMacrotileMode(tile_mode, bits, 1);
+                constants[4] = static_cast<u32>(array_mode);
+                constants[5] = static_cast<u32>(AmdGpu::GetPipeConfig(tile_mode));
+                constants[6] = AmdGpu::GetBankWidth(macro_tile_mode);
+                constants[7] = AmdGpu::GetBankHeight(macro_tile_mode);
+                constants[8] = AmdGpu::GetNumBanks(macro_tile_mode);
+                constants[9] = std::bit_width(constants[8]) - 1;
+                constants[10] =
+                    AmdGpu::CalculateTileSplit(tile_mode, array_mode, micro_tile_mode, bits);
+                constants[11] = AmdGpu::GetMacrotileAspect(macro_tile_mode);
+            }
+            std::span<const u32> code;
+            switch (bits) {
+            case 32:
+                code = macro ? std::span<const u32>{GRR_DETILE_MACRO_32_COMP}
+                             : std::span<const u32>{GRR_DETILE_MICRO_32_COMP};
+                break;
+            case 64:
+                code = macro ? std::span<const u32>{GRR_DETILE_MACRO_64_COMP}
+                             : std::span<const u32>{GRR_DETILE_MICRO_64_COMP};
+                break;
+            default:
+                code = macro ? std::span<const u32>{GRR_DETILE_MACRO_128_COMP}
+                             : std::span<const u32>{GRR_DETILE_MICRO_128_COMP};
+                break;
+            }
+            std::array<vk::SpecializationMapEntry, 12> entries{};
+            for (u32 i = 0; i < entries.size(); i++) {
+                entries[i] =
+                    vk::SpecializationMapEntry{i, i * static_cast<u32>(sizeof(u32)), sizeof(u32)};
+            }
+            const u32 count = macro ? 12 : 4;
+            const vk::SpecializationInfo specialization{
+                .mapEntryCount = count,
+                .pMapEntries = entries.data(),
+                .dataSize = count * sizeof(u32),
+                .pData = constants.data(),
+            };
+            const vk::ShaderModule module =
+                d.device
+                    .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()},
+                                        nullptr, dl)
+                    .value;
+            const vk::ComputePipelineCreateInfo info{
+                .flags = vk::PipelineCreateFlagBits::eDispatchBase,
+                .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
+                          .module = module,
+                          .pName = "main",
+                          .pSpecializationInfo = &specialization},
+                .layout = g_detile_layout,
+            };
+            const auto [result, pipeline] = d.device.createComputePipeline({}, info, nullptr, dl);
+            d.device.destroyShaderModule(module, nullptr, dl);
+            if (result != vk::Result::eSuccess) {
+                LOG_ERROR(Render_Vulkan, "GRRport: no detile pipeline for tile mode {}, {} bits",
+                          static_cast<u32>(tile_mode), bits);
+                return false;
+            }
+            g_detile[m][b] = pipeline;
+        }
+    }
+    return true;
+}
+
+bool CreateSet(const Device& d) {
+    const auto& dl = d.dispatch;
+    const std::array bindings{
+        vk::DescriptorSetLayoutBinding{
+            .binding = 0,
+            .descriptorType = vk::DescriptorType::eSampledImage,
+            .descriptorCount = Descriptors,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
+        vk::DescriptorSetLayoutBinding{
+            .binding = 1,
+            .descriptorType = vk::DescriptorType::eSampler,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
+    };
+    const std::array<vk::DescriptorBindingFlags, 2> binding_flags{
+        vk::DescriptorBindingFlagBits::ePartiallyBound |
+            vk::DescriptorBindingFlagBits::eUpdateAfterBind |
+            vk::DescriptorBindingFlagBits::eUpdateUnusedWhilePending,
+        {},
+    };
+    const vk::DescriptorSetLayoutBindingFlagsCreateInfo flags_info{
+        .bindingCount = static_cast<u32>(binding_flags.size()),
+        .pBindingFlags = binding_flags.data(),
+    };
+    g_set_layout = d.device
+                       .createDescriptorSetLayout(
+                           {
+                               .pNext = &flags_info,
+                               .flags = vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool,
+                               .bindingCount = static_cast<u32>(bindings.size()),
+                               .pBindings = bindings.data(),
+                           },
+                           nullptr, dl)
+                       .value;
+    const std::array sizes{
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, Descriptors},
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 1},
+    };
+    g_set_pool = d.device
+                     .createDescriptorPool(
+                         {
+                             .flags = vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind,
+                             .maxSets = 1,
+                             .poolSizeCount = static_cast<u32>(sizes.size()),
+                             .pPoolSizes = sizes.data(),
+                         },
+                         nullptr, dl)
+                     .value;
+    if (!g_set_layout || !g_set_pool) {
+        return false;
+    }
+    const auto [result, sets] = d.device.allocateDescriptorSets(
+        {.descriptorPool = g_set_pool, .descriptorSetCount = 1, .pSetLayouts = &g_set_layout}, dl);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    g_set = sets[0];
+    const auto limits = d.gpu.getProperties(dl).limits;
+    g_sampler = d.device
+                    .createSampler(
+                        {
+                            .magFilter = vk::Filter::eLinear,
+                            .minFilter = vk::Filter::eLinear,
+                            .mipmapMode = vk::SamplerMipmapMode::eLinear,
+                            .addressModeU = vk::SamplerAddressMode::eRepeat,
+                            .addressModeV = vk::SamplerAddressMode::eRepeat,
+                            .addressModeW = vk::SamplerAddressMode::eRepeat,
+                            .anisotropyEnable = VK_TRUE,
+                            .maxAnisotropy = std::min(16.0f, limits.maxSamplerAnisotropy),
+                            .maxLod = VK_LOD_CLAMP_NONE,
+                        },
+                        nullptr, dl)
+                    .value;
+    const vk::DescriptorImageInfo sampler_info{.sampler = g_sampler};
+    const vk::WriteDescriptorSet write{
+        .dstSet = g_set,
+        .dstBinding = 1,
+        .descriptorCount = 1,
+        .descriptorType = vk::DescriptorType::eSampler,
+        .pImageInfo = &sampler_info,
+    };
+    d.device.updateDescriptorSets(write, {}, dl);
+    return static_cast<bool>(g_sampler);
+}
+
+// Records the clear of the white texture, which every descriptor without a texture shows.
+void ClearWhite(vk::CommandBuffer cmd) {
+    const auto& dl = g_device->dispatch;
+    const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    vk::ImageMemoryBarrier barrier{
+        .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .oldLayout = vk::ImageLayout::eUndefined,
+        .newLayout = vk::ImageLayout::eTransferDstOptimal,
+        .image = g_white.image,
+        .subresourceRange = range,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer,
+                        {}, {}, {}, barrier, dl);
+    const vk::ClearColorValue white{std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f}};
+    cmd.clearColorImage(g_white.image, vk::ImageLayout::eTransferDstOptimal, white, range, dl);
+    barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+    barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+    barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+    barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier, dl);
+}
+
+// An upload recorded this frame: its job, its image, and where its linear data lies.
+struct Pending {
+    const Job* job;
+    Image image;
+    vk::Buffer source;
+    u64 offset;
+};
+
+} // namespace
+
+bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
+    const auto ok = [](Hooks::Result r) {
+        return r == Hooks::Result::Hooked || r == Hooks::Result::Chained;
+    };
+    if (!ok(Hooks::ObserveReturn(module_base, Build, c, capacity, &OnBuilt, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, Free, c, capacity, &OnFree, 0))) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the texture build or free is not the expected code");
+        return false;
+    }
+    return true;
+}
+
+u32 Find(u64 texture) {
+    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u64 value = g_table[serial & TableMask].load(std::memory_order_acquire);
+    if (serial == 0 || (value >> 32) != serial || (value & ReadyBit) == 0) {
+        return 0;
+    }
+    return static_cast<u32>(value & HandleMask);
+}
+
+bool Create(const Device& device, Memory& memory, u32 slots) {
+    g_device = &device;
+    g_memory = &memory;
+    const auto& dl = device.dispatch;
+    if (!CreateSet(device) || !CreateDetile(device)) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no texture array or detile pipelines");
+        return false;
+    }
+    g_white = memory.CreateTexture(vk::Format::eR8G8B8A8Unorm, {1, 1}, 1, {});
+    if (!g_white.image) {
+        return false;
+    }
+    const std::vector<vk::DescriptorImageInfo> whites(
+        Descriptors,
+        {.imageView = g_white.view, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal});
+    const vk::WriteDescriptorSet fill{
+        .dstSet = g_set,
+        .dstBinding = 0,
+        .descriptorCount = Descriptors,
+        .descriptorType = vk::DescriptorType::eSampledImage,
+        .pImageInfo = whites.data(),
+    };
+    device.device.updateDescriptorSets(fill, {}, dl);
+    const vk::DescriptorPoolSize size{vk::DescriptorType::eStorageBuffer, 3 * DetilesPerFrame};
+    for (u32 i = 0; i < slots; i++) {
+        Slot slot{
+            .staging = memory.CreateBuffer(StagingBytes,
+                                           vk::BufferUsageFlagBits::eStorageBuffer |
+                                               vk::BufferUsageFlagBits::eTransferSrc,
+                                           Placement::Staging),
+            .scratch = memory.CreateBuffer(StagingBytes,
+                                           vk::BufferUsageFlagBits::eStorageBuffer |
+                                               vk::BufferUsageFlagBits::eTransferSrc,
+                                           Placement::Device),
+            .pool = device.device
+                        .createDescriptorPool(
+                            {.maxSets = DetilesPerFrame, .poolSizeCount = 1, .pPoolSizes = &size},
+                            nullptr, dl)
+                        .value,
+        };
+        if (slot.staging.mapped == nullptr || !slot.scratch.buffer || !slot.pool) {
+            LOG_ERROR(Render_Vulkan, "GRRport: no texture staging");
+            return false;
+        }
+        g_slots.push_back(slot);
+    }
+    LOG_INFO(Render_Vulkan,
+             "GRRport: textures: {} descriptors, {} MB of staging and detile memory per frame",
+             Descriptors, StagingBytes >> 20);
+    return true;
+}
+
+void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
+    Retire(frame, completed);
+    if (!g_white_cleared) {
+        g_white_cleared = true;
+        ClearWhite(cmd);
+    }
+
+    std::vector<Job> jobs;
+    u64 staged = 0;
+    {
+        std::scoped_lock lock{g_mutex};
+        while (!g_jobs.empty() && jobs.size() < DetilesPerFrame) {
+            const u64 bytes = ParamsBytes + AlignUp(g_jobs.front().data.size(), Alignment);
+            if (bytes > StagingBytes) {
+                g_counts.too_large++;
+            } else if (staged + bytes > StagingBytes) {
+                break;
+            } else {
+                staged += bytes;
+            }
+            g_job_bytes -= g_jobs.front().data.size();
+            jobs.push_back(std::move(g_jobs.front()));
+            g_jobs.pop_front();
+        }
+    }
+    if (jobs.empty()) {
+        return;
+    }
+
+    const auto& dl = g_device->dispatch;
+    Slot& slot = g_slots[slot_index];
+    (void)g_device->device.resetDescriptorPool(slot.pool, {}, dl);
+    std::vector<Pending> pending;
+    u64 offset = 0;
+    u64 scratch = 0;
+    for (const Job& job : jobs) {
+        const Layout& layout = job.layout;
+        if (ParamsBytes + AlignUp(job.data.size(), Alignment) > StagingBytes) {
+            Drop(job, frame);
+            continue;
+        }
+        // A texture freed since its build is retired with the unloaded ones.
+        if (g_table[job.serial & TableMask].load(std::memory_order_acquire) !=
+            Entry(job.serial, job.handle)) {
+            continue;
+        }
+        if (!FormatSupported(layout.format)) {
+            {
+                std::scoped_lock lock{g_mutex};
+                g_counts.unsupported++;
+            }
+            Drop(job, frame);
+            continue;
+        }
+        Image image =
+            g_memory->CreateTexture(layout.format, layout.extent, layout.levels, layout.mapping);
+        if (!image.image) {
+            {
+                std::scoped_lock lock{g_mutex};
+                g_counts.no_room++;
+            }
+            Drop(job, frame);
+            continue;
+        }
+        const u64 params = offset;
+        const u64 data = offset + ParamsBytes;
+        std::memcpy(slot.staging.mapped + data, job.data.data(), job.data.size());
+        offset = AlignUp(data + job.data.size(), Alignment);
+        Pending upload{.job = &job, .image = image, .source = slot.staging.buffer, .offset = data};
+        if (Tiled(layout.tile_mode)) {
+            DetileParams detile{
+                .bank_swizzle = layout.bank_swizzle,
+                .micro_tiled_mips = layout.micro_tiled_mips,
+                .num_mips = layout.data_levels,
+                .mips = layout.mips,
+            };
+            if (layout.block) {
+                for (VideoCore::MipInfo& mip : detile.mips) {
+                    mip.pitch = std::max<u16>((mip.pitch + 3) / 4, 1);
+                    mip.height = std::max<u16>((mip.height + 3) / 4, 1);
+                }
+            }
+            std::memcpy(slot.staging.mapped + params, &detile, sizeof(detile));
+            RecordDetile(cmd, slot, layout, params, data, scratch);
+            upload.source = slot.scratch.buffer;
+            upload.offset = scratch;
+            scratch = AlignUp(scratch + job.data.size(), Alignment);
+        }
+        pending.push_back(upload);
+    }
+    if (pending.empty()) {
+        return;
+    }
+
+    std::vector<vk::ImageMemoryBarrier> barriers;
+    for (const Pending& upload : pending) {
+        barriers.push_back({
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .image = upload.image.image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, upload.job->layout.levels, 0,
+                                 1},
+        });
+    }
+    const vk::MemoryBarrier detiled{
+        .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+        .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                        vk::PipelineStageFlagBits::eTransfer, {}, detiled, {}, barriers, dl);
+    std::vector<vk::BufferImageCopy> copies;
+    for (const Pending& upload : pending) {
+        const Layout& layout = upload.job->layout;
+        copies.clear();
+        for (u32 level = 0; level < layout.levels; level++) {
+            const VideoCore::MipInfo& mip = layout.mips[level];
+            const u32 width = std::max(layout.extent.width >> level, 1u);
+            const u32 height = std::max(layout.extent.height >> level, 1u);
+            copies.push_back({
+                .bufferOffset = upload.offset + mip.offset,
+                .bufferRowLength = mip.pitch,
+                .bufferImageHeight = mip.height,
+                .imageSubresource = {vk::ImageAspectFlagBits::eColor, level, 0, 1},
+                .imageExtent = {std::min<u32>(mip.pitch, width), std::min<u32>(mip.height, height),
+                                1},
+            });
+        }
+        cmd.copyBufferToImage(upload.source, upload.image.image,
+                              vk::ImageLayout::eTransferDstOptimal, copies, dl);
+    }
+    for (vk::ImageMemoryBarrier& barrier : barriers) {
+        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    }
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barriers, dl);
+
+    // A texture freed during the upload keeps its image until it is retired.
+    u64 bytes = 0;
+    for (const Pending& upload : pending) {
+        const Job& job = *upload.job;
+        g_images[job.handle] = upload.image;
+        WriteDescriptor(job.handle + 1, upload.image.view);
+        g_resident_count++;
+        g_image_bytes += upload.image.size;
+        bytes += job.data.size();
+        u64 value = Entry(job.serial, job.handle);
+        g_table[job.serial & TableMask].compare_exchange_strong(value, value | ReadyBit,
+                                                                std::memory_order_release);
+    }
+    std::scoped_lock lock{g_mutex};
+    g_counts.uploaded += static_cast<u32>(pending.size());
+    g_counts.uploaded_bytes += bytes;
+}
+
+vk::DescriptorSetLayout SetLayout() {
+    return g_set_layout;
+}
+
+vk::DescriptorSet Set() {
+    return g_set;
+}
+
+Stats TakeStats() {
+    std::scoped_lock lock{g_mutex};
+    Stats stats = g_counts;
+    stats.resident = g_resident_count;
+    stats.waiting = static_cast<u32>(g_jobs.size());
+    stats.waiting_bytes = g_job_bytes;
+    stats.image_bytes = g_image_bytes;
+    g_counts.uploaded = 0;
+    g_counts.uploaded_bytes = 0;
+    return stats;
+}
+
+} // namespace GrrPort::Grr::Textures

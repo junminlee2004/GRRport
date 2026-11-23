@@ -22,6 +22,7 @@
 #include "video_core/grrport/grr/shaders/grr_debug_vert.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
+#include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
 #include "video_core/grrport/swapchain.h"
@@ -262,9 +263,16 @@ bool Thread::CreatePipelines() {
         .stageFlags = vk::ShaderStageFlagBits::eVertex,
         .size = sizeof(Constants),
     };
+    const vk::DescriptorSetLayout set_layout = Textures::SetLayout();
     layout = d.device
-                 .createPipelineLayout({.pushConstantRangeCount = 1, .pPushConstantRanges = &range},
-                                       nullptr, d.dispatch)
+                 .createPipelineLayout(
+                     {
+                         .setLayoutCount = 1,
+                         .pSetLayouts = &set_layout,
+                         .pushConstantRangeCount = 1,
+                         .pPushConstantRanges = &range,
+                     },
+                     nullptr, d.dispatch)
                  .value;
 
     // The markers are per-instance attributes read from the scene ring.
@@ -296,12 +304,12 @@ bool Thread::CreatePipelines() {
     lines = CreatePipeline(GRR_DEBUG_VERT, GRR_DEBUG_FRAG, marker_input,
                            vk::PrimitiveTopology::eLineList);
 
-    // The positions per vertex from the mesh buffer, the draws per instance from the scene ring:
-    // each indirect command's first instance is its draw's index.
+    // The vertices from the mesh buffer, the draws per instance from the scene ring: each
+    // indirect command's first instance is its first draw's index.
     const std::array mesh_bindings{
         vk::VertexInputBindingDescription{
             .binding = 0,
-            .stride = Meshes::PositionBytes,
+            .stride = sizeof(Meshes::Vertex),
             .inputRate = vk::VertexInputRate::eVertex,
         },
         vk::VertexInputBindingDescription{
@@ -310,7 +318,8 @@ bool Thread::CreatePipelines() {
             .inputRate = vk::VertexInputRate::eInstance,
         },
     };
-    // World * ViewProj as four rows, then the category.
+    // The position and texture coordinates; World * ViewProj as four rows, then the category and
+    // the texture.
     const auto row = [](u32 index) {
         return vk::VertexInputAttributeDescription{
             .location = 1 + index,
@@ -332,8 +341,14 @@ bool Thread::CreatePipelines() {
         vk::VertexInputAttributeDescription{
             .location = 5,
             .binding = 1,
-            .format = vk::Format::eR32Uint,
+            .format = vk::Format::eR32G32Uint,
             .offset = offsetof(Scene::Draw, category),
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 6,
+            .binding = 0,
+            .format = vk::Format::eR32G32Sfloat,
+            .offset = offsetof(Meshes::Vertex, texcoord),
         },
     };
     const vk::PipelineVertexInputStateCreateInfo mesh_input{
@@ -373,7 +388,7 @@ bool Thread::Init() {
         LOG_ERROR(Render_Vulkan, "GRRport: no scene ring");
         return false;
     }
-    if (!Meshes::Create(d, *memory, SlotCount)) {
+    if (!Meshes::Create(d, *memory, SlotCount) || !Textures::Create(d, *memory, SlotCount)) {
         return false;
     }
     swapchain = std::make_unique<Swapchain>(d);
@@ -467,6 +482,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
                            Timestamps * slot_index, dl);
     }
     Meshes::Upload(cmd, slot_index, frame, completed);
+    Textures::Upload(cmd, slot_index, frame, completed);
     const vk::Extent2D extent = swapchain->Extent();
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{0.08f, 0.08f, 0.1f, 1.0f}}},
@@ -494,6 +510,8 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     Constants constants{.matrix = header.inverse_view_proj, .eye = header.eye};
     if (header.commands != 0) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, Textures::Set(), {},
+                               dl);
         const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
         const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + Scene::DrawsOffset};
         cmd.bindVertexBuffers(0, buffers, offsets, dl);
@@ -615,10 +633,20 @@ void Thread::Report() {
              "GRRport: meshes: {} resident ({:.1f} MB of positions, {:.1f} MB of indices), {} "
              "uploaded since the last report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} "
              "without data, {} in other formats, {} with bad indices, {} too large, {} without "
-             "room, {} table collisions; {} padding indices; renderer memory {:.0f} MB",
+             "room, {} table collisions, {} without texture coordinates; {} padding indices; "
+             "renderer memory {:.0f} MB",
              m.resident, m.vertex_bytes * Mb, m.index_bytes * Mb, m.uploaded, m.uploaded_bytes * Mb,
              m.waiting, m.waiting_bytes * Mb, m.no_data, m.other_format, m.bad_indices, m.too_large,
-             m.no_room, m.collisions, m.padding, memory->DeviceBudget().own * Mb);
+             m.no_room, m.collisions, m.no_texcoord, m.padding, memory->DeviceBudget().own * Mb);
+    const Textures::Stats t = Textures::TakeStats();
+    LOG_INFO(Render_Vulkan,
+             "GRRport: textures: {} resident ({:.1f} MB of images), {} uploaded since the last "
+             "report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} without memory, {} not 2D, "
+             "{} in other formats or tilings, {} past their memory, {} too large, {} without room, "
+             "{} table collisions",
+             t.resident, t.image_bytes * Mb, t.uploaded, t.uploaded_bytes * Mb, t.waiting,
+             t.waiting_bytes * Mb, t.no_data, t.not_2d, t.unsupported, t.past_memory, t.too_large,
+             t.no_room, t.collisions);
     frames = 0;
     not_drawn = 0;
     cpu = {};

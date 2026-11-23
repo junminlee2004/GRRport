@@ -14,20 +14,24 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/renderer.h
     ${CMAKE_CURRENT_LIST_DIR}/scene.h
     ${CMAKE_CURRENT_LIST_DIR}/scene_ring.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/scene_ring.h)
+    ${CMAKE_CURRENT_LIST_DIR}/scene_ring.h
+    ${CMAKE_CURRENT_LIST_DIR}/textures.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/textures.h)
 
 set(GRR_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(GRR_SHADER_DIR ${GRRPORT_SHADER_INCLUDE}/video_core/grrport/grr/shaders)
 
+# Further arguments are preprocessor definitions, NAME=VALUE.
 function(grr_add_shader FILENAME SHADER_NAME)
     set(HEADER_FILE ${GRR_SHADER_DIR}/${SHADER_NAME}.h)
     set(DEPFILE ${HEADER_FILE}.d)
     string(TOUPPER ${SHADER_NAME} SYMBOL)
+    list(TRANSFORM ARGN PREPEND "-D" OUTPUT_VARIABLE DEFINITIONS)
     add_custom_command(
         OUTPUT ${HEADER_FILE}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${GRR_SHADER_DIR}
         COMMAND ${GRRPORT_GLSLANG} --target-env vulkan1.2
-                -o ${HEADER_FILE} --vn ${SYMBOL} --depfile ${DEPFILE}
+                -o ${HEADER_FILE} --vn ${SYMBOL} --depfile ${DEPFILE} ${DEFINITIONS}
                 ${GRR_DIR}/shaders/${FILENAME}
         COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${HEADER_FILE}"
                 -P ${GRR_DIR}/check_no_int64.cmake
@@ -36,7 +40,7 @@ function(grr_add_shader FILENAME SHADER_NAME)
                 ${GRR_DIR}/check_no_int64.cmake ${GRRPORT_HEADER_SCRIPT}
         DEPFILE ${DEPFILE}
         BYPRODUCTS ${DEPFILE}
-        COMMENT "Building GRRport shader grr/${FILENAME}"
+        COMMENT "Building GRRport shader grr/${FILENAME} as ${SHADER_NAME}"
         VERBATIM)
     set(GRRPORT_SHADER_HEADERS ${GRRPORT_SHADER_HEADERS} ${HEADER_FILE} PARENT_SCOPE)
 endfunction()
@@ -45,3 +49,9 @@ grr_add_shader(debug.vert grr_debug_vert)
 grr_add_shader(debug.frag grr_debug_frag)
 grr_add_shader(mesh.vert grr_mesh_vert)
 grr_add_shader(mesh.frag grr_mesh_frag)
+foreach(BITS 32 64 128)
+    grr_add_shader(detile.comp grr_detile_micro_${BITS}_comp
+                   BITS_PER_PIXEL=${BITS} IS_MACRO_TILED=0)
+    grr_add_shader(detile.comp grr_detile_macro_${BITS}_comp
+                   BITS_PER_PIXEL=${BITS} IS_MACRO_TILED=1)
+endforeach()

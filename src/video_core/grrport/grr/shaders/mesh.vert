@@ -19,10 +19,13 @@ layout(location = 1) in vec4 world_view_proj0;
 layout(location = 2) in vec4 world_view_proj1;
 layout(location = 3) in vec4 world_view_proj2;
 layout(location = 4) in vec4 world_view_proj3;
-layout(location = 5) in uint category;
+// The draw's queue category and texture descriptor.
+layout(location = 5) in uvec2 category_texture;
+layout(location = 6) in vec2 texcoord;
 
 layout(location = 0) out vec3 world_position;
-layout(location = 1) flat out uint draw_category;
+layout(location = 1) out vec2 uv;
+layout(location = 2) flat out uvec2 draw_category_texture;
 
 void main() {
     const mat4 world_view_proj =
@@ -30,7 +33,8 @@ void main() {
     vec4 clip = world_view_proj * vec4(position, 1.0);
     const vec4 world = pc.inverse_view_proj * clip;
     world_position = world.xyz / world.w;
-    draw_category = category;
+    uv = texcoord;
+    draw_category_texture = category_texture;
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
     gl_Position = clip;

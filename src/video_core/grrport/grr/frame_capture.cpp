@@ -17,6 +17,7 @@
 #include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/grr/scene.h"
 #include "video_core/grrport/grr/scene_ring.h"
+#include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
 
 namespace GrrPort::Grr::FrameCapture {
@@ -55,25 +56,31 @@ constexpr u64 DrawFirstIndex = 0x90;
 constexpr u64 DrawIndexCount = 0x94;
 
 // The item classes whose draw (vtable +0x10, called by FUN_006765e0) passes the item to
-// FUN_00670750, itself or in every case of a switch on the item's +0xa bits: their vtable and
-// that draw, read from the executable's relocations.
+// FUN_00670750, itself or in every case of a switch on the item's +0xa bits: their vtable and that
+// draw, read from the executable's relocations, and the item field of the texture the draw binds to
+// slot 1 (FUN_00413180), 0 when it binds none there.
 struct MeshItemClass {
     u64 vtable;
     u64 draw;
+    u64 texture;
 };
 constexpr std::array<MeshItemClass, 48> MeshItemClasses{{
-    {0x1ac6d90, 0x12447f0}, {0x1ac6df0, 0x1244c90}, {0x1ac6e20, 0x1245340}, {0x1ac6e50, 0x1245bd0},
-    {0x1ac6e80, 0x1245e10}, {0x1ac6eb0, 0x1246560}, {0x1ac6ee0, 0x1246f50}, {0x1ac6f10, 0x12480c0},
-    {0x1ac6f40, 0x1249440}, {0x1ac6f70, 0x1249640}, {0x1ac6fa0, 0x12499f0}, {0x1ac6fd0, 0x1249f90},
-    {0x1ac7000, 0x124b600}, {0x1ac7030, 0x124b890}, {0x1ac7070, 0x124cdf0}, {0x1ac70a0, 0x124e540},
-    {0x1ac7100, 0x124e5b0}, {0x1ac7130, 0x124e720}, {0x1ac7190, 0x124e790}, {0x1ac71c0, 0x1250180},
-    {0x1ac7220, 0x12505b0}, {0x1ac7250, 0x1252220}, {0x1ac72e0, 0x1252550}, {0x1ac7310, 0x1252c00},
-    {0x1ac7340, 0x1253440}, {0x1ac7370, 0x1253630}, {0x1ac73a0, 0x1253b20}, {0x1ac73d0, 0x12544b0},
-    {0x1ac7400, 0x1254600}, {0x1ac7430, 0x1254a50}, {0x1ac7460, 0x12553d0}, {0x1ac7490, 0x12556e0},
-    {0x1ac74f0, 0x12568d0}, {0x1ac7520, 0x1256c40}, {0x1ac7550, 0x1256e10}, {0x1ac75b0, 0x1256ee0},
-    {0x1ac75e0, 0x12570d0}, {0x1ac7610, 0x12572c0}, {0x1ac7640, 0x1257630}, {0x1ac7670, 0x1257d50},
-    {0x1ac76a0, 0x1257e40}, {0x1ac76d0, 0x12589a0}, {0x1ac7700, 0x1258d60}, {0x1ac7730, 0x1258df0},
-    {0x1ac7760, 0x1258e40}, {0x1ac7790, 0x1258f00}, {0x1ac77c0, 0x1259370}, {0x1adc4c0, 0x12cc270},
+    {0x1ac6d90, 0x12447f0, 0x78}, {0x1ac6df0, 0x1244c90, 0},    {0x1ac6e20, 0x1245340, 0x78},
+    {0x1ac6e50, 0x1245bd0, 0x78}, {0x1ac6e80, 0x1245e10, 0x78}, {0x1ac6eb0, 0x1246560, 0x78},
+    {0x1ac6ee0, 0x1246f50, 0x78}, {0x1ac6f10, 0x12480c0, 0x78}, {0x1ac6f40, 0x1249440, 0x78},
+    {0x1ac6f70, 0x1249640, 0x78}, {0x1ac6fa0, 0x12499f0, 0x78}, {0x1ac6fd0, 0x1249f90, 0x78},
+    {0x1ac7000, 0x124b600, 0x78}, {0x1ac7030, 0x124b890, 0x78}, {0x1ac7070, 0x124cdf0, 0x78},
+    {0x1ac70a0, 0x124e540, 0xd0}, {0x1ac7100, 0x124e5b0, 0},    {0x1ac7130, 0x124e720, 0},
+    {0x1ac7190, 0x124e790, 0x78}, {0x1ac71c0, 0x1250180, 0x78}, {0x1ac7220, 0x12505b0, 0x78},
+    {0x1ac7250, 0x1252220, 0x78}, {0x1ac72e0, 0x1252550, 0x78}, {0x1ac7310, 0x1252c00, 0x78},
+    {0x1ac7340, 0x1253440, 0x80}, {0x1ac7370, 0x1253630, 0x80}, {0x1ac73a0, 0x1253b20, 0x78},
+    {0x1ac73d0, 0x12544b0, 0},    {0x1ac7400, 0x1254600, 0},    {0x1ac7430, 0x1254a50, 0x78},
+    {0x1ac7460, 0x12553d0, 0x78}, {0x1ac7490, 0x12556e0, 0x78}, {0x1ac74f0, 0x12568d0, 0},
+    {0x1ac7520, 0x1256c40, 0},    {0x1ac7550, 0x1256e10, 0},    {0x1ac75b0, 0x1256ee0, 0x78},
+    {0x1ac75e0, 0x12570d0, 0x78}, {0x1ac7610, 0x12572c0, 0x78}, {0x1ac7640, 0x1257630, 0x78},
+    {0x1ac7670, 0x1257d50, 0x78}, {0x1ac76a0, 0x1257e40, 0x78}, {0x1ac76d0, 0x12589a0, 0},
+    {0x1ac7700, 0x1258d60, 0},    {0x1ac7730, 0x1258df0, 0},    {0x1ac7760, 0x1258e40, 0x80},
+    {0x1ac7790, 0x1258f00, 0x80}, {0x1ac77c0, 0x1259370, 0x78}, {0x1adc4c0, 0x12cc270, 0},
 }};
 static_assert(std::ranges::is_sorted(MeshItemClasses, {}, &MeshItemClass::vtable));
 constexpr u64 VtableDraw = 0x10;
@@ -224,10 +231,20 @@ bool CheckMeshItems() {
     return true;
 }
 
-bool IsMeshItem(u64 item) {
-    return g_mesh_items &&
-           std::ranges::binary_search(MeshItemClasses, Read<u64>(item) - g_module_base + ImageBase,
-                                      {}, &MeshItemClass::vtable);
+// The mesh item class of item, or null.
+const MeshItemClass* FindClass(u64 item) {
+    if (!g_mesh_items) {
+        return nullptr;
+    }
+    const u64 vtable = Read<u64>(item) - g_module_base + ImageBase;
+    const auto it = std::ranges::lower_bound(MeshItemClasses, vtable, {}, &MeshItemClass::vtable);
+    return it != MeshItemClasses.end() && it->vtable == vtable ? &*it : nullptr;
+}
+
+// The descriptor of the texture the item's class draws it with; 0, white, while there is none.
+u32 FindTexture(u64 item, const MeshItemClass& item_class) {
+    const u64 texture = item_class.texture != 0 ? Read<u64>(item + item_class.texture) : 0;
+    return texture != 0 ? Textures::Find(texture) : 0;
 }
 
 // Where an item's draw lies in the renderer's mesh buffers.
@@ -270,8 +287,12 @@ struct Output {
     Scene::DrawCommand* commands;
 };
 
-void AddDraw(Output& out, const Matrix& world_view_proj, u32 category) {
-    const Scene::Draw draw{.world_view_proj = world_view_proj, .category = category};
+void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture) {
+    const Scene::Draw draw{
+        .world_view_proj = world_view_proj,
+        .category = category,
+        .texture = texture,
+    };
     std::memcpy(&out.draws[out.header.draws++], &draw, sizeof(draw));
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
 }
@@ -320,7 +341,8 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     header.instanced++;
     u32 stride = 0;
     u32 offset = 0;
-    if (!IsMeshItem(item) ||
+    const MeshItemClass* const item_class = FindClass(item);
+    if (item_class == nullptr ||
         !FindInstanceLayout(address, size, instances, header.view_proj, stride, offset)) {
         header.unknown_instances++;
         return;
@@ -329,6 +351,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     if (!FindMeshRange(item, header, range)) {
         return;
     }
+    const u32 texture = FindTexture(item, *item_class);
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
         if (header.draws == Scene::MaxDraws) {
@@ -341,7 +364,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
             header.bad_instances++;
             continue;
         }
-        AddDraw(out, world_view_proj, category);
+        AddDraw(out, world_view_proj, category, texture);
     }
     if (header.draws != first_draw) {
         AddCommand(out, range, first_draw);
@@ -423,14 +446,14 @@ void Capture(u64 packet) {
             header.other_layout++;
             continue;
         }
-        if (IsMeshItem(item)) {
+        if (const MeshItemClass* const item_class = FindClass(item)) {
             header.mesh_items++;
             MeshRange range;
             if (header.draws == Scene::MaxDraws) {
                 header.overflow++;
             } else if (FindMeshRange(item, header, range)) {
                 const u32 first_draw = header.draws;
-                AddDraw(out, world_view_proj, category);
+                AddDraw(out, world_view_proj, category, FindTexture(item, *item_class));
                 AddCommand(out, range, first_draw);
                 continue;
             }
@@ -517,7 +540,8 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     LOG_INFO(Render_Vulkan, "GRRport: observing Gravity Rush Remastered's 3D frames");
     if (Renderer::Wanted()) {
-        if (!Meshes::Install(module_base, c, capacity)) {
+        if (!Meshes::Install(module_base, c, capacity) ||
+            !Textures::Install(module_base, c, capacity)) {
             return true;
         }
         g_render = true;

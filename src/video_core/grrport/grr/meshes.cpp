@@ -37,9 +37,10 @@ constexpr u64 FileMeshOffset = 0x1c;
 constexpr u64 FileBase = 0x90;
 constexpr u64 FileEntryBytes = 0x50;
 
-// A mesh. Its first stream record: the element count, formats and slots. Its vertex binding
+// A mesh. Its stream records: the element count, formats and slots. Its vertex binding
 // (FUN_0041cc10): the per-vertex slots and a V# per slot. Its index buffer (FUN_00415a60): the
 // buffer record, the serial of its creation and whether its indices are 32-bit.
+constexpr u64 MeshStreamCount = 0x18;
 constexpr u64 MeshStream = 0x180;
 constexpr u64 StreamElements = 0x2a;
 constexpr u64 StreamFormats = 0x30;
@@ -61,8 +62,26 @@ constexpr u64 ListBase = 0x30;
 constexpr u64 ListFirst = 0x90;
 constexpr u64 ListCount = 0x94;
 
-// The V# number and data formats of positions: 16_16_16_16, 32_32_32 and 32_32_32_32 FLOAT.
+// The element formats FUN_00429f60 builds with the exponent -10: integers in 1/1024ths.
+constexpr u32 FixedPointFirst = 0x1d;
+constexpr u32 FixedPointLast = 0x20;
+
+// The binding slot of the first texture coordinates (TEXCOORD0 in Cg's attribute numbering, which
+// the meshes' slots follow: position 0, normal 2, colour 3).
+constexpr u32 TexcoordSlot = 8;
+
+// V# formats: positions in 16_16_16_16, 32_32_32 or 32_32_32_32 FLOAT; texture coordinates in
+// 16_16 of any number format but SNORM_NZ, or 32_32 FLOAT.
+constexpr u32 NumberUnorm = 0;
+constexpr u32 NumberSnorm = 1;
+constexpr u32 NumberUscaled = 2;
+constexpr u32 NumberSscaled = 3;
+constexpr u32 NumberUint = 4;
+constexpr u32 NumberSint = 5;
+constexpr u32 NumberSnormNz = 6;
 constexpr u32 NumberFloat = 7;
+constexpr u32 Data16x2 = 5;
+constexpr u32 Data32x2 = 11;
 constexpr u32 Data16x4 = 12;
 constexpr u32 Data32x3 = 13;
 constexpr u32 Data32x4 = 14;
@@ -121,15 +140,73 @@ float HalfToFloat(u16 half) {
     return std::bit_cast<float>(bits);
 }
 
-// The position of vertex v as x, y, z, 1.
-std::array<float, 4> ReadPosition(const Sharp& position, u32 v) {
+// The position of vertex v.
+std::array<float, 3> ReadPosition(const Sharp& position, u32 v) {
     const u64 address = position.base + u64{v} * position.stride;
     if (position.data_format == Data16x4) {
         const auto xyz = Read<std::array<u16, 3>>(address);
-        return {HalfToFloat(xyz[0]), HalfToFloat(xyz[1]), HalfToFloat(xyz[2]), 1.0f};
+        return {HalfToFloat(xyz[0]), HalfToFloat(xyz[1]), HalfToFloat(xyz[2])};
     }
-    const auto xyz = Read<std::array<float, 3>>(address);
-    return {xyz[0], xyz[1], xyz[2], 1.0f};
+    return Read<std::array<float, 3>>(address);
+}
+
+bool TexcoordFormat(const Sharp& texcoord) {
+    if (texcoord.base == 0 || texcoord.stride < 4) {
+        return false;
+    }
+    if (texcoord.data_format == Data32x2) {
+        return texcoord.number_format == NumberFloat && texcoord.stride >= 8;
+    }
+    return texcoord.data_format == Data16x2 && texcoord.number_format <= NumberFloat &&
+           texcoord.number_format != NumberSnormNz;
+}
+
+float ConvertTexcoord(u16 raw, u32 number_format) {
+    switch (number_format) {
+    case NumberUnorm:
+        return static_cast<float>(raw) / 65535.0f;
+    case NumberSnorm:
+        return std::max(static_cast<float>(static_cast<s16>(raw)) / 32767.0f, -1.0f);
+    case NumberUscaled:
+    case NumberUint:
+        return static_cast<float>(raw);
+    case NumberSscaled:
+    case NumberSint:
+        return static_cast<float>(static_cast<s16>(raw));
+    default:
+        return HalfToFloat(raw);
+    }
+}
+
+// The texture coordinates of vertex v, times scale.
+std::array<float, 2> ReadTexcoord(const Sharp& texcoord, u32 v, float scale) {
+    const u64 address = texcoord.base + u64{v} * texcoord.stride;
+    if (texcoord.data_format == Data32x2) {
+        const auto uv = Read<std::array<float, 2>>(address);
+        return {uv[0] * scale, uv[1] * scale};
+    }
+    const auto raw = Read<std::array<u16, 2>>(address);
+    return {ConvertTexcoord(raw[0], texcoord.number_format) * scale,
+            ConvertTexcoord(raw[1], texcoord.number_format) * scale};
+}
+
+// The scale of the mesh's texture coordinates: 1/1024 when the element's format is fixed-point.
+float TexcoordScale(u64 mesh) {
+    const u32 streams = std::min<u32>(Read<u16>(mesh + MeshStreamCount), 16);
+    for (u32 s = 0; s < streams; s++) {
+        const u64 stream = Read<u64>(mesh + MeshStream + s * 8);
+        const u32 elements =
+            stream != 0 ? std::min<u32>(Read<u16>(stream + StreamElements), 16) : 0;
+        for (u32 i = 0; i < elements; i++) {
+            if ((Read<u32>(stream + StreamSlots + i * 4) & 0xff) != TexcoordSlot) {
+                continue;
+            }
+            const u32 format = Read<u32>(stream + StreamFormats + i * 4) & 0x3f;
+            return format - FixedPointFirst <= FixedPointLast - FixedPointFirst ? 1.0f / 1024.0f
+                                                                                : 1.0f;
+        }
+    }
+    return 1.0f;
 }
 
 u64 Entry(u32 serial, u32 handle) {
@@ -227,7 +304,9 @@ void Register(u64 mesh) {
         g_counts.no_data++;
         return;
     }
+    const u32 vertex_slots = Read<u32>(mesh + MeshVertexSlots);
     const Sharp position = ReadSharp(mesh + MeshSharps);
+    const Sharp texcoord = ReadSharp(mesh + MeshSharps + TexcoordSlot * 16);
     const u64 index_address = Read<u64>(index_record);
     const u32 indices = Read<u32>(index_record + RecordBytes) >> (wide ? 2 : 1);
     const u32 position_bytes = position.data_format == Data16x4 ? 8 : 12;
@@ -253,13 +332,19 @@ void Register(u64 mesh) {
         .serial = serial,
         .vertices = position.records,
         .indices = indices,
-        .data = std::vector<u8>(u64{position.records} * PositionBytes + u64{indices} * 4),
+        .data = std::vector<u8>(u64{position.records} * sizeof(Vertex) + u64{indices} * 4),
     };
+    const bool has_texcoord = ((vertex_slots >> TexcoordSlot) & 1) != 0 &&
+                              TexcoordFormat(texcoord) && texcoord.records >= position.records;
+    const float scale = TexcoordScale(mesh);
     u8* out = job.data.data();
     for (u32 v = 0; v < position.records; v++) {
-        const std::array<float, 4> xyzw = ReadPosition(position, v);
-        std::memcpy(out, xyzw.data(), PositionBytes);
-        out += PositionBytes;
+        const Vertex vertex{
+            .position = ReadPosition(position, v),
+            .texcoord = has_texcoord ? ReadTexcoord(texcoord, v, scale) : std::array<float, 2>{},
+        };
+        std::memcpy(out, &vertex, sizeof(vertex));
+        out += sizeof(vertex);
     }
     u32 bad = 0;
     u32 padding = 0;
@@ -281,6 +366,7 @@ void Register(u64 mesh) {
     }
     std::scoped_lock lock{g_mutex};
     g_counts.padding += padding;
+    g_counts.no_texcoord += has_texcoord ? 0 : 1;
     if (bad != 0) {
         g_counts.bad_indices++;
         return;
@@ -477,10 +563,10 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
             Entry(job.serial, job.handle)) {
             continue;
         }
-        const u32 vertex_bytes = job.vertices * PositionBytes;
+        const u32 vertex_bytes = job.vertices * static_cast<u32>(sizeof(Vertex));
         const u32 index_bytes = job.indices * 4;
         const VmaVirtualAllocationCreateInfo vertex_info{.size = vertex_bytes,
-                                                         .alignment = PositionBytes};
+                                                         .alignment = sizeof(Vertex)};
         const VmaVirtualAllocationCreateInfo index_info{.size = index_bytes, .alignment = 4};
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
         VkDeviceSize vertex_offset = 0;
@@ -521,7 +607,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         offset += job.data.size();
         g_allocations[job.handle] = allocation;
         g_resident[job.handle] = {
-            .first_vertex = static_cast<u32>(vertex_offset / PositionBytes),
+            .first_vertex = static_cast<u32>(vertex_offset / sizeof(Vertex)),
             .first_index = static_cast<u32>(index_offset / 4),
             .index_count = job.indices,
         };

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include "common/types.h"
 #include "video_core/grrport/memory.h"
@@ -18,10 +19,17 @@ class CodeGenerator;
 // gave its index buffer, through a table indexed by that serial: no game memory is written.
 namespace GrrPort::Grr::Meshes {
 
-/// Positions are 16 bytes each (x, y, z, 1), indices 32 bits each.
-inline constexpr u32 PositionBytes = 16;
+/// A vertex in the renderer's buffer: the position and the first texture coordinates, with room
+/// for more attributes. Indices are 32 bits each.
+struct Vertex {
+    std::array<float, 3> position;
+    u32 reserved;
+    std::array<float, 2> texcoord;
+    std::array<u32, 2> spare;
+};
+static_assert(sizeof(Vertex) == 32);
 
-/// Where a resident mesh lies in the renderer's buffers, in positions and in indices.
+/// Where a resident mesh lies in the renderer's buffers, in vertices and in indices.
 struct Resident {
     u32 first_vertex;
     u32 first_index;
@@ -67,6 +75,8 @@ struct Stats {
     u32 collisions;
     /// Indices outside every draw of their mesh and past its vertices, written as 0.
     u64 padding;
+    /// Meshes without texture coordinates in a format the renderer reads.
+    u32 no_texcoord;
 };
 Stats TakeStats();
 

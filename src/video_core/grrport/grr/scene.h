@@ -20,11 +20,13 @@ struct Marker {
 static_assert(sizeof(Marker) == 16);
 
 /// One mesh draw: the item's World * ViewProj in the game's order (a row vector times it gives
-/// clip space with depth from -w to w) and its queue category, read as instance attributes.
+/// clip space with depth from -w to w), its queue category and the descriptor of its texture, read
+/// as instance attributes.
 struct Draw {
     std::array<float, 16> world_view_proj;
     u32 category;
-    std::array<u32, 3> padding;
+    u32 texture;
+    std::array<u32, 2> padding;
 };
 static_assert(sizeof(Draw) == 80);
 
