@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "layer.h"
@@ -17,7 +17,7 @@
 #include "imgui_internal.h"
 #include "options.h"
 #include "video_core/gr2_fsr3/gr2_fsr3.h"
-#include "video_core/gr2port/frame_stats.h"
+#include "video_core/grrport/frame_stats.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 #include "widget/frame_dump.h"
 #include "widget/frame_graph.h"
@@ -284,8 +284,8 @@ void L::DrawAdvanced() {
 }
 
 void L::DrawSimple() {
-    // GR2port: the frame rates and GR2port's timings, white with a black outline.
-    Gr2Port::FrameStats::Draw(DebugState.Framerate);
+    // GRRport: the frame rates and GRRport's timings, white with a black outline.
+    GrrPort::FrameStats::Draw(DebugState.Framerate);
 }
 
 static void LoadSettings(const char* line) {

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -140,9 +140,9 @@ void ReadPort(const std::filesystem::path& path, Server& server, bool& have_port
     }
 }
 
-// GR2port always plays on the same server.
+// GRRport always plays on the same server.
 Server LoadServer() {
-    Server server{std::string(Gr2Port::GamePatches::GameServerHost), DefaultPort};
+    Server server{std::string(GrrPort::GamePatches::GameServerHost), DefaultPort};
     bool have_port = false;
     ReadPort(Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "config.json", server,
              have_port);

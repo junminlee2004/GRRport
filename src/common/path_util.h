@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -11,7 +11,7 @@
 namespace Common::FS {
 
 enum class PathType {
-    UserDir,        // Where GR2port stores its data: userdata beside the executable.
+    UserDir,        // Where GRRport stores its data: userdata beside the executable.
     LogDir,         // Where log files are stored.
     ScreenshotsDir, // Where screenshots are stored.
     ShaderDir,      // Where shaders are stored.

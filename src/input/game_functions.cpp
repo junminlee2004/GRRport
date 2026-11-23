@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -242,7 +242,7 @@ void ChangeStyle(GameController* controller, Style style, bool pressed, s16 left
             if (SDL_AddTimer(1, CycleStep, cycle.get()) != 0) {
                 cycle.release();
             } else {
-                LOG_ERROR(Input, "GR2port: no timer for a style change");
+                LOG_ERROR(Input, "GRRport: no timer for a style change");
             }
         }
         return;
@@ -256,7 +256,7 @@ void ChangeStyle(GameController* controller, Style style, bool pressed, s16 left
             if (SDL_AddTimer(ChordDelayMs, ChordStep, chord.get()) != 0) {
                 chord.release();
             } else {
-                LOG_ERROR(Input, "GR2port: no timer for a style change");
+                LOG_ERROR(Input, "GRRport: no timer for a style change");
             }
         }
         return;

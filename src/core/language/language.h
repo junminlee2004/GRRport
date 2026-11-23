@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -7,10 +7,10 @@
 #include <string>
 #include <string_view>
 
-// The text GR2port shows outside the game, in the console language the player picks. Each console
+// The text GRRport shows outside the game, in the console language the player picks. Each console
 // language but English has a table from the English text to its own, embedded from
 // src/resources/languages/<console language>.json. Text a table lacks stays English.
-namespace Gr2Port::Language {
+namespace GrrPort::Language {
 
 /// The console languages in the order the launcher lists them.
 std::span<const int> Listed();
@@ -34,4 +34,4 @@ std::wstring Text(std::wstring_view english, std::span<const std::wstring> value
 std::wstring WideName(int console_language);
 #endif
 
-} // namespace Gr2Port::Language
+} // namespace GrrPort::Language

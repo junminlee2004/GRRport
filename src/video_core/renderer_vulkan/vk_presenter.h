@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -66,7 +66,7 @@ public:
         return window;
     }
 
-    /// GR2port: null unless GR2fork's renderer runs.
+    /// GRRport: null unless GR2fork's renderer runs.
     Rasterizer* GetRasterizer() const {
         return rasterizer.get();
     }

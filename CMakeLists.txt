@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-# SPDX-FileCopyrightText: Copyright 2026 GR2port
+# SPDX-FileCopyrightText: Copyright 2026 GRRport
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # Version 3.24 needed for FetchContent OVERRIDE_FIND_PACKAGE
@@ -1337,8 +1337,8 @@ set(INPUT src/input/controller.cpp
           src/input/input_mouse.h
 )
 
-set(EMULATOR src/GR2port.cpp
-             src/GR2port.h
+set(EMULATOR src/GRRport.cpp
+             src/GRRport.h
              src/sdl_window.h
              src/sdl_window.cpp
 )
@@ -1383,8 +1383,8 @@ add_executable(shadps4
     ${EMULATOR}
     ${SHADNET}
     src/main.cpp
-    src/GR2port.cpp
-    src/GR2port.h
+    src/GRRport.cpp
+    src/GRRport.h
     src/sdl_window.h
     src/sdl_window.cpp
 )
@@ -1542,7 +1542,7 @@ add_subdirectory(${HOST_SHADERS_INCLUDE})
 add_dependencies(shadps4 host_shaders)
 target_include_directories(shadps4 PRIVATE ${HOST_SHADERS_INCLUDE})
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/video_core/gr2_fsr3/gr2_fsr3.cmake")
-include("${CMAKE_CURRENT_SOURCE_DIR}/src/video_core/gr2port/gr2port.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/src/video_core/grrport/grrport.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/core/prompt_packs/prompt_packs.cmake")
 
 # embed resources

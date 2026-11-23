@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 
+#include "GRRport.h"
 #include "common/arch.h"
 #include "common/key_manager.h"
 #include "common/logging/log.h"
@@ -28,7 +29,6 @@
 #include "core/ipc/ipc.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
-#include "GR2port.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -39,7 +39,7 @@
 
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
-    Gr2Port::Launcher::AttachTerminal();
+    GrrPort::Launcher::AttachTerminal();
     SetConsoleOutputCP(CP_UTF8);
 #endif
 
@@ -150,7 +150,7 @@ int main(int argc, char* argv[]) {
 
     LOG_INFO(Debug, "Run: {}", fmt::join(std::span(argv, argc), " "));
 
-    // GR2port: Steam hides the real gamepads from the programs it starts, which leaves its own
+    // GRRport: Steam hides the real gamepads from the programs it starts, which leaves its own
     // virtual pad, one without motion sensors. SDL lists every gamepad again.
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
 
@@ -178,15 +178,15 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    // GR2port starts only Gravity Rush 2 v1.11 from its own folder, and checks the dump each time.
-    const std::optional<Gr2Port::GameCheck::Game> game = Gr2Port::GameCheck::Find();
+    // GRRport starts only Gravity Rush 2 v1.11 from its own folder, and checks the dump each time.
+    const std::optional<GrrPort::GameCheck::Game> game = GrrPort::GameCheck::Find();
     if (!game) {
         return 1;
     }
     PromptPacks::InstallBundled();
 
 #ifdef _WIN32
-    if (!noLauncher && !IPC::Instance().IsEnabled() && !Gr2Port::Launcher::Run()) {
+    if (!noLauncher && !IPC::Instance().IsEnabled() && !GrrPort::Launcher::Run()) {
         return 0;
     }
 #endif

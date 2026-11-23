@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/debug.h"
@@ -19,8 +19,8 @@
 #include "imgui/shadnet_notifications_layer.h"
 #include "sdl_window.h"
 #include "video_core/buffer_cache/buffer.h"
-#include "video_core/gr2port/emulated_gpu.h"
-#include "video_core/gr2port/overlays.h"
+#include "video_core/grrport/emulated_gpu.h"
+#include "video_core/grrport/overlays.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
@@ -472,7 +472,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
       draw_scheduler{instance, EmulatorSettings.IsVkRecordThread()},
       present_scheduler{instance, false}, flip_scheduler{instance, false},
       swapchain{instance, window}, runtime{instance, draw_scheduler},
-      rasterizer{Gr2Port::EmulatedGpu::Wanted()
+      rasterizer{GrrPort::EmulatedGpu::Wanted()
                      ? std::make_unique<Rasterizer>(instance, draw_scheduler, runtime, liverpool)
                      : nullptr},
       texture_cache{rasterizer ? &rasterizer->GetTextureCache() : nullptr} {
@@ -495,7 +495,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     fsr_settings.rcas_attenuation =
         static_cast<float>(EmulatorSettings.GetRcasAttenuation() / 1000.f);
 
-    // GR2port: the passes draw only GR2fork's frames.
+    // GRRport: the passes draw only GR2fork's frames.
     if (rasterizer) {
         fsr_pass.Create(device, instance.GetAllocator(), num_images);
         pp_pass.Create(device, swapchain.GetSurfaceFormat().format);
@@ -642,7 +642,7 @@ Frame* Presenter::PrepareLastFrame() {
                                 .image = frame->image,
                                 .subresourceRange{frame_subresources}};
 
-    // GR2port: a frame without an image takes no barrier.
+    // GRRport: a frame without an image takes no barrier.
     cmdbuf.pipelineBarrier2(vk::DependencyInfo{
         .imageMemoryBarrierCount = frame->image ? 1u : 0u,
         .pImageMemoryBarriers = &pre_barrier,
@@ -675,7 +675,7 @@ static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat form
 
 Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,
                                VAddr cpu_address) {
-    // GR2port: without GR2fork's renderer nothing draws into the buffer.
+    // GRRport: without GR2fork's renderer nothing draws into the buffer.
     if (texture_cache == nullptr) {
         return PrepareBlankFrame(false);
     }
@@ -788,7 +788,7 @@ Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     auto& scheduler = present_thread ? present_scheduler : draw_scheduler;
     scheduler.EndRendering();
 
-    // GR2port: a frame without an image only needs its submit to pace the flip.
+    // GRRport: a frame without an image only needs its submit to pace the flip.
     if (!frame->image) {
         frame->ready_semaphore = scheduler.GetWorkSemaphore()->Handle();
         frame->ready_tick = scheduler.CurrentTick();
@@ -874,13 +874,13 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         }
     };
 
-    // GR2port: while GR2fork is off or an overlay hooks every device's present, only the
+    // GRRport: while GR2fork is off or an overlay hooks every device's present, only the
     // renderer's window presents.
-    if (!Gr2Port::EmulatedGpu::On() || Gr2Port::OverlayHooksEveryDevice()) {
+    if (!GrrPort::EmulatedGpu::On() || GrrPort::OverlayHooksEveryDevice()) {
         const auto reset = instance.GetDevice().resetFences(frame->present_done);
         ASSERT_MSG(reset == vk::Result::eSuccess,
                    "Unexpected error resetting present done fence: {}", vk::to_string(reset));
-        // ImGui runs on without a target, so its windows (and their prompts) reach GR2port's.
+        // ImGui runs on without a target, so its windows (and their prompts) reach GRRport's.
         ImGui::Core::NewFrame(is_reusing_frame);
         ImGui::Core::Render(present_scheduler.RawCommandBuffer(), {}, {});
         if (frame->ready_semaphore == draw_scheduler.GetWorkSemaphore()->Handle()) {
@@ -1170,7 +1170,7 @@ Frame* Presenter::GetRenderFrame() {
         }
     }
 
-    // GR2port: without GR2fork's renderer frames have no image; they only pace the flips.
+    // GRRport: without GR2fork's renderer frames have no image; they only pace the flips.
     if (texture_cache == nullptr) {
         return frame;
     }

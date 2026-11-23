@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <fmt/format.h>
@@ -18,7 +18,7 @@
 #include "core/module.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/tls.h"
-#include "video_core/gr2port/gr2port.h"
+#include "video_core/grrport/grrport.h"
 
 namespace Core {
 
@@ -436,7 +436,7 @@ void Module::LoadModuleToMemory(u32& max_tls_index) {
         }
     }
 #endif
-    Gr2Port::Install(base_virtual_addr);
+    GrrPort::Install(base_virtual_addr);
 }
 
 void Module::LoadDynamicInfo() {

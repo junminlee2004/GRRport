@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -37,9 +37,9 @@
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "input/selected_pad.h"
-#include "video_core/gr2port/settings.h"
+#include "video_core/grrport/settings.h"
 
-CMRC_DECLARE(gr2port_prompt_mods);
+CMRC_DECLARE(grrport_prompt_mods);
 
 namespace PromptPacks {
 
@@ -225,7 +225,7 @@ std::string ConnectedPadLayout() {
 // The layout GR2 starts with: the launcher's choice, else the connected pad's. "playstation" is the
 // game's own prompts.
 std::string StartLayout() {
-    const std::string prompts = Gr2Port::Settings::Get().mouse.prompts;
+    const std::string prompts = GrrPort::Settings::Get().mouse.prompts;
     if (prompts == "playstation") {
         return "off";
     }
@@ -601,9 +601,9 @@ PackSet LoadPacks() {
     }
     const auto mods = Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "prompt_mods" / game;
     for (const ModPack& mod : Gr2ModPacks) {
-        // GR2port's launcher holds the Halloween items' switch.
+        // GRRport's launcher holds the Halloween items' switch.
         const bool on = std::string_view{mod.folder} == "halloween"
-                            ? Gr2Port::GamePatches::HalloweenItems()
+                            ? GrrPort::GamePatches::HalloweenItems()
                             : ReadSetting<bool>(mod.key).value_or(true);
         if (!on) {
             continue;
@@ -1312,7 +1312,7 @@ bool MotionAllowed() {
 }
 
 void InstallBundled() {
-    const auto files = cmrc::gr2port_prompt_mods::get_filesystem();
+    const auto files = cmrc::grrport_prompt_mods::get_filesystem();
     const auto installed =
         Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "prompt_mods" / "GR2";
     for (const auto& entry : files.iterate_directory(std::string{BundledPacks})) {

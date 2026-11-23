@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <cstdlib>
@@ -118,7 +118,7 @@ static fs::path ExecutableDirectory() {
 }
 
 static auto UserPaths = [] {
-    // GR2port keeps every file of its own in userdata beside the executable, made if missing.
+    // GRRport keeps every file of its own in userdata beside the executable, made if missing.
     const auto user_dir = ExecutableDirectory() / PORTABLE_DIR;
 
     std::unordered_map<PathType, fs::path> paths;

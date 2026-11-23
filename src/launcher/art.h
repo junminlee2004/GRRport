@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -17,7 +17,7 @@ using std::min;
 } // namespace Gdiplus
 #include <gdiplus.h>
 
-namespace Gr2Port::Launcher {
+namespace GrrPort::Launcher {
 
 // The launcher's pictures: the game's splash without its letterbox, and its logo with the glow.
 class Art {
@@ -56,4 +56,4 @@ private:
     std::unique_ptr<Gdiplus::Bitmap> logo;
 };
 
-} // namespace Gr2Port::Launcher
+} // namespace GrrPort::Launcher

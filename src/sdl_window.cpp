@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <SDL3/SDL_events.h>
@@ -29,7 +29,7 @@
 #include "input/input_handler.h"
 #include "input/input_mouse.h"
 #include "sdl_window.h"
-#include "video_core/gr2port/window.h"
+#include "video_core/grrport/window.h"
 #include "video_core/renderdoc.h"
 
 #ifdef __APPLE__
@@ -264,8 +264,8 @@ void WindowSDL::WaitEvent() {
         is_open = false;
         break;
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-        // GR2port: its window is not SDL's last one, so closing it quits here.
-        if (event.window.windowID == Gr2Port::Window::Id()) {
+        // GRRport: its window is not SDL's last one, so closing it quits here.
+        if (event.window.windowID == GrrPort::Window::Id()) {
             is_open = false;
         }
         break;
@@ -273,8 +273,8 @@ void WindowSDL::WaitEvent() {
         Overlay::ToggleQuitWindow();
         break;
     case SDL_EVENT_TOGGLE_FULLSCREEN: {
-        // GR2port: the game is played in GR2port's window.
-        if (Gr2Port::Window::ToggleFullscreen()) {
+        // GRRport: the game is played in GRRport's window.
+        if (GrrPort::Window::ToggleFullscreen()) {
             break;
         }
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) {
@@ -308,16 +308,16 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_MOUSE_TO_JOYSTICK:
     case SDL_EVENT_MOUSE_TO_GYRO:
     case SDL_EVENT_MOUSE_TO_TOUCHPAD:
-        // GR2port: the mouse always turns the camera, so its mode does not change.
+        // GRRport: the mouse always turns the camera, so its mode does not change.
         break;
     case SDL_EVENT_MOUSE_TO_TOUCHPAD_SWIPE: {
-        // GR2port: swipes take the left button and a free cursor, so the mouse stops turning the
+        // GRRport: swipes take the left button and a free cursor, so the mouse stops turning the
         // camera while they are on.
         const bool swipe = !Input::IsTouchpadSwipeEnabled();
         Input::EnableTouchpadSwipe(swipe);
         Input::SetMouseMode(swipe ? Input::MouseMode::Off : Input::MouseMode::Joystick);
         SDL_SetWindowRelativeMouseMode(this->GetSDLWindow(), !swipe);
-        if (SDL_Window* const window = SDL_GetWindowFromID(Gr2Port::Window::Id())) {
+        if (SDL_Window* const window = SDL_GetWindowFromID(GrrPort::Window::Id())) {
             SDL_SetWindowRelativeMouseMode(window, !swipe);
         }
         break;

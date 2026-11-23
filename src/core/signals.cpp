@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <fmt/format.h>
+#include "GRRport.h"
 #include "common/arch.h"
 #include "common/assert.h"
 #include "common/decoder.h"
@@ -12,8 +13,7 @@
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/signals.h"
-#include "GR2port.h"
-#include "video_core/gr2port/fault_report.h"
+#include "video_core/grrport/fault_report.h"
 
 #ifdef _WIN32
 #include <csignal>
@@ -159,7 +159,7 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
     const bool report_unhandled =
         use_static_windows_guest_red_zone_protection ? static_protection_exception : true;
     if (report_unhandled) {
-        Gr2Port::ReportFault(pExp);
+        GrrPort::ReportFault(pExp);
         LOG_CRITICAL(Debug, "Unhandled Exception code {:#x} at {}", code, address);
         Common::Singleton<Core::Emulator>::Instance()->Shutdown();
     }

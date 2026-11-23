@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "input_handler.h"
@@ -743,7 +743,7 @@ void ParseInputConfig(const std::string game_id = "") {
         }
 
         // normal cases
-        // GR2port: a game function on the same pad input in every control type binds that input.
+        // GRRport: a game function on the same pad input in every control type binds that input.
         if (const auto* function = GameFunctions::Find(output_string);
             function && !function->output.empty()) {
             output_string = std::string(function->output);
@@ -835,7 +835,7 @@ void ParseInputConfig(const std::string game_id = "") {
         LOG_WARNING(Input, "touchpad_swipe_combo_enabled is true but the hold input is unmapped; "
                            "the combo layer is inert");
     }
-    // GR2port: the mouse turns the camera, whatever the config says, unless touch pad swipes take
+    // GRRport: the mouse turns the camera, whatever the config says, unless touch pad swipes take
     // its left button and a free cursor.
     if (IsTouchpadSwipeEnabled()) {
         SetMouseMode(MouseMode::Off);
@@ -971,7 +971,7 @@ static Uint32 TwoFingerClickCallback(void* param, SDL_TimerID, Uint32) {
     return 0; // one-shot
 }
 
-// GR2port: where the bindings last put a stick axis of a gamepad, -127 to 127.
+// GRRport: where the bindings last put a stick axis of a gamepad, -127 to 127.
 static s16 OutputPosition(u8 gamepad_index, SDL_GamepadAxis axis) {
     const auto& outputs = output_arrays[gamepad_index].data;
     const auto it = std::ranges::find(outputs, ControllerOutput(SDL_GAMEPAD_BUTTON_INVALID, axis));

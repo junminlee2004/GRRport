@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Based on imgui_impl_sdl3.cpp from Dear ImGui repository
@@ -12,7 +12,7 @@
 #include "input/controller.h"
 #include "input/input_handler.h"
 #include "sdl_window.h"
-#include "video_core/gr2port/imgui_relay.h"
+#include "video_core/grrport/imgui_relay.h"
 
 // SDL
 #include <SDL3/SDL.h>
@@ -672,7 +672,7 @@ static void UpdateMouseCursor() {
         bool wasCursorVisible = SDL_CursorVisible();
         SDL_HideCursor();
 
-        if (wasCursorVisible && !Gr2Port::ImGuiRelay::WarpBack()) {
+        if (wasCursorVisible && !GrrPort::ImGuiRelay::WarpBack()) {
             SDL_WarpMouseInWindow(SDL_GetKeyboardFocus(), bd->prev_mouse_pos.x,
                                   bd->prev_mouse_pos.y); // Force refresh the cursor state
         }

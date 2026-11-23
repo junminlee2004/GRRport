@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Based on imgui_impl_vulkan.cpp from Dear ImGui repository
@@ -10,7 +10,7 @@
 #include <imgui.h>
 
 #include "imgui_impl_vulkan.h"
-#include "video_core/gr2port/imgui_relay.h"
+#include "video_core/grrport/imgui_relay.h"
 
 #ifndef IM_MAX
 #define IM_MAX(A, B) (((A) >= (B)) ? (A) : (B))
@@ -484,7 +484,7 @@ void RemoveTexture(ImTextureID texture) {
     VkData* bd = GetBackendData();
     const InitInfo& v = bd->init_info;
     CheckVkErr(v.device.freeDescriptorSets(bd->descriptor_pool, {texture->descriptor_set}));
-    Gr2Port::ImGuiRelay::Forget(texture);
+    GrrPort::ImGuiRelay::Forget(texture);
     delete texture;
 }
 

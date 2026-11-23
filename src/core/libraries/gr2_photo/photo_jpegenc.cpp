@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include "core/libraries/jpeg/jpeg_error.h"
 #include "core/libraries/jpeg/jpegenc.h"
 #include "core/libraries/libs.h"
-#include "video_core/gr2port/photo.h"
+#include "video_core/grrport/photo.h"
 #include "video_core/texture_cache/photo_readback.h"
 
 namespace Libraries::Gr2Photo::JpegEnc {
@@ -121,7 +121,7 @@ static s32 ValidateJpecEngHandle(OrbisJpegEncHandle handle) {
 // wrote back. The pixels of the target itself take its place.
 static void ReadPhotoTarget(const OrbisJpegEncEncodeParam* param) {
     VideoCore::PhotoReadback::Frame frame;
-    if (!Gr2Port::Photo::Read(frame.pixels, frame.width, frame.height, frame.pitch) &&
+    if (!GrrPort::Photo::Read(frame.pixels, frame.width, frame.height, frame.pitch) &&
         !VideoCore::PhotoReadback::Download(frame)) {
         LOG_WARNING(Lib_Jpeg, "No photo target to read, encoding the guest buffer as it is");
         return;

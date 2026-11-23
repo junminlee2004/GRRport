@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -8,10 +8,10 @@
 #include <string>
 #include <string_view>
 
-// GR2port starts only Gravity Rush 2 v1.11, from the executable's own folder: the game and its
+// GRRport starts only Gravity Rush 2 v1.11, from the executable's own folder: the game and its
 // update as CUSAxxxxx and CUSAxxxxx-patch, or one with the update copied over it, each a folder or
 // a .zar archive. The checks run at every start.
-namespace Gr2Port::GameCheck {
+namespace GrrPort::GameCheck {
 
 struct Game {
     /// The game's folder or .zar archive; the emulator finds the update beside it.
@@ -33,4 +33,4 @@ std::string TitleId();
 /// The Gravity Rush 2 patch XML built into the executable.
 std::string_view PatchXml();
 
-} // namespace Gr2Port::GameCheck
+} // namespace GrrPort::GameCheck

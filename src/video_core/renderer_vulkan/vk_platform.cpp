@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Include the vulkan platform specific header
@@ -23,7 +23,7 @@
 #include "core/emulator_settings.h"
 #include "sdl_window.h"
 #include "video_core/gr2_fsr3/dlss_streamline.h"
-#include "video_core/gr2port/overlays.h"
+#include "video_core/grrport/overlays.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 
 #ifdef __APPLE__
@@ -417,7 +417,7 @@ vk::UniqueInstance CreateInstance(Frontend::WindowSystemType window_type, bool e
         },
     };
 
-    const Gr2Port::OverlaysOutOfInstance overlays_out;
+    const GrrPort::OverlaysOutOfInstance overlays_out;
     auto [instance_result, instance] = vk::createInstanceUnique(instance_ci_chain.get());
     ASSERT_MSG(instance_result == vk::Result::eSuccess, "Failed to create instance: {}",
                vk::to_string(instance_result));

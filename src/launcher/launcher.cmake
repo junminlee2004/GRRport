@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright 2026 GR2port
+# SPDX-FileCopyrightText: Copyright 2026 GRRport
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 if (WIN32)
@@ -25,10 +25,10 @@ if (WIN32)
     set_target_properties(shadps4 PROPERTIES OUTPUT_NAME "Gravity Rush Remastered™" WIN32_EXECUTABLE TRUE)
     if (MSVC)
         # The Setup dialog's controls take the themed look of version 6 of the common controls.
-        string(CONCAT GR2PORT_COMMON_CONTROLS
+        string(CONCAT GRRPORT_COMMON_CONTROLS
             "/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' "
             "version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' "
             "language='*'")
-        target_link_options(shadps4 PRIVATE /ENTRY:mainCRTStartup "${GR2PORT_COMMON_CONTROLS}")
+        target_link_options(shadps4 PRIVATE /ENTRY:mainCRTStartup "${GRRPORT_COMMON_CONTROLS}")
     endif()
 endif()

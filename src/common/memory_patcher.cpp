@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -147,7 +147,7 @@ void ApplyPatchesFromXML(std::filesystem::path path, std::string_view text = {})
              it != patchXML.children().end(); ++it) {
 
             if (std::string(it->name()) == "Metadata") {
-                if (Gr2Port::GamePatches::IsEnabled(
+                if (GrrPort::GamePatches::IsEnabled(
                         it->attribute("Name").value(), it->attribute("Category").value(),
                         std::string(it->attribute("isEnabled").value()) == "true")) {
                     std::string currentPatchName = it->attribute("Name").value();
@@ -232,7 +232,7 @@ void OnGameLoaded() {
         ApplyPatchesFromXML(patch_file);
     } else if (EmulatorState::GetInstance()->IsAutoPatchesLoadEnabled()) {
         // The Gravity Rush 2 patches are built into the executable; no patch folder is read.
-        ApplyPatchesFromXML({}, Gr2Port::GameCheck::PatchXml());
+        ApplyPatchesFromXML({}, GrrPort::GameCheck::PatchXml());
     }
     ApplyPendingPatches();
 }

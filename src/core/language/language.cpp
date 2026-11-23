@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
@@ -18,9 +18,9 @@
 #include <windows.h>
 #endif
 
-CMRC_DECLARE(gr2port_languages);
+CMRC_DECLARE(grrport_languages);
 
-namespace Gr2Port::Language {
+namespace GrrPort::Language {
 
 namespace {
 
@@ -38,7 +38,7 @@ int g_current = -1;
 std::unordered_map<std::string, std::string> g_table;
 
 std::optional<nlohmann::json> ReadFile(int console_language) {
-    const cmrc::embedded_filesystem files = cmrc::gr2port_languages::get_filesystem();
+    const cmrc::embedded_filesystem files = cmrc::grrport_languages::get_filesystem();
     const std::string path = fmt::format("src/resources/languages/{}.json", console_language);
     if (!files.exists(path)) {
         return std::nullopt;
@@ -46,7 +46,7 @@ std::optional<nlohmann::json> ReadFile(int console_language) {
     const cmrc::file file = files.open(path);
     nlohmann::json root = nlohmann::json::parse(file.begin(), file.end(), nullptr, false);
     if (!root.is_object()) {
-        LOG_ERROR(Loader, "GR2port: the language table {} is not a JSON object", path);
+        LOG_ERROR(Loader, "GRRport: the language table {} is not a JSON object", path);
         return std::nullopt;
     }
     return root;
@@ -186,4 +186,4 @@ std::wstring WideName(int console_language) {
 }
 #endif
 
-} // namespace Gr2Port::Language
+} // namespace GrrPort::Language

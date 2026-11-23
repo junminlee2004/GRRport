@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -14,7 +14,7 @@
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "input/game_functions.h"
 #include "input/input_handler.h"
-#include "video_core/gr2port/settings.h"
+#include "video_core/grrport/settings.h"
 
 namespace PromptPacks::Keyboard {
 
@@ -223,7 +223,7 @@ std::map<std::string, Label> BoundLabels() {
     const std::string serial{Common::ElfInfo::Instance().GameSerial()};
     const auto path =
         Input::GetInputConfigFile(EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : serial);
-    const u32 type = Gr2Port::Settings::Get().mouse.control_type;
+    const u32 type = GrrPort::Settings::Get().mouse.control_type;
     std::map<std::string, Label> labels;
     std::map<std::string, Label> outputs;
     std::ifstream in{path};

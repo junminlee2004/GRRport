@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -22,7 +22,7 @@
 #include "video_core/buffer_cache/region_manager.h"
 #include "video_core/buffer_cache/stream_copy_lane.h"
 #include "video_core/gr2_fsr3/gr2_fsr3.h"
-#include "video_core/gr2port/emulated_gpu.h"
+#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
@@ -101,7 +101,7 @@ Rasterizer::Rasterizer(const Instance& instance_, Scheduler& scheduler_, Runtime
     if (!EmulatorSettings.IsNullGPU()) {
         liverpool->BindRasterizer(this);
     }
-    Gr2Port::EmulatedGpu::Start(liverpool);
+    GrrPort::EmulatedGpu::Start(liverpool);
     memory->SetRasterizer(this);
     auto& skipcache = Skipcache::Framework::Instance();
     const u32 sc_mode = EmulatorSettings.GetAdaptiveSkipCachesMode();

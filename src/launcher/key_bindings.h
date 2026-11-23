@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -13,11 +13,11 @@
 
 // The keys of the game's functions (Input::GameFunctions), one input config key name per function
 // in its order, empty for none.
-namespace Gr2Port::Launcher {
+namespace GrrPort::Launcher {
 
 using KeyBindings = std::vector<std::string>;
 
-/// GR2port's default keys.
+/// GRRport's default keys.
 KeyBindings DefaultKeyBindings();
 
 /// The keys of the input config's gr2_ lines; the default keys when it has none.
@@ -31,4 +31,4 @@ bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys)
 /// Returns the edited keys on OK.
 std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys, u32 control_type);
 
-} // namespace Gr2Port::Launcher
+} // namespace GrrPort::Launcher

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -70,7 +70,7 @@
 #define MOTION_SHAKE 0x02000000
 #define MOUSE_GYRO_HOLD 0x04000000
 
-// GR2port: the game functions whose pad inputs depend on the game's control type.
+// GRRport: the game functions whose pad inputs depend on the game's control type.
 #define GR2_EVADE 0x08000000
 #define GR2_NORMAL_STYLE 0x08000001
 #define GR2_LUNAR_STYLE 0x08000002

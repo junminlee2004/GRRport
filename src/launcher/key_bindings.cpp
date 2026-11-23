@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -18,13 +18,13 @@
 #include "input/input_handler.h"
 #include "launcher/key_bindings.h"
 
-namespace Gr2Port::Launcher {
+namespace GrrPort::Launcher {
 
 namespace {
 
 namespace Game = Input::GameFunctions;
 
-constexpr const wchar_t* CaptureClass = L"GR2portKeyCapture";
+constexpr const wchar_t* CaptureClass = L"GRRportKeyCapture";
 
 // Pixels at 96 DPI in the dialog's client area.
 constexpr int ClientWidth = 560;
@@ -67,7 +67,7 @@ struct Editor {
 
 // English text in the language in use, with each {N} replaced by values[N].
 std::wstring Tr(std::wstring_view english, const std::vector<std::wstring>& values = {}) {
-    return Gr2Port::Language::Text(english, values);
+    return GrrPort::Language::Text(english, values);
 }
 
 std::wstring Wide(std::string_view text) {
@@ -737,4 +737,4 @@ std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys, 
     return editor.keys;
 }
 
-} // namespace Gr2Port::Launcher
+} // namespace GrrPort::Launcher

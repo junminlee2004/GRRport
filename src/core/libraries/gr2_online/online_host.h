@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -62,7 +62,7 @@ struct Server {
     int port;
 };
 
-/// Where the game's requests go: GR2port's server, at httpHostOverridePort of the "GR2Fork"
+/// Where the game's requests go: GRRport's server, at httpHostOverridePort of the "GR2Fork"
 /// section from the per-game file or config.json, else 8443. Read once.
 const Server& GetServer();
 

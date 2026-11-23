@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -9,9 +9,9 @@
 #include "core/emulator_settings.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
-#include "video_core/gr2port/settings.h"
+#include "video_core/grrport/settings.h"
 
-namespace Gr2Port::GamePatches {
+namespace GrrPort::GamePatches {
 
 namespace {
 
@@ -138,4 +138,4 @@ bool HalloweenItems() {
     return Settings::Get().game.halloween_items;
 }
 
-} // namespace Gr2Port::GamePatches
+} // namespace GrrPort::GamePatches

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -9,7 +9,7 @@
 #include "core/emulator_settings.h"
 #include "imgui/renderer/imgui_core.h"
 #include "sdl_window.h"
-#include "video_core/gr2port/emulated_gpu.h"
+#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 
@@ -25,8 +25,8 @@ Swapchain::Swapchain(const Instance& instance_, const Frontend::WindowSDL& windo
     FindPresentFormat();
     FindPresentMode();
 
-    // GR2port: the window presents only while GR2fork's renderer runs.
-    if (Gr2Port::EmulatedGpu::Wanted()) {
+    // GRRport: the window presents only while GR2fork's renderer runs.
+    if (GrrPort::EmulatedGpu::Wanted()) {
         Create(window.GetWidth(), window.GetHeight());
     } else {
         SetSurfaceProperties();

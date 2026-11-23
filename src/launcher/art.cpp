@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <windows.h>
@@ -11,7 +11,7 @@
 
 CMRC_DECLARE(launcher);
 
-namespace Gr2Port::Launcher {
+namespace GrrPort::Launcher {
 
 namespace {
 
@@ -40,7 +40,7 @@ std::unique_ptr<Gdiplus::Bitmap> Decode(const char* name) {
     decoded.reset();
     stream->Release();
     if (copy == nullptr || copy->GetLastStatus() != Gdiplus::Ok) {
-        LOG_ERROR(Frontend, "GR2port: the launcher cannot decode {}", name);
+        LOG_ERROR(Frontend, "GRRport: the launcher cannot decode {}", name);
         return nullptr;
     }
     return copy;
@@ -51,7 +51,7 @@ std::unique_ptr<Gdiplus::Bitmap> Decode(const char* name) {
 Art::Art() {
     const Gdiplus::GdiplusStartupInput input;
     if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) {
-        LOG_ERROR(Frontend, "GR2port: GDI+ does not start");
+        LOG_ERROR(Frontend, "GRRport: GDI+ does not start");
         token = 0;
         return;
     }
@@ -125,4 +125,4 @@ HBITMAP Art::Render(int width, int height, const std::function<void(Gdiplus::Gra
     return bitmap;
 }
 
-} // namespace Gr2Port::Launcher
+} // namespace GrrPort::Launcher

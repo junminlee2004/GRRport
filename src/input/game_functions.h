@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -39,7 +39,7 @@ struct Function {
     std::array<std::string_view, TypeCount> pad;
     /// The pad output it binds in every type, or empty when the type decides at each press.
     std::string_view output;
-    /// Its key in GR2port's default input config, or empty for none.
+    /// Its key in GRRport's default input config, or empty for none.
     std::string_view key;
 };
 

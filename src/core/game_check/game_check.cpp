@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -21,9 +21,9 @@
 #include "core/language/language.h"
 #include "core/loader/elf.h"
 
-CMRC_DECLARE(gr2port_patches);
+CMRC_DECLARE(grrport_patches);
 
-namespace Gr2Port::GameCheck {
+namespace GrrPort::GameCheck {
 
 namespace {
 
@@ -102,7 +102,7 @@ std::string Say(std::string_view english, const Args&... args) {
 }
 
 void Tell(const std::string& text) {
-    LOG_ERROR(Loader, "GR2port: {}", text);
+    LOG_ERROR(Loader, "GRRport: {}", text);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Gravity Rush 2", text.c_str(), nullptr);
 }
 
@@ -206,7 +206,7 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
                           const std::optional<std::filesystem::path>& update_root) {
     const std::string update_name = id + "-patch";
     if (!root) {
-        Tell(Say("No {} folder found beside {}. GR2port needs the game as well as its update: "
+        Tell(Say("No {} folder found beside {}. GRRport needs the game as well as its update: "
                  "put the game beside it as {}, or copy the update over the game folder.\n\n{}",
                  id, update_name, id, Language::Text(PkgNote)));
         return std::nullopt;
@@ -223,14 +223,14 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     // Without an update beside the game, the update is copied over it and its version shows it.
     if (update == nullptr) {
         if (const auto version = AppVersion(*game); version && *version != Version) {
-            Tell(Say("No {} folder found. {} holds version {} of the game, and GR2port needs "
+            Tell(Say("No {} folder found. {} holds version {} of the game, and GRRport needs "
                      "the 1.11 update: put it beside the game as {}, or copy it over the game "
                      "folder.\n\n{}",
                      update_name, id, *version, update_name, Language::Text(PkgNote)));
             return std::nullopt;
         }
     } else if (const auto version = AppVersion(*update); version && *version != Version) {
-        Tell(Say("The update in {} is version {}. GR2port needs Gravity Rush 2 update 1.11.",
+        Tell(Say("The update in {} is version {}. GRRport needs Gravity Rush 2 update 1.11.",
                  update_name, *version));
         return std::nullopt;
     }
@@ -247,7 +247,7 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     }
     if (!EbootFits(*eboot)) {
         Tell(Say("Your game files are corrupted: eboot.bin in {} is not the Gravity Rush 2 "
-                 "v1.11 eboot.bin that GR2port's patches fit.",
+                 "v1.11 eboot.bin that GRRport's patches fit.",
                  eboot == update.get() ? update_name : id));
         return std::nullopt;
     }
@@ -272,7 +272,7 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     const bool loose_files = all(Form::Folder);
     g_loose_files.store(loose_files, std::memory_order_relaxed);
     g_title_id = id;
-    LOG_INFO(Loader, "GR2port: Gravity Rush 2 v1.11 {} in {}, {}", id,
+    LOG_INFO(Loader, "GRRport: Gravity Rush 2 v1.11 {} in {}, {}", id,
              Common::FS::PathToUTF8String(*root), loose_files ? "loose files" : "archives");
     return Game{*root, loose_files};
 }
@@ -307,8 +307,8 @@ std::string TitleId() {
 }
 
 std::string_view PatchXml() {
-    const cmrc::file file = cmrc::gr2port_patches::get_filesystem().open(PatchFile);
+    const cmrc::file file = cmrc::grrport_patches::get_filesystem().open(PatchFile);
     return std::string_view{file.begin(), file.size()};
 }
 
-} // namespace Gr2Port::GameCheck
+} // namespace GrrPort::GameCheck

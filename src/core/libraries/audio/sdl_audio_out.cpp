@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -227,7 +227,7 @@ private:
 
         const s64 time_diff = static_cast<s64>(current_time - next_output_time);
 
-        // GR2port: a time far ahead of the schedule is a clock that went back, as when the thread
+        // GRRport: a time far ahead of the schedule is a clock that went back, as when the thread
         // moves to a CPU whose counter lags the others; a sleep for it is a gap in the sound.
         if (std::abs(time_diff) > static_cast<s64>(TIMING_RESYNC_THRESHOLD_US)) [[unlikely]] {
             // We're far behind - resync

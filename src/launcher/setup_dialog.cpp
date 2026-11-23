@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -40,16 +40,16 @@
 #include "launcher/avatar.h"
 #include "launcher/key_bindings.h"
 #include "launcher/setup_dialog.h"
-#include "video_core/gr2port/settings.h"
+#include "video_core/grrport/settings.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 
-namespace Gr2Port::Launcher {
+namespace GrrPort::Launcher {
 
 namespace {
 
-constexpr const wchar_t* PageClass = L"GR2portSetupPage";
+constexpr const wchar_t* PageClass = L"GRRportSetupPage";
 
 // Pixels at 96 DPI in the dialog's client area, measured from Rise of the Tomb Raider's Setup
 // dialog.
@@ -1248,7 +1248,7 @@ bool Integrated(IDXGIAdapter1* adapter) {
     return unified;
 }
 
-// The GPU GR2port draws with, as it picks one: the first that is not integrated, else the first;
+// The GPU GRRport draws with, as it picks one: the first that is not integrated, else the first;
 // none when DXGI lists no hardware adapter.
 VideoCard FindVideoCard() {
     IDXGIFactory1* factory = nullptr;
@@ -2072,4 +2072,4 @@ void ShowSetup(HWND owner, const Art& art) {
     }
 }
 
-} // namespace Gr2Port::Launcher
+} // namespace GrrPort::Launcher

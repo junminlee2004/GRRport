@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -19,11 +19,11 @@
 #include "launcher/launcher.h"
 #include "launcher/setup_dialog.h"
 
-namespace Gr2Port::Launcher {
+namespace GrrPort::Launcher {
 
 namespace {
 
-constexpr const wchar_t* WindowClass = L"GR2portLauncher";
+constexpr const wchar_t* WindowClass = L"GRRportLauncher";
 constexpr const wchar_t* Title = L"Gravity Rush 2";
 
 // Pixels at 96 DPI, measured from Rise of the Tomb Raider's launcher.
@@ -79,7 +79,7 @@ int Scaled(const State& state, int value) {
 
 std::wstring VersionText() {
     const std::string_view revision{Common::g_scm_rev};
-    std::wstring text = L"GR2port";
+    std::wstring text = L"GRRport";
     if (!revision.empty()) {
         text += L" build ";
         for (const char c : revision.substr(0, 8)) {
@@ -426,7 +426,7 @@ bool Run() {
                                             WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 0, 0, Width,
                                             Height, nullptr, nullptr, instance, &state);
         if (window == nullptr) {
-            LOG_ERROR(Frontend, "GR2port: no launcher window, starting the game");
+            LOG_ERROR(Frontend, "GRRport: no launcher window, starting the game");
         } else {
             state.dpi = GetDpiForWindow(window);
             Center(window, state);
@@ -448,4 +448,4 @@ bool Run() {
     return play;
 }
 
-} // namespace Gr2Port::Launcher
+} // namespace GrrPort::Launcher

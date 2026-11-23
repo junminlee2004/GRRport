@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -588,7 +588,7 @@ int PS4_SYSV_ABI sceAppContentTemporaryDataMount2(OrbisAppContentTemporaryDataOp
         return ORBIS_APP_CONTENT_ERROR_PARAMETER;
     }
 
-    // GR2port keeps no temporary data folder; Gravity Rush 2 does not ask for one.
+    // GRRport keeps no temporary data folder; Gravity Rush 2 does not ask for one.
     LOG_WARNING(Lib_AppContent, "option = {}: no temporary data folder", option);
     return ORBIS_APP_CONTENT_ERROR_NOT_FOUND;
 }

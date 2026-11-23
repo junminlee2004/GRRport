@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -12,7 +12,7 @@
 
 // Which of the built-in Gravity Rush 2 patches apply. The launcher's settings decide for every
 // patch, whatever the patch file's isEnabled flags say.
-namespace Gr2Port::GamePatches {
+namespace GrrPort::GamePatches {
 
 struct FrameRate {
     u32 fps;
@@ -100,4 +100,4 @@ float AspectRatio();
 /// Whether the Halloween photo items mod pack is on.
 bool HalloweenItems();
 
-} // namespace Gr2Port::GamePatches
+} // namespace GrrPort::GamePatches

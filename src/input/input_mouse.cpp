@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
-// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
@@ -15,8 +15,8 @@
 #include "input/mouse_look.h"
 #include "input_mouse.h"
 
+#include <GRRport.h>
 #include <common/singleton.h>
-#include <GR2port.h>
 #include "SDL3/SDL.h"
 
 extern Frontend::WindowSDL* g_window;
@@ -231,7 +231,7 @@ void EmulateJoystick(GameController* controller, u32 interval) {
     float angle = atan2(d_y, d_x);
     float a_x = cos(angle) * output_speed, a_y = sin(angle) * output_speed;
 
-    // GR2port: a still mouse centres the stick once, so a pad's stick keeps working beside it.
+    // GRRport: a still mouse centres the stick once, so a pad's stick keeps working beside it.
     // While a camera takes the mouse directly, the mouse does not move the stick.
     static bool moved = false;
     if (MouseLook::Add(d_x, d_y)) {
