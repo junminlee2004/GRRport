@@ -30,12 +30,12 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName", "\0"
-            VALUE "FileDescription", "Gravity Rush 2\0"
+            VALUE "FileDescription", "Gravity Rush Remastered\0"
             VALUE "FileVersion", xstr(EMULATOR_VERSION_MAJOR) "." xstr(EMULATOR_VERSION_MINOR) "." xstr(EMULATOR_VERSION_PATCH) ".0\0"
-            VALUE "InternalName", "Gravity Rush 2\0"
+            VALUE "InternalName", "Gravity Rush Remastered\0"
             VALUE "LegalCopyright", "Copyright 2025 shadPS4 Team\0"
-            VALUE "OriginalFilename", "Gravity Rush 2™.exe\0"
-            VALUE "ProductName", "Gravity Rush 2\0"
+            VALUE "OriginalFilename", "Gravity Rush Remastered™.exe\0"
+            VALUE "ProductName", "Gravity Rush Remastered\0"
             VALUE "ProductVersion", xstr(EMULATOR_VERSION_MAJOR) "." xstr(EMULATOR_VERSION_MINOR) "." xstr(EMULATOR_VERSION_PATCH) ".0\0"
         END
     END

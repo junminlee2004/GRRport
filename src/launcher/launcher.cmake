@@ -22,7 +22,7 @@ if (WIN32)
     target_link_libraries(shadps4 PRIVATE res::launcher comctl32 gdiplus shlwapi)
 
     # The game's name, and a Windows program: the launcher is its first window, with no console.
-    set_target_properties(shadps4 PROPERTIES OUTPUT_NAME "Gravity Rush 2™" WIN32_EXECUTABLE TRUE)
+    set_target_properties(shadps4 PROPERTIES OUTPUT_NAME "Gravity Rush Remastered™" WIN32_EXECUTABLE TRUE)
     if (MSVC)
         # The Setup dialog's controls take the themed look of version 6 of the common controls.
         string(CONCAT GR2PORT_COMMON_CONTROLS
