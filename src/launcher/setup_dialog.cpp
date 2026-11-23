@@ -1465,7 +1465,7 @@ void ShowLanguage(const Dialog& dialog, int language) {
 void Build(HWND window, Dialog& dialog) {
     g_texts.clear();
     g_items.clear();
-    SetText(window, L"Gravity Rush 2 - Setup");
+    SetText(window, L"Gravity Rush Remastered - Setup");
     dialog.dpi = GetDpiForWindow(window);
     dialog.font =
         CreateFontW(-MulDiv(8, static_cast<int>(dialog.dpi), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
@@ -2049,11 +2049,11 @@ void ShowSetup(HWND owner, const Art& art) {
         DLGTEMPLATE header;
         WORD menu;
         WORD window_class;
-        wchar_t title[24];
+        wchar_t title[32];
     };
     Template dialog_template{};
     dialog_template.header.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
-    wcscpy_s(dialog_template.title, L"Gravity Rush 2 - Setup");
+    wcscpy_s(dialog_template.title, L"Gravity Rush Remastered - Setup");
 
     Dialog dialog;
     dialog.art = &art;

@@ -24,7 +24,7 @@ namespace GrrPort::Launcher {
 namespace {
 
 constexpr const wchar_t* WindowClass = L"GRRportLauncher";
-constexpr const wchar_t* Title = L"Gravity Rush 2";
+constexpr const wchar_t* Title = L"Gravity Rush Remastered";
 
 // Pixels at 96 DPI, measured from Rise of the Tomb Raider's launcher.
 constexpr int Width = 790;
