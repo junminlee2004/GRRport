@@ -178,7 +178,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    // GRRport starts only Gravity Rush 2 v1.11 from its own folder, and checks the dump each time.
+    // GRRport starts only Gravity Rush Remastered beside the executable, checked at every start.
     const std::optional<GrrPort::GameCheck::Game> game = GrrPort::GameCheck::Find();
     if (!game) {
         return 1;

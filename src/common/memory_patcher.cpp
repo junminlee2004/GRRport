@@ -231,8 +231,10 @@ void OnGameLoaded() {
     if (!patch_file.empty()) {
         ApplyPatchesFromXML(patch_file);
     } else if (EmulatorState::GetInstance()->IsAutoPatchesLoadEnabled()) {
-        // The Gravity Rush 2 patches are built into the executable; no patch folder is read.
-        ApplyPatchesFromXML({}, GrrPort::GameCheck::PatchXml());
+        // The game's patches are built into the executable; no patch folder is read.
+        if (const std::string_view xml = GrrPort::GameCheck::PatchXml(); !xml.empty()) {
+            ApplyPatchesFromXML({}, xml);
+        }
     }
     ApplyPendingPatches();
 }

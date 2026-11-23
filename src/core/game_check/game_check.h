@@ -8,29 +8,27 @@
 #include <string>
 #include <string_view>
 
-// GRRport starts only Gravity Rush 2 v1.11, from the executable's own folder: the game and its
-// update as CUSAxxxxx and CUSAxxxxx-patch, or one with the update copied over it, each a folder or
-// a .zar archive. The checks run at every start.
+// GRRport starts only Gravity Rush Remastered, from the executable's own folder: the game as
+// CUSAxxxxx, a folder or a .zar archive, with an update beside it as CUSAxxxxx-patch or copied
+// over it. The check runs at every start.
 namespace GrrPort::GameCheck {
 
 struct Game {
-    /// The game's folder or .zar archive; the emulator finds the update beside it.
+    /// The game's folder or .zar archive; the loader finds the update beside it.
     std::filesystem::path root;
-    /// The four .psarc archives are extracted to folders of their names.
-    bool loose_files = false;
 };
 
 /// Finds the game and checks the dump. On a problem, tells the player in a message box and
 /// returns nothing.
 std::optional<Game> Find();
 
-/// Whether Find found the four archives extracted to folders.
+/// Always false: Gravity Rush Remastered has no loose files patch.
 bool LooseFiles();
 
-/// The title ID of the game Find found, such as CUSA04943.
+/// The title ID of the game Find found, such as CUSA01130.
 std::string TitleId();
 
-/// The Gravity Rush 2 patch XML built into the executable.
+/// The patch XML built into the executable, empty while Gravity Rush Remastered has none.
 std::string_view PatchXml();
 
 } // namespace GrrPort::GameCheck
