@@ -11,6 +11,7 @@
 #include <dlfcn.h>
 #endif
 
+#include "common/gravity_rush.h"
 #include "common/logging/log.h"
 #include "video_core/grrport/overlays.h"
 
@@ -23,6 +24,11 @@ namespace {
 constexpr std::array<const char*, 2> LayerSwitches{"DISABLE_RTSS_LAYER", "DISABLE_MANGOHUD"};
 
 std::atomic<bool> g_logged_hooks{false};
+
+// GRRport's own renderer, and with it a second Vulkan device, runs only for Gravity Rush 2.
+bool TwoDevices() {
+    return Common::IsGravityRush2();
+}
 
 // The Vulkan loader reads the process environment itself, so on Windows these go through the
 // Win32 block rather than the C runtime's copy.
@@ -54,7 +60,10 @@ void WriteVariable(const char* name, const std::optional<std::string>& value) {
 
 } // namespace
 
-OverlaysOutOfInstance::OverlaysOutOfInstance() {
+OverlaysOutOfInstance::OverlaysOutOfInstance() : active{TwoDevices()} {
+    if (!active) {
+        return;
+    }
     for (std::size_t i = 0; i < LayerSwitches.size(); i++) {
         saved[i] = ReadVariable(LayerSwitches[i]);
         WriteVariable(LayerSwitches[i], "1");
@@ -62,6 +71,9 @@ OverlaysOutOfInstance::OverlaysOutOfInstance() {
 }
 
 OverlaysOutOfInstance::~OverlaysOutOfInstance() {
+    if (!active) {
+        return;
+    }
     for (std::size_t i = 0; i < LayerSwitches.size(); i++) {
         WriteVariable(LayerSwitches[i], saved[i]);
     }
@@ -71,7 +83,7 @@ bool OverlayHooksEveryDevice() {
 #ifdef _WIN32
     // RTSS's hooks come in through its global window hook and catch every device's present,
     // whichever instance its layer is in; drawing on the emulator's device faults the driver.
-    const bool hooked = GetModuleHandleW(L"RTSSHooks64.dll") != nullptr;
+    const bool hooked = TwoDevices() && GetModuleHandleW(L"RTSSHooks64.dll") != nullptr;
     if (hooked && !g_logged_hooks.exchange(true)) {
         LOG_INFO(Render_Vulkan, "GRRport: RTSS is in the process, so the emulator's window stops "
                                 "presenting and RTSS draws on GRRport's");
