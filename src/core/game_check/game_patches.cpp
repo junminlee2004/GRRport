@@ -76,6 +76,21 @@ int ResolutionDmem() {
     return 0;
 }
 
+// Whether the built-in patch file holds a patch of this name.
+bool HasPatch(std::string_view name) {
+    pugi::xml_document doc;
+    const std::string_view xml = GameCheck::PatchXml();
+    if (name.empty() || !doc.load_buffer(xml.data(), xml.size())) {
+        return false;
+    }
+    for (const pugi::xml_node patch : doc.child("Patch").children("Metadata")) {
+        if (name == patch.attribute("Name").value()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 std::vector<Extra> Extras() {
@@ -117,8 +132,9 @@ bool IsEnabled(std::string_view name, std::string_view category, bool listed_on)
 
 void ApplySettings() {
     const u32 fps = Settings::Get().game.frame_rate;
-    // The game's own 30 frames run with the PS4's 60 Hz vblank.
-    EmulatorSettings.SetVblankFrequency(FrameRatePatch(fps).empty() ? 60 : fps, true);
+    // The game's own 30 frames run with the PS4's 60 Hz vblank, as does a rate the patch file has
+    // no patch for.
+    EmulatorSettings.SetVblankFrequency(HasPatch(FrameRatePatch(fps)) ? fps : 60, true);
     const int dmem = ResolutionDmem();
     if (dmem > EmulatorSettings.GetExtraDmemInMBytes()) {
         EmulatorSettings.SetExtraDmemInMBytes(dmem, true);
