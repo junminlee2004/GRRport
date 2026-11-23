@@ -29,8 +29,12 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/frame_stats.h
     ${CMAKE_CURRENT_LIST_DIR}/glass.cpp
     ${CMAKE_CURRENT_LIST_DIR}/glass.h
+    ${CMAKE_CURRENT_LIST_DIR}/grr/device.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/grr/device.h
     ${CMAKE_CURRENT_LIST_DIR}/grr/frame_capture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/grr/frame_capture.h
+    ${CMAKE_CURRENT_LIST_DIR}/grr/renderer.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/grr/renderer.h
     ${CMAKE_CURRENT_LIST_DIR}/grrport.cpp
     ${CMAKE_CURRENT_LIST_DIR}/grrport.h
     ${CMAKE_CURRENT_LIST_DIR}/hooks.cpp

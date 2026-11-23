@@ -13,6 +13,7 @@
 
 #include "common/gravity_rush.h"
 #include "common/logging/log.h"
+#include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/overlays.h"
 
 namespace GrrPort {
@@ -25,9 +26,10 @@ constexpr std::array<const char*, 2> LayerSwitches{"DISABLE_RTSS_LAYER", "DISABL
 
 std::atomic<bool> g_logged_hooks{false};
 
-// GRRport's own renderer, and with it a second Vulkan device, runs only for Gravity Rush 2.
+// GRRport's own renderer, and with it a second Vulkan device, runs for Gravity Rush 2, and for
+// Gravity Rush Remastered when its renderer is wanted.
 bool TwoDevices() {
-    return Common::IsGravityRush2();
+    return Common::IsGravityRush2() || Grr::Renderer::Wanted();
 }
 
 // The Vulkan loader reads the process environment itself, so on Windows these go through the

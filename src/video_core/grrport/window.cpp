@@ -79,8 +79,9 @@ void SDLCALL CreateOnMainThread(void*) {
     const int initial_width = static_cast<int>(display.width);
     const int initial_height = static_cast<int>(display.height);
     const SDL_PropertiesID props = SDL_CreateProperties();
-    // "Gravity Rush 2(TM)" in UTF-8.
-    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Gravity Rush 2\xE2\x84\xA2");
+    // "Gravity Rush Remastered(TM)" in UTF-8.
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING,
+                          "Gravity Rush Remastered\xE2\x84\xA2");
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER,
                           SDL_WINDOWPOS_CENTERED_DISPLAY(screen));
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER,

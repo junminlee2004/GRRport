@@ -11,6 +11,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/frame_capture.h"
+#include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/hooks.h"
 
 namespace GrrPort::Grr::FrameCapture {
@@ -33,6 +34,8 @@ constexpr u32 ReportPeriod = 600;
 
 // Draw thread only.
 u32 g_frames = 0;
+// The renderer runs and takes one signal per 3D frame.
+bool g_render = false;
 
 template <typename T>
 T Read(u64 address) {
@@ -63,6 +66,9 @@ void Report(u64 packet) {
 
 void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
     const u64 packet = registers->rdx;
+    if (g_render) {
+        Renderer::OnGameFrame();
+    }
     if (packet != 0 && ++g_frames == ReportPeriod) {
         g_frames = 0;
         Report(packet);
@@ -79,6 +85,10 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return false;
     }
     LOG_INFO(Render_Vulkan, "GRRport: observing Gravity Rush Remastered's 3D frames");
+    if (Renderer::Wanted()) {
+        g_render = true;
+        Renderer::Start();
+    }
     return true;
 }
 

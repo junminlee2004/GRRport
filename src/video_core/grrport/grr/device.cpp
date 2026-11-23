@@ -1,0 +1,278 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <SDL3/SDL_vulkan.h>
+
+#include "common/logging/log.h"
+#include "video_core/grrport/grr/device.h"
+
+namespace GrrPort::Grr {
+
+namespace {
+
+constexpr u32 ApiVersion = VK_API_VERSION_1_2;
+constexpr const char* ValidationLayer = "VK_LAYER_KHRONOS_validation";
+
+template <typename Features>
+struct Need {
+    const char* name;
+    vk::Bool32 Features::* member;
+};
+
+using Features10 = vk::PhysicalDeviceFeatures;
+using Features11 = vk::PhysicalDeviceVulkan11Features;
+using Features12 = vk::PhysicalDeviceVulkan12Features;
+
+// The features the renderer cannot run without, for multi-draw indirect, bindless textures and
+// buffer addresses held as two 32-bit halves. The device enables these, and a GPU without one of
+// them is not picked.
+constexpr std::array Needs10{
+    Need<Features10>{"multiDrawIndirect", &Features10::multiDrawIndirect},
+    Need<Features10>{"drawIndirectFirstInstance", &Features10::drawIndirectFirstInstance},
+    Need<Features10>{"samplerAnisotropy", &Features10::samplerAnisotropy},
+    Need<Features10>{"textureCompressionBC", &Features10::textureCompressionBC},
+};
+constexpr std::array Needs11{
+    Need<Features11>{"shaderDrawParameters", &Features11::shaderDrawParameters},
+};
+constexpr std::array Needs12{
+    Need<Features12>{"shaderSampledImageArrayNonUniformIndexing",
+                     &Features12::shaderSampledImageArrayNonUniformIndexing},
+    Need<Features12>{"descriptorBindingSampledImageUpdateAfterBind",
+                     &Features12::descriptorBindingSampledImageUpdateAfterBind},
+    Need<Features12>{"descriptorBindingUpdateUnusedWhilePending",
+                     &Features12::descriptorBindingUpdateUnusedWhilePending},
+    Need<Features12>{"descriptorBindingPartiallyBound",
+                     &Features12::descriptorBindingPartiallyBound},
+    Need<Features12>{"runtimeDescriptorArray", &Features12::runtimeDescriptorArray},
+    Need<Features12>{"bufferDeviceAddress", &Features12::bufferDeviceAddress},
+};
+
+constexpr std::array NeededExtensions{VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+
+template <typename Features, std::size_t Count>
+void Enable(Features& features, const std::array<Need<Features>, Count>& needs) {
+    for (const Need<Features>& need : needs) {
+        features.*need.member = VK_TRUE;
+    }
+}
+
+void Append(std::string& list, std::string_view name) {
+    if (!list.empty()) {
+        list += ", ";
+    }
+    list += name;
+}
+
+template <typename Features, std::size_t Count>
+void AppendMissing(std::string& list, const Features& supported,
+                   const std::array<Need<Features>, Count>& needs) {
+    for (const Need<Features>& need : needs) {
+        if (supported.*need.member == VK_FALSE) {
+            Append(list, need.name);
+        }
+    }
+}
+
+// The needed features and extensions the GPU lacks, or empty when it has them all.
+std::string Missing(const Device& d, vk::PhysicalDevice gpu) {
+    const auto chain =
+        gpu.getFeatures2<vk::PhysicalDeviceFeatures2, Features11, Features12>(d.dispatch);
+    std::string missing;
+    AppendMissing(missing, chain.get<vk::PhysicalDeviceFeatures2>().features, Needs10);
+    AppendMissing(missing, chain.get<Features11>(), Needs11);
+    AppendMissing(missing, chain.get<Features12>(), Needs12);
+    const auto [result, available] = gpu.enumerateDeviceExtensionProperties(nullptr, d.dispatch);
+    for (const char* extension : NeededExtensions) {
+        const bool found =
+            std::ranges::any_of(available, [extension](const vk::ExtensionProperties& property) {
+                return std::string_view{property.extensionName.data()} == extension;
+            });
+        if (!found) {
+            Append(missing, extension);
+        }
+    }
+    return missing;
+}
+
+// The validation layer checks the renderer's own instance only in runs that set
+// GRRPORT_VALIDATION, and only when the loader finds it.
+bool HasValidation(const Device& d) {
+    if (std::getenv("GRRPORT_VALIDATION") == nullptr) {
+        return false;
+    }
+    const auto [result, layers] = vk::enumerateInstanceLayerProperties(d.dispatch);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    return std::ranges::any_of(layers, [](const vk::LayerProperties& layer) {
+        return std::strcmp(layer.layerName, ValidationLayer) == 0;
+    });
+}
+
+bool CreateInstance(Device& d) {
+    const auto get_proc =
+        reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
+    if (get_proc == nullptr) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no Vulkan loader: {}", SDL_GetError());
+        return false;
+    }
+    d.dispatch.init(get_proc);
+    Uint32 count = 0;
+    const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (extensions == nullptr) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no surface extensions: {}", SDL_GetError());
+        return false;
+    }
+    const vk::ApplicationInfo application{
+        .pApplicationName = "GRRport",
+        .apiVersion = ApiVersion,
+    };
+    const bool validation = HasValidation(d);
+    const vk::InstanceCreateInfo info{
+        .pApplicationInfo = &application,
+        .enabledLayerCount = validation ? 1u : 0u,
+        .ppEnabledLayerNames = &ValidationLayer,
+        .enabledExtensionCount = count,
+        .ppEnabledExtensionNames = extensions,
+    };
+    const auto [result, instance] = vk::createInstance(info, nullptr, d.dispatch);
+    if (result != vk::Result::eSuccess) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no Vulkan instance: {}", vk::to_string(result));
+        return false;
+    }
+    d.instance = instance;
+    d.dispatch.init(instance);
+    if (validation) {
+        LOG_INFO(Render_Vulkan, "GRRport: the validation layer checks the renderer");
+    }
+    return true;
+}
+
+std::optional<u32> PresentFamily(const Device& d, vk::PhysicalDevice gpu) {
+    const auto families = gpu.getQueueFamilyProperties(d.dispatch);
+    for (u32 i = 0; i < families.size(); i++) {
+        if (!(families[i].queueFlags & vk::QueueFlagBits::eGraphics)) {
+            continue;
+        }
+        const auto [result, present] = gpu.getSurfaceSupportKHR(i, d.surface, d.dispatch);
+        if (result == vk::Result::eSuccess && present) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+bool PickGpu(Device& d) {
+    const auto [result, gpus] = d.instance.enumeratePhysicalDevices(d.dispatch);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    bool found = false;
+    for (const vk::PhysicalDevice gpu : gpus) {
+        const auto properties = gpu.getProperties(d.dispatch);
+        const std::string_view name{properties.deviceName.data()};
+        if (properties.apiVersion < ApiVersion) {
+            LOG_INFO(Render_Vulkan, "GRRport: {} has Vulkan {}.{}; the renderer needs 1.2", name,
+                     VK_API_VERSION_MAJOR(properties.apiVersion),
+                     VK_API_VERSION_MINOR(properties.apiVersion));
+            continue;
+        }
+        const std::optional<u32> family = PresentFamily(d, gpu);
+        if (!family) {
+            LOG_INFO(Render_Vulkan, "GRRport: {} cannot present to the window", name);
+            continue;
+        }
+        if (const std::string missing = Missing(d, gpu); !missing.empty()) {
+            LOG_INFO(Render_Vulkan, "GRRport: {} lacks {}", name, missing);
+            continue;
+        }
+        const bool discrete = properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
+        if (!found || discrete) {
+            d.gpu = gpu;
+            d.queue_family = *family;
+            found = true;
+        }
+        if (discrete) {
+            break;
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+bool CreateDevice(SDL_Window* window, Device& d) {
+    if (!CreateInstance(d)) {
+        return false;
+    }
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window, d.instance, nullptr, &surface)) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no surface: {}", SDL_GetError());
+        return false;
+    }
+    d.surface = surface;
+    if (!PickGpu(d)) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no GPU has what the renderer needs");
+        return false;
+    }
+
+    vk::PhysicalDeviceVulkan12Features features12;
+    vk::PhysicalDeviceVulkan11Features features11{.pNext = &features12};
+    vk::PhysicalDeviceFeatures2 features{.pNext = &features11};
+    Enable(features.features, Needs10);
+    Enable(features11, Needs11);
+    Enable(features12, Needs12);
+
+    const float priority = 1.0f;
+    const vk::DeviceQueueCreateInfo queue_info{
+        .queueFamilyIndex = d.queue_family,
+        .queueCount = 1,
+        .pQueuePriorities = &priority,
+    };
+    std::vector<const char*> extensions{NeededExtensions.begin(), NeededExtensions.end()};
+    const auto [extensions_result, available] =
+        d.gpu.enumerateDeviceExtensionProperties(nullptr, d.dispatch);
+    d.memory_budget = std::ranges::any_of(available, [](const vk::ExtensionProperties& extension) {
+        return std::string_view{extension.extensionName.data()} ==
+               VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+    });
+    if (d.memory_budget) {
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
+    const vk::DeviceCreateInfo info{
+        .pNext = &features,
+        .queueCreateInfoCount = 1,
+        .pQueueCreateInfos = &queue_info,
+        .enabledExtensionCount = static_cast<u32>(extensions.size()),
+        .ppEnabledExtensionNames = extensions.data(),
+    };
+    const auto [result, device] = d.gpu.createDevice(info, nullptr, d.dispatch);
+    if (result != vk::Result::eSuccess) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no device: {}", vk::to_string(result));
+        return false;
+    }
+    d.device = device;
+    d.dispatch.init(device);
+    d.queue = device.getQueue(d.queue_family, 0, d.dispatch);
+
+    const auto properties = d.gpu.getProperties(d.dispatch);
+    const auto families = d.gpu.getQueueFamilyProperties(d.dispatch);
+    if (families[d.queue_family].timestampValidBits != 0) {
+        d.timestamp_period = properties.limits.timestampPeriod;
+    }
+    LOG_INFO(Render_Vulkan, "GRRport: renderer device {} with Vulkan {}.{} (queue family {})",
+             properties.deviceName.data(), VK_API_VERSION_MAJOR(properties.apiVersion),
+             VK_API_VERSION_MINOR(properties.apiVersion), d.queue_family);
+    return true;
+}
+
+} // namespace GrrPort::Grr
