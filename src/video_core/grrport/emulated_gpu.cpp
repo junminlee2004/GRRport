@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdlib>
 
+#include "common/gravity_rush.h"
 #include "common/logging/log.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/grrport/emulated_gpu.h"
@@ -40,7 +41,8 @@ void Install(VAddr module_base) {
 
 bool Wanted() {
     static const bool wanted = [] {
-        if (std::getenv("GRRPORT_FORK") != nullptr) {
+        // GRRport's own renderer draws only Gravity Rush 2.
+        if (Common::IsGravityRushRemastered() || std::getenv("GRRPORT_FORK") != nullptr) {
             return true;
         }
         LOG_INFO(Render_Vulkan, "GRRport: GR2fork's renderer is not created");
