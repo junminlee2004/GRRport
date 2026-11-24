@@ -15,9 +15,10 @@
 // write 0 and stencil 0x80. The glow category (0x28, G_BG_Glow_fso) shines by itself: the
 // texture's colour times the material's colour plus the material's alpha times the texture's
 // alpha; alpha 0. The clouds (0x44, G_BG_Cloud_fso) are the texture times the material, blended by
-// that alpha. A draw without a texture samples descriptor 0, white, and shows the tint of its
-// queue category. A contour shell draws its back faces in its colour where its texture's alpha
-// reaches its cut.
+// that alpha. The sky (0x27, G_BG_Sky_fso), drawn into its own target, is the texture's colour
+// times the material's; alpha 0. A draw without a texture samples descriptor 0, white, and shows
+// the tint of its queue category. A contour shell draws its back faces in its colour where its
+// texture's alpha reaches its cut.
 
 layout(set = 0, binding = 0) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
@@ -45,8 +46,10 @@ layout(location = 4) flat in uvec3 pixel;
 layout(location = 0) out vec4 colour;
 layout(location = 1) out float character;
 
-// Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque; the glow and cloud categories.
+// Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque; the sky, glow and cloud
+// categories.
 const uint CategoryBits = 0xffu;
+const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
 const uint CloudCategory = 0x44u;
 const uint DrawContour = 0x80000000u;
@@ -144,6 +147,11 @@ void main() {
     const uint category = flags & CategoryBits;
     if (category == CloudCategory) {
         colour = base * PixelRow(0u, vec4(1.0));
+        character = 0.0;
+        return;
+    }
+    if (category == SkyCategory) {
+        colour = vec4(base.rgb * PixelRow(0u, vec4(1.0)).rgb, 0.0);
         character = 0.0;
         return;
     }

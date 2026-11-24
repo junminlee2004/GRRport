@@ -58,6 +58,23 @@ constexpr u64 CorrectionOn = 0x400;
 constexpr u64 CorrectionGains = 0x404;
 constexpr u64 Saturation = 0x410;
 constexpr u64 ExposureOn = 0x414;
+// The sky pass's settings (FUN_006759f0): the camera's near and far planes, the sky's brightness,
+// the fog switch, its colour, where it starts and ends, where the sky starts and ends showing
+// through it, its curve, and where the ink contours start and end fading; whether the frame runs
+// the pass (FUN_00428de0).
+constexpr u64 CameraNear = 0x130;
+constexpr u64 CameraFar = 0x134;
+constexpr u64 SkyBrightness = 0x38c;
+constexpr u64 FogOn = 0x39c;
+constexpr u64 FogColour = 0x3a0;
+constexpr u64 FogStart = 0x3ac;
+constexpr u64 FogEnd = 0x3b0;
+constexpr u64 FogCurve = 0x3b4;
+constexpr u64 SkyStart = 0x3b8;
+constexpr u64 SkyEnd = 0x3bc;
+constexpr u64 InkFadeStart = 0x3ec;
+constexpr u64 InkFadeEnd = 0x3f0;
+constexpr u64 SkyOn = 0x4bf4;
 // The bloom's blurs across and down (FUN_00670e20), a game global; at most this many are run.
 constexpr u64 BloomBlurs = 0x19e8344;
 constexpr u32 MaxBloomBlurs = 8;
@@ -149,12 +166,16 @@ constexpr u64 ImageBase = 0x400000;
 constexpr u32 PrepassCategory = 0x42;
 // The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes only
 // how much they face the camera, which the renderer keeps to alpha and depth. The clouds
-// (G_BG_Cloud, drawn by FUN_006769c0 after the sky), blended over the scene.
+// (G_BG_Cloud, drawn by FUN_006769c0 after the sky when the frame packet's +0x4c68 is set),
+// blended over the scene. The sky (G_BG_Sky): the bloom pass draws it into a target of its own
+// (FUN_00670e20, its render target set +0x1030), which the sky pass lays behind the scene or
+// blends in with the fog (FUN_006759f0). Both passes bind the texture at +0x78 whatever the
+// item's class (FUN_00442d40, FUN_0044d850).
 constexpr u32 DummyCategory = 0x41;
 constexpr u32 CloudCategory = 0x44;
-// The sky's glow (G_BG_Sky): the bloom pass draws it into a target of its own (FUN_00670e20, its
-// render target set +0x1030), not into the scene, so the scene leaves it out.
-constexpr u32 SkyGlowCategory = 0x27;
+constexpr u64 CloudsOn = 0x4c68;
+constexpr u32 SkyCategory = 0x27;
+constexpr u64 SkyCloudTexture = 0x78;
 
 // The frame packet's shadow pass (FUN_00674b30, run when +0x300 is set): its mode, 2 for four
 // cascades, else one, the light's orthographic view-projection, and each cascade's crop, which
@@ -200,6 +221,8 @@ bool g_checked = false;
 bool g_mesh_items = false;
 std::chrono::nanoseconds g_capture{};
 Scene::Header g_last{};
+// The last frame's sky constants, for the report.
+std::array<std::array<float, 4>, Scene::SkyRows> g_sky{};
 std::array<u32, Categories> g_drawn{};
 std::array<u32, Categories> g_not_drawn{};
 
@@ -330,6 +353,12 @@ const MeshItemClass* FindClass(u64 item) {
 // The descriptor of the texture the item's class draws it with; 0, white, while there is none.
 u32 FindTexture(u64 item, const MeshItemClass& item_class) {
     const u64 texture = item_class.texture != 0 ? Read<u64>(item + item_class.texture) : 0;
+    return texture != 0 ? Textures::Find(texture) : 0;
+}
+
+// The texture the sky and cloud passes bind, whatever the item's class.
+u32 FindSkyCloudTexture(u64 item) {
+    const u64 texture = Read<u64>(item + SkyCloudTexture);
     return texture != 0 ? Textures::Find(texture) : 0;
 }
 
@@ -570,7 +599,8 @@ bool Extend(Scene::CommandRange& commands, u32 command) {
 // Draws range once per draw from first_draw on.
 void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category) {
     Scene::Header& header = out.header;
-    if ((category == DummyCategory && !Extend(header.dummies, header.commands)) ||
+    if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
+        (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands))) {
         header.scattered_commands++;
     }
@@ -761,6 +791,19 @@ float SrgbToLinear(float value) {
     return value > 0.03928f ? std::pow((value + 0.055f) / 1.055f, 2.4f) : value / 12.92f;
 }
 
+// The offset and scale of the curve scale x / (x + offset) that FUN_00672380 and FUN_006759f0 make
+// of a curve setting k: 1 / k and 1 / k + 1, 1 / k - 1 and 1 / k for a negative k, and a curve
+// that leaves x almost as it is for a k near 0.
+std::array<float, 2> Curve(float k) {
+    if (k > 0.0001f) {
+        return {1.0f / k, 1.0f / k + 1.0f};
+    }
+    if (k < -0.0001f) {
+        return {1.0f / k - 1.0f, 1.0f / k};
+    }
+    return {10000.0f, 10001.0f};
+}
+
 // The composite's variant and constants as FUN_00672380 sets them, from the frame's settings and
 // the renderer's exposure, and the bloom's blurs.
 void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
@@ -774,22 +817,13 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
             Read<float>(packet + InkAlpha)};
     c[2] = {bloom[0], bloom[1], bloom[2], Read<float>(packet + CharacterBloom)};
     u32 variant = 0;
-    float tone_offset = 10000.0f;
-    float tone_scale = 10001.0f;
-    if (Read<u8>(packet + ToneOn) != 0) {
-        const float tone = Read<float>(packet + Tone);
-        if (tone > 0.0001f) {
-            tone_offset = 1.0f / tone;
-            tone_scale = tone_offset + 1.0f;
-            variant |= Scene::CompositeTone;
-        } else if (tone < -0.0001f) {
-            tone_scale = 1.0f / tone;
-            tone_offset = tone_scale - 1.0f;
-            variant |= Scene::CompositeTone;
-        }
+    const float tone = Read<u8>(packet + ToneOn) != 0 ? Read<float>(packet + Tone) : 0.0f;
+    if (tone > 0.0001f || tone < -0.0001f) {
+        variant |= Scene::CompositeTone;
     }
+    const std::array<float, 2> curve = Curve(tone);
     const float white = Read<float>(renderer + RendererWhite);
-    c[3] = {tone_offset, tone_scale, Reciprocal(Read<float>(packet + CharacterTone)),
+    c[3] = {curve[0], curve[1], Reciprocal(Read<float>(packet + CharacterTone)),
             Reciprocal(white * white)};
     // The saturation matrix of the luminance weights 0.3086, 0.6094 and 0.082, each input channel
     // scaled by its gain; the identity without correction.
@@ -817,6 +851,29 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     header.exposure = exposure;
     const auto clear = Read<std::array<float, 3>>(packet + ClearColour);
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
+}
+
+// Whether the frame runs the sky pass and its fog, and the pass's constants as FUN_006759f0 sets
+// them.
+void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header) {
+    header.sky_pass = (Read<u32>(packet + SkyOn) != 0 ? Scene::SkyPass : 0) |
+                      (Read<u8>(packet + FogOn) != 0 ? Scene::SkyFog : 0);
+    const float near = Read<float>(packet + CameraNear);
+    const std::array<float, 3> starts{Read<float>(packet + FogStart),
+                                      Read<float>(packet + SkyStart),
+                                      Read<float>(packet + InkFadeStart)};
+    const auto fog = Read<std::array<float, 3>>(packet + FogColour);
+    const std::array<float, 2> curve = Curve(Read<float>(packet + FogCurve));
+    auto& c = frame.sky_constants;
+    c[0] = {starts[0], starts[1], starts[2], near};
+    c[1] = {Reciprocal(Read<float>(packet + FogEnd) - starts[0]),
+            Reciprocal(Read<float>(packet + SkyEnd) - starts[1]),
+            Reciprocal(Read<float>(packet + InkFadeEnd) - starts[2]),
+            1.0f - near / Read<float>(packet + CameraFar)};
+    c[2] = {fog[0], fog[1], fog[2], 0.0f};
+    c[3] = {Read<float>(packet + SkyBrightness), Read<float>(packet + CharacterTone), curve[0],
+            curve[1]};
+    g_sky = c;
 }
 
 bool IsCasterCategory(u32 category) {
@@ -854,6 +911,7 @@ void Capture(u64 packet, u64 renderer) {
     Scene::FrameConstants frame = CaptureCascades(packet, header);
     CaptureLight(packet, block, overflow, frame, header);
     CaptureComposite(packet, renderer, frame, header);
+    CaptureSky(packet, frame, header);
     Output out{
         .header = header,
         .markers = reinterpret_cast<Scene::Marker*>(slot),
@@ -867,6 +925,7 @@ void Capture(u64 packet, u64 renderer) {
     };
     g_drawn = {};
     g_not_drawn = {};
+    const bool clouds = Read<u32>(packet + CloudsOn) != 0;
     for (u32 i = 0; i < header.keys; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
@@ -876,8 +935,8 @@ void Capture(u64 packet, u64 renderer) {
             header.prepass++;
             continue;
         }
-        if (category == SkyGlowCategory) {
-            header.sky_glow++;
+        if (category == CloudCategory && !clouds) {
+            header.clouds_off++;
             continue;
         }
         const u64 constants = Read<u64>(item + ItemConstants);
@@ -929,8 +988,10 @@ void Capture(u64 packet, u64 renderer) {
                 header.overflow++;
             } else if (FindMeshRange(item, header, range)) {
                 const u32 first_draw = header.draws;
-                AddDraw(out, world_view_proj, category, FindTexture(item, *item_class),
-                        CaptureBones(out, item, range),
+                const u32 texture = category == SkyCategory || category == CloudCategory
+                                        ? FindSkyCloudTexture(item)
+                                        : FindTexture(item, *item_class);
+                AddDraw(out, world_view_proj, category, texture, CaptureBones(out, item, range),
                         FindExtra(item, *item_class, block, overflow),
                         CapturePixelConstants(out, item, block, overflow));
                 AddCommand(out, range, first_draw, category);
@@ -1006,11 +1067,21 @@ void Report(u64 packet) {
                  g_last.skinned_draws, g_last.bone_rows, g_last.lost_bones);
         LOG_INFO(Render_Vulkan,
                  "GRRport: look: composite variant {:#x}, {} bloom blurs; exposure {} x {}; "
-                 "light constants {}; {} stand-in commands to alpha and depth, {} cloud "
-                 "commands blended, {} scattered; {} sky glow items left out",
+                 "light constants {}; {} sky commands to the sky's target, {} stand-in commands "
+                 "to alpha and depth, {} cloud commands blended, {} scattered; {} cloud items "
+                 "left out with the clouds off",
                  g_last.composite, g_last.bloom_blurs, g_last.exposure[0], g_last.exposure[1],
-                 g_last.no_light != 0 ? "missing" : "read", g_last.dummies.count,
-                 g_last.clouds.count, g_last.scattered_commands, g_last.sky_glow);
+                 g_last.no_light != 0 ? "missing" : "read", g_last.sky.count, g_last.dummies.count,
+                 g_last.clouds.count, g_last.scattered_commands, g_last.clouds_off);
+        const auto& s = g_sky;
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: sky pass {}, fog {}; near {}, 1 - near/far {}; fog from {} (1/length "
+                 "{}), sky through it from {} (1/length {}), ink fades from {} (1/length {}); fog "
+                 "colour ({}, {}, {}); sky brightness {}, characters' tone {}, fog curve {} {}",
+                 (g_last.sky_pass & Scene::SkyPass) != 0 ? "on" : "off",
+                 (g_last.sky_pass & Scene::SkyFog) != 0 ? "on" : "off", s[0][3], s[1][3], s[0][0],
+                 s[1][0], s[0][1], s[1][1], s[0][2], s[1][2], s[2][0], s[2][1], s[2][2], s[3][0],
+                 s[3][1], s[3][2], s[3][3]);
     }
     g_capture = {};
 }

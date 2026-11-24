@@ -82,11 +82,22 @@ inline constexpr u32 CompositeCorrection = 0x10;
 /// characters; the tone curve's offset and scale, the characters' tone factor and the exposure
 /// curve's reciprocal squared white; the colour correction's three columns.
 inline constexpr u32 CompositeRows = 7;
+/// The sky pass's runs (FUN_00428de0 runs it when the frame packet's +0x4bf4 is set), and its fog
+/// (FUN_006759f0, +0x39c).
+inline constexpr u32 SkyPass = 1;
+inline constexpr u32 SkyFog = 2;
+/// The sky pass's constants (FUN_006759f0), in the game's order: where the fog starts, where the
+/// sky starts to show through it and where the ink contours start to fade, and the camera's near
+/// plane; the reciprocals of the three lengths over which they take effect, and 1 - near / far;
+/// the fog's colour; the sky's brightness, the characters' tone factor, and the fog curve's offset
+/// and scale.
+inline constexpr u32 SkyRows = 4;
 
 /// What the shaders read of a frame: each cascade's view-projection in the game's order (a row
 /// vector times it gives the light's clip space, depth from -w to w), the eye, the cascade count, a
 /// bit per cascade with casters, whose layer the frame draws (a cascade without casters lights what
-/// it holds), the composite's variant, the frame's light and the composite's constants.
+/// it holds), the composite's variant, the frame's light, the composite's constants and the sky
+/// pass's.
 struct FrameConstants {
     std::array<std::array<float, 16>, MaxCascades> cascade_view_proj;
     std::array<float, 4> eye;
@@ -96,6 +107,7 @@ struct FrameConstants {
     u32 padding;
     std::array<std::array<float, 4>, LightRows> light;
     std::array<std::array<float, 4>, CompositeRows> composite_constants;
+    std::array<std::array<float, 4>, SkyRows> sky_constants;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -184,14 +196,17 @@ struct Header {
     u32 caster_items = 0;
     u32 skinned_casters = 0;
     u32 lost_casters = 0;
-    /// The commands drawn with pipelines of their own: the background's stand-ins (category 0x41),
-    /// into alpha and depth only, and the clouds (0x44), blended over the scene after the rest;
-    /// and their commands not next to the others of their kind, drawn as the rest.
+    /// The commands drawn with pipelines of their own: the sky (category 0x27), into the sky's own
+    /// target; the background's stand-ins (0x41), into alpha and depth only; the clouds (0x44),
+    /// blended over the scene after the sky pass; and their commands not next to the others of
+    /// their kind, drawn as the rest.
+    CommandRange sky;
     CommandRange dummies;
     CommandRange clouds;
     u32 scattered_commands = 0;
-    /// Items of the sky's glow (category 0x27), which the bloom pass draws apart; left out.
-    u32 sky_glow = 0;
+    /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off.
+    u32 sky_pass = 0;
+    u32 clouds_off = 0;
     /// Pixel rows in the slot, and items whose pixel constants found no room.
     u32 pixel_rows = 0;
     u32 lost_pixel_constants = 0;
