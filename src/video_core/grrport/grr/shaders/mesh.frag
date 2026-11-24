@@ -3,40 +3,67 @@
 
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
 
-// Meshes with their texture, cut where its alpha is under one half unless the draw is opaque, lit
-// by the game's light from the face normal and shadowed by the cascade that holds the point. A
-// draw without a texture samples descriptor 0, white, and shows the tint of its queue category. A
-// contour shell draws its back faces in its colour where its texture's alpha reaches its cut.
+// Meshes into the scene in high range. Most are lit as the game's background material
+// (G_BG_Main_fso): the texture times the material's colour, under the frame's ambient light, a fill
+// light as strong as the surface faces the camera, and, for a material that takes the sun, the sun
+// by Lambert's law with the shadow of the cascade that holds the point, faded to half light with
+// distance. Alpha is that facing, which the composite draws the ink contours from; the texture cuts
+// where its alpha is under one half. Characters (G_CH_Main_2_fso) take their texture's colour
+// through their material's three-colour toon ramp, write alpha 0 and mark the mask, as the game's
+// write 0 and stencil 0x80. A draw without a texture samples descriptor 0, white, and shows the
+// tint of its queue category. A contour shell draws its back faces in its colour where its
+// texture's alpha reaches its cut.
 
 layout(set = 0, binding = 0) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
 
-// The frame's constants (Scene::FrameConstants): matrices in the game's order, rows as columns.
-layout(set = 1, binding = 0, std140) uniform Frame {
-    mat4 cascade_view_proj[4];
-    vec4 light_direction;
-    vec4 eye;
-    uint cascades;
-    uint cascades_with_casters;
-} frame;
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame.glsl"
 layout(set = 1, binding = 1) uniform sampler2DArrayShadow shadow_map;
+// The pixel constants of the frame's items (Scene::PixelOffset).
+layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
+    vec4 rows[];
+} pixel_rows;
 
 layout(location = 0) in vec3 world_position;
 layout(location = 1) in vec2 uv;
-// The draw's queue category and flags, texture descriptor, and a contour shell's colour (RGBA8) and
-// cut.
+// The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
+// half floats.
 layout(location = 2) flat in uvec4 material;
+// The vertex's normal in the world, zero for a mesh without normals.
+layout(location = 3) in vec3 world_normal;
+// The first row of the draw's pixel constants in the frame's pixel rows (Scene::NoConstants
+// without) and their count, and a contour shell's cut.
+layout(location = 4) flat in uvec3 pixel;
+
+layout(location = 0) out vec4 colour;
+layout(location = 1) out float character;
 
 // Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque.
 const uint CategoryBits = 0xffu;
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 
-layout(location = 0) out vec4 colour;
-
 const float ShadowTexel = 1.0 / 2048.0;
 const float ShadowBias = 0.0015;
+
+bool HasPixelRow(uint row) {
+    return pixel.x != 0xffffffffu && row < pixel.y;
+}
+
+// Row r of the draw's pixel constants, or fallback past them.
+vec4 PixelRow(uint row, vec4 fallback) {
+    return HasPixelRow(row) ? pixel_rows.rows[pixel.x + row] : fallback;
+}
+
+// x clamped to 0 to 1, NaN to 0 as the game's clamp takes it, then eased in and out.
+float Smooth(float x) {
+    x = x > 0.0 ? min(x, 1.0) : 0.0;
+    return x * x * (3.0 - 2.0 * x);
+}
 
 vec3 CategoryColour(uint category) {
     const float hue = fract(float(category) * 0.618034);
@@ -68,31 +95,87 @@ float Shadow(vec3 position) {
     return 1.0;
 }
 
+// A character's colour (G_CH_Main_2_fso) from its texture's: a toon coordinate from the facing
+// and the sun's light picks between the material's three colours, each weighted by its shadow
+// weight brought to 1 by the sun.
+vec3 Toon(vec3 texel, vec3 normal, float facing, vec3 position) {
+    const vec4 m0 = PixelRow(0u, vec4(0.0));
+    const vec4 m1 = PixelRow(1u, vec4(0.0));
+    const vec4 m2 = PixelRow(2u, vec4(0.0));
+    const vec4 m3 = PixelRow(3u, vec4(0.0));
+    const vec4 m4 = PixelRow(4u, vec4(0.0));
+    const vec4 m5 = PixelRow(5u, vec4(0.0));
+    const vec4 m6 = PixelRow(6u, vec4(0.0));
+    // Light row 6's last value weights the sun on characters; constant 33 lets it in.
+    const bool sunlit = floatBitsToUint(PixelRow(8u, vec4(0.0)).y) != 0u;
+    const float sun_weight = sunlit ? frame.light[6].w : 0.0;
+    const float lit = sun_weight != 0.0 ? sun_weight * Shadow(position) : 0.0;
+    const float sun = sun_weight * max(-dot(normal, frame.light[5].xyz), 0.0);
+    const vec3 weights = mix(m6.xyz, vec3(1.0), lit);
+    const float t = m1.w + m2.w * facing + m0.w * sun;
+    const float bright = Smooth((t - m3.y) * (1.0 / (m3.x - m3.y)));
+    const float dark = Smooth((t - m3.z) * (1.0 / (m3.w - m3.z)));
+    vec3 ramp = mix(m1.rgb * weights.y, m0.rgb * weights.x, bright);
+    ramp = mix(ramp, m2.rgb * weights.z, dark);
+    vec3 result = texel * m5.rgb * ramp;
+    const float deep = min(1.0, 0.25 * (m1.w + m2.w + m0.w * sun_weight));
+    result = mix(result, m2.rgb * weights.z, dark * deep);
+    return m4.w * result;
+}
+
 void main() {
     const uint flags = material.x;
     const uint texture_index = material.y;
     const vec4 base =
         texture(sampler2D(textures[nonuniformEXT(texture_index)], linear_sampler), uv);
     if ((flags & DrawContour) != 0u) {
-        if (gl_FrontFacing || base.a < uintBitsToFloat(material.w)) {
+        if (gl_FrontFacing || base.a < uintBitsToFloat(pixel.z)) {
             discard;
         }
-        colour = vec4(unpackUnorm4x8(material.z).rgb, 1.0);
+        colour = vec4(unpackHalf2x16(material.z), unpackHalf2x16(material.w).x, 0.0);
+        character = 1.0;
         return;
     }
-    if (base.a < 0.5 && (flags & DrawOpaque) == 0u) {
+    const bool opaque = (flags & DrawOpaque) != 0u;
+    if (base.a < 0.5 && !opaque) {
         discard;
     }
-    const vec3 tint = texture_index == 0u
-                          ? mix(vec3(0.8), CategoryColour(flags & CategoryBits), 0.35)
-                          : vec3(1.0);
-    vec3 normal = normalize(cross(dFdx(world_position), dFdy(world_position)));
-    if (dot(normal, frame.eye.xyz - world_position) < 0.0) {
-        normal = -normal;
+    // The side of the surface the camera sees: the face's normal turned to the eye, and the
+    // vertex's normal turned with it, as the game turns the normal of a back face.
+    const vec3 to_eye = frame.eye.xyz - world_position;
+    vec3 face = normalize(cross(dFdx(world_position), dFdy(world_position)));
+    if (dot(face, to_eye) < 0.0) {
+        face = -face;
     }
-    const vec3 to_light =
-        frame.cascades != 0u ? -frame.light_direction.xyz : normalize(vec3(0.4, 1.0, 0.3));
-    const float lambert = max(dot(normal, to_light), 0.0);
-    const float shadow = lambert > 0.0 ? Shadow(world_position) : 1.0;
-    colour = vec4(base.rgb * tint * (0.35 + 0.65 * lambert * shadow), 1.0);
+    vec3 normal = face;
+    if (dot(world_normal, world_normal) > 1e-8) {
+        normal = normalize(world_normal);
+        if (dot(normal, face) < 0.0) {
+            normal = -normal;
+        }
+    }
+    const float facing = max(dot(normal, normalize(to_eye)), 0.0);
+    const vec3 surface = texture_index == 0u
+                             ? mix(vec3(0.8), CategoryColour(flags & CategoryBits), 0.35)
+                             : base.rgb;
+    // A character with its material's constants (9 rows or more).
+    if (opaque && HasPixelRow(8u)) {
+        colour = vec4(Toon(surface, normal, facing, world_position), 0.0);
+        character = 1.0;
+        return;
+    }
+    // Light rows: 0 the camera's forward axis, 1 the shadows' fade (near, far, scale, offset),
+    // 2 the fill colour, 3 the ambient colour, 4 the sun's colour, 5 the sun's direction. Pixel
+    // constants 0-2 are the material's colour, 17 lets the sun in.
+    vec3 light = frame.light[3].rgb + frame.light[2].rgb * facing;
+    if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
+        const vec4 fade = frame.light[1];
+        const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
+        const float shadow = Shadow(world_position);
+        const float lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
+        light += frame.light[4].rgb * lit * max(-dot(normal, frame.light[5].xyz), 0.0);
+    }
+    const vec3 tint = opaque ? vec3(1.0) : PixelRow(0u, vec4(1.0)).rgb;
+    colour = vec4(surface * tint * light, opaque ? 0.0 : facing);
+    character = opaque ? 1.0 : 0.0;
 }

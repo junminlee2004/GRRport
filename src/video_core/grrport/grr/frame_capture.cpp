@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -36,6 +37,30 @@ constexpr u64 CameraPosition = 0x1c0;
 constexpr u64 QueueCount = 0x2c0c;
 constexpr u64 Items = 0x2c20;
 constexpr u64 Keys = 0x2c28;
+// The frame's pixel constants {constant block, offset, size}: the scene's light.
+constexpr u64 LightConstants = 0x2cd0;
+// The colour the scene is cleared to (FUN_00671600), in sRGB.
+constexpr u64 ClearColour = 0x14;
+// The composite's settings (FUN_00672380): the characters' tone factor and bloom scale, the bloom
+// switch and colour, the contour switch, colour, alpha and strength, the tone curve's switch and
+// value, the correction's switch, its gains and saturation, and the exposure curve's switch.
+constexpr u64 CharacterTone = 0x360;
+constexpr u64 CharacterBloom = 0x364;
+constexpr u64 BloomOn = 0x3c0;
+constexpr u64 BloomColour = 0x3c4;
+constexpr u64 InkOn = 0x3d8;
+constexpr u64 InkColour = 0x3dc;
+constexpr u64 InkAlpha = 0x3e8;
+constexpr u64 InkStrength = 0x3f4;
+constexpr u64 ToneOn = 0x3f8;
+constexpr u64 Tone = 0x3fc;
+constexpr u64 CorrectionOn = 0x400;
+constexpr u64 CorrectionGains = 0x404;
+constexpr u64 Saturation = 0x410;
+constexpr u64 ExposureOn = 0x414;
+// The renderer's exposure factors, which the auto exposure pass sets, and its white.
+constexpr u64 RendererExposure = 0xfd7c;
+constexpr u64 RendererWhite = 0xb2a0;
 constexpr u64 ConstantBlock = 0x2c48;
 constexpr u64 OverflowBlock = 0x2c60;
 constexpr u64 CategoryCounts = 0x4b58;
@@ -108,6 +133,8 @@ constexpr u64 ContourWidths = 0x7c;
 constexpr u64 ContourPlane = 0x90;
 constexpr u64 ItemPixelConstants = 0x60;
 constexpr u64 ContourCutConstants = 0xb8;
+// The pixel constants a frame copies for one item, at most.
+constexpr u32 MaxItemPixelRows = 16;
 // The character classes (categories 0x1c and 0x1d, G_CH_Main_2): their pixel shaders take their
 // texture's colour without its alpha.
 constexpr std::array<u64, 2> CharacterClasses{0x1ac7190, 0x1ac7220};
@@ -301,9 +328,30 @@ struct Extra {
     std::array<float, 4> contour_plane{};
     float contour_width = 0.0f;
     float contour_range = 0.0f;
-    u32 contour_colour = 0;
+    std::array<u32, 2> contour_colour{};
     float contour_cut = 0.0f;
 };
+
+// A float as a half float, rounded half up; too small for one, zero; too large, infinity.
+u16 ToHalf(float value) {
+    const u32 bits = std::bit_cast<u32>(value);
+    const u32 sign = (bits >> 16) & 0x8000u;
+    const s32 exponent = static_cast<s32>((bits >> 23) & 0xff) - 127 + 15;
+    if (exponent <= 0) {
+        return static_cast<u16>(sign);
+    }
+    if (exponent >= 31) {
+        return static_cast<u16>(sign | 0x7c00u);
+    }
+    // A carry out of the mantissa raises the exponent, as rounding should.
+    return static_cast<u16>((sign | (static_cast<u32>(exponent) << 10)) +
+                            (((bits & 0x7fffffu) + 0x1000u) >> 13));
+}
+
+// Two floats as half floats, the first in the low bits (GLSL's unpackHalf2x16).
+u32 PackHalves(float low, float high) {
+    return ToHalf(low) | (u32{ToHalf(high)} << 16);
+}
 
 // The first 4 values of the pixel constants whose descriptor is at item + offset; false when they
 // are not in the frame's constant memory.
@@ -337,15 +385,15 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
     }
     extra.contour_width = scale * widths[0];
     extra.contour_range = scale * widths[1] - scale * widths[0];
+    // In half floats, as the scene keeps it: the colours are dark enough that 8 bits lose them.
     // Black when the colour is not found.
-    extra.contour_colour = 0xff000000u;
-    std::array<float, 4> colour;
+    std::array<float, 4> colour{};
     if (ReadPixelConstants(item, ItemPixelConstants, block, overflow, colour)) {
         for (u32 i = 0; i < 3; i++) {
-            const float value = std::clamp(colour[i] * colour[3], 0.0f, 1.0f);
-            extra.contour_colour |= static_cast<u32>(std::lround(value * 255.0f)) << (i * 8);
+            colour[i] *= colour[3];
         }
     }
+    extra.contour_colour = {PackHalves(colour[0], colour[1]), PackHalves(colour[2], 1.0f)};
     std::array<float, 4> cut;
     if (item_class.vtable == CutContourClass &&
         ReadPixelConstants(item, ContourCutConstants, block, overflow, cut)) {
@@ -409,6 +457,7 @@ struct Output {
     Scene::Draw* casters;
     Scene::DrawCommand* cascade_commands;
     u8* bone_rows;
+    u8* pixel_rows;
     // The palettes copied this frame: their address and first row.
     std::array<std::pair<u64, u32>, PaletteCache> palettes{};
     u32 palette_count = 0;
@@ -416,6 +465,11 @@ struct Output {
 
 struct Bones {
     u32 first = Scene::NoBones;
+    u32 count = 0;
+};
+
+struct PixelConstants {
+    u32 first = Scene::NoConstants;
     u32 count = 0;
 };
 
@@ -447,8 +501,29 @@ Bones CaptureBones(Output& out, u64 item, const MeshRange& range) {
     return {first, count};
 }
 
+// The item's pixel constants (its material, pixel slot 1), copied into the frame's pixel rows.
+PixelConstants CapturePixelConstants(Output& out, u64 item, u64 block, u64 overflow) {
+    Scene::Header& header = out.header;
+    const u64 constants = Read<u64>(item + ItemPixelConstants);
+    const u32 count = std::min(Read<u32>(item + ItemPixelConstants + 12) / 16, MaxItemPixelRows);
+    if (constants == 0 || (constants != block && constants != overflow) || count == 0) {
+        return {};
+    }
+    if (header.pixel_rows + count > Scene::MaxPixelRows) {
+        header.lost_pixel_constants++;
+        return {};
+    }
+    const u32 first = header.pixel_rows;
+    std::memcpy(out.pixel_rows + first * 16ull,
+                reinterpret_cast<const void*>(Read<u64>(constants) +
+                                              Read<s32>(item + ItemPixelConstants + 8)),
+                count * 16ull);
+    header.pixel_rows += count;
+    return {first, count};
+}
+
 void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture,
-             Bones bones = {}, const Extra& extra = {}) {
+             Bones bones = {}, const Extra& extra = {}, PixelConstants pixel = {}) {
     out.header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{
         .world_view_proj = world_view_proj,
@@ -459,8 +534,10 @@ void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 textu
         .contour_plane = extra.contour_plane,
         .contour_width = extra.contour_width,
         .contour_range = extra.contour_range,
-        .contour_colour = extra.contour_colour,
         .contour_cut = extra.contour_cut,
+        .pixel_constants = pixel.first,
+        .pixel_rows = pixel.count,
+        .contour_colour = extra.contour_colour,
     };
     std::memcpy(&out.draws[out.header.draws++], &draw, sizeof(draw));
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
@@ -626,20 +703,89 @@ Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
         frame.cascade_view_proj[c] =
             Multiply(light, Read<Matrix>(packet + CascadeCrop + c * CascadeStride));
     }
-    Inverse inverse{};
-    if (header.cascades != 0 && Invert(light, inverse)) {
-        const double length = std::sqrt(inverse[8] * inverse[8] + inverse[9] * inverse[9] +
-                                        inverse[10] * inverse[10]);
-        if (length > 0.0) {
-            frame.light_direction = {static_cast<float>(inverse[8] / length),
-                                     static_cast<float>(inverse[9] / length),
-                                     static_cast<float>(inverse[10] / length), 0.0f};
-        }
-    }
     frame.eye = header.eye;
     frame.cascades = header.cascades;
     header.cascade_view_proj = frame.cascade_view_proj;
     return frame;
+}
+
+// The frame's light rows, or none when they are not in the frame's constant memory.
+void CaptureLight(u64 packet, u64 block, u64 overflow, Scene::FrameConstants& frame,
+                  Scene::Header& header) {
+    const u64 constants = Read<u64>(packet + LightConstants);
+    if (constants == 0 || (constants != block && constants != overflow) ||
+        Read<u32>(packet + LightConstants + 12) < sizeof(frame.light)) {
+        header.no_light++;
+        return;
+    }
+    std::memcpy(frame.light.data(),
+                reinterpret_cast<const void*>(Read<u64>(constants) +
+                                              Read<s32>(packet + LightConstants + 8)),
+                sizeof(frame.light));
+}
+
+float Reciprocal(float value) {
+    return value >= 0.0001f || value <= -0.0001f ? 1.0f / value : 10000.0f;
+}
+
+float SrgbToLinear(float value) {
+    return value > 0.03928f ? std::pow((value + 0.055f) / 1.055f, 2.4f) : value / 12.92f;
+}
+
+// The composite's variant and constants as FUN_00672380 sets them, from the frame's settings and
+// the renderer's exposure. The bloom is left out: the renderer has none yet.
+void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
+                      Scene::Header& header) {
+    const auto exposure = Read<std::array<float, 2>>(renderer + RendererExposure);
+    const auto ink = Read<std::array<float, 3>>(packet + InkColour);
+    const auto bloom = Read<std::array<float, 3>>(packet + BloomColour);
+    auto& c = frame.composite_constants;
+    c[0] = {exposure[0], exposure[1], Read<float>(packet + InkStrength), 0.0f};
+    c[1] = {exposure[1] * ink[0], exposure[1] * ink[1], exposure[1] * ink[2],
+            Read<float>(packet + InkAlpha)};
+    c[2] = {bloom[0], bloom[1], bloom[2], Read<float>(packet + CharacterBloom)};
+    u32 variant = 0;
+    float tone_offset = 10000.0f;
+    float tone_scale = 10001.0f;
+    if (Read<u8>(packet + ToneOn) != 0) {
+        const float tone = Read<float>(packet + Tone);
+        if (tone > 0.0001f) {
+            tone_offset = 1.0f / tone;
+            tone_scale = tone_offset + 1.0f;
+            variant |= Scene::CompositeTone;
+        } else if (tone < -0.0001f) {
+            tone_scale = 1.0f / tone;
+            tone_offset = tone_scale - 1.0f;
+            variant |= Scene::CompositeTone;
+        }
+    }
+    const float white = Read<float>(renderer + RendererWhite);
+    c[3] = {tone_offset, tone_scale, Reciprocal(Read<float>(packet + CharacterTone)),
+            Reciprocal(white * white)};
+    // The saturation matrix of the luminance weights 0.3086, 0.6094 and 0.082, each input channel
+    // scaled by its gain; the identity without correction.
+    c[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+    c[5] = {0.0f, 1.0f, 0.0f, 0.0f};
+    c[6] = {0.0f, 0.0f, 1.0f, 0.0f};
+    if (Read<u8>(packet + CorrectionOn) != 0) {
+        const float saturation = Read<float>(packet + Saturation);
+        const auto gains = Read<std::array<float, 3>>(packet + CorrectionGains);
+        const float rest = 1.0f - saturation;
+        const std::array<float, 3> weights{rest * 0.3086f, rest * 0.6094f, rest * 0.082f};
+        for (u32 i = 0; i < 3; i++) {
+            for (u32 j = 0; j < 3; j++) {
+                c[4 + i][j] = gains[i] * (weights[i] + (i == j ? saturation : 0.0f));
+            }
+        }
+        variant |= Scene::CompositeCorrection;
+    }
+    variant |= Read<u8>(packet + InkOn) != 0 ? Scene::CompositeContour : 0;
+    variant |= Read<u8>(packet + ExposureOn) != 0 ? Scene::CompositeExposure : 0;
+    frame.composite = variant;
+    header.composite = variant | (Read<u8>(packet + BloomOn) != 0 ? Scene::CompositeBloom : 0);
+    header.exposure = exposure;
+    const auto clear = Read<std::array<float, 3>>(packet + ClearColour);
+    header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
 }
 
 bool IsCasterCategory(u32 category) {
@@ -649,7 +795,7 @@ bool IsCasterCategory(u32 category) {
 
 // Writes the camera, a draw per item of a mesh class whose mesh is resident, and a marker per
 // other item with World * ViewProj into a ring slot, with the frame's shadow casters.
-void Capture(u64 packet) {
+void Capture(u64 packet, u64 renderer) {
     const auto start = std::chrono::steady_clock::now();
     if (!g_checked) {
         g_checked = true;
@@ -675,6 +821,8 @@ void Capture(u64 packet) {
     const u64 overflow = Read<u64>(packet + OverflowBlock);
     header.keys = std::min(Read<u32>(packet + QueueCount), Scene::MaxMarkers);
     Scene::FrameConstants frame = CaptureCascades(packet, header);
+    CaptureLight(packet, block, overflow, frame, header);
+    CaptureComposite(packet, renderer, frame, header);
     Output out{
         .header = header,
         .markers = reinterpret_cast<Scene::Marker*>(slot),
@@ -684,6 +832,7 @@ void Capture(u64 packet) {
         .cascade_commands =
             reinterpret_cast<Scene::DrawCommand*>(slot + Scene::CasterCommandsOffset),
         .bone_rows = slot + Scene::BonesOffset,
+        .pixel_rows = slot + Scene::PixelOffset,
     };
     g_drawn = {};
     g_not_drawn = {};
@@ -747,7 +896,8 @@ void Capture(u64 packet) {
                 const u32 first_draw = header.draws;
                 AddDraw(out, world_view_proj, category, FindTexture(item, *item_class),
                         CaptureBones(out, item, range),
-                        FindExtra(item, *item_class, block, overflow));
+                        FindExtra(item, *item_class, block, overflow),
+                        CapturePixelConstants(out, item, block, overflow));
                 AddCommand(out, range, first_draw);
                 continue;
             }
@@ -819,6 +969,11 @@ void Report(u64 packet) {
                  "GRRport: skinning: {} skinned draws, {} bone rows, {} items whose bones found no "
                  "room",
                  g_last.skinned_draws, g_last.bone_rows, g_last.lost_bones);
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: look: composite variant {:#x}, the bloom left out; exposure {} x {}; "
+                 "light constants {}",
+                 g_last.composite, g_last.exposure[0], g_last.exposure[1],
+                 g_last.no_light != 0 ? "missing" : "read");
     }
     g_capture = {};
 }
@@ -829,7 +984,7 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
         return;
     }
     if (g_render) {
-        Capture(packet);
+        Capture(packet, registers->rsi);
     }
     if (++g_frames == ReportPeriod) {
         g_frames = 0;

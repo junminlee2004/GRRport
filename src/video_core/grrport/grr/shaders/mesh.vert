@@ -27,10 +27,13 @@ layout(location = 5) in uvec4 draw;
 layout(location = 6) in vec2 texcoord;
 layout(location = 7) in uvec4 bone_index;
 layout(location = 8) in vec4 bone_weight;
-// A contour shell's plane in the mesh's space; its two widths, colour (RGBA8) and cut, as bits.
+// A contour shell's plane in the mesh's space; its two widths and cut, as bits.
 layout(location = 9) in vec4 contour_plane;
 layout(location = 10) in uvec4 contour;
 layout(location = 11) in vec4 vertex_normal;
+// The first row of the draw's pixel constants in the frame's pixel rows and their count, and a
+// contour shell's colour in four half floats.
+layout(location = 12) in uvec4 draw_pixel;
 
 // Scene::DrawContour.
 const uint DrawContour = 0x80000000u;
@@ -39,8 +42,12 @@ const uint DrawContour = 0x80000000u;
 
 layout(location = 0) out vec3 world_position;
 layout(location = 1) out vec2 uv;
-// The draw's queue category and flags, texture descriptor, and a contour shell's colour and cut.
+// The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
+// half floats.
 layout(location = 2) flat out uvec4 material;
+layout(location = 3) out vec3 world_normal;
+// The first row of the draw's pixel constants and their count, and a contour shell's cut.
+layout(location = 4) flat out uvec3 pixel;
 
 void main() {
     const mat4 world_view_proj =
@@ -61,7 +68,12 @@ void main() {
     const vec4 world = pc.inverse_view_proj * clip;
     world_position = world.xyz / world.w;
     uv = texcoord;
-    material = uvec4(draw.xy, contour.zw);
+    material = uvec4(draw.xy, draw_pixel.zw);
+    pixel = uvec3(draw_pixel.xy, contour.z);
+    // World * ViewProj, then the inverse of the view-projection, turns a direction as World does.
+    world_normal = dot(normal, normal) > 0.0
+                       ? (pc.inverse_view_proj * (world_view_proj * vec4(normal, 0.0))).xyz
+                       : vec3(0.0);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
     gl_Position = clip;

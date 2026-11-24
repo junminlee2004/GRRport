@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// The frame's constants (Scene::FrameConstants), at FRAME_SET and FRAME_BINDING: matrices in the
+// game's order, rows as columns; the composite's variant (Scene::Composite*); the frame's light
+// rows (Scene::LightRows) and the composite's constants (Scene::CompositeRows).
+layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
+    mat4 cascade_view_proj[4];
+    vec4 eye;
+    uint cascades;
+    uint cascades_with_casters;
+    uint composite;
+    uint padding;
+    vec4 light[9];
+    vec4 composite_constants[7];
+} frame;

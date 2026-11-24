@@ -23,8 +23,10 @@ static_assert(sizeof(Marker) == 16);
 /// One mesh draw: the item's World * ViewProj in the game's order (a row vector times it gives
 /// clip space with depth from -w to w), its queue category and flags, the descriptor of its
 /// texture, for a skinned mesh the first row of its bones in the frame's bone rows and their count
-/// (NoBones for others), and for a contour shell the plane and the two widths of its push, its
-/// colour (RGBA8) and the alpha of its texture under which it is cut, read as instance attributes.
+/// (NoBones for others), for a contour shell the plane and the two widths of its push and the alpha
+/// of its texture under which it is cut, the first row of its item's pixel constants in the
+/// frame's pixel rows and their count (NoConstants without), and a contour shell's colour in four
+/// half floats, read as instance attributes.
 struct Draw {
     std::array<float, 16> world_view_proj;
     u32 category;
@@ -34,11 +36,15 @@ struct Draw {
     std::array<float, 4> contour_plane;
     float contour_width;
     float contour_range;
-    u32 contour_colour;
     float contour_cut;
+    u32 padding;
+    u32 pixel_constants;
+    u32 pixel_rows;
+    std::array<u32, 2> contour_colour;
 };
 inline constexpr u32 NoBones = ~0u;
-static_assert(sizeof(Draw) == 112);
+inline constexpr u32 NoConstants = ~0u;
+static_assert(sizeof(Draw) == 128);
 /// Flags above the queue category's 8 bits. A contour shell (G_CH_Contour): its back faces, pushed
 /// out along the normals, draw a character's outline. A draw whose pixel shader takes its
 /// texture's colour without the alpha (G_CH_Main_2).
@@ -59,17 +65,37 @@ static_assert(sizeof(DrawCommand) == 20);
 /// The shadow pass (FUN_00674b30) draws one cascade, or four.
 inline constexpr u32 MaxCascades = 4;
 
+/// The rows of the frame's light (the game's frame pixel constants, frame packet +0x2cd0): the
+/// camera's forward axis; the near and far ends of the shadows' fade and its scale and offset; the
+/// fill light's colour; the ambient colour; the sun's colour; the direction the sun's light
+/// travels; three rows the background material does not read.
+inline constexpr u32 LightRows = 9;
+/// The composite's variants (FUN_00672380): the ink contour, the bloom, the tone curve, the
+/// exposure curve and the colour correction.
+inline constexpr u32 CompositeContour = 1;
+inline constexpr u32 CompositeBloom = 2;
+inline constexpr u32 CompositeTone = 4;
+inline constexpr u32 CompositeExposure = 8;
+inline constexpr u32 CompositeCorrection = 0x10;
+/// The composite's constants (FUN_00672380), in the game's order: the exposure's two factors and
+/// the contour's strength; the contour's colour and alpha; the bloom's colour and its scale on the
+/// characters; the tone curve's offset and scale, the characters' tone factor and the exposure
+/// curve's reciprocal squared white; the colour correction's three columns.
+inline constexpr u32 CompositeRows = 7;
+
 /// What the shaders read of a frame: each cascade's view-projection in the game's order (a row
-/// vector times it gives the light's clip space, depth from -w to w), the direction the light
-/// travels, the eye, the cascade count, and a bit per cascade with casters, whose layer the frame
-/// draws; a cascade without casters lights what it holds.
+/// vector times it gives the light's clip space, depth from -w to w), the eye, the cascade count, a
+/// bit per cascade with casters, whose layer the frame draws (a cascade without casters lights what
+/// it holds), the composite's variant, the frame's light and the composite's constants.
 struct FrameConstants {
     std::array<std::array<float, 16>, MaxCascades> cascade_view_proj;
-    std::array<float, 4> light_direction;
     std::array<float, 4> eye;
     u32 cascades;
     u32 cascades_with_casters;
-    std::array<u32, 2> padding;
+    u32 composite;
+    u32 padding;
+    std::array<std::array<float, 4>, LightRows> light;
+    std::array<std::array<float, 4>, CompositeRows> composite_constants;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -82,7 +108,7 @@ inline constexpr u64 DrawsOffset = MaxMarkers * sizeof(Marker);
 inline constexpr u64 CommandsOffset = DrawsOffset + MaxDraws * sizeof(Draw);
 inline constexpr u64 FrameOffset =
     (CommandsOffset + MaxDraws * sizeof(DrawCommand) + 255) & ~255ull;
-inline constexpr u64 CasterDrawsOffset = FrameOffset + 512;
+inline constexpr u64 CasterDrawsOffset = FrameOffset + 1024;
 inline constexpr u64 CasterCommandsOffset = CasterDrawsOffset + MaxCasters * sizeof(Draw);
 /// The commands of cascade c start at CasterCommandsOffset + c * CascadeCommandsBytes.
 inline constexpr u64 CascadeCommandsBytes = MaxCasters * sizeof(DrawCommand);
@@ -90,7 +116,10 @@ inline constexpr u64 CascadeCommandsBytes = MaxCasters * sizeof(DrawCommand);
 inline constexpr u32 MaxBoneRows = 0x10000;
 inline constexpr u64 BonesOffset =
     (CasterCommandsOffset + MaxCascades * CascadeCommandsBytes + 255) & ~255ull;
-inline constexpr u64 PacketBytes = BonesOffset + MaxBoneRows * 16ull;
+/// The frame's pixel rows: the pixel constants of the items drawn (their material), 4 floats a row.
+inline constexpr u32 MaxPixelRows = 0x4000;
+inline constexpr u64 PixelOffset = BonesOffset + MaxBoneRows * 16ull;
+inline constexpr u64 PacketBytes = PixelOffset + MaxPixelRows * 16ull;
 static_assert(sizeof(FrameConstants) <= CasterDrawsOffset - FrameOffset);
 
 /// What the render thread reads on the CPU, kept in ordinary memory beside the ring slot.
@@ -100,6 +129,13 @@ struct Header {
     std::array<float, 16> view_proj{};
     std::array<float, 16> inverse_view_proj{};
     std::array<float, 4> eye{};
+    /// The colour the game clears the scene to (frame packet +0x14, made linear) and the
+    /// composite's exposure factors and variant.
+    std::array<float, 3> clear_colour{};
+    std::array<float, 2> exposure{};
+    u32 composite = 0;
+    /// Frames whose light constants are not in the frame's constant memory.
+    u32 no_light = 0;
     u32 markers = 0;
     /// Draws in the slot, one per drawn instance, and the indirect commands that draw them.
     u32 draws = 0;
@@ -140,6 +176,9 @@ struct Header {
     u32 caster_items = 0;
     u32 skinned_casters = 0;
     u32 lost_casters = 0;
+    /// Pixel rows in the slot, and items whose pixel constants found no room.
+    u32 pixel_rows = 0;
+    u32 lost_pixel_constants = 0;
     /// Bone rows in the slot; skinned draws, and skinned items whose bones found no room.
     u32 bone_rows = 0;
     u32 skinned_draws = 0;
