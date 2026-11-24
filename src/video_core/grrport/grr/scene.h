@@ -122,6 +122,12 @@ inline constexpr u64 PixelOffset = BonesOffset + MaxBoneRows * 16ull;
 inline constexpr u64 PacketBytes = PixelOffset + MaxPixelRows * 16ull;
 static_assert(sizeof(FrameConstants) <= CasterDrawsOffset - FrameOffset);
 
+/// A range of the frame's indirect commands.
+struct CommandRange {
+    u32 first = 0;
+    u32 count = 0;
+};
+
 /// What the render thread reads on the CPU, kept in ordinary memory beside the ring slot.
 struct Header {
     /// The game's view-projection (frame packet +0x140) and its inverse, 16 floats each in the
@@ -134,6 +140,8 @@ struct Header {
     std::array<float, 3> clear_colour{};
     std::array<float, 2> exposure{};
     u32 composite = 0;
+    /// The bloom's blurs across and down (the game's 0x19e8344).
+    u32 bloom_blurs = 0;
     /// Frames whose light constants are not in the frame's constant memory.
     u32 no_light = 0;
     u32 markers = 0;
@@ -176,6 +184,14 @@ struct Header {
     u32 caster_items = 0;
     u32 skinned_casters = 0;
     u32 lost_casters = 0;
+    /// The commands drawn with pipelines of their own: the background's stand-ins (category 0x41),
+    /// into alpha and depth only, and the clouds (0x44), blended over the scene after the rest;
+    /// and their commands not next to the others of their kind, drawn as the rest.
+    CommandRange dummies;
+    CommandRange clouds;
+    u32 scattered_commands = 0;
+    /// Items of the sky's glow (category 0x27), which the bloom pass draws apart; left out.
+    u32 sky_glow = 0;
     /// Pixel rows in the slot, and items whose pixel constants found no room.
     u32 pixel_rows = 0;
     u32 lost_pixel_constants = 0;

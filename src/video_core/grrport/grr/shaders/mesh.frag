@@ -12,9 +12,12 @@
 // distance. Alpha is that facing, which the composite draws the ink contours from; the texture cuts
 // where its alpha is under one half. Characters (G_CH_Main_2_fso) take their texture's colour
 // through their material's three-colour toon ramp, write alpha 0 and mark the mask, as the game's
-// write 0 and stencil 0x80. A draw without a texture samples descriptor 0, white, and shows the
-// tint of its queue category. A contour shell draws its back faces in its colour where its
-// texture's alpha reaches its cut.
+// write 0 and stencil 0x80. The glow category (0x28, G_BG_Glow_fso) shines by itself: the
+// texture's colour times the material's colour plus the material's alpha times the texture's
+// alpha; alpha 0. The clouds (0x44, G_BG_Cloud_fso) are the texture times the material, blended by
+// that alpha. A draw without a texture samples descriptor 0, white, and shows the tint of its
+// queue category. A contour shell draws its back faces in its colour where its texture's alpha
+// reaches its cut.
 
 layout(set = 0, binding = 0) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
@@ -42,8 +45,10 @@ layout(location = 4) flat in uvec3 pixel;
 layout(location = 0) out vec4 colour;
 layout(location = 1) out float character;
 
-// Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque.
+// Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque; the glow and cloud categories.
 const uint CategoryBits = 0xffu;
+const uint GlowCategory = 0x28u;
+const uint CloudCategory = 0x44u;
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 
@@ -134,6 +139,18 @@ void main() {
         }
         colour = vec4(unpackHalf2x16(material.z), unpackHalf2x16(material.w).x, 0.0);
         character = 1.0;
+        return;
+    }
+    const uint category = flags & CategoryBits;
+    if (category == CloudCategory) {
+        colour = base * PixelRow(0u, vec4(1.0));
+        character = 0.0;
+        return;
+    }
+    if (category == GlowCategory) {
+        const vec4 glow = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
+        colour = vec4(base.rgb * (glow.rgb + glow.a * base.a), 0.0);
+        character = 0.0;
         return;
     }
     const bool opaque = (flags & DrawOpaque) != 0u;

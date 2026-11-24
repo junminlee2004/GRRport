@@ -58,6 +58,9 @@ constexpr u64 CorrectionOn = 0x400;
 constexpr u64 CorrectionGains = 0x404;
 constexpr u64 Saturation = 0x410;
 constexpr u64 ExposureOn = 0x414;
+// The bloom's blurs across and down (FUN_00670e20), a game global; at most this many are run.
+constexpr u64 BloomBlurs = 0x19e8344;
+constexpr u32 MaxBloomBlurs = 8;
 // The renderer's exposure factors, which the auto exposure pass sets, and its white.
 constexpr u64 RendererExposure = 0xfd7c;
 constexpr u64 RendererWhite = 0xb2a0;
@@ -144,6 +147,14 @@ constexpr u64 ImageBase = 0x400000;
 
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
+// The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes only
+// how much they face the camera, which the renderer keeps to alpha and depth. The clouds
+// (G_BG_Cloud, drawn by FUN_006769c0 after the sky), blended over the scene.
+constexpr u32 DummyCategory = 0x41;
+constexpr u32 CloudCategory = 0x44;
+// The sky's glow (G_BG_Sky): the bloom pass draws it into a target of its own (FUN_00670e20, its
+// render target set +0x1030), not into the scene, so the scene leaves it out.
+constexpr u32 SkyGlowCategory = 0x27;
 
 // The frame packet's shadow pass (FUN_00674b30, run when +0x300 is set): its mode, 2 for four
 // cascades, else one, the light's orthographic view-projection, and each cascade's crop, which
@@ -543,8 +554,26 @@ void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 textu
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
 }
 
+// Adds command to commands, which the queue's order by category keeps together; false when it
+// is not next to them.
+bool Extend(Scene::CommandRange& commands, u32 command) {
+    if (commands.count == 0) {
+        commands.first = command;
+    }
+    if (commands.first + commands.count != command) {
+        return false;
+    }
+    commands.count++;
+    return true;
+}
+
 // Draws range once per draw from first_draw on.
-void AddCommand(Output& out, const MeshRange& range, u32 first_draw) {
+void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category) {
+    Scene::Header& header = out.header;
+    if ((category == DummyCategory && !Extend(header.dummies, header.commands)) ||
+        (category == CloudCategory && !Extend(header.clouds, header.commands))) {
+        header.scattered_commands++;
+    }
     const Scene::DrawCommand command{
         .index_count = range.index_count,
         .instance_count = out.header.draws - first_draw,
@@ -613,7 +642,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
         AddDraw(out, world_view_proj, category, texture);
     }
     if (header.draws != first_draw) {
-        AddCommand(out, range, first_draw);
+        AddCommand(out, range, first_draw, category);
     }
 }
 
@@ -733,7 +762,7 @@ float SrgbToLinear(float value) {
 }
 
 // The composite's variant and constants as FUN_00672380 sets them, from the frame's settings and
-// the renderer's exposure. The bloom is left out: the renderer has none yet.
+// the renderer's exposure, and the bloom's blurs.
 void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
                       Scene::Header& header) {
     const auto exposure = Read<std::array<float, 2>>(renderer + RendererExposure);
@@ -780,9 +809,11 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
         variant |= Scene::CompositeCorrection;
     }
     variant |= Read<u8>(packet + InkOn) != 0 ? Scene::CompositeContour : 0;
+    variant |= Read<u8>(packet + BloomOn) != 0 ? Scene::CompositeBloom : 0;
     variant |= Read<u8>(packet + ExposureOn) != 0 ? Scene::CompositeExposure : 0;
     frame.composite = variant;
-    header.composite = variant | (Read<u8>(packet + BloomOn) != 0 ? Scene::CompositeBloom : 0);
+    header.composite = variant;
+    header.bloom_blurs = std::min(Read<u32>(g_module_base + BloomBlurs - ImageBase), MaxBloomBlurs);
     header.exposure = exposure;
     const auto clear = Read<std::array<float, 3>>(packet + ClearColour);
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
@@ -845,6 +876,10 @@ void Capture(u64 packet, u64 renderer) {
             header.prepass++;
             continue;
         }
+        if (category == SkyGlowCategory) {
+            header.sky_glow++;
+            continue;
+        }
         const u64 constants = Read<u64>(item + ItemConstants);
         if (constants == 0 || (constants != block && constants != overflow)) {
             header.no_constants++;
@@ -898,7 +933,7 @@ void Capture(u64 packet, u64 renderer) {
                         CaptureBones(out, item, range),
                         FindExtra(item, *item_class, block, overflow),
                         CapturePixelConstants(out, item, block, overflow));
-                AddCommand(out, range, first_draw);
+                AddCommand(out, range, first_draw, category);
                 continue;
             }
         }
@@ -915,15 +950,15 @@ void Capture(u64 packet, u64 renderer) {
     g_capture += std::chrono::steady_clock::now() - start;
 }
 
-// The five categories with the most items in counts, as " category:count".
-std::string Largest(const std::array<u32, Categories>& counts) {
+// The shown categories with the most items in counts, as " category:count", most first.
+std::string Largest(const std::array<u32, Categories>& counts, size_t shown = 5) {
     std::array<std::pair<u32, u32>, Categories> sorted{};
     for (u32 i = 0; i < Categories; i++) {
         sorted[i] = {counts[i], i};
     }
     std::ranges::sort(sorted, std::greater{});
     std::string largest;
-    for (size_t i = 0; i < 5 && sorted[i].first != 0; i++) {
+    for (size_t i = 0; i < shown && sorted[i].first != 0; i++) {
         largest += fmt::format(" {:#04x}:{}", sorted[i].second, sorted[i].first);
     }
     return largest;
@@ -958,7 +993,7 @@ void Report(u64 packet) {
                  g_last.bad_instances, g_last.draws, g_last.commands, g_last.not_resident,
                  g_last.bad_range, g_last.overflow, SceneRing::Skipped());
         LOG_INFO(Render_Vulkan, "GRRport: drawn by category{}; crosses by category{}",
-                 Largest(g_drawn), Largest(g_not_drawn));
+                 Largest(g_drawn, Categories), Largest(g_not_drawn, Categories));
         LOG_INFO(Render_Vulkan,
                  "GRRport: shadows: {} cascades; {} caster items in {} draws, commands per cascade "
                  "{} {} {} {}; {} of them skinned, {} without a mesh, mask or World",
@@ -970,10 +1005,12 @@ void Report(u64 packet) {
                  "room",
                  g_last.skinned_draws, g_last.bone_rows, g_last.lost_bones);
         LOG_INFO(Render_Vulkan,
-                 "GRRport: look: composite variant {:#x}, the bloom left out; exposure {} x {}; "
-                 "light constants {}",
-                 g_last.composite, g_last.exposure[0], g_last.exposure[1],
-                 g_last.no_light != 0 ? "missing" : "read");
+                 "GRRport: look: composite variant {:#x}, {} bloom blurs; exposure {} x {}; "
+                 "light constants {}; {} stand-in commands to alpha and depth, {} cloud "
+                 "commands blended, {} scattered; {} sky glow items left out",
+                 g_last.composite, g_last.bloom_blurs, g_last.exposure[0], g_last.exposure[1],
+                 g_last.no_light != 0 ? "missing" : "read", g_last.dummies.count,
+                 g_last.clouds.count, g_last.scattered_commands, g_last.sky_glow);
     }
     g_capture = {};
 }

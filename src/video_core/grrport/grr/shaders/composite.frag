@@ -6,12 +6,14 @@
 
 // The game's composite (GfxRenderPassComposite_*_fso, FUN_00672380), from the scene in high range
 // to the window: the ink contours where the scene's alpha changes between the pixel and its right,
-// lower and lower right neighbours; the exposure; the exposure curve on the luminance, or the
-// characters' own factor where the mask marks one; the tone curve; the colour correction; then
-// sRGB, as the game's back buffer stores it. The bloom is not drawn yet.
+// lower and lower right neighbours; the bloom, screened on, scaled where the mask marks a
+// character; the exposure; the exposure curve on the luminance, or the characters' own factor; the
+// tone curve; the colour correction; then sRGB, as the game's back buffer stores it.
 
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D character_mask;
+// The bloom at a sixteenth of the scene's size, filtered.
+layout(set = 0, binding = 3) uniform sampler2D bloom;
 
 #define FRAME_SET 0
 #define FRAME_BINDING 2
@@ -19,9 +21,10 @@ layout(set = 0, binding = 1) uniform sampler2D character_mask;
 
 layout(location = 0) out vec4 target;
 
-// Scene::CompositeContour, Scene::CompositeTone, Scene::CompositeExposure and
-// Scene::CompositeCorrection.
+// Scene::CompositeContour, Scene::CompositeBloom, Scene::CompositeTone, Scene::CompositeExposure
+// and Scene::CompositeCorrection.
 const uint CompositeContour = 1u;
+const uint CompositeBloom = 2u;
 const uint CompositeTone = 4u;
 const uint CompositeExposure = 8u;
 const uint CompositeCorrection = 0x10u;
@@ -48,6 +51,12 @@ void main() {
         const float down = Alpha(pixel) - Alpha(pixel + ivec2(1, 1));
         const float edge = min(1.0, exposure.z * (across * across + down * down));
         colour = mix(colour, ink.rgb, ink.a * edge);
+    }
+    if ((variant & CompositeBloom) != 0u) {
+        const vec4 glow = frame.composite_constants[2];
+        const vec2 uv = (vec2(pixel) + 0.5) / vec2(textureSize(scene, 0));
+        const vec3 screened = glow.rgb * texture(bloom, uv).rgb * max(1.0 - colour, 0.0);
+        colour += character ? screened * glow.a : screened;
     }
     colour *= exposure.x;
     float factor = character ? tone.z : 1.0;

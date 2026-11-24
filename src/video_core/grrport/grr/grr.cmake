@@ -45,6 +45,8 @@ function(grr_add_shader FILENAME SHADER_NAME)
     set(GRRPORT_SHADER_HEADERS ${GRRPORT_SHADER_HEADERS} ${HEADER_FILE} PARENT_SCOPE)
 endfunction()
 
+grr_add_shader(bloom.frag grr_bloom_down_frag BLUR=0)
+grr_add_shader(bloom.frag grr_bloom_blur_frag BLUR=1)
 grr_add_shader(composite.vert grr_composite_vert)
 grr_add_shader(composite.frag grr_composite_frag)
 grr_add_shader(debug.vert grr_debug_vert)

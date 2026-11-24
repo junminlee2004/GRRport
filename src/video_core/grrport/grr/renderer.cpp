@@ -18,6 +18,8 @@
 #include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/grr/scene.h"
 #include "video_core/grrport/grr/scene_ring.h"
+#include "video_core/grrport/grr/shaders/grr_bloom_blur_frag.h"
+#include "video_core/grrport/grr/shaders/grr_bloom_down_frag.h"
 #include "video_core/grrport/grr/shaders/grr_composite_frag.h"
 #include "video_core/grrport/grr/shaders/grr_composite_vert.h"
 #include "video_core/grrport/grr/shaders/grr_debug_frag.h"
@@ -52,11 +54,21 @@ constexpr u32 ShadowSize = 2048;
 constexpr vk::Format SceneFormat = vk::Format::eR16G16B16A16Sfloat;
 constexpr vk::Format MaskFormat = vk::Format::eR8Unorm;
 
-// Where a pipeline draws: the scene with its mask and depth, a shadow cascade, or the window.
+// Where a pipeline draws: the scene with its mask and depth, the scene's alpha and depth alone, the
+// scene's colour blended over without depth, a shadow cascade, a bloom target, or the window.
 enum class Pass {
     Scene,
+    SceneAlpha,
+    SceneBlend,
     Shadow,
+    Bloom,
     Composite,
+};
+
+// The push constants of bloom.frag: the down-sample's scale, and the step between its texels.
+struct BloomConstants {
+    std::array<float, 4> scale;
+    std::array<s32, 2> step;
 };
 
 using Ms = std::chrono::duration<double, std::milli>;
@@ -95,8 +107,10 @@ private:
     bool CreateShadows();
     void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     bool CreatePipelines();
+    bool CreateBloom();
     bool CreateComposite();
     bool CreateTargets();
+    void RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordComposite(vk::CommandBuffer cmd, u32 image, const SceneRing::Packet& packet);
     bool Recreate();
     vk::Framebuffer Framebuffer(u32 image);
@@ -118,8 +132,23 @@ private:
     vk::RenderPass render_pass;
     vk::RenderPass composite_pass;
     std::vector<vk::Framebuffer> framebuffers;
-    // The composite's set (the scene's targets, read by texel, and the frame's constants), its
-    // layout and pipeline.
+    // The bloom (FUN_00670e20): the scene down a quarter across, then down a quarter, and the
+    // blur's other target; their pass and framebuffers; the sets that read the scene and each of
+    // the three, their layout and the down-sample and blur pipelines.
+    Image bloom_across;
+    Image bloom;
+    Image bloom_blurred;
+    vk::RenderPass bloom_pass;
+    std::array<vk::Framebuffer, 3> bloom_framebuffers{};
+    vk::DescriptorSetLayout post_set_layout;
+    vk::DescriptorPool post_pool;
+    std::array<vk::DescriptorSet, 4> post_sets{};
+    vk::PipelineLayout post_layout;
+    vk::Pipeline bloom_down;
+    vk::Pipeline bloom_blur;
+    // The composite's set (the scene's targets, read by texel, the frame's constants and the bloom,
+    // filtered), its layout and pipeline.
+    vk::Sampler bloom_sampler;
     vk::Sampler target_sampler;
     vk::DescriptorSetLayout composite_set_layout;
     vk::DescriptorPool composite_pool;
@@ -129,6 +158,9 @@ private:
     vk::PipelineLayout layout;
     vk::Pipeline lines;
     vk::Pipeline meshes;
+    // The background's stand-ins, into alpha and depth; the clouds, blended (Scene::Header).
+    vk::Pipeline dummies;
+    vk::Pipeline clouds;
     vk::Pipeline shadows;
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
@@ -317,7 +349,8 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const vk::PipelineInputAssemblyStateCreateInfo assembly{.topology = topology};
     const vk::PipelineViewportStateCreateInfo viewport{.viewportCount = 1, .scissorCount = 1};
     const bool shadow = target == Pass::Shadow;
-    const bool scene = target == Pass::Scene;
+    const bool scene =
+        target == Pass::Scene || target == Pass::SceneAlpha || target == Pass::SceneBlend;
     // Shadow casters move their depth away from the light by a constant and a slope.
     const vk::PipelineRasterizationStateCreateInfo raster{
         .polygonMode = vk::PolygonMode::eFill,
@@ -330,18 +363,37 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const vk::PipelineMultisampleStateCreateInfo multisample{
         .rasterizationSamples = vk::SampleCountFlagBits::e1,
     };
-    const bool depth_test = target != Pass::Composite;
+    const bool depth_test = target != Pass::Composite && target != Pass::Bloom;
     const vk::PipelineDepthStencilStateCreateInfo depth_state{
         .depthTestEnable = depth_test,
-        .depthWriteEnable = depth_test,
+        .depthWriteEnable = depth_test && target != Pass::SceneBlend,
         .depthCompareOp = vk::CompareOp::eLessOrEqual,
     };
     const vk::PipelineColorBlendAttachmentState write_all{
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                           vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
     };
-    // The scene's colour and mask, the window's colour, or no colour.
-    const std::array blends{write_all, write_all};
+    // The scene's colour and mask, its alpha alone, the window's colour, or no colour.
+    const vk::PipelineColorBlendAttachmentState write_alpha{
+        .colorWriteMask = vk::ColorComponentFlagBits::eA,
+    };
+    const vk::PipelineColorBlendAttachmentState write_none{};
+    // The colour over the scene by its alpha, the scene's alpha kept (FUN_006769c0's blend 4, 5,
+    // 0, 1).
+    const vk::PipelineColorBlendAttachmentState blend_over{
+        .blendEnable = VK_TRUE,
+        .srcColorBlendFactor = vk::BlendFactor::eSrcAlpha,
+        .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+        .colorBlendOp = vk::BlendOp::eAdd,
+        .srcAlphaBlendFactor = vk::BlendFactor::eZero,
+        .dstAlphaBlendFactor = vk::BlendFactor::eOne,
+        .alphaBlendOp = vk::BlendOp::eAdd,
+        .colorWriteMask = write_all.colorWriteMask,
+    };
+    const std::array blends{target == Pass::SceneAlpha   ? write_alpha
+                            : target == Pass::SceneBlend ? blend_over
+                                                         : write_all,
+                            target == Pass::Scene ? write_all : write_none};
     const vk::PipelineColorBlendStateCreateInfo blend_state{
         .attachmentCount = shadow ? 0u : (scene ? 2u : 1u),
         .pAttachments = blends.data(),
@@ -362,8 +414,13 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .pDepthStencilState = &depth_state,
         .pColorBlendState = &blend_state,
         .pDynamicState = &dynamic_state,
-        .layout = target == Pass::Composite ? composite_layout : layout,
-        .renderPass = shadow ? shadow_pass : (scene ? render_pass : composite_pass),
+        .layout = target == Pass::Composite ? composite_layout
+                  : target == Pass::Bloom   ? post_layout
+                                            : layout,
+        .renderPass = shadow                  ? shadow_pass
+                      : scene                 ? render_pass
+                      : target == Pass::Bloom ? bloom_pass
+                                              : composite_pass,
     };
     const auto [result, pipeline] = d.device.createGraphicsPipeline({}, info, nullptr, dl);
     d.device.destroyShaderModule(vertex, nullptr, dl);
@@ -514,10 +571,132 @@ bool Thread::CreatePipelines() {
     };
     meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList);
+    dummies = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                             vk::PrimitiveTopology::eTriangleList, Pass::SceneAlpha);
+    clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                            vk::PrimitiveTopology::eTriangleList, Pass::SceneBlend);
     // The casters read World where the meshes read World * ViewProj.
     shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Shadow);
-    return lines && meshes && shadows && CreateComposite();
+    return lines && meshes && dummies && clouds && shadows && CreateBloom() && CreateComposite();
+}
+
+bool Thread::CreateBloom() {
+    const auto& dl = d.dispatch;
+    // Each target is written whole once its source's writes are done and the previous frame's
+    // reads of it; it is read once written.
+    const vk::AttachmentDescription attachment{
+        .format = SceneFormat,
+        .samples = vk::SampleCountFlagBits::e1,
+        .loadOp = vk::AttachmentLoadOp::eDontCare,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
+        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
+        .initialLayout = vk::ImageLayout::eUndefined,
+        .finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const vk::AttachmentReference reference{
+        .attachment = 0,
+        .layout = vk::ImageLayout::eColorAttachmentOptimal,
+    };
+    const vk::SubpassDescription subpass{
+        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &reference,
+    };
+    const std::array dependencies{
+        vk::SubpassDependency{
+            .srcSubpass = VK_SUBPASS_EXTERNAL,
+            .dstSubpass = 0,
+            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+            .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader |
+                            vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask =
+                vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eColorAttachmentWrite,
+        },
+        vk::SubpassDependency{
+            .srcSubpass = 0,
+            .dstSubpass = VK_SUBPASS_EXTERNAL,
+            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+        },
+    };
+    bloom_pass = d.device
+                     .createRenderPass(
+                         {
+                             .attachmentCount = 1,
+                             .pAttachments = &attachment,
+                             .subpassCount = 1,
+                             .pSubpasses = &subpass,
+                             .dependencyCount = static_cast<u32>(dependencies.size()),
+                             .pDependencies = dependencies.data(),
+                         },
+                         nullptr, dl)
+                     .value;
+    bloom_sampler = d.device
+                        .createSampler(
+                            {
+                                .magFilter = vk::Filter::eLinear,
+                                .minFilter = vk::Filter::eLinear,
+                                .mipmapMode = vk::SamplerMipmapMode::eNearest,
+                                .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+                                .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+                                .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+                            },
+                            nullptr, dl)
+                        .value;
+    const vk::DescriptorSetLayoutBinding binding{
+        .binding = 0,
+        .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+        .descriptorCount = 1,
+        .stageFlags = vk::ShaderStageFlagBits::eFragment,
+    };
+    post_set_layout =
+        d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
+            .value;
+    const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler,
+                                      static_cast<u32>(post_sets.size())};
+    post_pool = d.device
+                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()),
+                                           .poolSizeCount = 1,
+                                           .pPoolSizes = &size},
+                                          nullptr, dl)
+                    .value;
+    if (!bloom_pass || !bloom_sampler || !post_set_layout || !post_pool) {
+        return false;
+    }
+    const std::array<vk::DescriptorSetLayout, 4> layouts{post_set_layout, post_set_layout,
+                                                         post_set_layout, post_set_layout};
+    const auto [result, sets] =
+        d.device.allocateDescriptorSets({.descriptorPool = post_pool,
+                                         .descriptorSetCount = static_cast<u32>(layouts.size()),
+                                         .pSetLayouts = layouts.data()},
+                                        dl);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    std::ranges::copy(sets, post_sets.begin());
+    const vk::PushConstantRange range{
+        .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        .size = sizeof(BloomConstants),
+    };
+    post_layout = d.device
+                      .createPipelineLayout({.setLayoutCount = 1,
+                                             .pSetLayouts = &post_set_layout,
+                                             .pushConstantRangeCount = 1,
+                                             .pPushConstantRanges = &range},
+                                            nullptr, dl)
+                      .value;
+    const vk::PipelineVertexInputStateCreateInfo no_input{};
+    bloom_down = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_DOWN_FRAG, no_input,
+                                vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
+    bloom_blur = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_BLUR_FRAG, no_input,
+                                vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
+    return bloom_down && bloom_blur;
 }
 
 bool Thread::CreateComposite() {
@@ -551,6 +730,7 @@ bool Thread::CreateComposite() {
             .descriptorCount = 1,
             .stageFlags = vk::ShaderStageFlagBits::eFragment,
         },
+        image_binding(3),
     };
     composite_set_layout =
         d.device
@@ -559,7 +739,7 @@ bool Thread::CreateComposite() {
                 nullptr, dl)
             .value;
     const std::array sizes{
-        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 2},
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 3},
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
     };
     composite_pool = d.device
@@ -872,9 +1052,51 @@ bool Thread::CreateTargets() {
         vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
     scene_colour = memory->CreateImage(SceneFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
     scene_mask = memory->CreateImage(MaskFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
-    if (!depth.image || !scene_colour.image || !scene_mask.image) {
+    // The bloom's targets: a quarter of the width, then of both sides.
+    const vk::Extent2D across{std::max(extent.width / 4, 1u), extent.height};
+    const vk::Extent2D quarter{across.width, std::max(extent.height / 4, 1u)};
+    bloom_across = memory->CreateImage(SceneFormat, across, usage, vk::ImageAspectFlagBits::eColor);
+    bloom = memory->CreateImage(SceneFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
+    bloom_blurred =
+        memory->CreateImage(SceneFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
+    if (!depth.image || !scene_colour.image || !scene_mask.image || !bloom_across.image ||
+        !bloom.image || !bloom_blurred.image) {
         return false;
     }
+    const std::array<const Image*, 3> bloom_targets{&bloom_across, &bloom, &bloom_blurred};
+    for (size_t i = 0; i < bloom_targets.size(); i++) {
+        bloom_framebuffers[i] = d.device
+                                    .createFramebuffer(
+                                        {
+                                            .renderPass = bloom_pass,
+                                            .attachmentCount = 1,
+                                            .pAttachments = &bloom_targets[i]->view,
+                                            .width = bloom_targets[i]->extent.width,
+                                            .height = bloom_targets[i]->extent.height,
+                                            .layers = 1,
+                                        },
+                                        nullptr, d.dispatch)
+                                    .value;
+    }
+    // The bloom's sources: the scene, then each target by texel.
+    const std::array<const Image*, 4> sources{&scene_colour, &bloom_across, &bloom, &bloom_blurred};
+    std::array<vk::DescriptorImageInfo, 4> source_infos{};
+    std::array<vk::WriteDescriptorSet, 4> source_writes{};
+    for (size_t i = 0; i < sources.size(); i++) {
+        source_infos[i] = {
+            .sampler = target_sampler,
+            .imageView = sources[i]->view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        source_writes[i] = {
+            .dstSet = post_sets[i],
+            .dstBinding = 0,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .pImageInfo = &source_infos[i],
+        };
+    }
+    d.device.updateDescriptorSets(source_writes, {}, d.dispatch);
     const std::array views{scene_colour.view, scene_mask.view, depth.view};
     scene_framebuffer = d.device
                             .createFramebuffer(
@@ -899,6 +1121,11 @@ bool Thread::CreateTargets() {
             .imageView = scene_mask.view,
             .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
         },
+        vk::DescriptorImageInfo{
+            .sampler = bloom_sampler,
+            .imageView = bloom.view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        },
     };
     const std::array writes{
         vk::WriteDescriptorSet{
@@ -914,6 +1141,13 @@ bool Thread::CreateTargets() {
             .descriptorCount = 1,
             .descriptorType = vk::DescriptorType::eCombinedImageSampler,
             .pImageInfo = &images[1],
+        },
+        vk::WriteDescriptorSet{
+            .dstSet = composite_set,
+            .dstBinding = 3,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .pImageInfo = &images[2],
         },
     };
     d.device.updateDescriptorSets(writes, {}, d.dispatch);
@@ -998,9 +1232,15 @@ bool Thread::Recreate() {
     }
     framebuffers.clear();
     d.device.destroyFramebuffer(scene_framebuffer, nullptr, d.dispatch);
+    for (const vk::Framebuffer framebuffer : bloom_framebuffers) {
+        d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
+    }
     memory->Destroy(depth);
     memory->Destroy(scene_colour);
     memory->Destroy(scene_mask);
+    memory->Destroy(bloom_across);
+    memory->Destroy(bloom);
+    memory->Destroy(bloom_blurred);
     return swapchain->Create(size.width, size.height) && CreateTargets();
 }
 
@@ -1087,8 +1327,43 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
         cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
                           &constants, dl);
-        cmd.drawIndexedIndirect(ring.buffer, packet.offset + Scene::CommandsOffset, header.commands,
-                                sizeof(Scene::DrawCommand), dl);
+        // The commands in order, the background's stand-ins into alpha and depth alone.
+        const auto draw = [&](u32 first, u32 count) {
+            if (count != 0) {
+                cmd.drawIndexedIndirect(ring.buffer,
+                                        packet.offset + Scene::CommandsOffset +
+                                            first * sizeof(Scene::DrawCommand),
+                                        count, sizeof(Scene::DrawCommand), dl);
+            }
+        };
+        const auto within = [&](const Scene::CommandRange& range) {
+            return range.first + range.count <= header.commands ? range : Scene::CommandRange{};
+        };
+        const Scene::CommandRange stand_ins = within(header.dummies);
+        const Scene::CommandRange cloud_commands = within(header.clouds);
+        // The commands from begin to end but the clouds'.
+        const auto draw_rest = [&](u32 begin, u32 end) {
+            const u32 clouds_end = cloud_commands.first + cloud_commands.count;
+            if (cloud_commands.count == 0 || end <= cloud_commands.first || begin >= clouds_end) {
+                draw(begin, end - begin);
+                return;
+            }
+            draw(begin, cloud_commands.first - begin);
+            draw(clouds_end, end - std::min(end, clouds_end));
+        };
+        if (stand_ins.count == 0) {
+            draw_rest(0, header.commands);
+        } else {
+            draw_rest(0, stand_ins.first);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, dummies, dl);
+            draw(stand_ins.first, stand_ins.count);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
+            draw_rest(stand_ins.first + stand_ins.count, header.commands);
+        }
+        if (cloud_commands.count != 0) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, clouds, dl);
+            draw(cloud_commands.first, cloud_commands.count);
+        }
     }
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, lines, dl);
     cmd.bindVertexBuffers(0, ring.buffer, packet.offset, dl);
@@ -1104,6 +1379,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
         cmd.draw(CrossVertices, header.markers, 0, 0, dl);
     }
     cmd.endRenderPass(dl);
+    RecordBloom(cmd, packet);
     RecordComposite(cmd, image, packet);
     if (timestamps) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
@@ -1112,8 +1388,47 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     (void)cmd.end(dl);
 }
 
-// The composite (FUN_00672380): the scene, its ink contours, exposure, tone and correction, into
-// the swapchain image.
+// The bloom (FUN_00670e20), every frame so its targets are always ready to read: the scene times
+// the exposure averaged a quarter across, then a quarter down, then the blurs across and down.
+void Thread::RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
+    const auto& dl = d.dispatch;
+    const Scene::Header& header = *packet.header;
+    const auto pass = [&](u32 target, const Image& image, vk::Pipeline pipeline, u32 source,
+                          const BloomConstants& constants) {
+        cmd.beginRenderPass(
+            {
+                .renderPass = bloom_pass,
+                .framebuffer = bloom_framebuffers[target],
+                .renderArea = {.extent = image.extent},
+            },
+            vk::SubpassContents::eInline, dl);
+        const vk::Viewport viewport{
+            .width = static_cast<float>(image.extent.width),
+            .height = static_cast<float>(image.extent.height),
+            .maxDepth = 1.0f,
+        };
+        cmd.setViewport(0, viewport, dl);
+        cmd.setScissor(0, vk::Rect2D{.extent = image.extent}, dl);
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, post_sets[source],
+                               {}, dl);
+        cmd.pushConstants(post_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
+                          &constants, dl);
+        cmd.draw(3, 1, 0, 0, dl);
+        cmd.endRenderPass(dl);
+    };
+    const float exposure = header.exposure[1];
+    pass(0, bloom_across, bloom_down, 0,
+         {.scale = {exposure, exposure, exposure, exposure}, .step = {1, 0}});
+    pass(1, bloom, bloom_down, 1, {.scale = {1.0f, 1.0f, 1.0f, 1.0f}, .step = {0, 1}});
+    for (u32 i = 0; i < header.bloom_blurs; i++) {
+        pass(2, bloom_blurred, bloom_blur, 2, {.step = {1, 0}});
+        pass(1, bloom, bloom_blur, 3, {.step = {0, 1}});
+    }
+}
+
+// The composite (FUN_00672380): the scene, its ink contours, bloom, exposure, tone and correction,
+// into the swapchain image.
 void Thread::RecordComposite(vk::CommandBuffer cmd, u32 image, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const vk::Extent2D extent = swapchain->Extent();
