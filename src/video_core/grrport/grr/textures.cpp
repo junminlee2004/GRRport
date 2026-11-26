@@ -155,10 +155,11 @@ Kind Describe(const AmdGpu::Image& sharp, Layout& layout) {
     layout.format = LiverpoolToVK::surface_format_table[LiverpoolToVK::GetSurfaceFormatTableIndex(
         sharp.GetDataFmt(), sharp.GetNumberFmt())];
     layout.bits = AmdGpu::NumBitsPerBlock(sharp.GetDataFmt());
-    const bool bytes =
-        layout.bits == ByteBits && (tile_mode == AmdGpu::TileMode::Thin1DThin || !Tiled(tile_mode));
+    // Linear textures are copied as they are, whatever their texel size.
+    const bool bytes = layout.bits == ByteBits && tile_mode == AmdGpu::TileMode::Thin1DThin;
     if (layout.format == vk::Format::eUndefined ||
-        (std::ranges::find(BlockBits, layout.bits) == BlockBits.end() && !bytes) ||
+        (std::ranges::find(BlockBits, layout.bits) == BlockBits.end() && !bytes &&
+         Tiled(tile_mode)) ||
         !ValidSwizzle(select.r) || !ValidSwizzle(select.g) || !ValidSwizzle(select.b) ||
         !ValidSwizzle(select.a)) {
         return Kind::Unsupported;
@@ -224,12 +225,13 @@ u64 g_job_bytes = 0;
 std::vector<u32> g_unloaded;
 Stats g_counts{};
 // The run-time textures by the game's serial: the serial of their current copy, 0 before the
-// first; the copy it replaces, drawn until the current one is resident; the hash of the copied
-// data; and the frame it was last checked.
+// first; the last copy drawn, drawn until the current one is resident; the hash of the copied
+// data, the T# it was copied from, and the frame it was last checked.
 struct Runtime {
     u32 copy = 0;
     u32 previous = 0;
     u64 hash = 0;
+    std::array<u32, 8> sharp{};
     u64 checked = ~0ull;
 };
 std::unordered_map<u32, Runtime> g_runtime;
@@ -793,32 +795,43 @@ u32 FindRuntime(u64 texture, u64 frame) {
     }
     const Runtime before = runtime;
     const auto sharp = Read<AmdGpu::Image>(texture + TextureSharp);
+    const auto words = Read<std::array<u32, 8>>(texture + TextureSharp);
     Layout layout{};
     const u64 record = Read<u64>(texture + TextureMemory);
     if (runtime.checked != frame && record != 0 && Describe(sharp, layout) == Kind::Converted) {
         const u64 memory = Read<u64>(record);
         const u64 data = sharp.Address();
-        // Large textures are checked in turn, a few each frame.
-        const bool due = runtime.copy == 0 || layout.size <= RecheckBytes ||
+        // A T# the game pointed elsewhere (a movie's planes, in the decoder's buffers outside the
+        // texture's memory) is checked at once and every frame; large textures of their own memory
+        // in turn, a few each frame.
+        const bool own =
+            data >= memory && data + layout.size <= memory + Read<u32>(record + RecordBytes);
+        const bool moved = words != runtime.sharp;
+        const bool due = runtime.copy == 0 || moved || !own || layout.size <= RecheckBytes ||
                          (frame + serial) % RecheckFrames == 0;
-        if (due && data >= memory &&
-            data + layout.size <= memory + Read<u32>(record + RecordBytes)) {
+        if (due) {
             const u64 hash = XXH3_64bits(reinterpret_cast<const void*>(data), layout.size);
             runtime.checked = frame;
             {
                 std::scoped_lock lock{g_mutex};
                 g_counts.runtime_checks++;
             }
-            if (runtime.copy == 0 || hash != runtime.hash) {
+            if (runtime.copy == 0 || moved || hash != runtime.hash) {
                 const u32 copy = Copy(layout, data);
                 if (copy != 0) {
-                    // A copy older than the one drawn now is no longer needed.
-                    if (runtime.previous != 0) {
-                        Unload(runtime.previous);
+                    // The last copy drawn stays until the new one is resident; one never drawn is
+                    // no longer needed.
+                    if (runtime.copy != 0 && Resident(runtime.copy) != 0) {
+                        if (runtime.previous != 0) {
+                            Unload(runtime.previous);
+                        }
+                        runtime.previous = runtime.copy;
+                    } else if (runtime.copy != 0) {
+                        Unload(runtime.copy);
                     }
-                    runtime.previous = runtime.copy;
                     runtime.copy = copy;
                     runtime.hash = hash;
+                    runtime.sharp = words;
                 }
             }
         }

@@ -16,7 +16,8 @@
 // alpha raised to 1 / 2.2). Colmat variants put the premultiplied colour through the colour matrix
 // (constants 40 to 55, scaled by 56, plus the colour times 57); Masked ones draw only where the
 // comic's mask lies between constants 0 and 1 (8 and 9 for text); Scissor ones only within the
-// rectangle of constants 12 to 15, in the game's pixels.
+// rectangle of constants 12 to 15, in the game's pixels. The movie's target (screen_movie.frag
+// draws it) is ScreenTextureGamma_fso's texture.
 
 #include "screen.glsl"
 
@@ -24,6 +25,9 @@ layout(set = 0, binding = 0) uniform texture2D textures[];
 layout(set = 1, binding = 2) uniform sampler2D mask;
 layout(set = 1, binding = 3) uniform sampler repeat_sampler;
 layout(set = 1, binding = 4) uniform sampler clamp_sampler;
+layout(set = 1, binding = 5) uniform sampler2D movie;
+layout(set = 1, binding = 6) uniform sampler repeat_point_sampler;
+layout(set = 1, binding = 7) uniform sampler clamp_point_sampler;
 
 // 1 / the target's size, and the game's pixels per target pixel.
 layout(push_constant) uniform Constants {
@@ -36,11 +40,27 @@ layout(location = 2) flat in uint draw_index;
 
 layout(location = 0) out vec4 target;
 
-vec4 Sample(Draw d, vec2 at) {
-    if (d.clamp != 0u) {
-        return textureLod(sampler2D(textures[nonuniformEXT(d.texture)], clamp_sampler), at, 0.0);
+// A texture as the draw's S# reads it: repeated or clamped, filtered or by point, its first level.
+vec4 SampleTexture(uint descriptor, uint bits, vec2 at) {
+    if (descriptor == TextureMovie) {
+        return textureLod(movie, at, 0.0);
     }
-    return textureLod(sampler2D(textures[nonuniformEXT(d.texture)], repeat_sampler), at, 0.0);
+    switch (bits & (SamplerClamp | SamplerPoint)) {
+    case SamplerClamp:
+        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], clamp_sampler), at, 0.0);
+    case SamplerPoint:
+        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], repeat_point_sampler), at,
+                          0.0);
+    case SamplerClamp | SamplerPoint:
+        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], clamp_point_sampler), at,
+                          0.0);
+    default:
+        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], repeat_sampler), at, 0.0);
+    }
+}
+
+vec4 Sample(Draw d, vec2 at) {
+    return SampleTexture(d.texture, d.sampler_bits, at);
 }
 
 // ComicDemoMap1Bicubic_fso's filter: the B-spline's four weights along each axis paired into two
@@ -143,6 +163,7 @@ void main() {
     case PixelText:
         target = Text(d, c);
         return;
+
     case PixelMap1: {
         vec4 texel = Bicubic(d, uv) * colour;
         const float k = Constant(c, 4u);

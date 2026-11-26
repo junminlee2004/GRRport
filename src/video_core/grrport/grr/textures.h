@@ -32,9 +32,10 @@ u32 Find(u64 texture);
 
 /// Draw thread, for the 2D pass's draws: the descriptor of a texture the game built at run time,
 /// whose data is copied at the first call and again when it has changed, checked at each frame's
-/// first call for textures of at most RecheckBytes and every RecheckFrames frames for larger
-/// ones; frame counts the 2D passes. The previous copy is drawn until the new one is resident. 0
-/// for other textures, and while the first copy is not resident.
+/// first call for textures of at most RecheckBytes, for textures whose T# the game pointed
+/// outside their memory (a movie's planes) and whenever the T# changes, and every RecheckFrames
+/// frames for other large ones; frame counts the 2D passes. The last copy drawn is drawn until
+/// the new one is resident. 0 for other textures, and while the first copy is not resident.
 u32 FindRuntime(u64 texture, u64 frame);
 inline constexpr u64 RecheckBytes = 1_MB;
 inline constexpr u64 RecheckFrames = 30;

@@ -182,7 +182,8 @@ inline constexpr u64 PixelOffset = BonesOffset + MaxBoneRows * 16ull;
 /// triangle strip or list, indexed or not, with 32-bit indices or 16-bit ones two to a word),
 /// where its first vertex, its indices and its programs' constants lie in the slot's 2D data, in
 /// words, the words of a vertex and where in it the position, the texture coordinates and the
-/// colour lie, the descriptor of the texture it samples and whether that texture's sampler clamps.
+/// colour lie, the descriptor of the texture it samples (ScreenTextureMovie: the movie's target),
+/// how that texture's sampler reads (ScreenSampler*), and a movie's luma plane.
 struct ScreenDraw {
     u32 programs;
     u32 vertices;
@@ -192,14 +193,16 @@ struct ScreenDraw {
     u32 vertex_constants;
     u32 pixel_constants;
     u32 texture;
-    u32 clamp;
-    std::array<u32, 3> padding;
+    u32 sampler;
+    u32 texture2;
+    std::array<u32, 2> padding;
 };
 static_assert(sizeof(ScreenDraw) == 48);
 inline constexpr u32 ScreenVertexScreen = 0;
 inline constexpr u32 ScreenVertex2DColor = 1;
 inline constexpr u32 ScreenVertex3DMap1Color = 2;
 inline constexpr u32 ScreenVertex3D = 3;
+inline constexpr u32 ScreenVertexMovie = 4;
 inline constexpr u32 ScreenPixelColour = 0;
 inline constexpr u32 ScreenPixelTexture = 1;
 inline constexpr u32 ScreenPixelTextureGamma = 2;
@@ -208,12 +211,16 @@ inline constexpr u32 ScreenPixelMap1 = 4;
 inline constexpr u32 ScreenPixelRamp = 5;
 inline constexpr u32 ScreenPixelText = 6;
 inline constexpr u32 ScreenPixelMask = 7;
+inline constexpr u32 ScreenPixelMovie = 8;
 inline constexpr u32 ScreenPixelColmat = 0x10;
 inline constexpr u32 ScreenPixelMasked = 0x20;
 inline constexpr u32 ScreenPixelScissor = 0x40;
 inline constexpr u32 ScreenStrip = 1u << 16;
 inline constexpr u32 ScreenIndexed = 1u << 17;
 inline constexpr u32 ScreenIndex32 = 1u << 18;
+inline constexpr u32 ScreenSamplerClamp = 1;
+inline constexpr u32 ScreenSamplerPoint = 2;
+inline constexpr u32 ScreenTextureMovie = ~0u;
 /// What the render thread reads of a 2D draw on the CPU: the vertices the draw runs (a strip's
 /// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*) and its viewport in
 /// its target's pixels as the game sets it: x, y, width, height.
@@ -225,9 +232,11 @@ struct ScreenCall {
     std::array<u16, 4> viewport;
 };
 static_assert(sizeof(ScreenCall) == 16);
-/// The back buffer, and the comic's mask (an 8-bit target of 960 x 544, ComicDemoMask_fso).
+/// The back buffer, the comic's mask (an 8-bit target of 960 x 544, ComicDemoMask_fso) and the
+/// movie's target (8_8_8_8 unorm, 1920 x 1080, MovieTexture_fso).
 inline constexpr u32 ScreenTargetBack = 0;
 inline constexpr u32 ScreenTargetMask = 1;
+inline constexpr u32 ScreenTargetMovie = 2;
 /// The blends the 2D draws use (CB_BLEND0_CONTROL): none; One, 1 - SrcAlpha on the colour with
 /// the target's alpha kept (0x61000501) or on both (0x41000501); the target's colour times the
 /// source's, alpha kept (0x61000200); SrcAlpha, 1 - SrcAlpha on both (0x41000504) or on the colour,

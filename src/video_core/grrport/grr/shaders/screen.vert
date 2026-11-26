@@ -5,9 +5,10 @@
 #extension GL_GOOGLE_include_directive : require
 
 // The game's 2D vertex programs on the vertices their draw copied, the draw's index its instance:
-// a strip's triangles as a list, each vertex through the draw's indices. Screen2DColor_vso and
-// ComicDemo2DColor_vso pass the position on as clip space; ComicDemo3DMap1Color_vso and
-// ComicDemo3D_vso take (x, y, z, 1) times the 4 x 4 of constants 0 to 15, rows first.
+// a strip's triangles as a list, each vertex through the draw's indices. Screen2DColor_vso,
+// ComicDemo2DColor_vso and MovieTexture_vso pass the position on as clip space;
+// ComicDemo3DMap1Color_vso and ComicDemo3D_vso take (x, y, z, 1) times the 4 x 4 of constants 0
+// to 15, rows first.
 // Screen2DColor_vso's colour is the vertex's times constants 0 to 3; ComicDemo3DMap1Color_vso's
 // times 16 to 19, its texture coordinates turned about the centre by (cos, sin) = constants 20 and
 // 21, offset by 22 and 23, v then scaled by 25 and offset by 24; ComicDemo3D_vso's colour is white.
