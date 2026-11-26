@@ -7,6 +7,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/device.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.h
+    ${CMAKE_CURRENT_LIST_DIR}/exposure.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/exposure.h
     ${CMAKE_CURRENT_LIST_DIR}/device.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
@@ -65,6 +67,7 @@ grr_add_shader(composite.frag grr_composite_frag POST=0)
 grr_add_shader(composite.frag grr_composite_post_frag POST=1)
 grr_add_shader(debug.vert grr_debug_vert)
 grr_add_shader(delay.comp grr_delay_comp)
+grr_add_shader(exposure.comp grr_exposure_comp)
 grr_add_shader(effect.vert grr_effect_vert)
 grr_add_shader(effect.frag grr_effect_frag)
 grr_add_shader(fxaa.frag grr_fxaa_frag)

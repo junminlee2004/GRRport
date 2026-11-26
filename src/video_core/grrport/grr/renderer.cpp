@@ -15,6 +15,7 @@
 #include "common/thread.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/dof.h"
+#include "video_core/grrport/grr/exposure.h"
 #include "video_core/grrport/grr/meshes.h"
 #include "video_core/grrport/grr/particles.h"
 #include "video_core/grrport/grr/renderer.h"
@@ -219,7 +220,7 @@ private:
                      const std::array<vk::Pipeline, EffectPipelines>& pipelines);
     void RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                     const Constants& constants);
-    void RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
+    void RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordBlank(vk::CommandBuffer cmd, u32 slot_index);
     void ClearHeldFrame(vk::CommandBuffer cmd);
@@ -1595,6 +1596,7 @@ bool Thread::CreateTargets() {
         !bloom.image || !bloom_blurred.image) {
         return false;
     }
+    Exposure::SetSource(bloom.view);
     post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
     if (!post_target.image || !Ssao::CreateTargets(extent, depth.view) ||
         !Dof::CreateTargets(extent, depth.view, scene_colour.view)) {
@@ -1844,7 +1846,8 @@ bool Thread::Init() {
     serial = std::getenv("GRRPORT_SERIAL") != nullptr;
     debug_lines = std::getenv("GRRPORT_DEBUG_LINES") != nullptr;
     if (!Meshes::Create(d, *memory, slot_count) || !Textures::Create(d, *memory, slot_count) ||
-        !Screen::Create(d, *memory, ring.buffer) || !CreateShadows()) {
+        !Screen::Create(d, *memory, ring.buffer) || !Exposure::Create(d, *memory, slot_count) ||
+        !CreateShadows()) {
         return false;
     }
     swapchain = std::make_unique<Swapchain>(d);
@@ -2410,7 +2413,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     cmd.endRenderPass(dl);
     Ssao::Record(cmd, header, fog_framebuffer);
     RecordOverlay(cmd, packet, constants);
-    RecordBloom(cmd, packet);
+    RecordBloom(cmd, slot_index, packet);
     RecordComposite(cmd, packet);
     RecordLate(cmd, packet, constants);
     if (header.capture != 0) {
@@ -2559,7 +2562,7 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
 
 // The bloom (FUN_00670e20), every frame so its targets are always ready to read: the scene times
 // the exposure averaged a quarter across, then a quarter down, then the blurs across and down.
-void Thread::RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
+void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
     const auto pass = [&](u32 target, const Image& image, vk::Pipeline pipeline, u32 source,
@@ -2590,6 +2593,8 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet)
     pass(0, bloom_across, bloom_down, 0,
          {.scale = {exposure, exposure, exposure, exposure}, .step = {1, 0}});
     pass(1, bloom, bloom_down, 1, {.scale = {1.0f, 1.0f, 1.0f, 1.0f}, .step = {0, 1}});
+    // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
+    Exposure::Record(cmd, slot_index, header.exposure_result);
     for (u32 i = 0; i < header.bloom_blurs; i++) {
         pass(2, bloom_blurred, bloom_blur, 2, {.step = {1, 0}});
         pass(1, bloom, bloom_blur, 3, {.step = {0, 1}});
@@ -2682,6 +2687,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
         slot.scene = SceneRing::Slots;
     }
     ReadTimes(slot_index);
+    Exposure::Complete(slot_index);
 
     const Window::Size size = Window::PixelSize();
     const vk::Extent2D extent = swapchain->Extent();

@@ -118,6 +118,9 @@ constexpr u64 DofFocus = 0x19e833c;
 constexpr u64 DofRange = 0x19e8340;
 // The renderer's exposure factors, which the auto exposure pass sets, and its white.
 constexpr u64 RendererExposure = 0xfd7c;
+// The auto exposure object (FUN_006732b0) and its result target's memory holder (FUN_00673170).
+constexpr u64 AutoExposure = 0xab70;
+constexpr u64 ExposureResult = 0x78;
 constexpr u64 RendererWhite = 0xb2a0;
 constexpr u64 ConstantBlock = 0x2c48;
 constexpr u64 OverflowBlock = 0x2c60;
@@ -1045,6 +1048,8 @@ std::array<float, 2> Curve(float k) {
 void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
                       Scene::Header& header) {
     const auto exposure = Read<std::array<float, 2>>(renderer + RendererExposure);
+    const u64 result = Read<u64>(renderer + AutoExposure + ExposureResult);
+    header.exposure_result = result != 0 ? Read<u64>(result) : 0;
     const auto ink = Read<std::array<float, 3>>(packet + InkColour);
     const auto bloom = Read<std::array<float, 3>>(packet + BloomColour);
     auto& c = frame.composite_constants;

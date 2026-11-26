@@ -320,6 +320,10 @@ struct Header {
     std::array<float, 3> clear_colour{};
     std::array<float, 2> exposure{};
     u32 composite = 0;
+    /// Where the game reads its auto exposure's measure back (two floats, the mean and the max
+    /// luma: the 1 x 1 target of the auto exposure object R+0xab70, its memory at **(+0x78)), 0
+    /// without.
+    u64 exposure_result = 0;
     /// The bloom's blurs across and down (the game's 0x19e8344).
     u32 bloom_blurs = 0;
     /// Frames whose light constants are not in the frame's constant memory.

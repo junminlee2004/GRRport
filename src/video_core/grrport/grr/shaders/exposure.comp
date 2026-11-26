@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+
+// The game's auto exposure measure (FUN_006734a0) in one group: its 128 x 64 target is GfxBlit of
+// the bloom's quarter target (bilinear at each texel's centre), in 10:10:10:2 unorm, so clamped to
+// 0..1; GfxRenderPassExposure_Pass0_cso takes the Rec. 601 luma of each texel, and of each 16 x 8
+// tile the mean and the max; Pass1_cso the mean of the 64 tiles' means and the max of their maxima,
+// the two floats the CPU reads back.
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 0, binding = 1, std430) writeonly buffer Results {
+    vec2 results[];
+};
+
+layout(push_constant) uniform Constants {
+    uint slot;
+} pc;
+
+shared float means[64];
+shared float maxima[64];
+
+void main() {
+    const uint tile = gl_LocalInvocationIndex;
+    const uvec2 origin = uvec2(tile % 8u, tile / 8u) * uvec2(16u, 8u);
+    float sum = 0.0;
+    float top = 0.0;
+    for (uint y = 0u; y < 8u; y++) {
+        for (uint x = 0u; x < 16u; x++) {
+            const vec2 at = (vec2(origin + uvec2(x, y)) + 0.5) / vec2(128.0, 64.0);
+            const vec3 colour = clamp(textureLod(source, at, 0.0).rgb, 0.0, 1.0);
+            const float luma = dot(colour, vec3(0.299, 0.587, 0.114));
+            sum += luma;
+            top = max(top, luma);
+        }
+    }
+    means[tile] = sum / 128.0;
+    maxima[tile] = top;
+    barrier();
+    for (uint step = 32u; step > 0u; step >>= 1u) {
+        if (tile < step) {
+            means[tile] += means[tile + step];
+            maxima[tile] = max(maxima[tile], maxima[tile + step]);
+        }
+        barrier();
+    }
+    if (tile == 0u) {
+        results[pc.slot] = vec2(means[0] / 64.0, maxima[0]);
+    }
+}
