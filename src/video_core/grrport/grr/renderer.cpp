@@ -25,6 +25,8 @@
 #include "video_core/grrport/grr/shaders/grr_debug_frag.h"
 #include "video_core/grrport/grr/shaders/grr_debug_vert.h"
 #include "video_core/grrport/grr/shaders/grr_delay_comp.h"
+#include "video_core/grrport/grr/shaders/grr_effect_frag.h"
+#include "video_core/grrport/grr/shaders/grr_effect_vert.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_frag.h"
@@ -86,6 +88,52 @@ enum class Pass {
     Over,
 };
 
+// The effect material's blend modes (FUN_006707e0, its tables at 0x13c64c0 and 0x13c6480): the
+// colour's factors, the alpha's, and their operations; Blend0 programs premultiply their colour.
+struct EffectBlend {
+    vk::BlendFactor colour_source;
+    vk::BlendFactor colour_target;
+    vk::BlendFactor alpha_source;
+    vk::BlendFactor alpha_target;
+    vk::BlendOp colour;
+    vk::BlendOp alpha;
+};
+using Factor = vk::BlendFactor;
+using Op = vk::BlendOp;
+constexpr std::array<EffectBlend, Scene::EffectBlendModes> EffectBlends{{
+    {Factor::eOne, Factor::eOneMinusSrcAlpha, Factor::eZero, Factor::eOneMinusSrcAlpha, Op::eAdd,
+     Op::eAdd},
+    {Factor::eDstColor, Factor::eOne, Factor::eZero, Factor::eOne, Op::eAdd, Op::eAdd},
+    {Factor::eOne, Factor::eOne, Factor::eZero, Factor::eOne, Op::eReverseSubtract, Op::eAdd},
+    {Factor::eOne, Factor::eOne, Factor::eZero, Factor::eOne, Op::eAdd, Op::eAdd},
+    {Factor::eOne, Factor::eOneMinusSrcAlpha, Factor::eOne, Factor::eOneMinusSrcAlpha, Op::eAdd,
+     Op::eReverseSubtract},
+    {Factor::eDstColor, Factor::eOne, Factor::eOne, Factor::eOneMinusSrcAlpha, Op::eAdd,
+     Op::eReverseSubtract},
+    {Factor::eOne, Factor::eOne, Factor::eOne, Factor::eOneMinusSrcAlpha, Op::eReverseSubtract,
+     Op::eReverseSubtract},
+}};
+// The effect material's depth modes (FUN_01252a50) as three tests: back faces culled (bit 0, the
+// game's cull value 2); the depth tested, not written (2 and 3); tested and written (6 and 7). The
+// others draw untested. Each blend mode has a pipeline for each culling and test.
+constexpr u32 EffectTests = 3;
+constexpr u32 EffectPipelines = Scene::EffectBlendModes * 2 * EffectTests;
+
+// The pipeline of an effect's state (Scene::Header::effect_states).
+u32 EffectPipeline(u32 state) {
+    const u32 depth = state % Scene::EffectDepthModes;
+    const u32 test = depth >= 6 ? 2 : (depth == 2 || depth == 3) ? 1 : 0;
+    return (state / Scene::EffectDepthModes) * 2 * EffectTests + (depth & 1) * EffectTests + test;
+}
+
+// The states an effect's pipeline takes in place of its pass's.
+struct PipelineStates {
+    vk::PipelineColorBlendAttachmentState blend;
+    vk::CullModeFlags cull;
+    bool depth_test;
+    bool depth_write;
+};
+
 // The push constants of bloom.frag: the down-sample's scale, and the step between its texels.
 struct BloomConstants {
     std::array<float, 4> scale;
@@ -131,7 +179,8 @@ private:
     vk::Pipeline CreatePipeline(std::span<const u32> vertex_code,
                                 std::span<const u32> fragment_code,
                                 const vk::PipelineVertexInputStateCreateInfo& vertex_input,
-                                vk::PrimitiveTopology topology, Pass target = Pass::Scene);
+                                vk::PrimitiveTopology topology, Pass target = Pass::Scene,
+                                const PipelineStates* states = nullptr);
     bool CreateShadows();
     void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     bool CreatePipelines();
@@ -225,6 +274,9 @@ private:
     // (Scene::Header).
     vk::Pipeline dummies;
     vk::Pipeline clouds;
+    // The effect lists' items, over the scene: by blend mode, culling and depth test
+    // (EffectPipeline).
+    std::array<vk::Pipeline, EffectPipelines> effects{};
     vk::Pipeline shadows;
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
@@ -386,7 +438,8 @@ bool Thread::CreateRenderPass() {
         nullptr, d.dispatch);
     fog_pass = fog;
 
-    // Then over the scene: its colour, kept and then read, and its depth, tested, not written.
+    // Then over the scene: its colour, kept and then read, and its depth, tested and written by
+    // the effects that write it.
     const std::array overlay_attachments{
         vk::AttachmentDescription{
             .format = SceneFormat,
@@ -406,7 +459,7 @@ bool Thread::CreateRenderPass() {
             .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
             .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
             .initialLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
-            .finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
+            .finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
         },
     };
     const vk::AttachmentReference overlay_colour{
@@ -415,7 +468,7 @@ bool Thread::CreateRenderPass() {
     };
     const vk::AttachmentReference overlay_depth{
         .attachment = 1,
-        .layout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
+        .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
     };
     const vk::SubpassDescription overlay_subpass{
         .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
@@ -542,7 +595,8 @@ vk::RenderPass Thread::CreateTargetPass(vk::AttachmentLoadOp load) {
 vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                     std::span<const u32> fragment_code,
                                     const vk::PipelineVertexInputStateCreateInfo& vertex_input,
-                                    vk::PrimitiveTopology topology, Pass target) {
+                                    vk::PrimitiveTopology topology, Pass target,
+                                    const PipelineStates* states) {
     const auto& dl = d.dispatch;
     const vk::ShaderModule vertex =
         d.device
@@ -579,7 +633,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     // Shadow casters move their depth away from the light by a constant and a slope.
     const vk::PipelineRasterizationStateCreateInfo raster{
         .polygonMode = vk::PolygonMode::eFill,
-        .cullMode = vk::CullModeFlagBits::eNone,
+        .cullMode = states != nullptr ? states->cull : vk::CullModeFlagBits::eNone,
         .depthBiasEnable = shadow,
         .depthBiasConstantFactor = shadow ? 2.0f : 0.0f,
         .depthBiasSlopeFactor = shadow ? 2.5f : 0.0f,
@@ -589,8 +643,10 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .rasterizationSamples = vk::SampleCountFlagBits::e1,
     };
     const vk::PipelineDepthStencilStateCreateInfo depth_state{
-        .depthTestEnable = shadow || scene || target == Pass::SkyBehind || target == Pass::Over,
-        .depthWriteEnable = shadow || scene,
+        .depthTestEnable = states != nullptr ? states->depth_test
+                                             : shadow || scene || target == Pass::SkyBehind ||
+                                                   target == Pass::Over,
+        .depthWriteEnable = states != nullptr ? states->depth_write : shadow || scene,
         .depthCompareOp = vk::CompareOp::eLessOrEqual,
     };
     const vk::PipelineColorBlendAttachmentState write_all{
@@ -628,7 +684,8 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     // Without the independentBlend feature both of the scene's targets take the same state: alpha
     // alone writes nothing to the mask, which has no alpha.
     const bool over = target == Pass::SkyFog || target == Pass::Over;
-    const std::array blends{target == Pass::SceneAlpha   ? write_alpha
+    const std::array blends{states != nullptr            ? states->blend
+                            : target == Pass::SceneAlpha ? write_alpha
                             : over                       ? blend_over
                             : target == Pass::SkyContour ? fade_alpha
                                                          : write_all,
@@ -740,7 +797,7 @@ bool Thread::CreatePipelines() {
     // The position and texture coordinates; World * ViewProj as four rows, then the category, the
     // texture and the bones; the bones and weights of the vertex; a contour shell's plane, then its
     // widths and cut as bits; the vertex's normal; the draw's pixel constants and a contour shell's
-    // colour.
+    // colour; the vertex's colour.
     const auto row = [](u32 index) {
         return vk::VertexInputAttributeDescription{
             .location = 1 + index,
@@ -807,6 +864,12 @@ bool Thread::CreatePipelines() {
             .format = vk::Format::eR32G32B32A32Uint,
             .offset = offsetof(Scene::Draw, pixel_constants),
         },
+        vk::VertexInputAttributeDescription{
+            .location = 13,
+            .binding = 0,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .offset = offsetof(Meshes::Vertex, colour),
+        },
     };
     const vk::PipelineVertexInputStateCreateInfo mesh_input{
         .vertexBindingDescriptionCount = static_cast<u32>(mesh_bindings.size()),
@@ -829,6 +892,34 @@ bool Thread::CreatePipelines() {
     }
     sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::SkyTarget);
+    for (u32 i = 0; i < EffectPipelines; i++) {
+        const EffectBlend& blend = EffectBlends[i / (2 * EffectTests)];
+        const u32 test = i % EffectTests;
+        const PipelineStates states{
+            .blend =
+                {
+                    .blendEnable = VK_TRUE,
+                    .srcColorBlendFactor = blend.colour_source,
+                    .dstColorBlendFactor = blend.colour_target,
+                    .colorBlendOp = blend.colour,
+                    .srcAlphaBlendFactor = blend.alpha_source,
+                    .dstAlphaBlendFactor = blend.alpha_target,
+                    .alphaBlendOp = blend.alpha,
+                    .colorWriteMask =
+                        vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                        vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+                },
+            .cull = (i / EffectTests) % 2 != 0 ? vk::CullModeFlagBits::eBack
+                                               : vk::CullModeFlagBits::eNone,
+            .depth_test = test != 0,
+            .depth_write = test == 2,
+        };
+        effects[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
+                                    vk::PrimitiveTopology::eTriangleList, Pass::Over, &states);
+        if (!effects[i]) {
+            return false;
+        }
+    }
     return static_cast<bool>(sky_meshes);
 }
 
@@ -1828,7 +1919,8 @@ void Thread::RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& pac
 
 // Over the scene after its opaque draws, as FUN_00428de0 goes on: the sky pass (FUN_006759f0),
 // the fog and the ink contours' fade, or the sky behind the scene's depth; then the clouds
-// (FUN_006769c0).
+// (FUN_006769c0), and the effect lists after the clouds, the transparents and the distortion,
+// each run of effects of one state with its pipeline.
 void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                            const Constants& constants) {
     const auto& dl = d.dispatch;
@@ -1876,6 +1968,25 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, clouds, dl);
         BindMeshes(cmd, packet, constants);
         DrawCommands(cmd, packet, cloud_commands);
+    }
+    if (header.commands > header.queue_commands) {
+        BindMeshes(cmd, packet, constants);
+    }
+    const auto pipeline = [&](u32 command) {
+        return EffectPipeline(header.effect_states[command - header.queue_commands]);
+    };
+    for (const Scene::CommandRange& list : header.effects) {
+        const Scene::CommandRange commands = Within(header, list);
+        for (u32 run = 0; run < commands.count;) {
+            const u32 first = commands.first + run;
+            u32 end = run + 1;
+            while (end < commands.count && pipeline(commands.first + end) == pipeline(first)) {
+                end++;
+            }
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, effects[pipeline(first)], dl);
+            DrawCommands(cmd, packet, {first, end - run});
+            run = end;
+        }
     }
     cmd.endRenderPass(dl);
 }
@@ -1957,7 +2068,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
             }
             next = a.range.first + a.range.count;
         }
-        DrawCommands(cmd, packet, {next, header.commands - next});
+        DrawCommands(cmd, packet, {next, header.queue_commands - next});
     }
     if (debug_lines) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, lines, dl);
@@ -2148,13 +2259,14 @@ void Thread::Report() {
              "indices), {} "
              "uploaded since the last report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} "
              "without data, {} in other formats, {} with bad indices, {} too large, {} without "
-             "room, {} table collisions, {} without texture coordinates, {} without normals; {} "
-             "padding indices; {} skinned, {} drawn without their skin; renderer memory {:.0f} MB",
+             "room, {} table collisions, {} without texture coordinates, {} without normals, {} "
+             "with colours in other formats (drawn white); {} padding indices; {} skinned, {} "
+             "drawn without their skin; renderer memory {:.0f} MB",
              m.resident, m.vertex_bytes * Mb, Meshes::VertexBytes >> 20, m.index_bytes * Mb,
              Meshes::IndexBytes >> 20, m.uploaded, m.uploaded_bytes * Mb, m.waiting,
              m.waiting_bytes * Mb, m.no_data, m.other_format, m.bad_indices, m.too_large, m.no_room,
-             m.collisions, m.no_texcoord, m.no_normal, m.padding, m.skinned, m.bad_skin,
-             memory->DeviceBudget().own * Mb);
+             m.collisions, m.no_texcoord, m.no_normal, m.other_colour, m.padding, m.skinned,
+             m.bad_skin, memory->DeviceBudget().own * Mb);
     const Textures::Stats t = Textures::TakeStats();
     LOG_INFO(Render_Vulkan,
              "GRRport: textures: {} of {} resident ({:.1f} MB of images), {} uploaded since the "

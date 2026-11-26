@@ -14,7 +14,10 @@
 // which the scene's alpha, the contours' signal, is multiplied by.
 
 layout(set = 0, binding = 0) uniform sampler2D sky;
+// SKY 0 draws in the pass that writes the depth, so it reads the scene's size from the mask.
+#if SKY != 0
 layout(set = 0, binding = 1) uniform sampler2D depth;
+#endif
 layout(set = 0, binding = 2) uniform sampler2D character_mask;
 
 #define FRAME_SET 0
@@ -25,7 +28,7 @@ layout(location = 0) out vec4 target;
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
-    const vec2 uv = gl_FragCoord.xy / vec2(textureSize(depth, 0));
+    const vec2 uv = gl_FragCoord.xy / vec2(textureSize(character_mask, 0));
     // Rows: the starts and the near plane; the reciprocal lengths and 1 - near / far; the fog's
     // colour; the sky's brightness, the characters' tone factor and the fog curve.
     const vec4 starts = frame.sky_constants[0];

@@ -48,11 +48,36 @@ static_assert(sizeof(Draw) == 128);
 /// Flags above the queue category's 8 bits. A contour shell (G_CH_Contour): its back faces, pushed
 /// out along the normals, draw a character's outline. A draw whose pixel shader takes its
 /// texture's colour without the alpha (G_CH_Main_2). A sky or cloud draw, whose vertex program
-/// (G_BG_Sky_vso, G_BG_Cloud_vso) puts every vertex at the depth fixed_depth: clip z = k w.
+/// (G_BG_Sky_vso, G_BG_Cloud_vso) puts every vertex at the depth fixed_depth: clip z = k w. An
+/// effect (G_EF_Main), whose 8 bits hold its programs' byte in place of a category (FUN_01253b70:
+/// bits 0 to 2 the vertex program, Skin, Tex and Fresnel; bits 1 to 4 the pixel program, Tex,
+/// Fresnel, AS and Discard). A glow whose pixel rows hold its texture coordinates' transform
+/// (GlowRows).
 inline constexpr u32 CategoryBits = 0xff;
 inline constexpr u32 DrawContour = 1u << 31;
 inline constexpr u32 DrawOpaque = 1u << 30;
 inline constexpr u32 DrawFixedDepth = 1u << 29;
+inline constexpr u32 DrawEffect = 1u << 28;
+inline constexpr u32 DrawTransform = 1u << 27;
+
+/// A glow draw's pixel rows: its colour (G_BG_Glow_fso), then its texture coordinates' transform
+/// (G_BG_Glow_vso): u's row, v's row and the offset.
+inline constexpr u32 GlowRows = 4;
+
+/// The effect lists the renderer draws, in the frame's order (FUN_00428de0): after the clouds
+/// (frame packet +0x4a30, FUN_006769c0), after the transparents (+0x4a00, FUN_00676120) and after
+/// the distortion (+0x4a10, FUN_00676780). FUN_0066a710 makes room for 512, 512 and 64 items in
+/// them; the list drawn after the composite (+0x4a20, 8 items) is left out.
+inline constexpr u32 EffectLists = 3;
+inline constexpr u32 MaxEffects = 512 + 512 + 64;
+/// An effect's pixel rows: its pixel constants (the alpha reference, the fresnel's two borders,
+/// the colour scale), then of its vertex constants the texture coordinates' transform (rows 4, 5
+/// and 7), the colour (row 8) and the eye in the mesh's space (row 9, y to w).
+inline constexpr u32 EffectRows = 6;
+/// An effect's state: its blend mode (FUN_006707e0, 0 to 6) times 8 plus its depth mode
+/// (FUN_01252a50, 0 to 7).
+inline constexpr u32 EffectBlendModes = 7;
+inline constexpr u32 EffectDepthModes = 8;
 
 /// VkDrawIndexedIndirectCommand.
 struct DrawCommand {
@@ -180,10 +205,13 @@ struct Header {
     /// Items drawn once with World * ViewProj that are of a mesh class (drawn by FUN_00670750).
     u32 mesh_items = 0;
     /// Items drawn as several instances: all of them, those of another class or whose instance
-    /// records hold no World and World * ViewProj, and the instances whose two do not agree.
+    /// records hold no World and World * ViewProj, and the instances whose two do not agree or
+    /// whose World * ViewProj is not one. Items of the classes whose records the capture knows
+    /// from their vertex programs (the glow and leaf classes), however many instances they draw.
     u32 instanced = 0;
     u32 unknown_instances = 0;
     u32 bad_instances = 0;
+    u32 records = 0;
     /// Mesh items whose mesh is not resident, whose index range lies past their mesh's, or that
     /// found the slot full.
     u32 not_resident = 0;
@@ -213,6 +241,15 @@ struct Header {
     u32 sky_pass = 0;
     u32 clouds_off = 0;
     u32 undrawn = 0;
+    /// Commands of the render queue's items; the effect lists' follow, one per effect (effects),
+    /// with each one's state (effect_states, by command after queue_commands). Effects left out:
+    /// of another class, without their constants, mesh or room; those of the list after the
+    /// composite.
+    u32 queue_commands = 0;
+    std::array<CommandRange, EffectLists> effects{};
+    std::array<u8, MaxEffects> effect_states{};
+    u32 lost_effects = 0;
+    u32 late_effects = 0;
     /// Pixel rows in the slot, and items whose pixel constants found no room.
     u32 pixel_rows = 0;
     u32 lost_pixel_constants = 0;

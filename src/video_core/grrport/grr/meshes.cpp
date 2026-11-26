@@ -72,9 +72,10 @@ constexpr u64 ListCount = 0x94;
 constexpr u32 FixedPointFirst = 0x1d;
 constexpr u32 FixedPointLast = 0x20;
 
-// The binding slots of the normal and of the first texture coordinates (TEXCOORD0 in Cg's attribute
-// numbering, which the meshes' slots follow: position 0, normal 2, colour 3).
+// The binding slots of the normal, the colour and the first texture coordinates (TEXCOORD0 in Cg's
+// attribute numbering, which the meshes' slots follow: position 0, normal 2, colour 3).
 constexpr u32 NormalSlot = 2;
+constexpr u32 ColourSlot = 3;
 constexpr u32 TexcoordSlot = 8;
 
 // V# formats: positions and normals in 16_16_16_16, 32_32_32 or 32_32_32_32 FLOAT; texture
@@ -88,6 +89,7 @@ constexpr u32 NumberSint = 5;
 constexpr u32 NumberSnormNz = 6;
 constexpr u32 NumberFloat = 7;
 constexpr u32 Data16x2 = 5;
+constexpr u32 Data8x4 = 10;
 constexpr u32 Data32x2 = 11;
 constexpr u32 Data16x4 = 12;
 constexpr u32 Data32x3 = 13;
@@ -380,6 +382,7 @@ void Register(u64 mesh) {
     const Sharp position = ReadSharp(mesh + MeshSharps);
     const Sharp normal = ReadSharp(mesh + MeshSharps + NormalSlot * 16);
     const Sharp texcoord = ReadSharp(mesh + MeshSharps + TexcoordSlot * 16);
+    const Sharp colour = ReadSharp(mesh + MeshSharps + ColourSlot * 16);
     const u64 index_address = Read<u64>(index_record);
     const u32 indices = Read<u32>(index_record + RecordBytes) >> (wide ? 2 : 1);
     u32 position_bytes;
@@ -411,6 +414,11 @@ void Register(u64 mesh) {
     const bool has_normal = ((vertex_slots >> NormalSlot) & 1) != 0 &&
                             VectorFormat(normal, normal_bytes) &&
                             normal.records >= position.records;
+    // The effect material (G_EF_Main) reads the colour as 8_8_8_8 UNORM, 4 bytes.
+    const bool colour_slot = ((vertex_slots >> ColourSlot) & 1) != 0;
+    const bool has_colour = colour_slot && colour.base != 0 && colour.data_format == Data8x4 &&
+                            colour.number_format == NumberUnorm && colour.stride >= 4 &&
+                            colour.records >= position.records;
     Skin skin{};
     const bool has_skin = ReadSkin(mesh, skin);
     bool skinned = has_skin && SkinFormat(skin);
@@ -420,6 +428,8 @@ void Register(u64 mesh) {
             .position = ReadPosition(position, v),
             .texcoord = has_texcoord ? ReadTexcoord(texcoord, v, scale) : std::array<float, 2>{},
             .normal = has_normal ? ReadNormal(normal, v) : std::array<s8, 4>{},
+            .colour = has_colour ? Read<std::array<u8, 4>>(colour.base + u64{v} * colour.stride)
+                                 : std::array<u8, 4>{255, 255, 255, 255},
         };
         if (skinned) {
             skinned = ReadVertexSkin(skin, v, vertex.bones, vertex.weights);
@@ -449,6 +459,7 @@ void Register(u64 mesh) {
     g_counts.padding += padding;
     g_counts.no_texcoord += has_texcoord ? 0 : 1;
     g_counts.no_normal += has_normal ? 0 : 1;
+    g_counts.other_colour += colour_slot && !has_colour ? 1 : 0;
     g_counts.skinned += skinned ? 1 : 0;
     job.skinned = skinned;
     g_counts.bad_skin += has_skin && !skinned ? 1 : 0;
@@ -597,7 +608,8 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
         g_staging.push_back(memory.CreateBuffer(StagingBytes, vk::BufferUsageFlagBits::eTransferSrc,
                                                 Placement::Staging));
     }
-    const VmaVirtualBlockCreateInfo vertex_info{.size = VertexBytes};
+    // The vertex block counts vertices: VMA's alignments are powers of two, a vertex is not.
+    const VmaVirtualBlockCreateInfo vertex_info{.size = VertexBytes / sizeof(Vertex)};
     const VmaVirtualBlockCreateInfo index_info{.size = IndexBytes};
     if (!g_vertex_buffer.buffer || !g_index_buffer.buffer ||
         std::ranges::any_of(g_staging, [](const Buffer& b) { return b.mapped == nullptr; }) ||
@@ -650,8 +662,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         }
         const u32 vertex_bytes = job.vertices * static_cast<u32>(sizeof(Vertex));
         const u32 index_bytes = job.indices * 4;
-        const VmaVirtualAllocationCreateInfo vertex_info{.size = vertex_bytes,
-                                                         .alignment = sizeof(Vertex)};
+        const VmaVirtualAllocationCreateInfo vertex_info{.size = job.vertices};
         const VmaVirtualAllocationCreateInfo index_info{.size = index_bytes, .alignment = 4};
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
         VkDeviceSize vertex_offset = 0;
@@ -679,7 +690,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         std::memcpy(staging.mapped + offset, job.data.data(), job.data.size());
         const vk::BufferCopy vertex_copy{
             .srcOffset = offset,
-            .dstOffset = vertex_offset,
+            .dstOffset = vertex_offset * sizeof(Vertex),
             .size = vertex_bytes,
         };
         cmd.copyBuffer(staging.buffer, g_vertex_buffer.buffer, vertex_copy, dl);
@@ -692,7 +703,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         offset += job.data.size();
         g_allocations[job.handle] = allocation;
         g_resident[job.handle] = {
-            .first_vertex = static_cast<u32>(vertex_offset / sizeof(Vertex)),
+            .first_vertex = static_cast<u32>(vertex_offset),
             .first_index = static_cast<u32>(index_offset / 4),
             .index_count = job.indices,
             .skinned = job.skinned,

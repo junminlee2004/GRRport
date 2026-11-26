@@ -13,12 +13,12 @@
 // where its alpha is under one half. Characters (G_CH_Main_2_fso) take their texture's colour
 // through their material's three-colour toon ramp, write alpha 0 and mark the mask, as the game's
 // write 0 and stencil 0x80. The glow category (0x28, G_BG_Glow_fso) shines by itself: the
-// texture's colour times the material's colour plus the material's alpha times the texture's
-// alpha; alpha 0. The clouds (0x44, G_BG_Cloud_fso) are the texture times the material, blended by
-// that alpha. The sky (0x27, G_BG_Sky_fso), drawn into its own target, is the texture's colour
-// times the material's; alpha 0. A draw without a texture samples descriptor 0, white, and shows
-// the tint of its queue category. A contour shell draws its back faces in its colour where its
-// texture's alpha reaches its cut.
+// texture's colour, at the texture coordinates through the glow's transform (G_BG_Glow_vso), times
+// the material's colour plus the material's alpha times the texture's alpha; alpha 0. The clouds
+// (0x44, G_BG_Cloud_fso) are the texture times the material, blended by that alpha. The sky (0x27,
+// G_BG_Sky_fso), drawn into its own target, is the texture's colour times the material's; alpha 0.
+// A draw without a texture samples descriptor 0, white, and shows the tint of its queue category.
+// A contour shell draws its back faces in its colour where its texture's alpha reaches its cut.
 
 layout(set = 0, binding = 0) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
@@ -46,8 +46,8 @@ layout(location = 4) flat in uvec3 pixel;
 layout(location = 0) out vec4 colour;
 layout(location = 1) out float character;
 
-// Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque; the sky, glow and cloud
-// categories, and the point-lit background (G_BG_Main_PL).
+// Scene::CategoryBits, Scene::DrawContour, Scene::DrawOpaque and Scene::DrawTransform; the sky,
+// glow and cloud categories, and the point-lit background (G_BG_Main_PL).
 const uint CategoryBits = 0xffu;
 const uint PointLitCategory = 0x14u;
 const uint SkyCategory = 0x27u;
@@ -55,6 +55,7 @@ const uint GlowCategory = 0x28u;
 const uint CloudCategory = 0x44u;
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
+const uint DrawTransform = 0x08000000u;
 
 const float ShadowTexel = 1.0 / 2048.0;
 const float ShadowBias = 0.0015;
@@ -167,8 +168,14 @@ vec3 Toon(vec3 texel, vec3 normal, float facing, vec3 position) {
 void main() {
     const uint flags = material.x;
     const uint texture_index = material.y;
+    const uint category = flags & CategoryBits;
+    // A glow's texture coordinates through its transform (Scene::GlowRows).
+    const vec2 at = (flags & DrawTransform) != 0u
+                        ? uv.x * PixelRow(1u, vec4(0.0)).xy + uv.y * PixelRow(2u, vec4(0.0)).xy +
+                              PixelRow(3u, vec4(0.0)).xy
+                        : uv;
     const vec4 base =
-        texture(sampler2D(textures[nonuniformEXT(texture_index)], linear_sampler), uv);
+        texture(sampler2D(textures[nonuniformEXT(texture_index)], linear_sampler), at);
     if ((flags & DrawContour) != 0u) {
         if (gl_FrontFacing || base.a < uintBitsToFloat(pixel.z)) {
             discard;
@@ -177,7 +184,6 @@ void main() {
         character = 1.0;
         return;
     }
-    const uint category = flags & CategoryBits;
     if (category == CloudCategory) {
         colour = base * PixelRow(0u, vec4(1.0));
         character = 0.0;

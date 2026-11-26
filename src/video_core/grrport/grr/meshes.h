@@ -25,16 +25,19 @@ inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 
 /// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
-/// and their weights in 255ths (zeros for other meshes), the first texture coordinates, and the
-/// normal in 127ths (zeros for a mesh without normals). Indices are 32 bits each.
+/// and their weights in 255ths (zeros for other meshes), the first texture coordinates, the normal
+/// in 127ths (zeros for a mesh without normals), and the colour in 255ths (white for a mesh
+/// without colours, or with colours in a format other than 8_8_8_8 UNORM). Indices are 32 bits
+/// each.
 struct Vertex {
     std::array<float, 3> position;
     std::array<u8, 4> bones;
     std::array<float, 2> texcoord;
     std::array<u8, 4> weights;
     std::array<s8, 4> normal;
+    std::array<u8, 4> colour;
 };
-static_assert(sizeof(Vertex) == 32);
+static_assert(sizeof(Vertex) == 36);
 
 /// Where a resident mesh lies in the renderer's buffers, in vertices and in indices.
 struct Resident {
@@ -84,10 +87,12 @@ struct Stats {
     u32 collisions;
     /// Indices outside every draw of their mesh and past its vertices, written as 0.
     u64 padding;
-    /// Meshes without texture coordinates in a format the renderer reads, and without normals in
-    /// one; skinned meshes, and those whose skin is in another format or names a bone past 255.
+    /// Meshes without texture coordinates in a format the renderer reads, without normals in one,
+    /// and with colours in another; skinned meshes, and those whose skin is in another format or
+    /// names a bone past 255.
     u32 no_texcoord;
     u32 no_normal;
+    u32 other_colour;
     u32 skinned;
     u32 bad_skin;
 };

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <span>
 #include <string>
 #include <utility>
 #include <fmt/format.h>
@@ -167,6 +168,27 @@ constexpr u64 VtableDraw = 0x10;
 // The executable's addresses above are its load address plus this.
 constexpr u64 ImageBase = 0x400000;
 
+// The effect lists (FUN_0066a710 sets them up, FUN_00675fb0 adds an item to one): their room, how
+// many items were added and their 12-byte entries {the item's offset in the item memory, an order
+// byte, a group and a depth key at +6 and +8}, in the order the frame draws them
+// (Scene::EffectLists); the list drawn after the composite.
+constexpr std::array<u64, Scene::EffectLists> EffectListOffsets{0x4a30, 0x4a00, 0x4a10};
+constexpr std::array<u32, Scene::EffectLists> EffectCapacities{512, 512, 64};
+constexpr u64 LateEffects = 0x4a20;
+constexpr u32 EffectEntryBytes = 12;
+// The effect material's class (G_EF_Main, FUN_01253b20): its blend mode and its programs' byte,
+// whose bits 5 to 7 are its depth mode, and its textured pixel program's bit. Its vertex constants
+// hold World * ViewProj, the texture coordinates' transform (rows 4, 5 and 7), the colour (row 8)
+// and the eye in the mesh's space (row 9); its pixel constants the alpha reference, the fresnel's
+// borders and the colour scale.
+constexpr u64 EffectClass = 0x1ac73a0;
+constexpr u64 EffectBlend = 0x80;
+constexpr u64 EffectPrograms = 0x82;
+constexpr u32 EffectTex = 2;
+constexpr u32 EffectDepthShift = 5;
+constexpr std::array<u32, 5> EffectVertexRows{4, 5, 7, 8, 9};
+constexpr u32 EffectVertexBytes = 10 * 16;
+
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
 // A category no pass of the frame (FUN_00428de0) draws: no pass reads its range of the queue
@@ -215,6 +237,25 @@ constexpr u64 VegetationMask = 0x84;
 constexpr u64 VegetationHeader = 0x40;
 constexpr u64 VegetationRecord = 0x60;
 constexpr u64 VegetationWorld = 0x20;
+// The classes whose vertex programs read World * ViewProj from a record per instance of their
+// constants: G_BG_Glow_vso (the glow class), after a header whose rows 0, 1 and 3 transform the
+// texture coordinates (u's row, v's row, the offset), 64-byte records of World * ViewProj alone;
+// G_BG_Leaf_vso and its variants (the leaf class), 192-byte records holding World at +0x40 and
+// World * ViewProj at +0x80. The glow's pixel rows are its pixel constants' first row (its colour,
+// G_BG_Glow_fso) and the transform's three (Scene::GlowRows).
+struct RecordLayout {
+    u64 vtable;
+    u32 first;
+    u32 stride;
+    u32 world_view_proj;
+    bool transform;
+};
+constexpr std::array<RecordLayout, 2> RecordLayouts{{
+    {0x1ac6e20, 0x40, 0x40, 0, true},
+    {0x1ac6ee0, 0, 0xc0, 0x80, false},
+}};
+constexpr std::array<u32, 3> GlowTransformRows{0, 1, 3};
+
 // The longest instance record the search tries; category 0x2a's (FUN_00445210) is 0xc0 bytes.
 constexpr u32 MaxInstanceStride = 0x200;
 
@@ -632,14 +673,15 @@ bool Extend(Scene::CommandRange& commands, u32 command) {
     return true;
 }
 
+// The layout of the item's records when its class's vertex program reads them (RecordLayouts).
+const RecordLayout* FindRecordLayout(u64 item) {
+    const u64 vtable = Read<u64>(item) - g_module_base + ImageBase;
+    const auto found = std::ranges::find(RecordLayouts, vtable, &RecordLayout::vtable);
+    return found != RecordLayouts.end() ? &*found : nullptr;
+}
+
 // Draws range once per draw from first_draw on.
-void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category) {
-    Scene::Header& header = out.header;
-    if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
-        (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
-        (category == CloudCategory && !Extend(header.clouds, header.commands))) {
-        header.scattered_commands++;
-    }
+void WriteCommand(Output& out, const MeshRange& range, u32 first_draw) {
     const Scene::DrawCommand command{
         .index_count = range.index_count,
         .instance_count = out.header.draws - first_draw,
@@ -648,6 +690,74 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
         .first_instance = first_draw,
     };
     std::memcpy(&out.commands[out.header.commands++], &command, sizeof(command));
+}
+
+// As WriteCommand, keeping the commands of the categories drawn apart together.
+void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category) {
+    Scene::Header& header = out.header;
+    if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
+        (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
+        (category == CloudCategory && !Extend(header.clouds, header.commands))) {
+        header.scattered_commands++;
+    }
+    WriteCommand(out, range, first_draw);
+}
+
+// A draw per instance of an item whose records layout gives, with its material and bones
+// (G_BG_Glow_Skin_vso reads the same records), its instances sharing a command.
+void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, u32 instances,
+                    const RecordLayout& layout, const Inverse& inverse, u64 block, u64 overflow) {
+    Scene::Header& header = out.header;
+    const MeshItemClass* const item_class = FindClass(item);
+    MeshRange range;
+    if (size < layout.first + layout.world_view_proj + sizeof(Matrix)) {
+        header.bad_instances += instances;
+        return;
+    }
+    if (item_class == nullptr || !FindMeshRange(item, header, range)) {
+        return;
+    }
+    const u32 texture = FindItemTexture(item, category, *item_class);
+    PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
+    if (layout.transform && pixel.count != 0) {
+        if (pixel.first + Scene::GlowRows > Scene::MaxPixelRows) {
+            header.lost_pixel_constants++;
+            pixel = {};
+        } else {
+            // The colour row, then the transform's rows in place of the rest.
+            header.pixel_rows = pixel.first + 1;
+            for (const u32 row : GlowTransformRows) {
+                std::memcpy(out.pixel_rows + header.pixel_rows++ * 16ull,
+                            reinterpret_cast<const void*>(address + row * 16ull), 16);
+            }
+            pixel.count = Scene::GlowRows;
+        }
+    }
+    const Bones bones = CaptureBones(out, item, range);
+    const Extra extra{
+        .flags = pixel.count == Scene::GlowRows && layout.transform ? Scene::DrawTransform : 0u};
+    const u32 first_draw = header.draws;
+    for (u32 n = 0; n < instances; n++) {
+        const u64 at = layout.first + u64{n} * layout.stride + layout.world_view_proj;
+        if (at + sizeof(Matrix) > size) {
+            header.bad_instances += instances - n;
+            break;
+        }
+        if (header.draws == Scene::MaxDraws) {
+            header.overflow++;
+            break;
+        }
+        const Matrix world_view_proj = Read<Matrix>(address + at);
+        std::array<float, 3> position;
+        if (!IsWorldViewProj(world_view_proj, inverse, position)) {
+            header.bad_instances++;
+            continue;
+        }
+        AddDraw(out, world_view_proj, category, texture, bones, extra, pixel);
+    }
+    if (header.draws != first_draw) {
+        AddCommand(out, range, first_draw, category);
+    }
 }
 
 // The stride of the instance records from address and the offset in them of World followed by
@@ -941,6 +1051,137 @@ void CapturePointLights(Output& out, u64 packet, u64 block, u64 overflow,
     header.pixel_rows += rows;
 }
 
+// An entry of an effect list as FUN_006765e0 sorts it.
+struct EffectEntry {
+    u32 item;
+    u8 order;
+    u16 group;
+    u16 depth;
+};
+
+// The order FUN_006765e0 draws a list in: by group, then order, then depth, far first
+// (FUN_00678080); each group's depths made to fall; then by depth, far first, the order kept among
+// equal depths (FUN_00676bc0). The game's first sort keeps fully equal entries in their order in
+// lists of up to 32 items (an insertion sort), as this does in all.
+void SortEffects(std::span<EffectEntry> entries) {
+    std::ranges::stable_sort(entries, [](const EffectEntry& a, const EffectEntry& b) {
+        if (a.group != b.group) {
+            return a.group < b.group;
+        }
+        if (a.order != b.order) {
+            return a.order < b.order;
+        }
+        return a.depth > b.depth;
+    });
+    for (size_t i = 1; i < entries.size(); i++) {
+        if (entries[i].group == entries[i - 1].group) {
+            entries[i].depth = std::min(entries[i].depth, entries[i - 1].depth);
+        }
+    }
+    std::ranges::stable_sort(entries, std::ranges::greater{}, &EffectEntry::depth);
+}
+
+// A draw and a command for an effect material item of list l with its pixel rows
+// (Scene::EffectRows); false when its class is another, or its constants, mesh or room are
+// missing.
+bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 block, u64 overflow) {
+    Scene::Header& header = out.header;
+    const MeshItemClass* const item_class = FindClass(item);
+    const u64 vertex = Read<u64>(item + ItemConstants);
+    const u64 pixel = Read<u64>(item + ItemPixelConstants);
+    if (item_class == nullptr || item_class->vtable != EffectClass || vertex == 0 ||
+        (vertex != block && vertex != overflow) ||
+        Read<u32>(item + ItemConstants + 12) < EffectVertexBytes || pixel == 0 ||
+        (pixel != block && pixel != overflow) || Read<u32>(item + ItemPixelConstants + 12) < 16) {
+        return false;
+    }
+    const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
+    const Matrix world_view_proj = Read<Matrix>(address);
+    std::array<float, 3> position;
+    MeshRange range;
+    if (!IsWorldViewProj(world_view_proj, inverse, position)) {
+        return false;
+    }
+    if (header.draws == Scene::MaxDraws) {
+        header.overflow++;
+        return false;
+    }
+    if (!FindMeshRange(item, header, range)) {
+        return false;
+    }
+    if (header.pixel_rows + Scene::EffectRows > Scene::MaxPixelRows) {
+        header.lost_pixel_constants++;
+        return false;
+    }
+    const u32 first_row = header.pixel_rows;
+    u8* const rows = out.pixel_rows + first_row * 16ull;
+    std::memcpy(
+        rows,
+        reinterpret_cast<const void*>(Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8)),
+        16);
+    for (u32 r = 0; r < EffectVertexRows.size(); r++) {
+        std::memcpy(rows + (1 + r) * 16ull,
+                    reinterpret_cast<const void*>(address + EffectVertexRows[r] * 16ull), 16);
+    }
+    header.pixel_rows += Scene::EffectRows;
+    const u8 programs = Read<u8>(item + EffectPrograms);
+    const Bones bones = CaptureBones(out, item, range);
+    header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
+    const Scene::Draw draw{
+        .world_view_proj = world_view_proj,
+        .category = programs | Scene::DrawEffect,
+        .texture = (programs & EffectTex) != 0 ? FindTexture(item, *item_class) : 0,
+        .bones = bones.first,
+        .bone_count = bones.count,
+        .pixel_constants = first_row,
+        .pixel_rows = Scene::EffectRows,
+    };
+    const u32 first_draw = header.draws;
+    std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
+    Extend(header.effects[l], header.commands);
+    WriteCommand(out, range, first_draw);
+    return true;
+}
+
+// The effect lists' effect material items, a draw each, in the order the frame draws them, and
+// their states. FUN_006707e0 leaves the blend as it was for a mode past 6; each list's pass sets
+// mode 0 first.
+void CaptureEffects(Output& out, u64 packet, u64 items, const Inverse& inverse, u64 block,
+                    u64 overflow) {
+    Scene::Header& header = out.header;
+    header.queue_commands = header.commands;
+    header.late_effects =
+        std::min(Read<u32>(packet + LateEffects), Read<u32>(packet + LateEffects + 4));
+    std::array<EffectEntry, std::ranges::max(EffectCapacities)> entries;
+    for (u32 l = 0; l < Scene::EffectLists; l++) {
+        const u64 list = packet + EffectListOffsets[l];
+        const u64 first = Read<u64>(list + 8);
+        const u32 count =
+            first != 0 ? std::min({Read<u32>(list), Read<u32>(list + 4), EffectCapacities[l]}) : 0;
+        for (u32 i = 0; i < count; i++) {
+            const u64 entry = first + i * u64{EffectEntryBytes};
+            entries[i] = {Read<u32>(entry), Read<u8>(entry + 4), Read<u16>(entry + 6),
+                          Read<u16>(entry + 8)};
+        }
+        const std::span<EffectEntry> sorted{entries.data(), count};
+        SortEffects(sorted);
+        u32 blend = 0;
+        for (const EffectEntry& entry : sorted) {
+            const u64 item = items + entry.item;
+            const u32 mode = Read<u16>(item + EffectBlend);
+            blend = mode < Scene::EffectBlendModes ? mode : blend;
+            const u32 command = header.commands;
+            if (!CaptureEffect(out, item, l, inverse, block, overflow)) {
+                header.lost_effects++;
+                continue;
+            }
+            header.effect_states[command - header.queue_commands] =
+                static_cast<u8>(blend * Scene::EffectDepthModes +
+                                (Read<u8>(item + EffectPrograms) >> EffectDepthShift));
+        }
+    }
+}
+
 // Writes the camera, a draw per item of a mesh class whose mesh is resident, and a marker per
 // other item with World * ViewProj into a ring slot, with the frame's shadow casters.
 void Capture(u64 packet, u64 renderer) {
@@ -1016,6 +1257,12 @@ void Capture(u64 packet, u64 renderer) {
             continue;
         }
         const u16 instances = Read<u16>(item + ItemInstances);
+        if (const RecordLayout* const layout = FindRecordLayout(item)) {
+            header.records++;
+            CaptureRecords(out, item, category, address, size, std::max<u16>(instances, 1), *layout,
+                           inverse, block, overflow);
+            continue;
+        }
         if (instances > 1) {
             CaptureInstances(out, item, category, address, size, instances);
             continue;
@@ -1070,6 +1317,7 @@ void Capture(u64 packet, u64 renderer) {
         const Scene::Marker marker{position[0], position[1], position[2], category};
         std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
+    CaptureEffects(out, packet, items, inverse, block, overflow);
     for (u32 c = 0; c < header.cascades; c++) {
         frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;
     }
@@ -1123,15 +1371,16 @@ void Report(u64 packet) {
                  "GRRport: capture {:.3f} ms; last frame {} keys, {} in the Z prepass or casting "
                  "shadows; drawn once: {} World and World * ViewProj, {} World * ViewProj alone, "
                  "{} as characters, {} other constants, {} without constants, {} of a mesh class; "
-                 "{} instanced items, {} without a known layout, {} instances not matching; {} "
+                 "{} instanced items, {} without a known layout, {} instances not matching, {} "
+                 "items of the glow and leaf classes; {} "
                  "draws in {} commands; {} meshes not resident, {} bad ranges, {} past the limit; "
                  "{} frames skipped for want of a slot",
                  std::chrono::duration<double, std::milli>(g_capture).count() / ReportPeriod,
                  g_last.keys, g_last.prepass, g_last.world_and_wvp, g_last.wvp_only,
                  g_last.character_layout, g_last.other_layout, g_last.no_constants,
                  g_last.mesh_items, g_last.instanced, g_last.unknown_instances,
-                 g_last.bad_instances, g_last.draws, g_last.commands, g_last.not_resident,
-                 g_last.bad_range, g_last.overflow, SceneRing::Skipped());
+                 g_last.bad_instances, g_last.records, g_last.draws, g_last.commands,
+                 g_last.not_resident, g_last.bad_range, g_last.overflow, SceneRing::Skipped());
         LOG_INFO(Render_Vulkan, "GRRport: drawn by category{}; crosses by category{}",
                  Largest(g_drawn, Categories), Largest(g_not_drawn, Categories));
         LOG_INFO(Render_Vulkan,
@@ -1158,10 +1407,14 @@ void Report(u64 packet) {
                  "GRRport: look: composite variant {:#x}, {} bloom blurs; exposure {} x {}; "
                  "light constants {}; {} sky commands to the sky's target, {} stand-in commands "
                  "to alpha and depth, {} cloud commands blended, {} scattered; {} cloud items "
-                 "left out with the clouds off, {} items of a category no pass draws",
+                 "left out with the clouds off, {} items of a category no pass draws; effects "
+                 "drawn after the clouds {}, the transparents {} and the distortion {}, {} left "
+                 "out, {} after the composite left out",
                  g_last.composite, g_last.bloom_blurs, g_last.exposure[0], g_last.exposure[1],
                  g_last.no_light != 0 ? "missing" : "read", g_last.sky.count, g_last.dummies.count,
-                 g_last.clouds.count, g_last.scattered_commands, g_last.clouds_off, g_last.undrawn);
+                 g_last.clouds.count, g_last.scattered_commands, g_last.clouds_off, g_last.undrawn,
+                 g_last.effects[0].count, g_last.effects[1].count, g_last.effects[2].count,
+                 g_last.lost_effects, g_last.late_effects);
         const auto& s = g_sky;
         LOG_INFO(Render_Vulkan,
                  "GRRport: sky pass {}, fog {}; near {}, 1 - near/far {}; fog from {} (1/length "
