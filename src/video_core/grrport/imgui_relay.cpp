@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -22,6 +23,8 @@
 #include "common/alignment.h"
 #include "common/logging/log.h"
 #include "video_core/grrport/emulated_gpu.h"
+#include "video_core/grrport/grr/shaders/grr_imgui_frag.h"
+#include "video_core/grrport/grr/shaders/grr_imgui_vert.h"
 #include "video_core/grrport/imgui_relay.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
@@ -426,6 +429,9 @@ const SDL_Event* ForImGui(const SDL_Event* event, SDL_Event& copy) {
         return &copy;
     case SDL_EVENT_WINDOW_MOUSE_ENTER:
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+    // Focus on GRRport's window is focus on the game's: ImGui drops keys while unfocused.
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
         copy.window.windowID = game;
         return &copy;
     default:
@@ -619,6 +625,394 @@ void Record(vk::CommandBuffer cmd, vk::Extent2D extent) {
         push.texture = resident->second.handle;
         cmd.pushConstants(g_pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),
                           &push, dl);
+        cmd.setScissor(0, scissor, dl);
+        cmd.drawIndexed(command.index_count, 1, command.first_index,
+                        static_cast<s32>(command.vertex_offset), 0, dl);
+    }
+}
+
+} // namespace GrrPort::ImGuiRelay
+
+// Gravity Rush Remastered's renderer draws the windows itself (StartGrr): Vulkan 1.2 and render
+// passes, so a vertex input and a descriptor set a texture in place of the device addresses and
+// bindless handles above.
+namespace GrrPort::ImGuiRelay {
+
+namespace {
+
+struct GrrResident {
+    Image image;
+    vk::DescriptorSet set;
+    u32 generation = 0;
+    bool ready = false;
+};
+
+struct GrrRetired {
+    u64 frame;
+    Image image;
+    vk::DescriptorSet set;
+    Buffer buffer;
+};
+
+// The textures the windows sample at once: the font atlas and the prompts' pictures.
+constexpr u32 GrrTextures = 64;
+
+struct GrrPush {
+    std::array<float, 2> scale;
+    std::array<float, 2> translate;
+};
+
+vk::Sampler g_grr_sampler;
+vk::DescriptorSetLayout g_grr_set_layout;
+vk::DescriptorPool g_grr_pool;
+vk::PipelineLayout g_grr_layout;
+vk::Pipeline g_grr_pipeline;
+std::unordered_map<u32, GrrResident> g_grr_resident;
+std::vector<GrrRetired> g_grr_retired;
+std::vector<vk::DescriptorSet> g_grr_free_sets;
+
+// Under g_mutex: brings the renderer's copy of a texture up to its pixels.
+void GrrUpload(vk::CommandBuffer cmd, u64 frame, u32 texture, Pixels& pixels) {
+    const auto& d = *g_device;
+    const auto& dl = d.dispatch;
+    GrrResident& resident = g_grr_resident[texture];
+    const bool whole = !resident.image.image || resident.generation != pixels.generation;
+    if (!whole && !pixels.dirty) {
+        return;
+    }
+    if (whole) {
+        if (resident.image.image) {
+            g_grr_retired.push_back({.frame = frame, .image = resident.image, .set = resident.set});
+            resident = {};
+        }
+        Image image;
+        if (!g_grr_free_sets.empty()) {
+            image = g_memory->CreateTexture(vk::Format::eR8G8B8A8Unorm,
+                                            {pixels.width, pixels.height}, 1, {});
+        }
+        if (!image.image) {
+            if (!g_logged_full) {
+                LOG_WARNING(Render_Vulkan,
+                            "GRRport: an ImGui texture of {}x{} has no set or no memory",
+                            pixels.width, pixels.height);
+                g_logged_full = true;
+            }
+            g_grr_resident.erase(texture);
+            return;
+        }
+        resident.image = image;
+        resident.set = g_grr_free_sets.back();
+        g_grr_free_sets.pop_back();
+        resident.generation = pixels.generation;
+        const vk::DescriptorImageInfo info{
+            .sampler = g_grr_sampler,
+            .imageView = image.view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        d.device.updateDescriptorSets(
+            vk::WriteDescriptorSet{.dstSet = resident.set,
+                                   .dstBinding = 0,
+                                   .descriptorCount = 1,
+                                   .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                                   .pImageInfo = &info},
+            {}, dl);
+    }
+    const std::array<u32, 4> region =
+        whole ? std::array<u32, 4>{0, 0, pixels.width, pixels.height} : pixels.region;
+    const u32 width = region[2] - region[0];
+    const u32 height = region[3] - region[1];
+    Buffer staging =
+        g_memory->CreateBuffer(u64{width} * height * PixelBytes,
+                               vk::BufferUsageFlagBits::eTransferSrc, Placement::Staging);
+    if (staging.mapped == nullptr) {
+        g_memory->Destroy(staging);
+        // A new image stays unsampled, and is made again next frame.
+        if (whole) {
+            resident.generation = 0;
+        }
+        return;
+    }
+    for (u32 row = 0; row < height; row++) {
+        const size_t source = (size_t{region[1] + row} * pixels.width + region[0]) * PixelBytes;
+        std::memcpy(staging.mapped + size_t{row} * width * PixelBytes, pixels.bytes.data() + source,
+                    size_t{width} * PixelBytes);
+    }
+    const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    // After the earlier frames' draws that sample it.
+    const vk::ImageMemoryBarrier to_copy{
+        .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .oldLayout = whole ? vk::ImageLayout::eUndefined : vk::ImageLayout::eShaderReadOnlyOptimal,
+        .newLayout = vk::ImageLayout::eTransferDstOptimal,
+        .image = resident.image.image,
+        .subresourceRange = range,
+    };
+    cmd.pipelineBarrier(whole ? vk::PipelineStageFlagBits::eTopOfPipe
+                              : vk::PipelineStageFlagBits::eFragmentShader,
+                        vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, to_copy, dl);
+    const vk::BufferImageCopy copy{
+        .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+        .imageOffset = {static_cast<s32>(region[0]), static_cast<s32>(region[1]), 0},
+        .imageExtent = {width, height, 1},
+    };
+    cmd.copyBufferToImage(staging.buffer, resident.image.image,
+                          vk::ImageLayout::eTransferDstOptimal, copy, dl);
+    const vk::ImageMemoryBarrier to_read{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+        .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+        .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        .image = resident.image.image,
+        .subresourceRange = range,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, to_read, dl);
+    g_grr_retired.push_back({.frame = frame, .buffer = staging});
+    resident.ready = true;
+    pixels.dirty = false;
+}
+
+vk::ShaderModule GrrModule(std::span<const u32> code) {
+    return g_device->device
+        .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()}, nullptr,
+                            g_device->dispatch)
+        .value;
+}
+
+} // namespace
+
+bool StartGrr(const Device& device, Memory& memory, vk::RenderPass window_pass) {
+    g_device = &device;
+    g_memory = &memory;
+    const auto& dl = device.dispatch;
+    for (Slot& slot : g_slots) {
+        slot.buffer = memory.CreateBuffer(SlotBytes,
+                                          vk::BufferUsageFlagBits::eVertexBuffer |
+                                              vk::BufferUsageFlagBits::eIndexBuffer,
+                                          Placement::Upload);
+        if (slot.buffer.mapped == nullptr) {
+            return false;
+        }
+    }
+    g_grr_sampler = device.device
+                        .createSampler(
+                            {
+                                .magFilter = vk::Filter::eLinear,
+                                .minFilter = vk::Filter::eLinear,
+                                .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+                                .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+                                .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+                            },
+                            nullptr, dl)
+                        .value;
+    const vk::DescriptorSetLayoutBinding binding{0, vk::DescriptorType::eCombinedImageSampler, 1,
+                                                 vk::ShaderStageFlagBits::eFragment};
+    g_grr_set_layout =
+        device.device
+            .createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
+            .value;
+    const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler, GrrTextures};
+    g_grr_pool =
+        device.device
+            .createDescriptorPool({.maxSets = GrrTextures, .poolSizeCount = 1, .pPoolSizes = &size},
+                                  nullptr, dl)
+            .value;
+    if (!g_grr_sampler || !g_grr_set_layout || !g_grr_pool) {
+        return false;
+    }
+    const std::vector<vk::DescriptorSetLayout> layouts(GrrTextures, g_grr_set_layout);
+    auto [result, sets] = device.device.allocateDescriptorSets({.descriptorPool = g_grr_pool,
+                                                                .descriptorSetCount = GrrTextures,
+                                                                .pSetLayouts = layouts.data()},
+                                                               dl);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    g_grr_free_sets = std::move(sets);
+    const vk::PushConstantRange range{
+        .stageFlags = vk::ShaderStageFlagBits::eVertex,
+        .size = sizeof(GrrPush),
+    };
+    g_grr_layout = device.device
+                       .createPipelineLayout({.setLayoutCount = 1,
+                                              .pSetLayouts = &g_grr_set_layout,
+                                              .pushConstantRangeCount = 1,
+                                              .pPushConstantRanges = &range},
+                                             nullptr, dl)
+                       .value;
+    const vk::ShaderModule vertex = GrrModule(GRR_IMGUI_VERT);
+    const vk::ShaderModule fragment = GrrModule(GRR_IMGUI_FRAG);
+    if (!g_grr_layout || !vertex || !fragment) {
+        return false;
+    }
+    const std::array stages{
+        vk::PipelineShaderStageCreateInfo{
+            .stage = vk::ShaderStageFlagBits::eVertex, .module = vertex, .pName = "main"},
+        vk::PipelineShaderStageCreateInfo{
+            .stage = vk::ShaderStageFlagBits::eFragment, .module = fragment, .pName = "main"},
+    };
+    const vk::VertexInputBindingDescription vertices{0, sizeof(ImDrawVert),
+                                                     vk::VertexInputRate::eVertex};
+    const std::array attributes{
+        vk::VertexInputAttributeDescription{0, 0, vk::Format::eR32G32Sfloat,
+                                            offsetof(ImDrawVert, pos)},
+        vk::VertexInputAttributeDescription{1, 0, vk::Format::eR32G32Sfloat,
+                                            offsetof(ImDrawVert, uv)},
+        vk::VertexInputAttributeDescription{2, 0, vk::Format::eR8G8B8A8Unorm,
+                                            offsetof(ImDrawVert, col)},
+    };
+    const vk::PipelineVertexInputStateCreateInfo vertex_input{
+        .vertexBindingDescriptionCount = 1,
+        .pVertexBindingDescriptions = &vertices,
+        .vertexAttributeDescriptionCount = static_cast<u32>(attributes.size()),
+        .pVertexAttributeDescriptions = attributes.data(),
+    };
+    const vk::PipelineInputAssemblyStateCreateInfo assembly{
+        .topology = vk::PrimitiveTopology::eTriangleList};
+    const vk::PipelineViewportStateCreateInfo viewport{.viewportCount = 1, .scissorCount = 1};
+    const vk::PipelineRasterizationStateCreateInfo raster{
+        .polygonMode = vk::PolygonMode::eFill,
+        .cullMode = vk::CullModeFlagBits::eNone,
+        .lineWidth = 1.0f,
+    };
+    const vk::PipelineMultisampleStateCreateInfo multisample{.rasterizationSamples =
+                                                                 vk::SampleCountFlagBits::e1};
+    const vk::PipelineDepthStencilStateCreateInfo depth{};
+    const vk::PipelineColorBlendStateCreateInfo blend{.attachmentCount = 1, .pAttachments = &Blend};
+    const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic_state{
+        .dynamicStateCount = static_cast<u32>(dynamic.size()), .pDynamicStates = dynamic.data()};
+    const auto [pipeline_result, pipeline] =
+        device.device.createGraphicsPipeline({},
+                                             {
+                                                 .stageCount = static_cast<u32>(stages.size()),
+                                                 .pStages = stages.data(),
+                                                 .pVertexInputState = &vertex_input,
+                                                 .pInputAssemblyState = &assembly,
+                                                 .pViewportState = &viewport,
+                                                 .pRasterizationState = &raster,
+                                                 .pMultisampleState = &multisample,
+                                                 .pDepthStencilState = &depth,
+                                                 .pColorBlendState = &blend,
+                                                 .pDynamicState = &dynamic_state,
+                                                 .layout = g_grr_layout,
+                                                 .renderPass = window_pass,
+                                             },
+                                             nullptr, dl);
+    device.device.destroyShaderModule(vertex, nullptr, dl);
+    device.device.destroyShaderModule(fragment, nullptr, dl);
+    g_grr_pipeline = pipeline_result == vk::Result::eSuccess ? pipeline : vk::Pipeline{};
+    return static_cast<bool>(g_grr_pipeline);
+}
+
+void UpdateGrr(vk::CommandBuffer cmd, u64 frame, u64 completed) {
+    std::erase_if(g_grr_retired, [completed](GrrRetired& retired) {
+        if (retired.frame > completed) {
+            return false;
+        }
+        g_memory->Destroy(retired.image);
+        g_memory->Destroy(retired.buffer);
+        if (retired.set) {
+            g_grr_free_sets.push_back(retired.set);
+        }
+        return true;
+    });
+    g_slot = nullptr;
+    {
+        std::scoped_lock lock{g_mutex};
+        if (g_fresh) {
+            std::swap(g_latest, g_drawn);
+            g_fresh = false;
+        }
+        g_retiring.swap(g_gone);
+        for (const Command& command : g_drawn.commands) {
+            const auto pixels = g_pixels.find(command.texture);
+            if (pixels != g_pixels.end()) {
+                GrrUpload(cmd, frame, command.texture, pixels->second);
+            }
+        }
+    }
+    for (const u32 texture : g_retiring) {
+        const auto it = g_grr_resident.find(texture);
+        if (it != g_grr_resident.end()) {
+            g_grr_retired.push_back(
+                {.frame = frame, .image = it->second.image, .set = it->second.set});
+            g_grr_resident.erase(it);
+        }
+    }
+    g_retiring.clear();
+    Slot& slot = g_slots[frame % Slots];
+    if (g_drawn.commands.empty() || !g_grr_pipeline || slot.frame > completed) {
+        return;
+    }
+    const u64 vertex_bytes = g_drawn.vertices.size() * sizeof(ImDrawVert);
+    const u64 indices = Common::AlignUp(vertex_bytes, 16);
+    const u64 bytes = indices + g_drawn.indices.size() * sizeof(ImDrawIdx);
+    if (slot.buffer.size < bytes) {
+        g_memory->Destroy(slot.buffer);
+        slot.buffer = g_memory->CreateBuffer(std::bit_ceil(bytes),
+                                             vk::BufferUsageFlagBits::eVertexBuffer |
+                                                 vk::BufferUsageFlagBits::eIndexBuffer,
+                                             Placement::Upload);
+        if (slot.buffer.mapped == nullptr) {
+            g_memory->Destroy(slot.buffer);
+            return;
+        }
+    }
+    std::memcpy(slot.buffer.mapped, g_drawn.vertices.data(), vertex_bytes);
+    std::memcpy(slot.buffer.mapped + indices, g_drawn.indices.data(),
+                g_drawn.indices.size() * sizeof(ImDrawIdx));
+    slot.frame = frame;
+    slot.indices = indices;
+    g_slot = &slot;
+    if (!g_logged_drawing) {
+        LOG_INFO(Render_Vulkan, "GRRport: drawing the emulator's ImGui windows");
+        g_logged_drawing = true;
+    }
+}
+
+void RecordGrr(vk::CommandBuffer cmd, vk::Extent2D extent) {
+    const Snapshot& drawn = g_drawn;
+    if (drawn.size.x <= 0.0f || drawn.size.y <= 0.0f || extent.width == 0 || extent.height == 0) {
+        return;
+    }
+    const float width = static_cast<float>(extent.width);
+    const float height = static_cast<float>(extent.height);
+    // As Record: the emulator's window scaled to fit the renderer's, centred.
+    const float scale = std::min(width / drawn.size.x, height / drawn.size.y);
+    const float left = (width - drawn.size.x * scale) * 0.5f - drawn.position.x * scale;
+    const float top = (height - drawn.size.y * scale) * 0.5f - drawn.position.y * scale;
+    g_view_left.store(left, std::memory_order_relaxed);
+    g_view_top.store(top, std::memory_order_relaxed);
+    g_view_scale.store(scale, std::memory_order_relaxed);
+    if (g_slot == nullptr) {
+        return;
+    }
+    const auto& dl = g_device->dispatch;
+    const GrrPush push{
+        .scale = {2.0f * scale / width, 2.0f * scale / height},
+        .translate = {2.0f * left / width - 1.0f, 2.0f * top / height - 1.0f},
+    };
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_grr_pipeline, dl);
+    cmd.bindVertexBuffers(0, g_slot->buffer.buffer, vk::DeviceSize{0}, dl);
+    cmd.bindIndexBuffer(g_slot->buffer.buffer, g_slot->indices, vk::IndexType::eUint32, dl);
+    cmd.pushConstants(g_grr_layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(push), &push, dl);
+    cmd.setViewport(0, vk::Viewport{.width = width, .height = height, .maxDepth = 1.0f}, dl);
+    for (const Command& command : drawn.commands) {
+        const auto resident = g_grr_resident.find(command.texture);
+        if (resident == g_grr_resident.end() || !resident->second.ready) {
+            continue;
+        }
+        const float x0 = std::clamp(std::floor(left + command.clip.x * scale), 0.0f, width);
+        const float y0 = std::clamp(std::floor(top + command.clip.y * scale), 0.0f, height);
+        const float x1 = std::clamp(std::ceil(left + command.clip.z * scale), 0.0f, width);
+        const float y1 = std::clamp(std::ceil(top + command.clip.w * scale), 0.0f, height);
+        if (x1 <= x0 || y1 <= y0) {
+            continue;
+        }
+        const vk::Rect2D scissor{{static_cast<s32>(x0), static_cast<s32>(y0)},
+                                 {static_cast<u32>(x1 - x0), static_cast<u32>(y1 - y0)}};
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_grr_layout, 0,
+                               resident->second.set, {}, dl);
         cmd.setScissor(0, scissor, dl);
         cmd.drawIndexed(command.index_count, 1, command.first_index,
                         static_cast<s32>(command.vertex_offset), 0, dl);

@@ -53,4 +53,10 @@ void Update(vk::CommandBuffer cmd, u64 frame, u64 completed);
 /// Render thread, inside the frame's last rendering, over the picture.
 void Record(vk::CommandBuffer cmd, vk::Extent2D extent);
 
+/// Gravity Rush Remastered's renderer (Vulkan 1.2, render passes) in place of Start, Resize,
+/// Update and Record: its own textures, vertices and pipeline, which draws in window_pass's kind.
+bool StartGrr(const Device& device, Memory& memory, vk::RenderPass window_pass);
+void UpdateGrr(vk::CommandBuffer cmd, u64 frame, u64 completed);
+void RecordGrr(vk::CommandBuffer cmd, vk::Extent2D extent);
+
 } // namespace GrrPort::ImGuiRelay

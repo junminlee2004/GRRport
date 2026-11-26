@@ -44,6 +44,7 @@
 #include "video_core/grrport/grr/shaders/grr_sky_vert.h"
 #include "video_core/grrport/grr/ssao.h"
 #include "video_core/grrport/grr/textures.h"
+#include "video_core/grrport/imgui_relay.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
 #include "video_core/grrport/swapchain.h"
@@ -1859,7 +1860,8 @@ bool Thread::Init() {
     // Every pipeline is built before the first frame.
     if (!CreateRenderPass() || !Ssao::Create(d, *memory, fog_pass) ||
         !Dof::Create(d, *memory, overlay_pass) ||
-        !Particles::Create(d, overlay_pass, ring.buffer) || !CreatePipelines() ||
+        !Particles::Create(d, overlay_pass, ring.buffer) ||
+        !ImGuiRelay::StartGrr(d, *memory, composite_pass) || !CreatePipelines() ||
         !CreateTargets()) {
         return false;
     }
@@ -2319,6 +2321,8 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     }
     Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
                    swapchain->Extent());
+    // The emulator's ImGui windows (prompts, notices) over the window, as GR2fork's would be.
+    ImGuiRelay::UpdateGrr(cmd, frame, completed);
     RecordPresent(cmd, image);
     if (timestamps) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
@@ -2557,6 +2561,7 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, present, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, present_set, {}, dl);
     cmd.draw(3, 1, 0, 0, dl);
+    ImGuiRelay::RecordGrr(cmd, extent);
     cmd.endRenderPass(dl);
 }
 
