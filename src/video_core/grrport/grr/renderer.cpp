@@ -243,6 +243,8 @@ private:
     u32 slot_count = DefaultSlots;
     // GRRPORT_SERIAL: the queue drains after every frame, so nothing overlaps.
     bool serial = false;
+    // GRRPORT_DEBUG_LINES: the grid on y = 0 and a cross at each item the renderer does not draw.
+    bool debug_lines = false;
     // GRRPORT_GPU_DELAY_US: a dispatch at each frame's start that spins that long, measured once
     // in iterations; its set, layout and pipeline, and the buffer it writes its result to.
     u32 delay_iterations = 0;
@@ -1517,6 +1519,7 @@ bool Thread::Init() {
     }
     slot_count = FramesInFlight();
     serial = std::getenv("GRRPORT_SERIAL") != nullptr;
+    debug_lines = std::getenv("GRRPORT_DEBUG_LINES") != nullptr;
     if (!Meshes::Create(d, *memory, slot_count) || !Textures::Create(d, *memory, slot_count) ||
         !CreateShadows()) {
         return false;
@@ -1956,17 +1959,19 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
         }
         DrawCommands(cmd, packet, {next, header.commands - next});
     }
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, lines, dl);
-    cmd.bindVertexBuffers(0, ring.buffer, packet.offset, dl);
-    Constants line_constants{.matrix = header.view_proj, .eye = header.eye, .kind = 0};
-    cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(line_constants),
-                      &line_constants, dl);
-    cmd.draw(GridVertices, 1, 0, 0, dl);
-    if (header.markers != 0) {
-        line_constants.kind = 1;
+    if (debug_lines) {
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, lines, dl);
+        cmd.bindVertexBuffers(0, ring.buffer, packet.offset, dl);
+        Constants line_constants{.matrix = header.view_proj, .eye = header.eye, .kind = 0};
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(line_constants),
                           &line_constants, dl);
-        cmd.draw(CrossVertices, header.markers, 0, 0, dl);
+        cmd.draw(GridVertices, 1, 0, 0, dl);
+        if (header.markers != 0) {
+            line_constants.kind = 1;
+            cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(line_constants),
+                              &line_constants, dl);
+            cmd.draw(CrossVertices, header.markers, 0, 0, dl);
+        }
     }
     cmd.endRenderPass(dl);
     RecordOverlay(cmd, packet, constants);
