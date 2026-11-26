@@ -21,12 +21,14 @@
 #include "video_core/grrport/grr/shaders/grr_bloom_blur_frag.h"
 #include "video_core/grrport/grr/shaders/grr_bloom_down_frag.h"
 #include "video_core/grrport/grr/shaders/grr_composite_frag.h"
+#include "video_core/grrport/grr/shaders/grr_composite_post_frag.h"
 #include "video_core/grrport/grr/shaders/grr_composite_vert.h"
 #include "video_core/grrport/grr/shaders/grr_debug_frag.h"
 #include "video_core/grrport/grr/shaders/grr_debug_vert.h"
 #include "video_core/grrport/grr/shaders/grr_delay_comp.h"
 #include "video_core/grrport/grr/shaders/grr_effect_frag.h"
 #include "video_core/grrport/grr/shaders/grr_effect_vert.h"
+#include "video_core/grrport/grr/shaders/grr_fxaa_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_frag.h"
@@ -67,6 +69,9 @@ constexpr u32 ShadowSize = 2048;
 // signal; the characters' mask, which stands for the game's stencil value 0x80.
 constexpr vk::Format SceneFormat = vk::Format::eR16G16B16A16Sfloat;
 constexpr vk::Format MaskFormat = vk::Format::eR8Unorm;
+// The anti-aliasing's source, as the game's (format 2 of `0x22a9c90`, 8_8_8_8 sRGB,
+// `FUN_00650a40`): the composite's colour, stored in sRGB, read in linear light, and its luma.
+constexpr vk::Format PostFormat = vk::Format::eR8G8B8A8Srgb;
 // The sky's own target, of the game's size and the bloom's format (FUN_006709b0).
 constexpr vk::Extent2D SkySize{256, 128};
 
@@ -74,7 +79,7 @@ constexpr vk::Extent2D SkySize{256, 128};
 // shadow cascade, a bloom target, the window, or the sky's target without depth; then over the
 // scene after its opaque draws: the sky behind its depth, the fog blended over without depth, the
 // scene's alpha faded by the source's alpha, or colour blended over with depth tested, not
-// written.
+// written; the anti-aliasing's source, or the window from it.
 enum class Pass {
     Scene,
     SceneAlpha,
@@ -86,6 +91,8 @@ enum class Pass {
     SkyFog,
     SkyContour,
     Over,
+    Post,
+    AntiAliasing,
 };
 
 // The effect material's blend modes (FUN_006707e0, its tables at 0x13c64c0 and 0x13c6480): the
@@ -200,6 +207,7 @@ private:
                        const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordComposite(vk::CommandBuffer cmd, u32 image, const SceneRing::Packet& packet);
+    void RecordAntiAliasing(vk::CommandBuffer cmd, u32 image);
     bool Recreate();
     vk::Framebuffer Framebuffer(u32 image);
     void Frame(const SceneRing::Packet& packet);
@@ -267,6 +275,14 @@ private:
     vk::DescriptorSet composite_set;
     vk::PipelineLayout composite_layout;
     vk::Pipeline composite;
+    // The anti-aliasing (FUN_00650cb0): the composite into its source, its pass and framebuffer,
+    // the set that reads it filtered, and the pipeline from it into the window.
+    vk::Pipeline composite_post;
+    Image post_target;
+    vk::RenderPass post_pass;
+    vk::Framebuffer post_framebuffer;
+    vk::DescriptorSet anti_aliasing_set;
+    vk::Pipeline anti_aliasing;
     vk::PipelineLayout layout;
     vk::Pipeline lines;
     vk::Pipeline meshes;
@@ -527,8 +543,50 @@ bool Thread::CreateRenderPass() {
         },
         nullptr, d.dispatch);
     composite_pass = window_pass;
+
+    // The anti-aliasing's source: written whole by the composite once the previous frame's
+    // anti-aliasing has read it, then read by this frame's.
+    const vk::AttachmentDescription post{
+        .format = PostFormat,
+        .samples = vk::SampleCountFlagBits::e1,
+        .loadOp = vk::AttachmentLoadOp::eDontCare,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
+        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
+        .initialLayout = vk::ImageLayout::eUndefined,
+        .finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const std::array post_dependencies{
+        vk::SubpassDependency{
+            .srcSubpass = VK_SUBPASS_EXTERNAL,
+            .dstSubpass = 0,
+            .srcStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+            .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        },
+        vk::SubpassDependency{
+            .srcSubpass = 0,
+            .dstSubpass = VK_SUBPASS_EXTERNAL,
+            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader,
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+        },
+    };
+    const auto [post_result, post_render_pass] = d.device.createRenderPass(
+        {
+            .attachmentCount = 1,
+            .pAttachments = &post,
+            .subpassCount = 1,
+            .pSubpasses = &window_subpass,
+            .dependencyCount = static_cast<u32>(post_dependencies.size()),
+            .pDependencies = post_dependencies.data(),
+        },
+        nullptr, d.dispatch);
+    post_pass = post_render_pass;
     return result == vk::Result::eSuccess && fog_result == vk::Result::eSuccess &&
-           overlay_result == vk::Result::eSuccess && window_result == vk::Result::eSuccess;
+           overlay_result == vk::Result::eSuccess && window_result == vk::Result::eSuccess &&
+           post_result == vk::Result::eSuccess;
 }
 
 // A pass that draws one target of the scene's format, cleared, kept from the frames before (load,
@@ -712,16 +770,17 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .pDepthStencilState = &depth_state,
         .pColorBlendState = &blend_state,
         .pDynamicState = &dynamic_state,
-        .layout = target == Pass::Composite ? composite_layout
-                  : target == Pass::Bloom   ? post_layout
-                  : sky                     ? sky_layout
-                                            : layout,
+        .layout = target == Pass::Composite || target == Pass::Post       ? composite_layout
+                  : target == Pass::Bloom || target == Pass::AntiAliasing ? post_layout
+                  : sky                                                   ? sky_layout
+                                                                          : layout,
         .renderPass = shadow                      ? shadow_pass
                       : scene                     ? render_pass
                       : fog                       ? fog_pass
                       : overlay                   ? overlay_pass
                       : target == Pass::SkyTarget ? sky_target_pass
                       : target == Pass::Bloom     ? bloom_pass
+                      : target == Pass::Post      ? post_pass
                                                   : composite_pass,
     };
     const auto [result, pipeline] = d.device.createGraphicsPipeline({}, info, nullptr, dl);
@@ -949,9 +1008,9 @@ bool Thread::CreateBloom() {
         d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
             .value;
     const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler,
-                                      static_cast<u32>(post_sets.size())};
+                                      static_cast<u32>(post_sets.size()) + 1};
     post_pool = d.device
-                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()),
+                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 1,
                                            .poolSizeCount = 1,
                                            .pPoolSizes = &size},
                                           nullptr, dl)
@@ -1068,7 +1127,18 @@ bool Thread::CreateComposite() {
     const vk::PipelineVertexInputStateCreateInfo no_input{};
     composite = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_FRAG, no_input,
                                vk::PrimitiveTopology::eTriangleList, Pass::Composite);
-    return static_cast<bool>(composite);
+    composite_post = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_POST_FRAG, no_input,
+                                    vk::PrimitiveTopology::eTriangleList, Pass::Post);
+    anti_aliasing = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
+                                   vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
+    const auto [set_result, sets_post] = d.device.allocateDescriptorSets(
+        {.descriptorPool = post_pool, .descriptorSetCount = 1, .pSetLayouts = &post_set_layout},
+        dl);
+    if (set_result != vk::Result::eSuccess) {
+        return false;
+    }
+    anti_aliasing_set = sets_post[0];
+    return composite && composite_post && anti_aliasing;
 }
 
 // The passes of the sky's target, one that draws over what it holds and one that clears it to
@@ -1447,6 +1517,36 @@ bool Thread::CreateTargets() {
         !bloom.image || !bloom_blurred.image) {
         return false;
     }
+    post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
+    if (!post_target.image) {
+        return false;
+    }
+    post_framebuffer = d.device
+                           .createFramebuffer(
+                               {
+                                   .renderPass = post_pass,
+                                   .attachmentCount = 1,
+                                   .pAttachments = &post_target.view,
+                                   .width = extent.width,
+                                   .height = extent.height,
+                                   .layers = 1,
+                               },
+                               nullptr, d.dispatch)
+                           .value;
+    const vk::DescriptorImageInfo post_info{
+        .sampler = bloom_sampler,
+        .imageView = post_target.view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    d.device.updateDescriptorSets(
+        vk::WriteDescriptorSet{
+            .dstSet = anti_aliasing_set,
+            .dstBinding = 0,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .pImageInfo = &post_info,
+        },
+        {}, d.dispatch);
     const std::array<const Image*, 3> bloom_targets{&bloom_across, &bloom, &bloom_blurred};
     for (size_t i = 0; i < bloom_targets.size(); i++) {
         bloom_framebuffers[i] = d.device
@@ -1810,6 +1910,7 @@ bool Thread::Recreate() {
     d.device.destroyFramebuffer(fog_framebuffer, nullptr, d.dispatch);
     d.device.destroyFramebuffer(overlay_framebuffer, nullptr, d.dispatch);
     d.device.destroyFramebuffer(sky_framebuffer, nullptr, d.dispatch);
+    d.device.destroyFramebuffer(post_framebuffer, nullptr, d.dispatch);
     for (const vk::Framebuffer framebuffer : bloom_framebuffers) {
         d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
     }
@@ -1820,6 +1921,7 @@ bool Thread::Recreate() {
     memory->Destroy(bloom_across);
     memory->Destroy(bloom);
     memory->Destroy(bloom_blurred);
+    memory->Destroy(post_target);
     return swapchain->Create(size.width, size.height) && CreateTargets();
 }
 
@@ -2136,7 +2238,38 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet)
 
 // The composite (FUN_00672380): the scene, its ink contours, bloom, exposure, tone and correction,
 // into the swapchain image.
+// The composite into the window, or into the anti-aliasing's source when the frame runs it.
 void Thread::RecordComposite(vk::CommandBuffer cmd, u32 image, const SceneRing::Packet& packet) {
+    const auto& dl = d.dispatch;
+    const vk::Extent2D extent = swapchain->Extent();
+    const bool post = packet.header->post_aa != 0;
+    cmd.beginRenderPass(
+        {
+            .renderPass = post ? post_pass : composite_pass,
+            .framebuffer = post ? post_framebuffer : Framebuffer(image),
+            .renderArea = {.extent = extent},
+        },
+        vk::SubpassContents::eInline, dl);
+    const vk::Viewport viewport{
+        .width = static_cast<float>(extent.width),
+        .height = static_cast<float>(extent.height),
+        .maxDepth = 1.0f,
+    };
+    cmd.setViewport(0, viewport, dl);
+    cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, post ? composite_post : composite, dl);
+    const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0, composite_set,
+                           frame_offset, dl);
+    cmd.draw(3, 1, 0, 0, dl);
+    cmd.endRenderPass(dl);
+    if (post) {
+        RecordAntiAliasing(cmd, image);
+    }
+}
+
+// The anti-aliasing (FUN_00650cb0) from its source into the window.
+void Thread::RecordAntiAliasing(vk::CommandBuffer cmd, u32 image) {
     const auto& dl = d.dispatch;
     const vk::Extent2D extent = swapchain->Extent();
     cmd.beginRenderPass(
@@ -2153,10 +2286,9 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, u32 image, const SceneRing::
     };
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, composite, dl);
-    const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0, composite_set,
-                           frame_offset, dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, anti_aliasing, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, anti_aliasing_set, {},
+                           dl);
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
 }

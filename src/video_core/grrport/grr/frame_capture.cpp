@@ -81,6 +81,9 @@ constexpr u64 SkyEnd = 0x3bc;
 constexpr u64 InkFadeStart = 0x3ec;
 constexpr u64 InkFadeEnd = 0x3f0;
 constexpr u64 SkyOn = 0x4bf4;
+// The anti-aliasing's switch (FUN_00650c90 runs FUN_00650cb0 when it is 2), a game global.
+constexpr u64 PostAntiAliasing = 0x19e832c;
+constexpr u32 PostAntiAliasingOn = 2;
 // The bloom's blurs across and down (FUN_00670e20), a game global; at most this many are run.
 constexpr u64 BloomBlurs = 0x19e8344;
 constexpr u32 MaxBloomBlurs = 8;
@@ -1030,6 +1033,8 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     frame.composite = variant;
     header.composite = variant;
     header.bloom_blurs = std::min(Read<u32>(g_module_base + BloomBlurs - ImageBase), MaxBloomBlurs);
+    header.post_aa =
+        Read<u32>(g_module_base + PostAntiAliasing - ImageBase) == PostAntiAliasingOn ? 1 : 0;
     header.exposure = exposure;
     const auto clear = Read<std::array<float, 3>>(packet + ClearColour);
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
@@ -1440,15 +1445,17 @@ void Report(u64 packet) {
                  Scene::MaxBoneRows, p.pixel_rows, Scene::MaxPixelRows, p.lost_draws,
                  p.lost_casters, p.lost_bones, p.lost_pixel_constants);
         LOG_INFO(Render_Vulkan,
-                 "GRRport: look: composite variant {:#x}, {} bloom blurs; exposure {} x {}; "
+                 "GRRport: look: composite variant {:#x}, {} bloom blurs, anti-aliasing {}; "
+                 "exposure {} x {}; "
                  "light constants {}; {} sky commands to the sky's target, {} stand-in commands "
                  "to alpha and depth, {} cloud commands blended, {} scattered; {} cloud items "
                  "left out with the clouds off, {} items of a category no pass draws; effects "
                  "drawn after the clouds {}, the transparents {} and the distortion {}, {} left "
                  "out, {} after the composite left out",
-                 g_last.composite, g_last.bloom_blurs, g_last.exposure[0], g_last.exposure[1],
-                 g_last.no_light != 0 ? "missing" : "read", g_last.sky.count, g_last.dummies.count,
-                 g_last.clouds.count, g_last.scattered_commands, g_last.clouds_off, g_last.undrawn,
+                 g_last.composite, g_last.bloom_blurs, g_last.post_aa != 0 ? "on" : "off",
+                 g_last.exposure[0], g_last.exposure[1], g_last.no_light != 0 ? "missing" : "read",
+                 g_last.sky.count, g_last.dummies.count, g_last.clouds.count,
+                 g_last.scattered_commands, g_last.clouds_off, g_last.undrawn,
                  g_last.effects[0].count, g_last.effects[1].count, g_last.effects[2].count,
                  g_last.lost_effects, g_last.late_effects);
         const auto& s = g_sky;

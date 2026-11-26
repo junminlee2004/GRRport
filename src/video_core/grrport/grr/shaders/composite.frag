@@ -73,5 +73,15 @@ void main() {
                  frame.composite_constants[5].rgb * colour.g +
                  frame.composite_constants[6].rgb * colour.b;
     }
+#if POST
+    // Into the anti-aliasing's sRGB source in linear light, with the luma of the colour as the
+    // game's 8-bit sRGB back buffer holds it (GfxRenderPassPostAA_FXAA_CopyLuma_fso).
+    colour = clamp(colour, 0.0, 1.0);
+    const vec3 stored = round(ToSrgb(colour) * 255.0) / 255.0;
+    const vec3 decoded = mix(stored / 12.92, pow((stored + 0.055) / 1.055, vec3(2.4)),
+                             step(vec3(0.04045), stored));
+    target = vec4(colour, dot(decoded, vec3(0.299, 0.587, 0.114)));
+#else
     target = vec4(ToSrgb(clamp(colour, 0.0, 1.0)), 1.0);
+#endif
 }

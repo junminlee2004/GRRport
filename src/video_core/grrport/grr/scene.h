@@ -241,6 +241,8 @@ struct Header {
     CommandRange dummies;
     CommandRange clouds;
     u32 scattered_commands = 0;
+    /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
+    u32 post_aa = 0;
     /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off;
     /// items of a category no pass of the game draws, left out.
     u32 sky_pass = 0;
