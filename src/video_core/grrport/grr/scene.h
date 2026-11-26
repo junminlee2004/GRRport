@@ -52,9 +52,11 @@ static_assert(sizeof(Draw) == 128);
 /// effect (G_EF_Main), whose 8 bits hold its programs' byte in place of a category (FUN_01253b70:
 /// bits 0 to 2 the vertex program, Skin, Tex and Fresnel; bits 1 to 4 the pixel program, Tex,
 /// Fresnel, AS and Discard). A glow whose pixel rows hold its texture coordinates' transform
-/// (GlowRows). A leaf (G_BG_Leaf_PT_*_fso), and one that takes the point lights (its PL program). A
-/// leaf the wind bends (G_BG_Leaf_*_Wind_vso): contour_plane holds the wind's direction in the
-/// mesh's space and its strength, the contour's widths, cut and fixed_depth its record's first row.
+/// (GlowRows). A leaf (G_BG_Leaf_PT_*_fso). A leaf or character that takes the point lights (its PL
+/// program). A character with a reflection (G_CH_Main_2_ReflectionM / ReflectionA): its second
+/// texture mixed in, or added (ReflectionRows). A leaf the wind bends (G_BG_Leaf_*_Wind_vso):
+/// contour_plane holds the wind's direction in the mesh's space and its strength, the contour's
+/// widths, cut and fixed_depth its record's first row.
 inline constexpr u32 CategoryBits = 0xff;
 inline constexpr u32 DrawContour = 1u << 31;
 inline constexpr u32 DrawOpaque = 1u << 30;
@@ -62,8 +64,15 @@ inline constexpr u32 DrawFixedDepth = 1u << 29;
 inline constexpr u32 DrawEffect = 1u << 28;
 inline constexpr u32 DrawTransform = 1u << 27;
 inline constexpr u32 DrawLeaf = 1u << 26;
-inline constexpr u32 DrawLeafLights = 1u << 25;
+inline constexpr u32 DrawLights = 1u << 25;
 inline constexpr u32 DrawWind = 1u << 24;
+inline constexpr u32 DrawReflection = 1u << 23;
+inline constexpr u32 DrawReflectionAdd = 1u << 22;
+
+/// A character's reflection rows, after its pixel constants: its second texture's coordinates as
+/// its vertex program makes them from the mesh's (vertex constants words 28, 29, 32 and 33, then
+/// 40, 41, 45 and 46), and that texture's descriptor.
+inline constexpr u32 ReflectionRows = 3;
 
 /// A glow draw's pixel rows: its colour (G_BG_Glow_fso), then its texture coordinates' transform
 /// (G_BG_Glow_vso): u's row, v's row and the offset.

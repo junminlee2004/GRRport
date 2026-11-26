@@ -57,7 +57,9 @@ const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 const uint DrawTransform = 0x08000000u;
 const uint DrawLeaf = 0x04000000u;
-const uint DrawLeafLights = 0x02000000u;
+const uint DrawLights = 0x02000000u;
+const uint DrawReflection = 0x00800000u;
+const uint DrawReflectionAdd = 0x00400000u;
 
 const float ShadowTexel = 1.0 / 2048.0;
 const float ShadowBias = 0.0015;
@@ -113,8 +115,8 @@ float Shadow(vec3 position) {
 // toward it. The lights' positions are relative to the eye, as G_BG_Main_vso's position output
 // (the world position less the eye) is. An index past the frame's lights reads nothing, as the
 // PS4's buffer loads do.
-vec3 PointLights(vec3 normal, uint count_row, bool facing) {
-    vec3 sum = vec3(0.0);
+vec4 PointLights(vec3 normal, uint count_row, bool facing) {
+    vec4 sum = vec4(0.0);
     const uint first = frame.point_lights.x;
     const uint lights = frame.point_lights.y;
     if (lights == 0u) {
@@ -129,7 +131,7 @@ vec3 PointLights(vec3 normal, uint count_row, bool facing) {
             continue;
         }
         const vec4 position = pixel_rows.rows[first + index * 2u];
-        const vec3 colour = pixel_rows.rows[first + index * 2u + 1u].xyz;
+        const vec4 colour = pixel_rows.rows[first + index * 2u + 1u];
         const vec3 to_light = position.xyz - (world_position - frame.eye.xyz);
         const float d = max(length(to_light), 1.0);
         const float fade = position.w / (position.w + 9.0 * (d - 1.0));
@@ -141,8 +143,11 @@ vec3 PointLights(vec3 normal, uint count_row, bool facing) {
 
 // A character's colour (G_CH_Main_2_fso) from its texture's: a toon coordinate from the facing
 // and the sun's light picks between the material's three colours, each weighted by its shadow
-// weight brought to 1 by the sun.
-vec3 Toon(vec3 texel, vec3 normal, float facing, vec3 position) {
+// weight brought to 1 by the sun. With the point lights (G_CH_Main_2_PL_fso) their colour sum
+// halves into the first colour and their fourth sum joins the sun's light; with a reflection
+// (ReflectionM, ReflectionA) the second texture, weighted as the others, is mixed in or added by
+// the material's mask times the texture's alpha.
+vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec4 m1 = PixelRow(1u, vec4(0.0));
     const vec4 m2 = PixelRow(2u, vec4(0.0));
@@ -154,16 +159,33 @@ vec3 Toon(vec3 texel, vec3 normal, float facing, vec3 position) {
     const bool sunlit = floatBitsToUint(PixelRow(8u, vec4(0.0)).y) != 0u;
     const float sun_weight = sunlit ? frame.light[6].w : 0.0;
     const float lit = sun_weight != 0.0 ? sun_weight * Shadow(position) : 0.0;
-    const float sun = sun_weight * max(-dot(normal, frame.light[5].xyz), 0.0);
-    const vec3 weights = mix(m6.xyz, vec3(1.0), lit);
+    const bool lights = (flags & DrawLights) != 0u;
+    const vec4 point = lights ? PointLights(normal, 8u, true) : vec4(0.0);
+    const float sun = sun_weight * max(-dot(normal, frame.light[5].xyz), 0.0) + point.a;
+    const vec4 weights = mix(m6, vec4(1.0), lit);
     const float t = m1.w + m2.w * facing + m0.w * sun;
     const float bright = Smooth((t - m3.y) * (1.0 / (m3.x - m3.y)));
     const float dark = Smooth((t - m3.z) * (1.0 / (m3.w - m3.z)));
-    vec3 ramp = mix(m1.rgb * weights.y, m0.rgb * weights.x, bright);
+    const vec3 first = lights ? 0.5 * (m0.rgb + point.rgb) : m0.rgb * weights.x;
+    vec3 ramp = mix(m1.rgb * weights.y, first, bright);
     ramp = mix(ramp, m2.rgb * weights.z, dark);
-    vec3 result = texel * m5.rgb * ramp;
-    const float deep = min(1.0, 0.25 * (m1.w + m2.w + m0.w * sun_weight));
+    vec3 result = texel.rgb * m5.rgb * ramp;
+    const float deep = min(1.0, 0.25 * (m1.w + m2.w + m0.w * (sun_weight + point.a)));
     result = mix(result, m2.rgb * weights.z, dark * deep);
+    if ((flags & DrawReflection) != 0u) {
+        // Scene::ReflectionRows, the last of the draw's rows.
+        const uint row = pixel.y - 3u;
+        const vec4 r0 = PixelRow(row, vec4(0.0));
+        const vec4 r1 = PixelRow(row + 1u, vec4(0.0));
+        const uint descriptor = floatBitsToUint(PixelRow(row + 2u, vec4(0.0)).x);
+        const vec2 at = (uv.x + r1.z) * r0.xy + (uv.y + r1.w) * r0.zw + r1.xy;
+        const vec3 reflection =
+            weights.w *
+            texture(sampler2D(textures[nonuniformEXT(descriptor)], linear_sampler), at).rgb;
+        const float mask = m4.y * texel.a * m5.w;
+        result = (flags & DrawReflectionAdd) != 0u ? result + mask * reflection
+                                                   : mix(result, reflection, mask);
+    }
     return m4.w * result;
 }
 
@@ -196,8 +218,8 @@ void main() {
             discard;
         }
         vec3 light = PixelRow(1u, vec4(1.0)).rgb;
-        if ((flags & DrawLeafLights) != 0u) {
-            light += PointLights(vec3(0.0), 3u, false);
+        if ((flags & DrawLights) != 0u) {
+            light += PointLights(vec3(0.0), 3u, false).rgb;
         }
         if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
             light += frame.light[4].rgb * Shadow(world_position);
@@ -246,7 +268,7 @@ void main() {
                              : base.rgb;
     // A character with its material's constants (9 rows or more).
     if (opaque && HasPixelRow(8u)) {
-        colour = vec4(Toon(surface, normal, facing, world_position), 0.0);
+        colour = vec4(Toon(vec4(surface, base.a), normal, facing, world_position, flags), 0.0);
         character = 1.0;
         return;
     }
@@ -255,7 +277,7 @@ void main() {
     // constants 0-2 are the material's colour, 17 lets the sun in.
     vec3 light = frame.light[3].rgb + frame.light[2].rgb * facing;
     if (category == PointLitCategory) {
-        light += PointLights(normal, 4u, true);
+        light += PointLights(normal, 4u, true).rgb;
     }
     if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
         const vec4 fade = frame.light[1];

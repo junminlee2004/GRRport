@@ -98,6 +98,8 @@ constexpr size_t Categories = 0x46;
 // An item: its class's vtable, its instance count, its draw object (FUN_00669830), the skin's
 // vertex binding of a skinned item, the descriptor {constant block, offset, size} of its bones
 // (VS slot 2, FUN_00670730) and of its vertex constants.
+constexpr u64 ItemVariant = 0xa;
+constexpr u32 CharacterVariantBits = 0x1f;
 constexpr u64 ItemInstances = 0x12;
 constexpr u64 ItemDrawObject = 0x18;
 constexpr u64 ItemSkin = 0x28;
@@ -165,8 +167,15 @@ constexpr u64 ContourCutConstants = 0xb8;
 // The pixel constants a frame copies for one item, at most.
 constexpr u32 MaxItemPixelRows = 16;
 // The character classes (categories 0x1c and 0x1d, G_CH_Main_2): their pixel shaders take their
-// texture's colour without its alpha.
+// texture's colour without its alpha. Their draws (FUN_0124e790, FUN_012505b0) pick the programs
+// by the item's +0xa bits: the point lights (PL) and the reflection, whose second texture is the
+// item's +0x88, mixed in (ReflectionM) or, when +0x90 is set, added (ReflectionA).
 constexpr std::array<u64, 2> CharacterClasses{0x1ac7190, 0x1ac7220};
+constexpr u32 CharacterLights = 0x10;
+constexpr u32 CharacterReflection = 4;
+constexpr u64 ReflectionTexture = 0x88;
+constexpr u64 ReflectionAdds = 0x90;
+constexpr std::array<u32, 8> ReflectionWords{28, 29, 32, 33, 40, 41, 45, 46};
 constexpr u64 VtableDraw = 0x10;
 // The executable's addresses above are its load address plus this.
 constexpr u64 ImageBase = 0x400000;
@@ -756,7 +765,7 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     if (layout.vtable == LeafClass) {
         extra.flags |=
             Scene::DrawLeaf |
-            ((Read<u8>(item + LeafPrograms) & LeafPointLit) != 0 ? Scene::DrawLeafLights : 0u);
+            ((Read<u8>(item + LeafPrograms) & LeafPointLit) != 0 ? Scene::DrawLights : 0u);
     }
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
@@ -1092,6 +1101,31 @@ void CapturePointLights(Output& out, u64 packet, u64 block, u64 overflow,
     header.pixel_rows += rows;
 }
 
+// A character's program variant: the point lights, and the reflection's rows after its pixel
+// constants (Scene::ReflectionRows), without which it draws without the reflection.
+void CaptureCharacter(Output& out, u64 item, u64 address, u32 size, Extra& extra,
+                      PixelConstants& pixel) {
+    Scene::Header& header = out.header;
+    const u32 variant = Read<u16>(item + ItemVariant) & CharacterVariantBits;
+    extra.flags |= (variant & CharacterLights) != 0 ? Scene::DrawLights : 0u;
+    if ((variant & CharacterReflection) == 0 || pixel.count == 0 ||
+        size < (ReflectionWords.back() + 1) * 4 || pixel.first + pixel.count != header.pixel_rows ||
+        header.pixel_rows + Scene::ReflectionRows > Scene::MaxPixelRows) {
+        return;
+    }
+    const u64 texture = Read<u64>(item + ReflectionTexture);
+    std::array<u32, 12> rows{};
+    for (u32 i = 0; i < ReflectionWords.size(); i++) {
+        rows[i] = Read<u32>(address + ReflectionWords[i] * 4ull);
+    }
+    rows[8] = texture != 0 ? Textures::Find(texture) : 0;
+    std::memcpy(out.pixel_rows + header.pixel_rows * 16ull, rows.data(), sizeof(rows));
+    header.pixel_rows += Scene::ReflectionRows;
+    pixel.count += Scene::ReflectionRows;
+    extra.flags |= Scene::DrawReflection |
+                   (Read<u8>(item + ReflectionAdds) != 0 ? Scene::DrawReflectionAdd : 0u);
+}
+
 // An entry of an effect list as FUN_006765e0 sorts it.
 struct EffectEntry {
     u32 item;
@@ -1343,13 +1377,17 @@ void Capture(u64 packet, u64 renderer) {
                 const u32 first_draw = header.draws;
                 const u32 texture = FindItemTexture(item, category, *item_class);
                 Extra extra = FindExtra(item, *item_class, block, overflow);
+                PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
+                if ((extra.flags & Scene::DrawOpaque) != 0) {
+                    CaptureCharacter(out, item, address, size, extra, pixel);
+                }
                 if ((category == SkyCategory || category == CloudCategory) &&
                     size >= FixedDepthConstant + sizeof(float)) {
                     extra.flags |= Scene::DrawFixedDepth;
                     extra.fixed_depth = Read<float>(address + FixedDepthConstant);
                 }
                 AddDraw(out, world_view_proj, category, texture, CaptureBones(out, item, range),
-                        extra, CapturePixelConstants(out, item, block, overflow));
+                        extra, pixel);
                 AddCommand(out, range, first_draw, category);
                 continue;
             }
