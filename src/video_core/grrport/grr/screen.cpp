@@ -37,9 +37,9 @@ constexpr u64 BackBufferIndex = 0x2874;
 constexpr u64 BackBuffers = 0x320;
 constexpr u64 BackBufferBytes = 0x78;
 constexpr u64 TargetColour = 0x18;
-// The texture (FUN_00416180 of the 1920 x 1080 sRGB target 0x22d3a88, FUN_00467370) the 3D frame
-// ends in, which the 2D pass's first quad (ScreenTexture_fso) puts on the back buffer: the
-// composite already fills the screen's target with it.
+// The texture (FUN_00416180 of the 1920 x 1080 sRGB target 0x22d3a88, FUN_00467370) a frame the
+// game captures ends in (Scene::Header::capture), which the 2D pass draws from while the 3D frame
+// stops, as a comic's backdrop through a colour matrix: the renderer's held frame.
 constexpr u64 FrameTexture = 0x22d3b18;
 // The device's state as its flush (FUN_00413dd0) sends it: CB_BLEND0_CONTROL; the viewport's x,
 // y, width and height (FUN_004137b0); the colour target's registers (CB_COLOR_BASE, then
@@ -165,9 +165,8 @@ enum Lost : u32 {
     LostRoom,
     LostReasons,
 };
-// A draw written into the slot, and the 3D frame's quad, which the composite stands for.
+// A draw written into the slot.
 constexpr Lost Kept = LostReasons;
-constexpr Lost Composited = static_cast<Lost>(LostReasons + 1);
 constexpr u32 ReportPasses = 600;
 constexpr u32 LoggedNames = 32;
 
@@ -431,12 +430,11 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         kind == Scene::ScreenPixelMap1 || kind == Scene::ScreenPixelText ||
         kind == Scene::ScreenPixelMovie) {
         const u64 object = Read<u64>(device + DeviceTextures);
-        if (object == g_module_base + FrameTexture - ImageBase) {
-            return Composited;
-        }
         const u64 address = SharpAddress(device, 0);
-        if (g_movie != 0 && address == g_movie &&
-            (kind == Scene::ScreenPixelTexture || kind == Scene::ScreenPixelTextureGamma)) {
+        if (object == g_module_base + FrameTexture - ImageBase) {
+            texture = Scene::ScreenTextureHeld;
+        } else if (g_movie != 0 && address == g_movie &&
+                   (kind == Scene::ScreenPixelTexture || kind == Scene::ScreenPixelTextureGamma)) {
             texture = Scene::ScreenTextureMovie;
         } else {
             texture = FindTexture(object);
@@ -509,7 +507,7 @@ void PS4_SYSV_ABI OnDraw(u32 id, const Hooks::Registers* registers, u64) {
     }
     const Lost lost = Capture(device, id == 1, static_cast<u32>(registers->rsi),
                               static_cast<u32>(registers->rdx), static_cast<u32>(registers->rcx));
-    if (lost != Kept && lost != Composited) {
+    if (lost != Kept) {
         g_lost[lost]++;
         g_header->lost_screen_draws++;
     }
@@ -653,6 +651,8 @@ bool CreateSet(vk::Buffer ring) {
                                        vk::ShaderStageFlagBits::eFragment},
         vk::DescriptorSetLayoutBinding{7, vk::DescriptorType::eSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
+        vk::DescriptorSetLayoutBinding{8, vk::DescriptorType::eCombinedImageSampler, 1,
+                                       vk::ShaderStageFlagBits::eFragment},
     };
     g_set_layout =
         d.device
@@ -662,7 +662,7 @@ bool CreateSet(vk::Buffer ring) {
             .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
-        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 2},
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 3},
         vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 4},
     };
     g_pool = d.device
@@ -1005,6 +1005,21 @@ bool Create(const Device& device, Memory& memory, vk::Buffer ring) {
 
 vk::RenderPass LoadPass() {
     return g_load_pass;
+}
+
+void SetHeldFrame(vk::ImageView view) {
+    const vk::DescriptorImageInfo held{
+        .sampler = g_clamp_sampler,
+        .imageView = view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    g_device->device.updateDescriptorSets(
+        vk::WriteDescriptorSet{.dstSet = g_set,
+                               .dstBinding = 8,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                               .pImageInfo = &held},
+        {}, g_device->dispatch);
 }
 
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,

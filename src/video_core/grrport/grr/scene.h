@@ -184,7 +184,8 @@ inline constexpr u64 PixelOffset = BonesOffset + MaxBoneRows * 16ull;
 /// triangle strip or list, indexed or not, with 32-bit indices or 16-bit ones two to a word),
 /// where its first vertex, its indices and its programs' constants lie in the slot's 2D data, in
 /// words, the words of a vertex and where in it the position, the texture coordinates and the
-/// colour lie, the descriptor of the texture it samples (ScreenTextureMovie: the movie's target),
+/// colour lie, the descriptor of the texture it samples (ScreenTextureMovie: the movie's target;
+/// ScreenTextureHeld: the frame the game captured),
 /// how that texture's sampler reads (ScreenSampler*), and a movie's luma plane.
 struct ScreenDraw {
     u32 programs;
@@ -223,6 +224,7 @@ inline constexpr u32 ScreenIndex32 = 1u << 18;
 inline constexpr u32 ScreenSamplerClamp = 1;
 inline constexpr u32 ScreenSamplerPoint = 2;
 inline constexpr u32 ScreenTextureMovie = ~0u;
+inline constexpr u32 ScreenTextureHeld = ~1u;
 /// What the render thread reads of a 2D draw on the CPU: the vertices the draw runs (a strip's
 /// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*) and its viewport in
 /// its target's pixels as the game sets it: x, y, width, height.
@@ -375,6 +377,10 @@ struct Header {
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;
+    /// The frame ends in the game's capture target (frame packet +0x4c70, set by FUN_00468c20 as a
+    /// comic or menu opens), which the 2D pass draws from while the 3D frame stops
+    /// (ScreenTextureHeld).
+    u32 capture = 0;
     /// SSAO (FUN_00652800) runs, from the camera-space depth (the game's 0x19e8310 and 0x19e8311
     /// set): the inverse of the projection (frame packet +0xb0) in the game's order and the
     /// projection's [1][1]; the radius and bias (0x19e8318, 0x19e831c); the blur's passes across

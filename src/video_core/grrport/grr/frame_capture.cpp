@@ -66,6 +66,9 @@ constexpr u64 InkOn = 0x3d8;
 constexpr u64 InkColour = 0x3dc;
 constexpr u64 InkAlpha = 0x3e8;
 constexpr u64 InkStrength = 0x3f4;
+// The target set the frame's composite goes to instead of the window (FUN_00428de0), 0 for the
+// window.
+constexpr u64 CaptureTarget = 0x4c70;
 constexpr u64 ToneOn = 0x3f8;
 constexpr u64 Tone = 0x3fc;
 constexpr u64 CorrectionOn = 0x400;
@@ -1084,6 +1087,7 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     header.post_aa =
         Read<u32>(g_module_base + PostAntiAliasing - ImageBase) == PostAntiAliasingOn ? 1 : 0;
     header.exposure = exposure;
+    header.capture = Read<u64>(packet + CaptureTarget) != 0 ? 1 : 0;
     const auto clear = Read<std::array<float, 3>>(packet + ClearColour);
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
 }

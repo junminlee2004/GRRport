@@ -33,6 +33,10 @@ bool Create(const Device& device, Memory& memory, vk::Buffer ring);
 /// the shader-read layout before and after.
 vk::RenderPass LoadPass();
 
+/// Render thread, with the GPU idle: the held frame (the frame the game captured, in the
+/// shader-read layout) that draws of Scene::ScreenTextureHeld read.
+void SetHeldFrame(vk::ImageView view);
+
 /// Render thread, outside a render pass, after the screen's target holds the frame: draws the
 /// packet's 2D draws over it (framebuffer, LoadPass's, of extent) and into the mask. slot is the
 /// packet's slot as the CPU sees it, at offset in the ring.

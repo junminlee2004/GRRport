@@ -222,6 +222,8 @@ private:
     void RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordBlank(vk::CommandBuffer cmd, u32 slot_index);
+    void ClearHeldFrame(vk::CommandBuffer cmd);
+    void CopyHeldFrame(vk::CommandBuffer cmd);
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordAntiAliasing(vk::CommandBuffer cmd);
     void RecordPresent(vk::CommandBuffer cmd, u32 image);
@@ -312,6 +314,11 @@ private:
     // writes it (post_pass), the 2D pass draws over it (Screen::LoadPass), and the present
     // pipeline reads it through its set into the window.
     Image screen_target;
+    // The last frame the game captured (Scene::Header::capture) as the screen's target held it
+    // before the 2D pass, which the 2D pass draws from (Scene::ScreenTextureHeld), black before
+    // the first; whether it is cleared.
+    Image held_frame;
+    bool held_frame_valid = false;
     vk::Framebuffer screen_framebuffer;
     vk::Framebuffer screen_load_framebuffer;
     vk::DescriptorSet present_set;
@@ -1605,10 +1612,17 @@ bool Thread::CreateTargets() {
                                },
                                nullptr, d.dispatch)
                            .value;
-    screen_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
-    if (!screen_target.image) {
+    screen_target =
+        memory->CreateImage(PostFormat, extent, usage | vk::ImageUsageFlagBits::eTransferSrc,
+                            vk::ImageAspectFlagBits::eColor);
+    held_frame = memory->CreateImage(
+        PostFormat, extent, vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+        vk::ImageAspectFlagBits::eColor);
+    held_frame_valid = false;
+    if (!screen_target.image || !held_frame.image) {
         return false;
     }
+    Screen::SetHeldFrame(held_frame.view);
     const auto screen_framebuffer_for = [&](vk::RenderPass pass) {
         return d.device
             .createFramebuffer(
@@ -2049,6 +2063,7 @@ bool Thread::Recreate() {
     memory->Destroy(bloom_blurred);
     memory->Destroy(post_target);
     memory->Destroy(screen_target);
+    memory->Destroy(held_frame);
     return swapchain->Create(size.width, size.height) && CreateTargets();
 }
 
@@ -2291,6 +2306,9 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     }
     Meshes::Upload(cmd, slot_index, frame, completed);
     Textures::Upload(cmd, slot_index, frame, completed);
+    if (!held_frame_valid) {
+        ClearHeldFrame(cmd);
+    }
     if (header.screen_only == 0) {
         RecordScene(cmd, slot_index, packet);
     } else {
@@ -2395,6 +2413,100 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     RecordBloom(cmd, packet);
     RecordComposite(cmd, packet);
     RecordLate(cmd, packet, constants);
+    if (header.capture != 0) {
+        CopyHeldFrame(cmd);
+    }
+}
+
+// Clears the held frame to black, from the undefined layout to the shader-read one.
+void Thread::ClearHeldFrame(vk::CommandBuffer cmd) {
+    const auto& dl = d.dispatch;
+    const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const vk::ImageMemoryBarrier to_clear{
+        .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .oldLayout = vk::ImageLayout::eUndefined,
+        .newLayout = vk::ImageLayout::eTransferDstOptimal,
+        .image = held_frame.image,
+        .subresourceRange = range,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer,
+                        {}, {}, {}, to_clear, dl);
+    cmd.clearColorImage(held_frame.image, vk::ImageLayout::eTransferDstOptimal,
+                        vk::ClearColorValue{std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}}, range,
+                        dl);
+    const vk::ImageMemoryBarrier to_read{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+        .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+        .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        .image = held_frame.image,
+        .subresourceRange = range,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, to_read, dl);
+    held_frame_valid = true;
+}
+
+// Copies the screen's target, as the captured frame left it, into the held frame. Both are in the
+// shader-read layout before and after.
+void Thread::CopyHeldFrame(vk::CommandBuffer cmd) {
+    const auto& dl = d.dispatch;
+    const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const auto read_only = vk::ImageLayout::eShaderReadOnlyOptimal;
+    // After the passes that wrote the screen's target, and the draws that read the held frame.
+    const std::array before{
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = read_only,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .image = screen_target.image,
+            .subresourceRange = range,
+        },
+        vk::ImageMemoryBarrier{
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .oldLayout = read_only,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .image = held_frame.image,
+            .subresourceRange = range,
+        },
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+                        vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, before, dl);
+    const vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    const vk::Extent2D extent = swapchain->Extent();
+    cmd.copyImage(screen_target.image, vk::ImageLayout::eTransferSrcOptimal, held_frame.image,
+                  vk::ImageLayout::eTransferDstOptimal,
+                  vk::ImageCopy{.srcSubresource = layers,
+                                .dstSubresource = layers,
+                                .extent = {extent.width, extent.height, 1}},
+                  dl);
+    // Before the 2D pass draws over the screen's target and reads the held frame, and the present
+    // reads the screen's target.
+    const std::array after{
+        vk::ImageMemoryBarrier{
+            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
+                             vk::AccessFlagBits::eColorAttachmentWrite |
+                             vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .newLayout = read_only,
+            .image = screen_target.image,
+            .subresourceRange = range,
+        },
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+            .newLayout = read_only,
+            .image = held_frame.image,
+            .subresourceRange = range,
+        },
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+                        {}, {}, {}, after, dl);
 }
 
 // A frame of the 2D pass alone: the screen's target black under it.

@@ -48,6 +48,7 @@ const uint DrawIndex32 = 1u << 18;
 const uint SamplerClamp = 1u;
 const uint SamplerPoint = 2u;
 const uint TextureMovie = 0xffffffffu;
+const uint TextureHeld = 0xfffffffeu;
 
 // Constant i of the block at word first.
 float Constant(uint first, uint i) {
