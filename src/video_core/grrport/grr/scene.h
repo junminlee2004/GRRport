@@ -79,11 +79,13 @@ inline constexpr u32 ReflectionRows = 3;
 inline constexpr u32 GlowRows = 4;
 
 /// The effect lists the renderer draws, in the frame's order (FUN_00428de0): after the clouds
-/// (frame packet +0x4a30, FUN_006769c0), after the transparents (+0x4a00, FUN_00676120) and after
-/// the distortion (+0x4a10, FUN_00676780). FUN_0066a710 makes room for 512, 512 and 64 items in
-/// them; the list drawn after the composite (+0x4a20, 8 items) is left out.
-inline constexpr u32 EffectLists = 3;
-inline constexpr u32 MaxEffects = 512 + 512 + 64;
+/// (frame packet +0x4a30, FUN_006769c0), after the transparents (+0x4a00, FUN_00676120), after
+/// the distortion (+0x4a10, FUN_00676780) and after the composite and the anti-aliasing (+0x4a20,
+/// FUN_006768a0: over the screen, as the fly-in's JAPAN Studio logo). FUN_0066a710 makes room for
+/// 512, 512, 64 and 8 items in them.
+inline constexpr u32 EffectLists = 4;
+inline constexpr u32 LateEffects = 3;
+inline constexpr u32 MaxEffects = 512 + 512 + 64 + 8;
 /// An effect's pixel rows: its pixel constants (the alpha reference, the fresnel's two borders,
 /// the colour scale), then of its vertex constants the texture coordinates' transform (rows 4, 5
 /// and 7), the colour (row 8) and the eye in the mesh's space (row 9, y to w).
@@ -373,13 +375,11 @@ struct Header {
     u32 undrawn = 0;
     /// Commands of the render queue's items; the effect lists' follow, one per effect (effects),
     /// with each one's state (effect_states, by command after queue_commands). Effects left out:
-    /// of another class, without their constants, mesh or room; those of the list after the
-    /// composite.
+    /// of another class, without their constants, mesh or room.
     u32 queue_commands = 0;
     std::array<CommandRange, EffectLists> effects{};
     std::array<u8, MaxEffects> effect_states{};
     u32 lost_effects = 0;
-    u32 late_effects = 0;
     /// Pixel rows in the slot, and items whose pixel constants found no room.
     u32 pixel_rows = 0;
     u32 lost_pixel_constants = 0;

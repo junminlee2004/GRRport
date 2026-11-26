@@ -83,8 +83,9 @@ constexpr vk::Extent2D SkySize{256, 128};
 // shadow cascade, a bloom target, the window, or the sky's target without depth; then over the
 // scene after its opaque draws: the sky behind its depth, the fog blended over without depth, the
 // scene's alpha faded by the source's alpha, or colour blended over with depth tested, not
-// written; the anti-aliasing's source or the screen's target (both post_pass's format), from the
-// composite, or the screen's target from the anti-aliasing; the window from the screen's target.
+// written; the screen's target after the anti-aliasing, the scene's depth tested; the
+// anti-aliasing's source or the screen's target (both post_pass's format), from the composite, or
+// the screen's target from the anti-aliasing; the window from the screen's target.
 enum class Pass {
     Scene,
     SceneAlpha,
@@ -96,6 +97,7 @@ enum class Pass {
     SkyFog,
     SkyContour,
     Over,
+    Late,
     Post,
     AntiAliasing,
     Present,
@@ -211,6 +213,11 @@ private:
                          const Constants& constants);
     void RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                        const Constants& constants);
+    void DrawEffects(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                     Scene::CommandRange commands,
+                     const std::array<vk::Pipeline, EffectPipelines>& pipelines);
+    void RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                    const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordBlank(vk::CommandBuffer cmd, u32 slot_index);
@@ -245,6 +252,10 @@ private:
     // clouds, keeping the depth to be read; then on from the blend back.
     vk::RenderPass overlay_first_pass;
     vk::RenderPass overlay_second_pass;
+    // The effects after the anti-aliasing (Scene::LateEffects): over the screen's target, the
+    // scene's depth tested.
+    vk::RenderPass late_pass;
+    vk::Framebuffer late_framebuffer;
     vk::RenderPass composite_pass;
     // The sky's target, kept from frame to frame as the game's, which nothing clears; the pass
     // that draws over it, the pass that clears it once, whether it is cleared, and its
@@ -314,6 +325,7 @@ private:
     // The effect lists' items, over the scene: by blend mode, culling and depth test
     // (EffectPipeline).
     std::array<vk::Pipeline, EffectPipelines> effects{};
+    std::array<vk::Pipeline, EffectPipelines> late_effects{};
     vk::Pipeline shadows;
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
@@ -476,7 +488,7 @@ bool Thread::CreateRenderPass() {
     fog_pass = fog;
 
     // Then over the scene: its colour, kept and then read, and its depth, tested and written by
-    // the effects that write it.
+    // the effects that write it, kept for the effects after the anti-aliasing.
     const std::array overlay_attachments{
         vk::AttachmentDescription{
             .format = SceneFormat,
@@ -492,7 +504,7 @@ bool Thread::CreateRenderPass() {
             .format = DepthFormat,
             .samples = vk::SampleCountFlagBits::e1,
             .loadOp = vk::AttachmentLoadOp::eLoad,
-            .storeOp = vk::AttachmentStoreOp::eDontCare,
+            .storeOp = vk::AttachmentStoreOp::eStore,
             .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
             .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
             .initialLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
@@ -539,6 +551,14 @@ bool Thread::CreateRenderPass() {
     split = overlay_attachments;
     split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     overlay_second_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
+    // The screen's target as the anti-aliasing or the composite left it, and the scene's depth as
+    // the pass over the scene left it.
+    split = overlay_attachments;
+    split[0].format = PostFormat;
+    split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    split[1].storeOp = vk::AttachmentStoreOp::eDontCare;
+    split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    late_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
 
     // The present writes every pixel of the swapchain image once the acquire's semaphore, waited
     // at the colour stage, has signalled, reading the screen's target once it is written.
@@ -625,7 +645,8 @@ bool Thread::CreateRenderPass() {
     post_pass = post_render_pass;
     return result == vk::Result::eSuccess && fog_result == vk::Result::eSuccess &&
            overlay_result == vk::Result::eSuccess && window_result == vk::Result::eSuccess &&
-           post_result == vk::Result::eSuccess && overlay_first_pass && overlay_second_pass;
+           post_result == vk::Result::eSuccess && overlay_first_pass && overlay_second_pass &&
+           late_pass;
 }
 
 // A pass that draws one target of the scene's format, cleared, kept from the frames before (load,
@@ -818,6 +839,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                       : scene                     ? render_pass
                       : fog                       ? fog_pass
                       : overlay                   ? overlay_pass
+                      : target == Pass::Late      ? late_pass
                       : target == Pass::SkyTarget ? sky_target_pass
                       : target == Pass::Bloom     ? bloom_pass
                       : target == Pass::Present   ? composite_pass
@@ -1015,7 +1037,9 @@ bool Thread::CreatePipelines() {
         };
         effects[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
                                     vk::PrimitiveTopology::eTriangleList, Pass::Over, &states);
-        if (!effects[i]) {
+        late_effects[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
+                                         vk::PrimitiveTopology::eTriangleList, Pass::Late, &states);
+        if (!effects[i] || !late_effects[i]) {
             return false;
         }
     }
@@ -1699,6 +1723,19 @@ bool Thread::CreateTargets() {
                                   },
                                   nullptr, d.dispatch)
                               .value;
+    const std::array late_views{screen_target.view, depth.view};
+    late_framebuffer = d.device
+                           .createFramebuffer(
+                               {
+                                   .renderPass = late_pass,
+                                   .attachmentCount = static_cast<u32>(late_views.size()),
+                                   .pAttachments = late_views.data(),
+                                   .width = extent.width,
+                                   .height = extent.height,
+                                   .layers = 1,
+                               },
+                               nullptr, d.dispatch)
+                           .value;
     const std::array sky_images{
         vk::DescriptorImageInfo{
             .sampler = bloom_sampler,
@@ -1990,6 +2027,7 @@ bool Thread::Recreate() {
     d.device.destroyFramebuffer(scene_framebuffer, nullptr, d.dispatch);
     d.device.destroyFramebuffer(fog_framebuffer, nullptr, d.dispatch);
     d.device.destroyFramebuffer(overlay_framebuffer, nullptr, d.dispatch);
+    d.device.destroyFramebuffer(late_framebuffer, nullptr, d.dispatch);
     d.device.destroyFramebuffer(sky_framebuffer, nullptr, d.dispatch);
     d.device.destroyFramebuffer(post_framebuffer, nullptr, d.dispatch);
     d.device.destroyFramebuffer(screen_framebuffer, nullptr, d.dispatch);
@@ -2161,10 +2199,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     if (header.commands > header.queue_commands) {
         BindMeshes(cmd, packet, constants);
     }
-    const auto pipeline = [&](u32 command) {
-        return EffectPipeline(header.effect_states[command - header.queue_commands]);
-    };
-    for (u32 l = 0; l < header.effects.size(); l++) {
+    for (u32 l = 0; l < Scene::LateEffects; l++) {
         // The depth of field after the effects drawn after the clouds (FUN_00428de0's order).
         if (l == 1 && dof) {
             cmd.endRenderPass(dl);
@@ -2175,18 +2210,59 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 BindMeshes(cmd, packet, constants);
             }
         }
-        const Scene::CommandRange commands = Within(header, header.effects[l]);
-        for (u32 run = 0; run < commands.count;) {
-            const u32 first = commands.first + run;
-            u32 end = run + 1;
-            while (end < commands.count && pipeline(commands.first + end) == pipeline(first)) {
-                end++;
-            }
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, effects[pipeline(first)], dl);
-            DrawCommands(cmd, packet, {first, end - run});
-            run = end;
-        }
+        DrawEffects(cmd, packet, Within(header, header.effects[l]), effects);
     }
+    cmd.endRenderPass(dl);
+}
+
+// An effect list's commands, each run of one state with its pipeline.
+void Thread::DrawEffects(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                         Scene::CommandRange commands,
+                         const std::array<vk::Pipeline, EffectPipelines>& pipelines) {
+    const Scene::Header& header = *packet.header;
+    const auto pipeline = [&](u32 command) {
+        return EffectPipeline(header.effect_states[command - header.queue_commands]);
+    };
+    for (u32 run = 0; run < commands.count;) {
+        const u32 first = commands.first + run;
+        u32 end = run + 1;
+        while (end < commands.count && pipeline(commands.first + end) == pipeline(first)) {
+            end++;
+        }
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipelines[pipeline(first)], d.dispatch);
+        DrawCommands(cmd, packet, {first, end - run});
+        run = end;
+    }
+}
+
+// The effects after the anti-aliasing (FUN_006768a0) over the screen's target.
+void Thread::RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                        const Constants& constants) {
+    const auto& dl = d.dispatch;
+    const Scene::Header& header = *packet.header;
+    const Scene::CommandRange commands = Within(header, header.effects[Scene::LateEffects]);
+    if (commands.count == 0) {
+        return;
+    }
+    const vk::Extent2D extent = swapchain->Extent();
+    cmd.beginRenderPass(
+        {
+            .renderPass = late_pass,
+            .framebuffer = late_framebuffer,
+            .renderArea = {.extent = extent},
+        },
+        vk::SubpassContents::eInline, dl);
+    cmd.setViewport(0,
+                    vk::Viewport{
+                        .y = static_cast<float>(extent.height),
+                        .width = static_cast<float>(extent.width),
+                        .height = -static_cast<float>(extent.height),
+                        .maxDepth = 1.0f,
+                    },
+                    dl);
+    cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
+    BindMeshes(cmd, packet, constants);
+    DrawEffects(cmd, packet, commands, late_effects);
     cmd.endRenderPass(dl);
 }
 
@@ -2308,6 +2384,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     RecordOverlay(cmd, packet, constants);
     RecordBloom(cmd, packet);
     RecordComposite(cmd, packet);
+    RecordLate(cmd, packet, constants);
 }
 
 // A frame of the 2D pass alone: the screen's target black under it.

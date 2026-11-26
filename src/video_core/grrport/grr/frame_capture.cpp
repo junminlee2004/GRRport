@@ -208,10 +208,9 @@ constexpr u64 ImageBase = 0x400000;
 // The effect lists (FUN_0066a710 sets them up, FUN_00675fb0 adds an item to one): their room, how
 // many items were added and their 12-byte entries {the item's offset in the item memory, an order
 // byte, a group and a depth key at +6 and +8}, in the order the frame draws them
-// (Scene::EffectLists); the list drawn after the composite.
-constexpr std::array<u64, Scene::EffectLists> EffectListOffsets{0x4a30, 0x4a00, 0x4a10};
-constexpr std::array<u32, Scene::EffectLists> EffectCapacities{512, 512, 64};
-constexpr u64 LateEffects = 0x4a20;
+// (Scene::EffectLists).
+constexpr std::array<u64, Scene::EffectLists> EffectListOffsets{0x4a30, 0x4a00, 0x4a10, 0x4a20};
+constexpr std::array<u32, Scene::EffectLists> EffectCapacities{512, 512, 64, 8};
 constexpr u32 EffectEntryBytes = 12;
 // The effect material's class (G_EF_Main, FUN_01253b20): its blend mode and its programs' byte,
 // whose bits 5 to 7 are its depth mode, and its textured pixel program's bit. Its vertex constants
@@ -225,13 +224,27 @@ constexpr u32 EffectTex = 2;
 constexpr u32 EffectDepthShift = 5;
 constexpr std::array<u32, 5> EffectVertexRows{4, 5, 7, 8, 9};
 constexpr u32 EffectVertexBytes = 10 * 16;
+// The smoke effect's class (G_EF_Smoke, FUN_01254a50; the fly-in's JAPAN Studio logo, category
+// 0x39, in the list after the composite): its blend mode and its programs (16 bits: the vertex
+// program's bits 0 to 2, the pixel program's 1 to 4, the depth mode from bit 8). Ported: its plain
+// programs (G_EF_Smoke_vso, G_EF_Smoke_Blend0_fso), G_EF_Main's textured ones but for the colour in
+// vertex constants row 13 and the colour scale in pixel constant 11.
+constexpr u64 SmokeClass = 0x1ac7430;
+constexpr u64 SmokeBlend = 0x88;
+constexpr u64 SmokePrograms = 0x8a;
+constexpr u32 SmokeProgramBits = 0x1f;
+constexpr u32 SmokeDepthShift = 8;
+constexpr std::array<u32, 5> SmokeVertexRows{4, 5, 7, 13, 9};
+constexpr u32 SmokeVertexBytes = 14 * 16;
+constexpr u32 SmokeScale = 11;
+constexpr u32 SmokePixelBytes = 12 * 4;
 
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
 // The categories no pass of the frame (FUN_00428de0) draws: no pass tests their keys, and their
 // range's start in the queue (frame packet +0x4a40 + 4 c) is read only as the end of the category
-// before's. 0x1f's items cover the whole sky at the title, 0x39's are the fly-in's Japan Studio
-// logo (the game's own logo there is drawn in 2D).
+// before's. 0x1f's items cover the whole sky at the title; 0x39's are the fly-in's Japan Studio
+// logo, which the effect list after the composite draws (SmokeClass).
 constexpr std::array<u32, 12> UndrawnCategories{0x07, 0x17, 0x19, 0x1f, 0x23, 0x32,
                                                 0x37, 0x39, 0x3e, 0x40, 0x43, 0x45};
 // The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes only
@@ -1220,12 +1233,17 @@ void SortEffects(std::span<EffectEntry> entries) {
 bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 block, u64 overflow) {
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
+    const bool smoke = item_class != nullptr && item_class->vtable == SmokeClass;
+    const u32 smoke_programs = smoke ? Read<u16>(item + SmokePrograms) : 0;
     const u64 vertex = Read<u64>(item + ItemConstants);
     const u64 pixel = Read<u64>(item + ItemPixelConstants);
-    if (item_class == nullptr || item_class->vtable != EffectClass || vertex == 0 ||
+    if (item_class == nullptr || (item_class->vtable != EffectClass && !smoke) ||
+        (smoke_programs & SmokeProgramBits) != 0 ||
+        (smoke_programs >> SmokeDepthShift) >= Scene::EffectDepthModes || vertex == 0 ||
         (vertex != block && vertex != overflow) ||
-        Read<u32>(item + ItemConstants + 12) < EffectVertexBytes || pixel == 0 ||
-        (pixel != block && pixel != overflow) || Read<u32>(item + ItemPixelConstants + 12) < 16) {
+        Read<u32>(item + ItemConstants + 12) < (smoke ? SmokeVertexBytes : EffectVertexBytes) ||
+        pixel == 0 || (pixel != block && pixel != overflow) ||
+        Read<u32>(item + ItemPixelConstants + 12) < (smoke ? SmokePixelBytes : 16)) {
         return false;
     }
     const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
@@ -1248,16 +1266,21 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     }
     const u32 first_row = header.pixel_rows;
     u8* const rows = out.pixel_rows + first_row * 16ull;
-    std::memcpy(
-        rows,
-        reinterpret_cast<const void*>(Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8)),
-        16);
-    for (u32 r = 0; r < EffectVertexRows.size(); r++) {
+    const u64 pixel_address = Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8);
+    if (smoke) {
+        const std::array<float, 4> row{0.0f, 0.0f, 0.0f,
+                                       Read<float>(pixel_address + SmokeScale * 4ull)};
+        std::memcpy(rows, row.data(), sizeof(row));
+    } else {
+        std::memcpy(rows, reinterpret_cast<const void*>(pixel_address), 16);
+    }
+    const auto& vertex_rows = smoke ? SmokeVertexRows : EffectVertexRows;
+    for (u32 r = 0; r < vertex_rows.size(); r++) {
         std::memcpy(rows + (1 + r) * 16ull,
-                    reinterpret_cast<const void*>(address + EffectVertexRows[r] * 16ull), 16);
+                    reinterpret_cast<const void*>(address + vertex_rows[r] * 16ull), 16);
     }
     header.pixel_rows += Scene::EffectRows;
-    const u8 programs = Read<u8>(item + EffectPrograms);
+    const u8 programs = smoke ? EffectTex : Read<u8>(item + EffectPrograms);
     const Bones bones = CaptureBones(out, item, range);
     header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{
@@ -1283,8 +1306,6 @@ void CaptureEffects(Output& out, u64 packet, u64 items, const Inverse& inverse, 
                     u64 overflow) {
     Scene::Header& header = out.header;
     header.queue_commands = header.commands;
-    header.late_effects =
-        std::min(Read<u32>(packet + LateEffects), Read<u32>(packet + LateEffects + 4));
     std::array<EffectEntry, std::ranges::max(EffectCapacities)> entries;
     for (u32 l = 0; l < Scene::EffectLists; l++) {
         const u64 list = packet + EffectListOffsets[l];
@@ -1301,16 +1322,18 @@ void CaptureEffects(Output& out, u64 packet, u64 items, const Inverse& inverse, 
         u32 blend = 0;
         for (const EffectEntry& entry : sorted) {
             const u64 item = items + entry.item;
-            const u32 mode = Read<u16>(item + EffectBlend);
+            const bool smoke = Read<u64>(item) - g_module_base + ImageBase == SmokeClass;
+            const u32 mode = Read<u16>(item + (smoke ? SmokeBlend : EffectBlend));
             blend = mode < Scene::EffectBlendModes ? mode : blend;
             const u32 command = header.commands;
             if (!CaptureEffect(out, item, l, inverse, block, overflow)) {
                 header.lost_effects++;
                 continue;
             }
+            const u32 depth = smoke ? Read<u16>(item + SmokePrograms) >> SmokeDepthShift
+                                    : Read<u8>(item + EffectPrograms) >> EffectDepthShift;
             header.effect_states[command - header.queue_commands] =
-                static_cast<u8>(blend * Scene::EffectDepthModes +
-                                (Read<u8>(item + EffectPrograms) >> EffectDepthShift));
+                static_cast<u8>(blend * Scene::EffectDepthModes + depth);
         }
     }
 }
@@ -1560,14 +1583,14 @@ void Report(u64 packet) {
                  "light constants {}; {} sky commands to the sky's target, {} stand-in commands "
                  "to alpha and depth, {} cloud commands blended, {} scattered; {} cloud items "
                  "left out with the clouds off, {} items of a category no pass draws; effects "
-                 "drawn after the clouds {}, the transparents {} and the distortion {}, {} left "
-                 "out, {} after the composite left out",
+                 "drawn after the clouds {}, the transparents {}, the distortion {} and the "
+                 "composite {}, {} left out",
                  g_last.composite, g_last.bloom_blurs, g_last.post_aa != 0 ? "on" : "off",
                  g_last.exposure[0], g_last.exposure[1], g_last.no_light != 0 ? "missing" : "read",
                  g_last.sky.count, g_last.dummies.count, g_last.clouds.count,
                  g_last.scattered_commands, g_last.clouds_off, g_last.undrawn,
                  g_last.effects[0].count, g_last.effects[1].count, g_last.effects[2].count,
-                 g_last.lost_effects, g_last.late_effects);
+                 g_last.effects[Scene::LateEffects].count, g_last.lost_effects);
         const auto& s = g_sky;
         LOG_INFO(Render_Vulkan,
                  "GRRport: sky pass {}, fog {}; near {}, 1 - near/far {}; fog from {} (1/length "
