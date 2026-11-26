@@ -207,7 +207,7 @@ private:
                        const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordComposite(vk::CommandBuffer cmd, u32 image, const SceneRing::Packet& packet);
-    void RecordAntiAliasing(vk::CommandBuffer cmd, u32 image);
+    void RecordAntiAliasing(vk::CommandBuffer cmd, u32 image, const SceneRing::Packet& packet);
     bool Recreate();
     vk::Framebuffer Framebuffer(u32 image);
     void Frame(const SceneRing::Packet& packet);
@@ -2264,12 +2264,12 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, u32 image, const SceneRing::
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
     if (post) {
-        RecordAntiAliasing(cmd, image);
+        RecordAntiAliasing(cmd, image, packet);
     }
 }
 
 // The anti-aliasing (FUN_00650cb0) from its source into the window.
-void Thread::RecordAntiAliasing(vk::CommandBuffer cmd, u32 image) {
+void Thread::RecordAntiAliasing(vk::CommandBuffer cmd, u32 image, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const vk::Extent2D extent = swapchain->Extent();
     cmd.beginRenderPass(
@@ -2289,6 +2289,8 @@ void Thread::RecordAntiAliasing(vk::CommandBuffer cmd, u32 image) {
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, anti_aliasing, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, anti_aliasing_set, {},
                            dl);
+    const BloomConstants fade{.scale = packet.header->fade};
+    cmd.pushConstants(post_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(fade), &fade, dl);
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
 }

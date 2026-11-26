@@ -138,8 +138,8 @@ inline constexpr u32 SkyRows = 4;
 /// vector times it gives the light's clip space, depth from -w to w), the eye, the cascade count, a
 /// bit per cascade with casters, whose layer the frame draws (a cascade without casters lights what
 /// it holds), the composite's variant, the frame's light, the composite's constants, the sky
-/// pass's, and the frame's point lights: the first of their pixel rows (NoConstants without) and
-/// how many lights of two rows each (position and range, colour) they hold.
+/// pass's, the frame's point lights: the first of their pixel rows (NoConstants without) and how
+/// many lights of two rows each (position and range, colour) they hold, and the screen's fade.
 struct FrameConstants {
     std::array<std::array<float, 16>, MaxCascades> cascade_view_proj;
     std::array<float, 4> eye;
@@ -151,6 +151,7 @@ struct FrameConstants {
     std::array<std::array<float, 4>, CompositeRows> composite_constants;
     std::array<std::array<float, 4>, SkyRows> sky_constants;
     std::array<u32, 4> point_lights;
+    std::array<float, 4> fade;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -252,6 +253,9 @@ struct Header {
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;
+    /// The screen's fade as the 2D pass (FUN_00467a20) draws it over the frame: its colour in
+    /// linear light and its alpha, 0 when it draws none.
+    std::array<float, 4> fade{};
     /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off;
     /// items of a category no pass of the game draws, left out.
     u32 sky_pass = 0;

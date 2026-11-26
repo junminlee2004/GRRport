@@ -6,6 +6,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <span>
@@ -28,6 +29,14 @@ namespace {
 
 // FUN_00428de0(result, renderer, frame packet) draws the 3D frame from the packet.
 constexpr Hooks::Entry DrawFrame{0x428de0, 6, Hooks::FramePrologue};
+// The render thread's frame (FUN_005f9180): the 3D frame (FUN_00428de0, through FUN_0041f0d0),
+// then the 2D pass (FUN_00467a20), then the frame's end. A frame's scene is published at its end,
+// with what the 2D pass drew over it.
+constexpr Hooks::Entry RenderFrame{0x5f9180, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry ScreenPass{0x467a20, 6, Hooks::FramePrologue};
+// The 2D pass's fade (FUN_00467a20 steps it, then draws ScreenColor_fso over the frame when its
+// alpha is not 0): its colour in sRGB, raised to 2.2, and its alpha.
+constexpr u64 FadeColour = 0x22d3ca0;
 
 // The frame packet as FUN_0066cfc0 leaves it before the frame. The camera block's view-projection
 // and eye; the render queue: its 8-byte keys {category << 24 | order, item offset / 16}, their
@@ -1257,6 +1266,17 @@ void CaptureEffects(Output& out, u64 packet, u64 items, const Inverse& inverse, 
     }
 }
 
+// The scene captured at the 3D frame's start, published at the frame's end.
+Scene::Header g_pending_header;
+u8* g_pending_slot = nullptr;
+
+void PublishPending() {
+    if (g_pending_slot != nullptr) {
+        SceneRing::Publish(++g_frame, g_pending_header);
+        g_pending_slot = nullptr;
+    }
+}
+
 // Writes the camera, a draw per item of a mesh class whose mesh is resident, and a marker per
 // other item with World * ViewProj into a ring slot, with the frame's shadow casters.
 void Capture(u64 packet, u64 renderer) {
@@ -1265,6 +1285,7 @@ void Capture(u64 packet, u64 renderer) {
         g_checked = true;
         g_mesh_items = CheckMeshItems();
     }
+    PublishPending();
     u8* const slot = SceneRing::Begin();
     if (slot == nullptr) {
         return;
@@ -1401,7 +1422,8 @@ void Capture(u64 packet, u64 renderer) {
         frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;
     }
     std::memcpy(slot + Scene::FrameOffset, &frame, sizeof(frame));
-    SceneRing::Publish(++g_frame, header);
+    g_pending_header = header;
+    g_pending_slot = slot;
     g_last = header;
     Peaks& p = g_peaks;
     p.draws = std::max(p.draws, header.draws);
@@ -1526,6 +1548,27 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
 
 } // namespace
 
+// The 2D pass has drawn: its fade goes over the frame's scene.
+void PS4_SYSV_ABI OnScreenPass(u32, const Hooks::Arguments*, u64) {
+    if (g_pending_slot == nullptr) {
+        return;
+    }
+    const auto fade = Read<std::array<float, 4>>(g_module_base + FadeColour - ImageBase);
+    std::array<float, 4> linear{};
+    // As the pass, which draws no fade when its alpha is 0.
+    if (fade[3] != 0.0f && !std::isnan(fade[3])) {
+        linear = {std::pow(fade[0], 2.2f), std::pow(fade[1], 2.2f), std::pow(fade[2], 2.2f),
+                  fade[3]};
+    }
+    g_pending_header.fade = linear;
+    std::memcpy(g_pending_slot + Scene::FrameOffset + offsetof(Scene::FrameConstants, fade),
+                linear.data(), sizeof(linear));
+}
+
+void PS4_SYSV_ABI OnRenderFrameEnd(u32, const Hooks::Arguments*, u64) {
+    PublishPending();
+}
+
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_module_base = module_base;
     const Hooks::Result result =
@@ -1536,6 +1579,15 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     LOG_INFO(Render_Vulkan, "GRRport: observing Gravity Rush Remastered's 3D frames");
     if (Renderer::Wanted()) {
+        const auto hooked = [](Hooks::Result result) {
+            return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
+        };
+        if (!hooked(Hooks::ObserveReturn(module_base, ScreenPass, c, capacity, &OnScreenPass, 0)) ||
+            !hooked(Hooks::ObserveReturn(module_base, RenderFrame, c, capacity, &OnRenderFrameEnd,
+                                         0))) {
+            LOG_ERROR(Render_Vulkan, "GRRport: the render thread's frame is not the expected code");
+            return true;
+        }
         if (!Meshes::Install(module_base, c, capacity) ||
             !Textures::Install(module_base, c, capacity)) {
             return true;

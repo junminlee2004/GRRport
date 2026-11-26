@@ -8,9 +8,15 @@
 // read in linear light: the edge's direction from the lumas of a 2 x 2 footprint three quarters of
 // a texel up and left, at most 8 texels long; the colour averaged along it at a sixth and at half
 // its length either side, the narrower average kept where the wider one's luma leaves the
-// footprint's range; then into the window in sRGB, as the game's sRGB back buffer stores it.
+// footprint's range; then, under the 2D pass's fade, into the window in sRGB, as the game's sRGB
+// back buffer stores it.
 
 layout(set = 0, binding = 0) uniform sampler2D source;
+
+// The 2D pass's fade (Scene::Header::fade), blended in linear light.
+layout(push_constant) uniform Constants {
+    vec4 fade;
+} pc;
 
 layout(location = 0) out vec4 target;
 
@@ -45,5 +51,6 @@ void main() {
     // The game's test: the wide average where its luma is at least the lowest and under the
     // highest.
     const float inside = (wide_luma >= lowest ? 1.0 : 0.0) - (wide_luma >= highest ? 1.0 : 0.0);
-    target = vec4(ToSrgb(clamp(narrow + inside * (wide - narrow), 0.0, 1.0)), 1.0);
+    const vec3 colour = clamp(narrow + inside * (wide - narrow), 0.0, 1.0);
+    target = vec4(ToSrgb(mix(colour, pc.fade.rgb, pc.fade.a)), 1.0);
 }
