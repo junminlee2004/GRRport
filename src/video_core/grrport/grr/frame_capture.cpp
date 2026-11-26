@@ -191,9 +191,12 @@ constexpr u32 EffectVertexBytes = 10 * 16;
 
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
-// A category no pass of the frame (FUN_00428de0) draws: no pass reads its range of the queue
-// (frame packet +0x4abc) or tests its key. At the title its items cover the whole sky.
-constexpr u32 UndrawnCategory = 0x1f;
+// The categories no pass of the frame (FUN_00428de0) draws: no pass tests their keys, and their
+// range's start in the queue (frame packet +0x4a40 + 4 c) is read only as the end of the category
+// before's. 0x1f's items cover the whole sky at the title, 0x39's are the fly-in's Japan Studio
+// logo (the game's own logo there is drawn in 2D).
+constexpr std::array<u32, 12> UndrawnCategories{0x07, 0x17, 0x19, 0x1f, 0x23, 0x32,
+                                                0x37, 0x39, 0x3e, 0x40, 0x43, 0x45};
 // The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes only
 // how much they face the camera, which the renderer keeps to alpha and depth. The clouds
 // (G_BG_Cloud, drawn by FUN_006769c0 after the sky when the frame packet's +0x4c68 is set),
@@ -1274,7 +1277,7 @@ void Capture(u64 packet, u64 renderer) {
             header.clouds_off++;
             continue;
         }
-        if (category == UndrawnCategory) {
+        if (std::ranges::find(UndrawnCategories, category) != UndrawnCategories.end()) {
             header.undrawn++;
             continue;
         }
