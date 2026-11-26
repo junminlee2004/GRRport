@@ -39,6 +39,7 @@
 #include "video_core/grrport/grr/shaders/grr_sky_fog_frag.h"
 #include "video_core/grrport/grr/shaders/grr_sky_frag.h"
 #include "video_core/grrport/grr/shaders/grr_sky_vert.h"
+#include "video_core/grrport/grr/ssao.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
@@ -1543,7 +1544,7 @@ bool Thread::CreateTargets() {
         return false;
     }
     post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
-    if (!post_target.image) {
+    if (!post_target.image || !Ssao::CreateTargets(extent, depth.view)) {
         return false;
     }
     post_framebuffer = d.device
@@ -1780,7 +1781,8 @@ bool Thread::Init() {
         return false;
     }
     // Every pipeline is built before the first frame.
-    if (!CreateRenderPass() || !CreatePipelines() || !CreateTargets()) {
+    if (!CreateRenderPass() || !Ssao::Create(d, *memory, fog_pass) || !CreatePipelines() ||
+        !CreateTargets()) {
         return false;
     }
     pool = d.device
@@ -1974,6 +1976,7 @@ bool Thread::Recreate() {
     for (const vk::Framebuffer framebuffer : bloom_framebuffers) {
         d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
     }
+    Ssao::DestroyTargets();
     memory->Destroy(depth);
     memory->Destroy(scene_colour);
     memory->Destroy(scene_mask);
@@ -2268,6 +2271,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         }
     }
     cmd.endRenderPass(dl);
+    Ssao::Record(cmd, header, fog_framebuffer);
     RecordOverlay(cmd, packet, constants);
     RecordBloom(cmd, packet);
     RecordComposite(cmd, packet);

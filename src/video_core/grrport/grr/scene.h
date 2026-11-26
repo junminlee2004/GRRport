@@ -339,6 +339,20 @@ struct Header {
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;
+    /// SSAO (FUN_00652800) runs, from the camera-space depth (the game's 0x19e8310 and 0x19e8311
+    /// set): the inverse of the projection (frame packet +0xb0) in the game's order and the
+    /// projection's [1][1]; the radius and bias (0x19e8318, 0x19e831c); the blur's passes across
+    /// and down (0x19e8314) and its edge factor (65535 / 0x19e8328); Apply's strength and offset
+    /// (0x19e8320, 0x19e8324).
+    u32 ssao = 0;
+    std::array<float, 16> inverse_projection{};
+    float projection_y = 0.0f;
+    float ssao_radius = 0.0f;
+    float ssao_bias = 0.0f;
+    u32 ssao_blurs = 0;
+    float ssao_edge = 0.0f;
+    float ssao_strength = 0.0f;
+    float ssao_offset = 0.0f;
     /// The 2D pass's draws (ScreenDraw, ScreenCall) and the words of 2D data they hold; its draws
     /// left out (01-spectrum-methodology.md section 9); the frame has no 3D scene, only the 2D
     /// pass.

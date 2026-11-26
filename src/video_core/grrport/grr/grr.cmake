@@ -17,6 +17,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/scene_ring.h
     ${CMAKE_CURRENT_LIST_DIR}/screen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/screen.h
+    ${CMAKE_CURRENT_LIST_DIR}/ssao.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/ssao.h
     ${CMAKE_CURRENT_LIST_DIR}/textures.cpp
     ${CMAKE_CURRENT_LIST_DIR}/textures.h)
 
@@ -70,6 +72,11 @@ grr_add_shader(screen.vert grr_screen_vert)
 grr_add_shader(screen.frag grr_screen_frag)
 grr_add_shader(screen_mask.frag grr_screen_mask_frag)
 grr_add_shader(screen_movie.frag grr_screen_movie_frag)
+grr_add_shader(ssao.frag grr_ssao_csz_frag PASS=0)
+grr_add_shader(ssao.frag grr_ssao_minify_frag PASS=1)
+grr_add_shader(ssao.frag grr_ssao_blur_frag PASS=2)
+grr_add_shader(ssao.frag grr_ssao_apply_frag PASS=3)
+grr_add_shader(ssao_gen.frag grr_ssao_gen_frag)
 grr_add_shader(shadow.vert grr_shadow_vert)
 grr_add_shader(shadow.frag grr_shadow_frag)
 # The sky behind the scene at GfxRenderPassSky_vso's depth, 0.9999 in the game's clip space.

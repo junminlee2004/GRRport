@@ -94,6 +94,20 @@ constexpr u32 PostAntiAliasingOn = 2;
 // The bloom's blurs across and down (FUN_00670e20), a game global; at most this many are run.
 constexpr u64 BloomBlurs = 0x19e8344;
 constexpr u32 MaxBloomBlurs = 8;
+// SSAO's globals (FUN_00652800 and its passes): its switch and its camera-space depth's (bytes);
+// the blur's passes across and down; the radius, the bias, Apply's strength and offset (floats);
+// the blur's edge divisor (an integer); and the projection it inverts (frame packet +0xb0). At
+// most MaxSsaoBlurs blurs are run.
+constexpr u64 SsaoOn = 0x19e8310;
+constexpr u64 SsaoDepth = 0x19e8311;
+constexpr u64 SsaoBlurs = 0x19e8314;
+constexpr u64 SsaoRadius = 0x19e8318;
+constexpr u64 SsaoBias = 0x19e831c;
+constexpr u64 SsaoStrength = 0x19e8320;
+constexpr u64 SsaoOffset = 0x19e8324;
+constexpr u64 SsaoEdge = 0x19e8328;
+constexpr u64 Projection = 0xb0;
+constexpr u32 MaxSsaoBlurs = 8;
 // The renderer's exposure factors, which the auto exposure pass sets, and its white.
 constexpr u64 RendererExposure = 0xfd7c;
 constexpr u64 RendererWhite = 0xb2a0;
@@ -1056,6 +1070,31 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
 }
 
+// Whether the frame runs SSAO, and what its passes take (FUN_00652800).
+void CaptureSsao(u64 packet, Scene::Header& header) {
+    const auto global = [](u64 address) { return g_module_base + address - ImageBase; };
+    if (Read<u8>(global(SsaoOn)) == 0 || Read<u8>(global(SsaoDepth)) == 0) {
+        return;
+    }
+    const Matrix projection = Read<Matrix>(packet + Projection);
+    Inverse inverse{};
+    if (!Invert(projection, inverse)) {
+        return;
+    }
+    for (u32 i = 0; i < 16; i++) {
+        header.inverse_projection[i] = static_cast<float>(inverse[i]);
+    }
+    header.projection_y = projection[5];
+    header.ssao_radius = Read<float>(global(SsaoRadius));
+    header.ssao_bias = Read<float>(global(SsaoBias));
+    header.ssao_blurs = std::min(Read<u32>(global(SsaoBlurs)), MaxSsaoBlurs);
+    const s32 edge = Read<s32>(global(SsaoEdge));
+    header.ssao_edge = edge != 0 ? 65535.0f / static_cast<float>(edge) : 0.0f;
+    header.ssao_strength = Read<float>(global(SsaoStrength));
+    header.ssao_offset = Read<float>(global(SsaoOffset));
+    header.ssao = 1;
+}
+
 // Whether the frame runs the sky pass and its fog, and the pass's constants as FUN_006759f0 sets
 // them.
 void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header) {
@@ -1306,6 +1345,7 @@ void Capture(u64 packet, u64 renderer) {
     Scene::FrameConstants frame = CaptureCascades(packet, header);
     CaptureLight(packet, block, overflow, frame, header);
     CaptureComposite(packet, renderer, frame, header);
+    CaptureSsao(packet, header);
     CaptureSky(packet, frame, header);
     Output out{
         .header = header,
