@@ -7,8 +7,8 @@
 // A mesh of the game drawn with its item's World * ViewProj; the world position, for the face
 // normal, comes back through the inverse of the camera's view-projection. A contour shell is first
 // pushed out along its normals as the game's contour vertex shaders do (G_CH_Contour_Export_vso,
-// G_CH_Contour_Export_Skin_vso). With SKY 1, the sky's meshes, drawn without depth into the sky's
-// target, are cut by no near or far plane: the game's sky reaches past its camera's far plane.
+// G_CH_Contour_Export_Skin_vso). A sky or cloud draw goes at its fixed depth k, as the game's
+// G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it.
 
 layout(push_constant) uniform Constants {
     // The inverse of the game's view-projection in its order: rows load as columns, as the
@@ -36,8 +36,9 @@ layout(location = 11) in vec4 vertex_normal;
 // contour shell's colour in four half floats.
 layout(location = 12) in uvec4 draw_pixel;
 
-// Scene::DrawContour.
+// Scene::DrawContour and Scene::DrawFixedDepth.
 const uint DrawContour = 0x80000000u;
+const uint DrawFixedDepth = 0x20000000u;
 
 #include "skin.glsl"
 
@@ -75,12 +76,10 @@ void main() {
     world_normal = dot(normal, normal) > 0.0
                        ? (pc.inverse_view_proj * (world_view_proj * vec4(normal, 0.0))).xyz
                        : vec3(0.0);
-#if SKY
-    // Inside the depth range wherever w is positive, so only the points behind the eye are cut.
-    clip.z = clip.w * 0.5;
-#else
+    if ((draw.x & DrawFixedDepth) != 0u) {
+        clip.z = uintBitsToFloat(contour.w) * clip.w;
+    }
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
-#endif
     gl_Position = clip;
 }

@@ -3,8 +3,8 @@
 
 // The frame's constants (Scene::FrameConstants), at FRAME_SET and FRAME_BINDING: matrices in the
 // game's order, rows as columns; the composite's variant (Scene::Composite*); the frame's light
-// rows (Scene::LightRows), the composite's constants (Scene::CompositeRows) and the sky pass's
-// (Scene::SkyRows).
+// rows (Scene::LightRows), the composite's constants (Scene::CompositeRows), the sky pass's
+// (Scene::SkyRows), and the point lights' first pixel row and count.
 layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     mat4 cascade_view_proj[4];
     vec4 eye;
@@ -15,4 +15,5 @@ layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     vec4 light[9];
     vec4 composite_constants[7];
     vec4 sky_constants[4];
+    uvec4 point_lights;
 } frame;

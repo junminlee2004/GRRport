@@ -32,7 +32,6 @@
 #include "video_core/grrport/grr/shaders/grr_sky_contour_frag.h"
 #include "video_core/grrport/grr/shaders/grr_sky_fog_frag.h"
 #include "video_core/grrport/grr/shaders/grr_sky_frag.h"
-#include "video_core/grrport/grr/shaders/grr_sky_mesh_vert.h"
 #include "video_core/grrport/grr/shaders/grr_sky_vert.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/memory.h"
@@ -826,7 +825,7 @@ bool Thread::CreatePipelines() {
         !CreateComposite() || !CreateSky()) {
         return false;
     }
-    sky_meshes = CreatePipeline(GRR_SKY_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+    sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::SkyTarget);
     return static_cast<bool>(sky_meshes);
 }

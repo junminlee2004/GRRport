@@ -24,9 +24,9 @@ static_assert(sizeof(Marker) == 16);
 /// clip space with depth from -w to w), its queue category and flags, the descriptor of its
 /// texture, for a skinned mesh the first row of its bones in the frame's bone rows and their count
 /// (NoBones for others), for a contour shell the plane and the two widths of its push and the alpha
-/// of its texture under which it is cut, the first row of its item's pixel constants in the
-/// frame's pixel rows and their count (NoConstants without), and a contour shell's colour in four
-/// half floats, read as instance attributes.
+/// of its texture under which it is cut, the depth k of a sky or cloud draw (DrawFixedDepth), the
+/// first row of its item's pixel constants in the frame's pixel rows and their count (NoConstants
+/// without), and a contour shell's colour in four half floats, read as instance attributes.
 struct Draw {
     std::array<float, 16> world_view_proj;
     u32 category;
@@ -37,7 +37,7 @@ struct Draw {
     float contour_width;
     float contour_range;
     float contour_cut;
-    u32 padding;
+    float fixed_depth;
     u32 pixel_constants;
     u32 pixel_rows;
     std::array<u32, 2> contour_colour;
@@ -47,10 +47,12 @@ inline constexpr u32 NoConstants = ~0u;
 static_assert(sizeof(Draw) == 128);
 /// Flags above the queue category's 8 bits. A contour shell (G_CH_Contour): its back faces, pushed
 /// out along the normals, draw a character's outline. A draw whose pixel shader takes its
-/// texture's colour without the alpha (G_CH_Main_2).
+/// texture's colour without the alpha (G_CH_Main_2). A sky or cloud draw, whose vertex program
+/// (G_BG_Sky_vso, G_BG_Cloud_vso) puts every vertex at the depth fixed_depth: clip z = k w.
 inline constexpr u32 CategoryBits = 0xff;
 inline constexpr u32 DrawContour = 1u << 31;
 inline constexpr u32 DrawOpaque = 1u << 30;
+inline constexpr u32 DrawFixedDepth = 1u << 29;
 
 /// VkDrawIndexedIndirectCommand.
 struct DrawCommand {
@@ -96,8 +98,9 @@ inline constexpr u32 SkyRows = 4;
 /// What the shaders read of a frame: each cascade's view-projection in the game's order (a row
 /// vector times it gives the light's clip space, depth from -w to w), the eye, the cascade count, a
 /// bit per cascade with casters, whose layer the frame draws (a cascade without casters lights what
-/// it holds), the composite's variant, the frame's light, the composite's constants and the sky
-/// pass's.
+/// it holds), the composite's variant, the frame's light, the composite's constants, the sky
+/// pass's, and the frame's point lights: the first of their pixel rows (NoConstants without) and
+/// how many lights of two rows each (position and range, colour) they hold.
 struct FrameConstants {
     std::array<std::array<float, 16>, MaxCascades> cascade_view_proj;
     std::array<float, 4> eye;
@@ -108,6 +111,7 @@ struct FrameConstants {
     std::array<std::array<float, 4>, LightRows> light;
     std::array<std::array<float, 4>, CompositeRows> composite_constants;
     std::array<std::array<float, 4>, SkyRows> sky_constants;
+    std::array<u32, 4> point_lights;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -204,9 +208,11 @@ struct Header {
     CommandRange dummies;
     CommandRange clouds;
     u32 scattered_commands = 0;
-    /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off.
+    /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off;
+    /// items of a category no pass of the game draws, left out.
     u32 sky_pass = 0;
     u32 clouds_off = 0;
+    u32 undrawn = 0;
     /// Pixel rows in the slot, and items whose pixel constants found no room.
     u32 pixel_rows = 0;
     u32 lost_pixel_constants = 0;

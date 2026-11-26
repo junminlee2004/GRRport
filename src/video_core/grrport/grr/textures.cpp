@@ -71,6 +71,9 @@ constexpr std::array<AmdGpu::TileMode, 4> TileModes{
     AmdGpu::TileMode::Thin2DThin,
 };
 constexpr std::array<u32, 3> BlockBits{32, 64, 128};
+// 8-bit texels in 1D thin tiling (8 x 8 tiles, no bank or pipe swizzle), untiled on the CPU while
+// staged: the shaders would need 8-bit storage, a feature not every GPU has.
+constexpr u32 ByteBits = 8;
 
 // detile.comp's parameters. For block-compressed formats the pitch and height count blocks.
 struct DetileParams {
@@ -142,9 +145,12 @@ Kind Describe(const AmdGpu::Image& sharp, Layout& layout) {
     layout.format = LiverpoolToVK::surface_format_table[LiverpoolToVK::GetSurfaceFormatTableIndex(
         sharp.GetDataFmt(), sharp.GetNumberFmt())];
     layout.bits = AmdGpu::NumBitsPerBlock(sharp.GetDataFmt());
+    const bool bytes =
+        layout.bits == ByteBits && (tile_mode == AmdGpu::TileMode::Thin1DThin || !Tiled(tile_mode));
     if (layout.format == vk::Format::eUndefined ||
-        std::ranges::find(BlockBits, layout.bits) == BlockBits.end() || !ValidSwizzle(select.r) ||
-        !ValidSwizzle(select.g) || !ValidSwizzle(select.b) || !ValidSwizzle(select.a)) {
+        (std::ranges::find(BlockBits, layout.bits) == BlockBits.end() && !bytes) ||
+        !ValidSwizzle(select.r) || !ValidSwizzle(select.g) || !ValidSwizzle(select.b) ||
+        !ValidSwizzle(select.a)) {
         return Kind::Unsupported;
     }
     layout.mapping = LiverpoolToVK::ComponentMapping(select);
@@ -164,6 +170,30 @@ Kind Describe(const AmdGpu::Image& sharp, Layout& layout) {
 
 u64 Entry(u32 serial, u32 handle) {
     return (u64{serial} << 32) | (handle + 1);
+}
+
+// Copies 8-bit texels in 1D thin tiling to rows of each level's pitch. In a tile of 8 x 8 texels,
+// texel i lies at x = bits 0, 2, 4 of i and y = bits 1, 3, 5 (ADDR_SURF_THIN_MICRO_TILING); the
+// tiles of a level follow each other along its rows.
+void UntileBytes(const Layout& layout, std::span<const u8> tiled, u8* linear) {
+    for (u32 level = 0; level < layout.data_levels; level++) {
+        const VideoCore::MipInfo& mip = layout.mips[level];
+        const u32 tiles_across = mip.pitch / 8;
+        const u64 end = u64{mip.offset} + u64{mip.pitch} * mip.height;
+        if (tiles_across == 0 || end > tiled.size()) {
+            continue;
+        }
+        for (u32 tile = 0; tile < tiles_across * (mip.height / 8u); tile++) {
+            const u32 x0 = tile % tiles_across * 8;
+            const u32 y0 = tile / tiles_across * 8;
+            const u8* const source = tiled.data() + mip.offset + tile * 64ull;
+            for (u32 i = 0; i < 64; i++) {
+                const u32 x = (i & 1) | ((i >> 1) & 2) | ((i >> 2) & 4);
+                const u32 y = ((i >> 1) & 1) | ((i >> 2) & 2) | ((i >> 3) & 4);
+                linear[mip.offset + u64{y0 + y} * mip.pitch + x0 + x] = source[i];
+            }
+        }
+    }
 }
 
 struct Job {
@@ -776,10 +806,15 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
         }
         const u64 params = offset;
         const u64 data = offset + ParamsBytes;
-        std::memcpy(slot.staging.mapped + data, job.data.data(), job.data.size());
+        const bool bytes = layout.bits == ByteBits && Tiled(layout.tile_mode);
+        if (bytes) {
+            UntileBytes(layout, job.data, slot.staging.mapped + data);
+        } else {
+            std::memcpy(slot.staging.mapped + data, job.data.data(), job.data.size());
+        }
         offset = AlignUp(data + job.data.size(), Alignment);
         Pending upload{.job = &job, .image = image, .source = slot.staging.buffer, .offset = data};
-        if (Tiled(layout.tile_mode)) {
+        if (Tiled(layout.tile_mode) && !bytes) {
             DetileParams detile{
                 .bank_swizzle = layout.bank_swizzle,
                 .micro_tiled_mips = layout.micro_tiled_mips,

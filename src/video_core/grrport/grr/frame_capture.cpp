@@ -37,8 +37,13 @@ constexpr u64 CameraPosition = 0x1c0;
 constexpr u64 QueueCount = 0x2c0c;
 constexpr u64 Items = 0x2c20;
 constexpr u64 Keys = 0x2c28;
-// The frame's pixel constants {constant block, offset, size}: the scene's light.
+// The frame's pixel constants {constant block, offset, size}: the scene's light, and the point
+// lights (FUN_0066a710 makes room for 0x420 bytes in the frame's constant memory, records of
+// position and range, then colour, 32 bytes a light; FUN_0066f9a0 binds them for G_BG_Main_PL).
 constexpr u64 LightConstants = 0x2cd0;
+constexpr u64 PointLightConstants = 0x2d10;
+constexpr u32 PointLightBytes = 0x420;
+constexpr u32 PointLightRecordBytes = 32;
 // The colour the scene is cleared to (FUN_00671600), in sRGB.
 constexpr u64 ClearColour = 0x14;
 // The composite's settings (FUN_00672380): the characters' tone factor and bloom scale, the bloom
@@ -164,18 +169,29 @@ constexpr u64 ImageBase = 0x400000;
 
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
+// A category no pass of the frame (FUN_00428de0) draws: no pass reads its range of the queue
+// (frame packet +0x4abc) or tests its key. At the title its items cover the whole sky.
+constexpr u32 UndrawnCategory = 0x1f;
 // The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes only
 // how much they face the camera, which the renderer keeps to alpha and depth. The clouds
 // (G_BG_Cloud, drawn by FUN_006769c0 after the sky when the frame packet's +0x4c68 is set),
 // blended over the scene. The sky (G_BG_Sky): the bloom pass draws it into a target of its own
 // (FUN_00670e20, its render target set +0x1030), which the sky pass lays behind the scene or
-// blends in with the fog (FUN_006759f0). Both passes bind the texture at +0x78 whatever the
-// item's class (FUN_00442d40, FUN_0044d850).
+// blends in with the fog (FUN_006759f0).
 constexpr u32 DummyCategory = 0x41;
 constexpr u32 CloudCategory = 0x44;
 constexpr u64 CloudsOn = 0x4c68;
 constexpr u32 SkyCategory = 0x27;
-constexpr u64 SkyCloudTexture = 0x78;
+// The categories whose pass binds the item's texture at +0x78 to slot 1 itself, whatever the
+// item's class: the sky (FUN_0044d850), the clouds (FUN_00442d40), and the opaque pass's loops
+// over G_BG_Main (0x13 and 0x14: FUN_00447970, FUN_00449b50), G_BG_Vblend (0x16: FUN_0044e330),
+// 0x1a (FUN_0044c550) and G_BG_Glow (0x28: FUN_00443d10).
+constexpr std::array<u32, 7> PassTextureCategories{0x13, 0x14, 0x16, 0x1a, 0x27, 0x28, 0x44};
+constexpr u64 PassTexture = 0x78;
+// The sky's and the clouds' vertex programs (G_BG_Sky_vso, G_BG_Cloud_vso: one program) put clip z
+// at the vertex constants' word 17 times w, a depth just short of the far plane (0.99993 to
+// 0.99997 at the title), so the far plane never cuts them and the clouds lie behind the scene.
+constexpr u64 FixedDepthConstant = 17 * sizeof(float);
 
 // The frame packet's shadow pass (FUN_00674b30, run when +0x300 is set): its mode, 2 for four
 // cascades, else one, the light's orthographic view-projection, and each cascade's crop, which
@@ -370,9 +386,13 @@ u32 FindTexture(u64 item, const MeshItemClass& item_class) {
     return texture != 0 ? Textures::Find(texture) : 0;
 }
 
-// The texture the sky and cloud passes bind, whatever the item's class.
-u32 FindSkyCloudTexture(u64 item) {
-    const u64 texture = Read<u64>(item + SkyCloudTexture);
+// The texture an item's pass binds to slot 1: its own for PassTextureCategories, else the one
+// its class's draw binds.
+u32 FindItemTexture(u64 item, u32 category, const MeshItemClass& item_class) {
+    if (std::ranges::find(PassTextureCategories, category) == PassTextureCategories.end()) {
+        return FindTexture(item, item_class);
+    }
+    const u64 texture = Read<u64>(item + PassTexture);
     return texture != 0 ? Textures::Find(texture) : 0;
 }
 
@@ -384,6 +404,7 @@ struct Extra {
     float contour_range = 0.0f;
     std::array<u32, 2> contour_colour{};
     float contour_cut = 0.0f;
+    float fixed_depth = 0.0f;
 };
 
 // A float as a half float, rounded half up; too small for one, zero; too large, infinity.
@@ -589,6 +610,7 @@ void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 textu
         .contour_width = extra.contour_width,
         .contour_range = extra.contour_range,
         .contour_cut = extra.contour_cut,
+        .fixed_depth = extra.fixed_depth,
         .pixel_constants = pixel.first,
         .pixel_rows = pixel.count,
         .contour_colour = extra.contour_colour,
@@ -670,7 +692,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     if (!FindMeshRange(item, header, range)) {
         return;
     }
-    const u32 texture = FindTexture(item, *item_class);
+    const u32 texture = FindItemTexture(item, category, *item_class);
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
         if (header.draws == Scene::MaxDraws) {
@@ -895,6 +917,30 @@ bool IsCasterCategory(u32 category) {
            category == TexturedSkinnedCasters || category == VegetationCasters;
 }
 
+// The frame's point lights, copied into its pixel rows: none when they are not in the frame's
+// constant memory or find no room.
+void CapturePointLights(Output& out, u64 packet, u64 block, u64 overflow,
+                        Scene::FrameConstants& frame) {
+    Scene::Header& header = out.header;
+    frame.point_lights = {Scene::NoConstants, 0, 0, 0};
+    const u64 constants = Read<u64>(packet + PointLightConstants);
+    const u32 size = std::min(Read<u32>(packet + PointLightConstants + 12), PointLightBytes);
+    const u32 rows = size / PointLightRecordBytes * (PointLightRecordBytes / 16);
+    if (constants == 0 || (constants != block && constants != overflow) || rows == 0) {
+        return;
+    }
+    if (header.pixel_rows + rows > Scene::MaxPixelRows) {
+        header.lost_pixel_constants++;
+        return;
+    }
+    std::memcpy(out.pixel_rows + header.pixel_rows * 16ull,
+                reinterpret_cast<const void*>(Read<u64>(constants) +
+                                              Read<s32>(packet + PointLightConstants + 8)),
+                rows * 16ull);
+    frame.point_lights = {header.pixel_rows, size / PointLightRecordBytes, 0, 0};
+    header.pixel_rows += rows;
+}
+
 // Writes the camera, a draw per item of a mesh class whose mesh is resident, and a marker per
 // other item with World * ViewProj into a ring slot, with the frame's shadow casters.
 void Capture(u64 packet, u64 renderer) {
@@ -939,6 +985,7 @@ void Capture(u64 packet, u64 renderer) {
     };
     g_drawn = {};
     g_not_drawn = {};
+    CapturePointLights(out, packet, block, overflow, frame);
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
     for (u32 i = 0; i < header.keys; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
@@ -951,6 +998,10 @@ void Capture(u64 packet, u64 renderer) {
         }
         if (category == CloudCategory && !clouds) {
             header.clouds_off++;
+            continue;
+        }
+        if (category == UndrawnCategory) {
+            header.undrawn++;
             continue;
         }
         const u64 constants = Read<u64>(item + ItemConstants);
@@ -1002,12 +1053,15 @@ void Capture(u64 packet, u64 renderer) {
                 header.overflow++;
             } else if (FindMeshRange(item, header, range)) {
                 const u32 first_draw = header.draws;
-                const u32 texture = category == SkyCategory || category == CloudCategory
-                                        ? FindSkyCloudTexture(item)
-                                        : FindTexture(item, *item_class);
+                const u32 texture = FindItemTexture(item, category, *item_class);
+                Extra extra = FindExtra(item, *item_class, block, overflow);
+                if ((category == SkyCategory || category == CloudCategory) &&
+                    size >= FixedDepthConstant + sizeof(float)) {
+                    extra.flags |= Scene::DrawFixedDepth;
+                    extra.fixed_depth = Read<float>(address + FixedDepthConstant);
+                }
                 AddDraw(out, world_view_proj, category, texture, CaptureBones(out, item, range),
-                        FindExtra(item, *item_class, block, overflow),
-                        CapturePixelConstants(out, item, block, overflow));
+                        extra, CapturePixelConstants(out, item, block, overflow));
                 AddCommand(out, range, first_draw, category);
                 continue;
             }
@@ -1104,10 +1158,10 @@ void Report(u64 packet) {
                  "GRRport: look: composite variant {:#x}, {} bloom blurs; exposure {} x {}; "
                  "light constants {}; {} sky commands to the sky's target, {} stand-in commands "
                  "to alpha and depth, {} cloud commands blended, {} scattered; {} cloud items "
-                 "left out with the clouds off",
+                 "left out with the clouds off, {} items of a category no pass draws",
                  g_last.composite, g_last.bloom_blurs, g_last.exposure[0], g_last.exposure[1],
                  g_last.no_light != 0 ? "missing" : "read", g_last.sky.count, g_last.dummies.count,
-                 g_last.clouds.count, g_last.scattered_commands, g_last.clouds_off);
+                 g_last.clouds.count, g_last.scattered_commands, g_last.clouds_off, g_last.undrawn);
         const auto& s = g_sky;
         LOG_INFO(Render_Vulkan,
                  "GRRport: sky pass {}, fog {}; near {}, 1 - near/far {}; fog from {} (1/length "

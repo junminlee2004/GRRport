@@ -47,8 +47,9 @@ layout(location = 0) out vec4 colour;
 layout(location = 1) out float character;
 
 // Scene::CategoryBits, Scene::DrawContour and Scene::DrawOpaque; the sky, glow and cloud
-// categories.
+// categories, and the point-lit background (G_BG_Main_PL).
 const uint CategoryBits = 0xffu;
+const uint PointLitCategory = 0x14u;
 const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
 const uint CloudCategory = 0x44u;
@@ -101,6 +102,38 @@ float Shadow(vec3 position) {
         return lit * 0.25;
     }
     return 1.0;
+}
+
+// The point lights G_BG_Main_PL_fso adds to the fill light: as many as the material's row 4.x
+// names, by the indices of its row 5, cycling through the four; each fades by w / (w + 9 (d - 1))
+// squared, less 0.01, with d the distance (at least 1) and w its range, and lights by the facing
+// toward it. The lights' positions are relative to the eye, as G_BG_Main_vso's position output
+// (the world position less the eye) is. An index past the frame's lights reads nothing, as the
+// PS4's buffer loads do.
+vec3 PointLights(vec3 normal) {
+    vec3 sum = vec3(0.0);
+    const uint first = frame.point_lights.x;
+    const uint lights = frame.point_lights.y;
+    if (lights == 0u) {
+        return sum;
+    }
+    const int count = floatBitsToInt(PixelRow(4u, vec4(0.0)).x);
+    const ivec4 indices = floatBitsToInt(PixelRow(5u, vec4(0.0)));
+    // The game's buffer holds at most 33 lights.
+    for (int i = 0; i < min(count, 33); i++) {
+        const uint index = uint(indices[i & 3]);
+        if (index >= lights) {
+            continue;
+        }
+        const vec4 position = pixel_rows.rows[first + index * 2u];
+        const vec3 colour = pixel_rows.rows[first + index * 2u + 1u].xyz;
+        const vec3 to_light = position.xyz - (world_position - frame.eye.xyz);
+        const float d = max(length(to_light), 1.0);
+        const float fade = position.w / (position.w + 9.0 * (d - 1.0));
+        const float lit = max(fade * fade - 0.01, 0.0);
+        sum += colour * lit * max(dot(normal, normalize(to_light)), 0.0);
+    }
+    return sum;
 }
 
 // A character's colour (G_CH_Main_2_fso) from its texture's: a toon coordinate from the facing
@@ -193,6 +226,9 @@ void main() {
     // 2 the fill colour, 3 the ambient colour, 4 the sun's colour, 5 the sun's direction. Pixel
     // constants 0-2 are the material's colour, 17 lets the sun in.
     vec3 light = frame.light[3].rgb + frame.light[2].rgb * facing;
+    if (category == PointLitCategory) {
+        light += PointLights(normal);
+    }
     if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
         const vec4 fade = frame.light[1];
         const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
