@@ -21,23 +21,28 @@ target_sources(grrport PRIVATE
 set(GRR_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(GRR_SHADER_DIR ${GRRPORT_SHADER_INCLUDE}/video_core/grrport/grr/shaders)
 
-# Further arguments are preprocessor definitions, NAME=VALUE.
+# Further arguments are preprocessor definitions, NAME=VALUE. glslang compiles the shader to a
+# module, spirv-opt optimises it (AMD's pre-RDNA compiler took minutes to hours per pipeline on
+# glslang's output in GR2port), and the module's words become a header.
 function(grr_add_shader FILENAME SHADER_NAME)
     set(HEADER_FILE ${GRR_SHADER_DIR}/${SHADER_NAME}.h)
-    set(DEPFILE ${HEADER_FILE}.d)
+    set(SPIRV_FILE ${GRR_SHADER_DIR}/${SHADER_NAME}.spv)
+    set(DEPFILE ${SPIRV_FILE}.d)
     string(TOUPPER ${SHADER_NAME} SYMBOL)
     list(TRANSFORM ARGN PREPEND "-D" OUTPUT_VARIABLE DEFINITIONS)
     add_custom_command(
-        OUTPUT ${HEADER_FILE}
+        OUTPUT ${SPIRV_FILE} ${HEADER_FILE}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${GRR_SHADER_DIR}
         COMMAND ${GRRPORT_GLSLANG} --target-env vulkan1.2
-                -o ${HEADER_FILE} --vn ${SYMBOL} --depfile ${DEPFILE} ${DEFINITIONS}
+                -o ${SPIRV_FILE} --depfile ${DEPFILE} ${DEFINITIONS}
                 ${GRR_DIR}/shaders/${FILENAME}
+        COMMAND spirv-opt -O ${SPIRV_FILE} -o ${SPIRV_FILE}
+        COMMAND ${CMAKE_COMMAND} "-DSPIRV_FILE=${SPIRV_FILE}" "-DHEADER_FILE=${HEADER_FILE}"
+                "-DSYMBOL=${SYMBOL}" -P ${GRR_DIR}/shader_header.cmake
         COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${HEADER_FILE}"
                 -P ${GRR_DIR}/check_no_int64.cmake
-        COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${HEADER_FILE}" -P ${GRRPORT_HEADER_SCRIPT}
-        DEPENDS ${GRRPORT_GLSLANG} ${GRR_DIR}/shaders/${FILENAME}
-                ${GRR_DIR}/check_no_int64.cmake ${GRRPORT_HEADER_SCRIPT}
+        DEPENDS ${GRRPORT_GLSLANG} spirv-opt ${GRR_DIR}/shaders/${FILENAME}
+                ${GRR_DIR}/shader_header.cmake ${GRR_DIR}/check_no_int64.cmake
         DEPFILE ${DEPFILE}
         BYPRODUCTS ${DEPFILE}
         COMMENT "Building GRRport shader grr/${FILENAME} as ${SHADER_NAME}"

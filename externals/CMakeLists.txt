@@ -117,6 +117,17 @@ if (NOT TARGET glslang::glslang)
     target_include_directories(glslang INTERFACE "${CMAKE_CURRENT_BINARY_DIR}/glslang")
 endif()
 
+# SPIRV-Tools: spirv-opt optimises the renderer's shaders at build time, and only it is built. It
+# takes the SPIR-V headers of its own release.
+if (NOT TARGET spirv-opt)
+    set(SPIRV_SKIP_TESTS ON CACHE BOOL "")
+    set(SPIRV_WERROR OFF CACHE BOOL "")
+    set(SKIP_SPIRV_TOOLS_INSTALL ON CACHE BOOL "")
+    set(SPIRV-Headers_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/spirv-headers)
+    add_subdirectory(spirv-tools EXCLUDE_FROM_ALL)
+    unset(SPIRV-Headers_SOURCE_DIR)
+endif()
+
 # Robin-map
 if (NOT TARGET tsl::robin_map)
     add_subdirectory(robin-map)
