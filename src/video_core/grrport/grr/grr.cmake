@@ -5,6 +5,8 @@
 # use no 64-bit integers.
 target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/device.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/dof.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/dof.h
     ${CMAKE_CURRENT_LIST_DIR}/device.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
@@ -77,6 +79,11 @@ grr_add_shader(ssao.frag grr_ssao_minify_frag PASS=1)
 grr_add_shader(ssao.frag grr_ssao_blur_frag PASS=2)
 grr_add_shader(ssao.frag grr_ssao_apply_frag PASS=3)
 grr_add_shader(ssao_gen.frag grr_ssao_gen_frag)
+grr_add_shader(dof.frag grr_dof_coc_frag PASS=0)
+grr_add_shader(dof.frag grr_dof_across_frag PASS=1)
+grr_add_shader(dof.frag grr_dof_down_frag PASS=2)
+grr_add_shader(dof.frag grr_dof_blur_frag PASS=3)
+grr_add_shader(dof.frag grr_dof_apply_frag PASS=4)
 grr_add_shader(shadow.vert grr_shadow_vert)
 grr_add_shader(shadow.frag grr_shadow_frag)
 # The sky behind the scene at GfxRenderPassSky_vso's depth, 0.9999 in the game's clip space.

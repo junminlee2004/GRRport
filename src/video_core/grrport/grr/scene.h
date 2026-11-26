@@ -345,6 +345,12 @@ struct Header {
     /// and down (0x19e8314) and its edge factor (65535 / 0x19e8328); Apply's strength and offset
     /// (0x19e8320, 0x19e8324).
     u32 ssao = 0;
+    /// The depth of field (FUN_00650080) runs (the game's 0x19e8338 set): its focus distance
+    /// (0x19e833c) and 1 / its range (0x19e8340, 1 below 1). The inverse projection is captured
+    /// when either runs.
+    u32 dof = 0;
+    float dof_focus = 0.0f;
+    float dof_inverse_range = 0.0f;
     std::array<float, 16> inverse_projection{};
     float projection_y = 0.0f;
     float ssao_radius = 0.0f;

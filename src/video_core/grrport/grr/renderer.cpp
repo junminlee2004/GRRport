@@ -14,6 +14,7 @@
 #include "common/logging/log.h"
 #include "common/thread.h"
 #include "video_core/grrport/grr/device.h"
+#include "video_core/grrport/grr/dof.h"
 #include "video_core/grrport/grr/meshes.h"
 #include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/grr/scene.h"
@@ -240,6 +241,10 @@ private:
     vk::Framebuffer fog_framebuffer;
     vk::RenderPass overlay_pass;
     vk::Framebuffer overlay_framebuffer;
+    // The pass over the scene split around the depth of field: up to the effects drawn after the
+    // clouds, keeping the depth to be read; then on from the blend back.
+    vk::RenderPass overlay_first_pass;
+    vk::RenderPass overlay_second_pass;
     vk::RenderPass composite_pass;
     // The sky's target, kept from frame to frame as the game's, which nothing clears; the pass
     // that draws over it, the pass that clears it once, whether it is cleared, and its
@@ -519,6 +524,21 @@ bool Thread::CreateRenderPass() {
         },
         nullptr, d.dispatch);
     overlay_pass = overlay;
+    auto split = overlay_attachments;
+    split[1].storeOp = vk::AttachmentStoreOp::eStore;
+    split[1].finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    const vk::RenderPassCreateInfo split_info{
+        .attachmentCount = static_cast<u32>(split.size()),
+        .pAttachments = split.data(),
+        .subpassCount = 1,
+        .pSubpasses = &overlay_subpass,
+        .dependencyCount = static_cast<u32>(dependencies.size()),
+        .pDependencies = dependencies.data(),
+    };
+    overlay_first_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
+    split = overlay_attachments;
+    split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    overlay_second_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
 
     // The present writes every pixel of the swapchain image once the acquire's semaphore, waited
     // at the colour stage, has signalled, reading the screen's target once it is written.
@@ -605,7 +625,7 @@ bool Thread::CreateRenderPass() {
     post_pass = post_render_pass;
     return result == vk::Result::eSuccess && fog_result == vk::Result::eSuccess &&
            overlay_result == vk::Result::eSuccess && window_result == vk::Result::eSuccess &&
-           post_result == vk::Result::eSuccess;
+           post_result == vk::Result::eSuccess && overlay_first_pass && overlay_second_pass;
 }
 
 // A pass that draws one target of the scene's format, cleared, kept from the frames before (load,
@@ -1544,7 +1564,8 @@ bool Thread::CreateTargets() {
         return false;
     }
     post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
-    if (!post_target.image || !Ssao::CreateTargets(extent, depth.view)) {
+    if (!post_target.image || !Ssao::CreateTargets(extent, depth.view) ||
+        !Dof::CreateTargets(extent, depth.view, scene_colour.view)) {
         return false;
     }
     post_framebuffer = d.device
@@ -1781,8 +1802,8 @@ bool Thread::Init() {
         return false;
     }
     // Every pipeline is built before the first frame.
-    if (!CreateRenderPass() || !Ssao::Create(d, *memory, fog_pass) || !CreatePipelines() ||
-        !CreateTargets()) {
+    if (!CreateRenderPass() || !Ssao::Create(d, *memory, fog_pass) ||
+        !Dof::Create(d, *memory, overlay_pass) || !CreatePipelines() || !CreateTargets()) {
         return false;
     }
     pool = d.device
@@ -1977,6 +1998,7 @@ bool Thread::Recreate() {
         d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
     }
     Ssao::DestroyTargets();
+    Dof::DestroyTargets();
     memory->Destroy(depth);
     memory->Destroy(scene_colour);
     memory->Destroy(scene_mask);
@@ -2125,7 +2147,8 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.draw(3, 1, 0, 0, dl);
         cmd.endRenderPass(dl);
     }
-    begin(overlay_pass, overlay_framebuffer);
+    const bool dof = header.dof != 0;
+    begin(dof ? overlay_first_pass : overlay_pass, overlay_framebuffer);
     if (sky && !fog) {
         draw_sky(sky_behind);
     }
@@ -2141,8 +2164,18 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const auto pipeline = [&](u32 command) {
         return EffectPipeline(header.effect_states[command - header.queue_commands]);
     };
-    for (const Scene::CommandRange& list : header.effects) {
-        const Scene::CommandRange commands = Within(header, list);
+    for (u32 l = 0; l < header.effects.size(); l++) {
+        // The depth of field after the effects drawn after the clouds (FUN_00428de0's order).
+        if (l == 1 && dof) {
+            cmd.endRenderPass(dl);
+            Dof::Record(cmd, header);
+            begin(overlay_second_pass, overlay_framebuffer);
+            Dof::RecordApply(cmd, header);
+            if (header.commands > header.queue_commands) {
+                BindMeshes(cmd, packet, constants);
+            }
+        }
+        const Scene::CommandRange commands = Within(header, header.effects[l]);
         for (u32 run = 0; run < commands.count;) {
             const u32 first = commands.first + run;
             u32 end = run + 1;

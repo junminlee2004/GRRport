@@ -108,6 +108,10 @@ constexpr u64 SsaoOffset = 0x19e8324;
 constexpr u64 SsaoEdge = 0x19e8328;
 constexpr u64 Projection = 0xb0;
 constexpr u32 MaxSsaoBlurs = 8;
+// The depth of field's globals (FUN_00650080): its switch (a byte), its focus distance and range.
+constexpr u64 DofOn = 0x19e8338;
+constexpr u64 DofFocus = 0x19e833c;
+constexpr u64 DofRange = 0x19e8340;
 // The renderer's exposure factors, which the auto exposure pass sets, and its white.
 constexpr u64 RendererExposure = 0xfd7c;
 constexpr u64 RendererWhite = 0xb2a0;
@@ -1070,10 +1074,13 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
 }
 
-// Whether the frame runs SSAO, and what its passes take (FUN_00652800).
+// Whether the frame runs SSAO and the depth of field, and what their passes take (FUN_00652800,
+// FUN_00650080).
 void CaptureSsao(u64 packet, Scene::Header& header) {
     const auto global = [](u64 address) { return g_module_base + address - ImageBase; };
-    if (Read<u8>(global(SsaoOn)) == 0 || Read<u8>(global(SsaoDepth)) == 0) {
+    const bool ssao = Read<u8>(global(SsaoOn)) != 0 && Read<u8>(global(SsaoDepth)) != 0;
+    const bool dof = Read<u8>(global(DofOn)) != 0;
+    if (!ssao && !dof) {
         return;
     }
     const Matrix projection = Read<Matrix>(packet + Projection);
@@ -1092,7 +1099,12 @@ void CaptureSsao(u64 packet, Scene::Header& header) {
     header.ssao_edge = edge != 0 ? 65535.0f / static_cast<float>(edge) : 0.0f;
     header.ssao_strength = Read<float>(global(SsaoStrength));
     header.ssao_offset = Read<float>(global(SsaoOffset));
-    header.ssao = 1;
+    header.ssao = ssao ? 1 : 0;
+    // As FUN_00650080: a range below 1 counts as 1.
+    const float range = Read<float>(global(DofRange));
+    header.dof_focus = Read<float>(global(DofFocus));
+    header.dof_inverse_range = range < 1.0f ? 1.0f : 1.0f / range;
+    header.dof = dof ? 1 : 0;
 }
 
 // Whether the frame runs the sky pass and its fog, and the pass's constants as FUN_006759f0 sets

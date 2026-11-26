@@ -1,0 +1,71 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+
+// The game's depth of field (FUN_00650080), by PASS: 0 GfxRenderPassDOF_fso (the circle of
+// confusion from the depth: clamp((-z - focus) / range), z through the pixels-to-view matrix's
+// third and fourth columns); 1 DownHz_fso (a quarter across: the mean of 4 texels of the scene's
+// colour times their CoC, and of the CoC); 2 DownVt_fso (a quarter down: the mean of 4 texels);
+// 3 Blur_fso (taps 0, +-1, +-2, +-3 steps weighted 0.382, 0.242, 0.061, 0.006); 4 Apply_fso (with a
+// the CoC and b the blurred quarter target, filtered: rgb = b.rgb a^2 (b.a + 1 - a), alpha = 1 -
+// a (b.a + 1 - a)(1 - a + a^2), blended One, SrcAlpha into the scene). Loads past an image read 0,
+// as the game's.
+
+layout(set = 0, binding = 0) uniform sampler2D first;
+layout(set = 0, binding = 1) uniform sampler2D second;
+
+// The matrix's third and fourth columns; the focus distance and 1 / the range; the blur's step
+// in pixels; 1 / the quarter target's size.
+layout(push_constant) uniform Constants {
+    vec4 z_column;
+    vec4 w_column;
+    vec4 focus;
+    vec4 step_size;
+} pc;
+
+layout(location = 0) out vec4 target;
+
+vec4 Load(sampler2D source, ivec2 at) {
+    const ivec2 size = textureSize(source, 0);
+    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size))) {
+        return vec4(0.0);
+    }
+    return texelFetch(source, at, 0);
+}
+
+void main() {
+    const ivec2 pixel = ivec2(gl_FragCoord.xy);
+#if PASS == 0
+    const vec4 at = vec4(gl_FragCoord.xy, Load(first, pixel).r, 1.0);
+    const float z = dot(at, pc.z_column) / dot(at, pc.w_column);
+    target = vec4(clamp((-z - pc.focus.x) * pc.focus.y, 0.0, 1.0));
+#elif PASS == 1
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        const ivec2 at = ivec2(pixel.x * 4 + i, pixel.y);
+        const float coc = Load(second, at).r;
+        sum += vec4(Load(first, at).rgb * coc, coc);
+    }
+    target = sum * 0.25;
+#elif PASS == 2
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+        sum += Load(first, ivec2(pixel.x, pixel.y * 4 + i));
+    }
+    target = sum * 0.25;
+#elif PASS == 3
+    const float weights[4] = float[4](0.382, 0.242, 0.061, 0.006);
+    const ivec2 step = ivec2(pc.step_size.xy);
+    vec4 sum = Load(first, pixel) * weights[0];
+    for (int i = 1; i < 4; i++) {
+        sum += (Load(first, pixel + step * i) + Load(first, pixel - step * i)) * weights[i];
+    }
+    target = sum;
+#else
+    const float a = Load(first, pixel).r;
+    const vec4 b = texture(second, gl_FragCoord.xy * pc.step_size.zw);
+    const float spread = a * (b.a + 1.0 - a);
+    target = vec4(b.rgb * a * spread, 1.0 - spread * (1.0 - a + a * a));
+#endif
+}
