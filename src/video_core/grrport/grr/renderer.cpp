@@ -16,6 +16,7 @@
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/dof.h"
 #include "video_core/grrport/grr/meshes.h"
+#include "video_core/grrport/grr/particles.h"
 #include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/grr/scene.h"
 #include "video_core/grrport/grr/scene_ring.h"
@@ -1840,7 +1841,9 @@ bool Thread::Init() {
     }
     // Every pipeline is built before the first frame.
     if (!CreateRenderPass() || !Ssao::Create(d, *memory, fog_pass) ||
-        !Dof::Create(d, *memory, overlay_pass) || !CreatePipelines() || !CreateTargets()) {
+        !Dof::Create(d, *memory, overlay_pass) ||
+        !Particles::Create(d, overlay_pass, ring.buffer) || !CreatePipelines() ||
+        !CreateTargets()) {
         return false;
     }
     pool = d.device
@@ -2200,6 +2203,13 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         BindMeshes(cmd, packet, constants);
     }
     for (u32 l = 0; l < Scene::LateEffects; l++) {
+        // The particles after the effects drawn after the transparents (FUN_00428de0's order).
+        if (l == 2 && header.particle_draws != 0) {
+            Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset);
+            if (header.effects[l].count != 0) {
+                BindMeshes(cmd, packet, constants);
+            }
+        }
         // The depth of field after the effects drawn after the clouds (FUN_00428de0's order).
         if (l == 1 && dof) {
             cmd.endRenderPass(dl);

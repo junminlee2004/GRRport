@@ -12,6 +12,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
+    ${CMAKE_CURRENT_LIST_DIR}/particles.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/particles.h
     ${CMAKE_CURRENT_LIST_DIR}/renderer.cpp
     ${CMAKE_CURRENT_LIST_DIR}/renderer.h
     ${CMAKE_CURRENT_LIST_DIR}/scene.h
@@ -69,6 +71,8 @@ grr_add_shader(fxaa.frag grr_fxaa_frag)
 grr_add_shader(debug.frag grr_debug_frag)
 grr_add_shader(mesh.vert grr_mesh_vert)
 grr_add_shader(mesh.frag grr_mesh_frag)
+grr_add_shader(particle.vert grr_particle_vert)
+grr_add_shader(particle.frag grr_particle_frag)
 grr_add_shader(present.frag grr_present_frag)
 grr_add_shader(screen.vert grr_screen_vert)
 grr_add_shader(screen.frag grr_screen_frag)

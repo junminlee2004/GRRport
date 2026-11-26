@@ -263,7 +263,41 @@ inline constexpr u64 ScreenDrawsOffset = (PixelOffset + MaxPixelRows * 16ull + 2
 inline constexpr u64 ScreenCallsOffset = ScreenDrawsOffset + MaxScreenDraws * sizeof(ScreenDraw);
 inline constexpr u64 ScreenDataOffset =
     (ScreenCallsOffset + MaxScreenDraws * sizeof(ScreenCall) + 255) & ~255ull;
-inline constexpr u64 PacketBytes = ScreenDataOffset + ScreenWords * 4ull;
+/// A particle emitter's draw (JfParticle, FUN_006a63c0): its quads (the game's index buffer
+/// 0x22fbdf0 makes each 4 vertices the triangles 0 1 2 and 0 2 3), the word of its first vertex in
+/// the particle data (ParticleVertexWords each: the position and the z offset as 4 floats, the
+/// colour as 4 snorm 16-bit values, the texture coordinates as 2 floats), the word of its
+/// vertex constants (u_mvp, u_param0 and u_zoffset: ParticleConstantWords floats), its texture's
+/// descriptor and sampler bits (ScreenSampler*), whether its pixel program steps the alpha
+/// (JfParticle_AS_fso), its blend (ParticleBlend*) and the pixel programs' colour scale.
+struct ParticleDraw {
+    u32 quads;
+    u32 vertices;
+    u32 constants;
+    u32 texture;
+    u32 sampler;
+    u32 alpha_step;
+    u32 blend;
+    float scale;
+};
+static_assert(sizeof(ParticleDraw) == 32);
+inline constexpr u32 ParticleVertexWords = 8;
+inline constexpr u32 ParticleConstantWords = 24;
+/// The particles' blends (FUN_006a63c0 by the emitter's mode, its tables at 0x13c66a0 and
+/// 0x13c6680), the alpha always One, 1 - SrcAlpha, reverse-subtracted: SrcAlpha, 1 - SrcAlpha
+/// (modes 0 and 1); SrcAlpha, One added (2) or reverse-subtracted (3); DstColor, SrcAlpha (4);
+/// Zero, SrcAlpha (5).
+inline constexpr u32 ParticleBlends = 5;
+/// Room for a frame's particles: the game's vertex buffers hold 4096 vertices (1024 quads) a frame
+/// (FUN_006a5600), and each draw draws at least one quad.
+inline constexpr u32 MaxParticleQuads = 1024;
+inline constexpr u32 MaxParticleDraws = 1024;
+inline constexpr u32 ParticleWords =
+    MaxParticleQuads * 4 * ParticleVertexWords + MaxParticleDraws * ParticleConstantWords;
+inline constexpr u64 ParticleDrawsOffset = (ScreenDataOffset + ScreenWords * 4ull + 255) & ~255ull;
+inline constexpr u64 ParticleDataOffset =
+    ParticleDrawsOffset + MaxParticleDraws * sizeof(ParticleDraw);
+inline constexpr u64 PacketBytes = ParticleDataOffset + ParticleWords * 4ull;
 static_assert(sizeof(FrameConstants) <= CasterDrawsOffset - FrameOffset);
 
 /// A range of the frame's indirect commands.
@@ -380,6 +414,10 @@ struct Header {
     std::array<CommandRange, EffectLists> effects{};
     std::array<u8, MaxEffects> effect_states{};
     u32 lost_effects = 0;
+    /// The particles' draws and data words in the slot (ParticleDraw), and draws left out.
+    u32 particle_draws = 0;
+    u32 particle_words = 0;
+    u32 lost_particles = 0;
     /// Pixel rows in the slot, and items whose pixel constants found no room.
     u32 pixel_rows = 0;
     u32 lost_pixel_constants = 0;

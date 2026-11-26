@@ -17,6 +17,7 @@
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/meshes.h"
+#include "video_core/grrport/grr/particles.h"
 #include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/grr/scene.h"
 #include "video_core/grrport/grr/scene_ring.h"
@@ -1343,6 +1344,7 @@ Scene::Header g_pending_header;
 u8* g_pending_slot = nullptr;
 
 void PublishPending() {
+    Particles::Begin(nullptr, nullptr);
     if (g_pending_slot != nullptr) {
         SceneRing::Publish(++g_frame, g_pending_header);
         g_pending_slot = nullptr;
@@ -1497,6 +1499,7 @@ void Capture(u64 packet, u64 renderer) {
     std::memcpy(slot + Scene::FrameOffset, &frame, sizeof(frame));
     g_pending_header = header;
     g_pending_slot = slot;
+    Particles::Begin(slot, &g_pending_header);
     g_last = header;
     Peaks& p = g_peaks;
     p.draws = std::max(p.draws, header.draws);
@@ -1667,7 +1670,8 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         }
         if (!Meshes::Install(module_base, c, capacity) ||
             !Textures::Install(module_base, c, capacity) ||
-            !Screen::Install(module_base, c, capacity)) {
+            !Screen::Install(module_base, c, capacity) ||
+            !Particles::Install(module_base, c, capacity)) {
             return true;
         }
         g_render = true;
