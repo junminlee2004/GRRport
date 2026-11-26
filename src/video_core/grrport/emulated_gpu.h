@@ -9,10 +9,11 @@ namespace AmdGpu {
 struct Liverpool;
 } // namespace AmdGpu
 
-// GR2fork's GPU emulation runs for the whole run for Gravity Rush Remastered, or when GRRPORT_FORK
-// is in the environment at start; otherwise its renderer is not created. Without it the command
-// processor parses the game's commands, signals its fences and flips, and draws nothing, and the
-// game's per-item draw loop does not run. GRRport's own frames do not depend on it.
+// GR2fork's GPU emulation runs for the whole run for Gravity Rush Remastered without GRRport's own
+// renderer (GRRPORT_NATIVE), or when GRRPORT_FORK is in the environment at start; otherwise its
+// renderer is not created. Without it the command processor parses the game's commands, signals
+// its fences and flips, and draws nothing, and the game's per-item draw loop does not run.
+// GRRport's own frames do not depend on it.
 namespace GrrPort::EmulatedGpu {
 
 /// When the executable loads, with its base address.

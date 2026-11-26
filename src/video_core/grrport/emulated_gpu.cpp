@@ -8,6 +8,7 @@
 #include "common/logging/log.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/grrport/emulated_gpu.h"
+#include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/hooks.h"
 
 namespace GrrPort::EmulatedGpu {
@@ -41,8 +42,10 @@ void Install(VAddr module_base) {
 
 bool Wanted() {
     static const bool wanted = [] {
-        // GRRport's own renderer draws only Gravity Rush 2.
-        if (Common::IsGravityRushRemastered() || std::getenv("GRRPORT_FORK") != nullptr) {
+        // GRRport's own renderers draw Gravity Rush 2, and Gravity Rush Remastered with
+        // GRRPORT_NATIVE; GRRPORT_FORK keeps GR2fork's beside them, as for comparisons.
+        if ((Common::IsGravityRushRemastered() && !Grr::Renderer::Wanted()) ||
+            std::getenv("GRRPORT_FORK") != nullptr) {
             return true;
         }
         LOG_INFO(Render_Vulkan, "GRRport: GR2fork's renderer is not created");
