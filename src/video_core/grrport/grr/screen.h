@@ -1,0 +1,42 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <cstddef>
+#include "common/types.h"
+#include "video_core/grrport/grr/scene.h"
+#include "video_core/grrport/memory.h"
+
+namespace Xbyak {
+class CodeGenerator;
+}
+
+// The game's 2D pass (FUN_00467a20): its draws through the device wrapper, captured as it makes
+// them with the data their programs read, and drawn with the renderer's ports of the Screen and
+// ComicDemo programs over the screen's sRGB target, where the game draws them over its sRGB back
+// buffer, and into the comic's mask.
+namespace GrrPort::Grr::Screen {
+
+/// When the executable loads: observes the device wrapper's draws.
+bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
+
+/// Game's render thread, as the 2D pass starts and ends: its draws go into slot, with header.
+void Begin(u8* slot, Scene::Header& header);
+void End();
+
+/// Render thread: creates the mask target, the passes, the set and the pipelines; ring holds the
+/// scene ring's slots.
+bool Create(const Device& device, Memory& memory, vk::Buffer ring);
+
+/// The pass that draws over the screen's target, R8G8B8A8_SRGB, which it keeps; the target is in
+/// the shader-read layout before and after.
+vk::RenderPass LoadPass();
+
+/// Render thread, outside a render pass, after the screen's target holds the frame: draws the
+/// packet's 2D draws over it (framebuffer, LoadPass's, of extent) and into the mask. slot is the
+/// packet's slot as the CPU sees it, at offset in the ring.
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
+            vk::Framebuffer framebuffer, vk::Extent2D extent);
+
+} // namespace GrrPort::Grr::Screen

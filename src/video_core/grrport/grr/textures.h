@@ -16,17 +16,28 @@ class CodeGenerator;
 // image of the same format, block-compressed formats kept, and puts the image in one array of
 // sampled images. When the game frees a texture, it stops being drawn at once, and its image is
 // freed once no frame in flight samples it. A texture is found by the serial the game gave it,
-// through a table indexed by that serial: no game memory is written.
+// through a table indexed by that serial: no game memory is written. The textures the game builds
+// at run time and fills afterwards (the fonts' glyphs, solid colours, images it decodes itself)
+// are copied when a draw first needs them, and again when their data changes.
 namespace GrrPort::Grr::Textures {
 
 /// The descriptors of the texture array; descriptor 0 is a white texture.
 inline constexpr u32 Descriptors = 1u << 14;
 
-/// When the executable loads: observes the GNF texture builds and the texture frees.
+/// When the executable loads: observes the GNF and run-time texture builds and the texture frees.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
 /// Draw thread: the descriptor of the texture object at texture, or 0 while it is not resident.
 u32 Find(u64 texture);
+
+/// Draw thread, for the 2D pass's draws: the descriptor of a texture the game built at run time,
+/// whose data is copied at the first call and again when it has changed, checked at each frame's
+/// first call for textures of at most RecheckBytes and every RecheckFrames frames for larger
+/// ones; frame counts the 2D passes. The previous copy is drawn until the new one is resident. 0
+/// for other textures, and while the first copy is not resident.
+u32 FindRuntime(u64 texture, u64 frame);
+inline constexpr u64 RecheckBytes = 1_MB;
+inline constexpr u64 RecheckFrames = 30;
 
 /// Render thread: creates the texture array, its sampler, the detile pipelines, and the staging
 /// and detile buffers for each of slots frame slots.
@@ -61,6 +72,9 @@ struct Stats {
     u32 too_large;
     u32 no_room;
     u32 collisions;
+    /// Since the last call: copies of run-time textures, and their checks.
+    u32 runtime_copies;
+    u32 runtime_checks;
 };
 Stats TakeStats();
 

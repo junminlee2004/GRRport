@@ -11,6 +11,7 @@
 #include <span>
 #include <unordered_map>
 #include <vector>
+#include <xxhash.h>
 
 #include "common/logging/log.h"
 #include "video_core/amdgpu/pixel_format.h"
@@ -36,6 +37,15 @@ namespace {
 // at +0x28, whose data the memory holds. FUN_0041c040(texture, owner) frees the memory and clears
 // the serial.
 constexpr Hooks::Entry Build{0x415e60, 6, Hooks::FramePrologueR14};
+// FUN_0041ba60(texture, owner, serial, format, width, height, ...) builds a texture whose data the
+// game writes afterwards (the fonts' glyphs through sceFont, the movies' planes, solid colours, a
+// failed GNF build's stand-in); FUN_0041bb70(texture, owner, serial, header, ?) one from an image
+// header, whose pixels its caller writes. Both store the serial at +0x20 as they return.
+constexpr Hooks::Entry RuntimeBuild{0x41ba60, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry HeaderBuild{0x41bb70, 6, Hooks::FramePrologue};
+// The serials of run-time textures' copies, above the game's.
+constexpr u32 CopySerials = 0x80000000;
+constexpr u32 CopySerialTries = 16;
 // push rbp; mov rbp, rsp; push rbx.
 constexpr Hooks::Entry Free{0x41c040, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
 
@@ -213,6 +223,17 @@ std::deque<Job> g_jobs;
 u64 g_job_bytes = 0;
 std::vector<u32> g_unloaded;
 Stats g_counts{};
+// The run-time textures by the game's serial: the serial of their current copy, 0 before the
+// first; the copy it replaces, drawn until the current one is resident; the hash of the copied
+// data; and the frame it was last checked.
+struct Runtime {
+    u32 copy = 0;
+    u32 previous = 0;
+    u64 hash = 0;
+    u64 checked = ~0ull;
+};
+std::unordered_map<u32, Runtime> g_runtime;
+u32 g_next_copy = CopySerials;
 std::atomic<u32> g_logged_rejects{0};
 
 // Render thread only.
@@ -311,12 +332,8 @@ void Register(u64 texture) {
     g_jobs.push_back(std::move(job));
 }
 
-// Stops sampling the texture the game is freeing, and hands its handle to the render thread.
-void Unregister(u64 texture) {
-    const u32 serial = Read<u32>(texture + TextureSerial);
-    if (serial == 0) {
-        return;
-    }
+// Takes the serial's entry out of the table and hands its handle to the render thread.
+void Unload(u32 serial) {
     std::atomic<u64>& entry = g_table[serial & TableMask];
     u64 value = entry.load(std::memory_order_acquire);
     if (value == 0 || (value >> 32) != serial ||
@@ -325,6 +342,84 @@ void Unregister(u64 texture) {
     }
     std::scoped_lock lock{g_mutex};
     g_unloaded.push_back(static_cast<u32>(value & HandleMask) - 1);
+}
+
+// Stops sampling the texture the game is freeing, and its copies.
+void Unregister(u64 texture) {
+    const u32 serial = Read<u32>(texture + TextureSerial);
+    if (serial == 0) {
+        return;
+    }
+    Unload(serial);
+    Runtime runtime;
+    {
+        std::scoped_lock lock{g_mutex};
+        const auto it = g_runtime.find(serial);
+        if (it == g_runtime.end()) {
+            return;
+        }
+        runtime = it->second;
+        g_runtime.erase(it);
+    }
+    for (const u32 copy : {runtime.copy, runtime.previous}) {
+        if (copy != 0) {
+            Unload(copy);
+        }
+    }
+}
+
+// The descriptor of the serial's entry once its texture is resident, else 0.
+u32 Resident(u32 serial) {
+    const u64 value = g_table[serial & TableMask].load(std::memory_order_acquire);
+    if (serial == 0 || (value >> 32) != serial || (value & ReadyBit) == 0) {
+        return 0;
+    }
+    return static_cast<u32>(value & HandleMask);
+}
+
+// Queues a copy of a run-time texture's data under a serial of its own, which it returns; 0 when
+// it found no handle or table entry.
+u32 Copy(const Layout& layout, u64 data) {
+    Job job{
+        .layout = layout,
+        .data = std::vector<u8>(layout.size),
+    };
+    std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
+    std::scoped_lock lock{g_mutex};
+    if (g_free.empty() && g_unused == Capacity) {
+        g_counts.no_room++;
+        return 0;
+    }
+    if (g_free.empty()) {
+        job.handle = g_unused++;
+    } else {
+        job.handle = g_free.back();
+        g_free.pop_back();
+    }
+    for (u32 i = 0; i < CopySerialTries; i++) {
+        const u32 serial = g_next_copy;
+        g_next_copy = g_next_copy == ~0u ? CopySerials : g_next_copy + 1;
+        u64 empty = 0;
+        if (g_table[serial & TableMask].compare_exchange_strong(empty, Entry(serial, job.handle),
+                                                                std::memory_order_acq_rel)) {
+            job.serial = serial;
+            g_job_bytes += job.data.size();
+            g_jobs.push_back(std::move(job));
+            g_counts.runtime_copies++;
+            return serial;
+        }
+    }
+    g_free.push_back(job.handle);
+    g_counts.collisions++;
+    return 0;
+}
+
+void PS4_SYSV_ABI OnRuntimeBuild(u32, const Hooks::Registers* registers, u64) {
+    const u32 serial = static_cast<u32>(registers->rdx);
+    if (serial != 0) {
+        std::scoped_lock lock{g_mutex};
+        g_runtime.try_emplace(serial);
+    }
 }
 
 void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
@@ -672,7 +767,9 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return r == Hooks::Result::Hooked || r == Hooks::Result::Chained;
     };
     if (!ok(Hooks::ObserveReturn(module_base, Build, c, capacity, &OnBuilt, 0)) ||
-        !ok(Hooks::ObserveEntry(module_base, Free, c, capacity, &OnFree, 0))) {
+        !ok(Hooks::ObserveEntry(module_base, Free, c, capacity, &OnFree, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, RuntimeBuild, c, capacity, &OnRuntimeBuild, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, HeaderBuild, c, capacity, &OnRuntimeBuild, 1))) {
         LOG_ERROR(Render_Vulkan, "GRRport: the texture build or free is not the expected code");
         return false;
     }
@@ -680,12 +777,68 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 u32 Find(u64 texture) {
+    return Resident(Read<u32>(texture + TextureSerial));
+}
+
+u32 FindRuntime(u64 texture, u64 frame) {
     const u32 serial = Read<u32>(texture + TextureSerial);
-    const u64 value = g_table[serial & TableMask].load(std::memory_order_acquire);
-    if (serial == 0 || (value >> 32) != serial || (value & ReadyBit) == 0) {
-        return 0;
+    Runtime runtime;
+    {
+        std::scoped_lock lock{g_mutex};
+        const auto it = g_runtime.find(serial);
+        if (serial == 0 || it == g_runtime.end()) {
+            return 0;
+        }
+        runtime = it->second;
     }
-    return static_cast<u32>(value & HandleMask);
+    const Runtime before = runtime;
+    const auto sharp = Read<AmdGpu::Image>(texture + TextureSharp);
+    Layout layout{};
+    const u64 record = Read<u64>(texture + TextureMemory);
+    if (runtime.checked != frame && record != 0 && Describe(sharp, layout) == Kind::Converted) {
+        const u64 memory = Read<u64>(record);
+        const u64 data = sharp.Address();
+        // Large textures are checked in turn, a few each frame.
+        const bool due = runtime.copy == 0 || layout.size <= RecheckBytes ||
+                         (frame + serial) % RecheckFrames == 0;
+        if (due && data >= memory &&
+            data + layout.size <= memory + Read<u32>(record + RecordBytes)) {
+            const u64 hash = XXH3_64bits(reinterpret_cast<const void*>(data), layout.size);
+            runtime.checked = frame;
+            {
+                std::scoped_lock lock{g_mutex};
+                g_counts.runtime_checks++;
+            }
+            if (runtime.copy == 0 || hash != runtime.hash) {
+                const u32 copy = Copy(layout, data);
+                if (copy != 0) {
+                    // A copy older than the one drawn now is no longer needed.
+                    if (runtime.previous != 0) {
+                        Unload(runtime.previous);
+                    }
+                    runtime.previous = runtime.copy;
+                    runtime.copy = copy;
+                    runtime.hash = hash;
+                }
+            }
+        }
+    }
+    u32 descriptor = Resident(runtime.copy);
+    if (descriptor != 0 && runtime.previous != 0) {
+        Unload(runtime.previous);
+        runtime.previous = 0;
+    } else if (descriptor == 0 && runtime.previous != 0) {
+        descriptor = Resident(runtime.previous);
+    }
+    if (runtime.copy != before.copy || runtime.previous != before.previous ||
+        runtime.checked != before.checked) {
+        std::scoped_lock lock{g_mutex};
+        const auto it = g_runtime.find(serial);
+        if (it != g_runtime.end()) {
+            it->second = runtime;
+        }
+    }
+    return descriptor;
 }
 
 bool Create(const Device& device, Memory& memory, u32 slots) {
@@ -920,6 +1073,8 @@ Stats TakeStats() {
     stats.image_bytes = g_image_bytes;
     g_counts.uploaded = 0;
     g_counts.uploaded_bytes = 0;
+    g_counts.runtime_copies = 0;
+    g_counts.runtime_checks = 0;
     return stats;
 }
 

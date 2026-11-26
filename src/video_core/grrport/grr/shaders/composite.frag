@@ -82,8 +82,7 @@ void main() {
                              step(vec3(0.04045), stored));
     target = vec4(colour, dot(decoded, vec3(0.299, 0.587, 0.114)));
 #else
-    // The 2D pass's fade, blended in linear light as the game's sRGB back buffer blends it.
-    colour = mix(clamp(colour, 0.0, 1.0), frame.fade.rgb, frame.fade.a);
-    target = vec4(ToSrgb(clamp(colour, 0.0, 1.0)), 1.0);
+    // Into the screen's sRGB target, which the 2D pass draws over.
+    target = vec4(clamp(colour, 0.0, 1.0), 1.0);
 #endif
 }

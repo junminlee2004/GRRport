@@ -138,8 +138,8 @@ inline constexpr u32 SkyRows = 4;
 /// vector times it gives the light's clip space, depth from -w to w), the eye, the cascade count, a
 /// bit per cascade with casters, whose layer the frame draws (a cascade without casters lights what
 /// it holds), the composite's variant, the frame's light, the composite's constants, the sky
-/// pass's, the frame's point lights: the first of their pixel rows (NoConstants without) and how
-/// many lights of two rows each (position and range, colour) they hold, and the screen's fade.
+/// pass's, and the frame's point lights: the first of their pixel rows (NoConstants without) and
+/// how many lights of two rows each (position and range, colour) they hold.
 struct FrameConstants {
     std::array<std::array<float, 16>, MaxCascades> cascade_view_proj;
     std::array<float, 4> eye;
@@ -151,7 +151,6 @@ struct FrameConstants {
     std::array<std::array<float, 4>, CompositeRows> composite_constants;
     std::array<std::array<float, 4>, SkyRows> sky_constants;
     std::array<u32, 4> point_lights;
-    std::array<float, 4> fade;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -175,7 +174,85 @@ inline constexpr u64 BonesOffset =
 /// The frame's pixel rows: the pixel constants of the items drawn (their material), 4 floats a row.
 inline constexpr u32 MaxPixelRows = 0x4000;
 inline constexpr u64 PixelOffset = BonesOffset + MaxBoneRows * 16ull;
-inline constexpr u64 PacketBytes = PixelOffset + MaxPixelRows * 16ull;
+
+/// The 2D pass (FUN_00467a20, after the 3D frame): the game's draws through its device wrapper
+/// (FUN_00413d30, FUN_004142c0) with the programs the renderer ports, the Screen and ComicDemo
+/// programs. A draw's vertex program (ScreenVertex*), its pixel program (ScreenPixel*, with the
+/// ScreenPixelColmat, ScreenPixelMasked and ScreenPixelScissor variants), its primitives (a
+/// triangle strip or list, indexed or not, with 32-bit indices or 16-bit ones two to a word),
+/// where its first vertex, its indices and its programs' constants lie in the slot's 2D data, in
+/// words, the words of a vertex and where in it the position, the texture coordinates and the
+/// colour lie, the descriptor of the texture it samples and whether that texture's sampler clamps.
+struct ScreenDraw {
+    u32 programs;
+    u32 vertices;
+    u32 stride;
+    u32 attributes;
+    u32 indices;
+    u32 vertex_constants;
+    u32 pixel_constants;
+    u32 texture;
+    u32 clamp;
+    std::array<u32, 3> padding;
+};
+static_assert(sizeof(ScreenDraw) == 48);
+inline constexpr u32 ScreenVertexScreen = 0;
+inline constexpr u32 ScreenVertex2DColor = 1;
+inline constexpr u32 ScreenVertex3DMap1Color = 2;
+inline constexpr u32 ScreenVertex3D = 3;
+inline constexpr u32 ScreenPixelColour = 0;
+inline constexpr u32 ScreenPixelTexture = 1;
+inline constexpr u32 ScreenPixelTextureGamma = 2;
+inline constexpr u32 ScreenPixelComicColour = 3;
+inline constexpr u32 ScreenPixelMap1 = 4;
+inline constexpr u32 ScreenPixelRamp = 5;
+inline constexpr u32 ScreenPixelText = 6;
+inline constexpr u32 ScreenPixelMask = 7;
+inline constexpr u32 ScreenPixelColmat = 0x10;
+inline constexpr u32 ScreenPixelMasked = 0x20;
+inline constexpr u32 ScreenPixelScissor = 0x40;
+inline constexpr u32 ScreenStrip = 1u << 16;
+inline constexpr u32 ScreenIndexed = 1u << 17;
+inline constexpr u32 ScreenIndex32 = 1u << 18;
+/// What the render thread reads of a 2D draw on the CPU: the vertices the draw runs (a strip's
+/// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*) and its viewport in
+/// its target's pixels as the game sets it: x, y, width, height.
+struct ScreenCall {
+    u32 count;
+    u8 target;
+    u8 blend;
+    u16 padding;
+    std::array<u16, 4> viewport;
+};
+static_assert(sizeof(ScreenCall) == 16);
+/// The back buffer, and the comic's mask (an 8-bit target of 960 x 544, ComicDemoMask_fso).
+inline constexpr u32 ScreenTargetBack = 0;
+inline constexpr u32 ScreenTargetMask = 1;
+/// The blends the 2D draws use (CB_BLEND0_CONTROL): none; One, 1 - SrcAlpha on the colour with
+/// the target's alpha kept (0x61000501) or on both (0x41000501); the target's colour times the
+/// source's, alpha kept (0x61000200); SrcAlpha, 1 - SrcAlpha on both (0x41000504) or on the colour,
+/// alpha kept (0x61000504).
+inline constexpr u32 ScreenBlendNone = 0;
+inline constexpr u32 ScreenBlendPremultiplied = 1;
+inline constexpr u32 ScreenBlendPremultipliedAlpha = 2;
+inline constexpr u32 ScreenBlendMultiply = 3;
+inline constexpr u32 ScreenBlendAlpha = 4;
+inline constexpr u32 ScreenBlendAlphaKept = 5;
+inline constexpr u32 ScreenBlends = 6;
+/// The game's target size the 2D draws' viewports and pixel positions use, and its mask's.
+inline constexpr u32 ScreenWidth = 1920;
+inline constexpr u32 ScreenHeight = 1080;
+inline constexpr u32 MaskWidth = 960;
+inline constexpr u32 MaskHeight = 544;
+/// Room for a frame's 2D draws and their data (01-spectrum-methodology.md section 9: the route's
+/// peaks are 42 draws and about 13,000 words).
+inline constexpr u32 MaxScreenDraws = 1024;
+inline constexpr u32 ScreenWords = 256 * 1024;
+inline constexpr u64 ScreenDrawsOffset = (PixelOffset + MaxPixelRows * 16ull + 255) & ~255ull;
+inline constexpr u64 ScreenCallsOffset = ScreenDrawsOffset + MaxScreenDraws * sizeof(ScreenDraw);
+inline constexpr u64 ScreenDataOffset =
+    (ScreenCallsOffset + MaxScreenDraws * sizeof(ScreenCall) + 255) & ~255ull;
+inline constexpr u64 PacketBytes = ScreenDataOffset + ScreenWords * 4ull;
 static_assert(sizeof(FrameConstants) <= CasterDrawsOffset - FrameOffset);
 
 /// A range of the frame's indirect commands.
@@ -253,9 +330,13 @@ struct Header {
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;
-    /// The screen's fade as the 2D pass (FUN_00467a20) draws it over the frame: its colour in
-    /// linear light and its alpha, 0 when it draws none.
-    std::array<float, 4> fade{};
+    /// The 2D pass's draws (ScreenDraw, ScreenCall) and the words of 2D data they hold; its draws
+    /// left out (01-spectrum-methodology.md section 9); the frame has no 3D scene, only the 2D
+    /// pass.
+    u32 screen_draws = 0;
+    u32 screen_words = 0;
+    u32 lost_screen_draws = 0;
+    u32 screen_only = 0;
     /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off;
     /// items of a category no pass of the game draws, left out.
     u32 sky_pass = 0;

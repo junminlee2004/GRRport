@@ -20,6 +20,7 @@
 #include "video_core/grrport/grr/renderer.h"
 #include "video_core/grrport/grr/scene.h"
 #include "video_core/grrport/grr/scene_ring.h"
+#include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
 
@@ -29,14 +30,11 @@ namespace {
 
 // FUN_00428de0(result, renderer, frame packet) draws the 3D frame from the packet.
 constexpr Hooks::Entry DrawFrame{0x428de0, 6, Hooks::FramePrologue};
-// The render thread's frame (FUN_005f9180): the 3D frame (FUN_00428de0, through FUN_0041f0d0),
-// then the 2D pass (FUN_00467a20), then the frame's end. A frame's scene is published at its end,
-// with what the 2D pass drew over it.
+// The render thread's frame (FUN_005f9180): the 3D frame (FUN_00428de0, through FUN_0041f0d0)
+// when its flags hold 2, then the 2D pass (FUN_00467a20) when they hold 4, then the frame's end. A
+// frame's scene is published at its end, with the 2D pass's draws.
 constexpr Hooks::Entry RenderFrame{0x5f9180, 6, Hooks::FramePrologue};
 constexpr Hooks::Entry ScreenPass{0x467a20, 6, Hooks::FramePrologue};
-// The 2D pass's fade (FUN_00467a20 steps it, then draws ScreenColor_fso over the frame when its
-// alpha is not 0): its colour in sRGB, raised to 2.2, and its alpha.
-constexpr u64 FadeColour = 0x22d3ca0;
 
 // The frame packet as FUN_0066cfc0 leaves it before the frame. The camera block's view-projection
 // and eye; the render queue: its 8-byte keys {category << 24 | order, item offset / 16}, their
@@ -1548,21 +1546,23 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
 
 } // namespace
 
-// The 2D pass has drawn: its fade goes over the frame's scene.
-void PS4_SYSV_ABI OnScreenPass(u32, const Hooks::Arguments*, u64) {
+// The 2D pass starts: its draws go into the frame's slot, or into one of their own when the
+// frame has no 3D scene.
+void PS4_SYSV_ABI OnScreenPassBegin(u32, const Hooks::Registers*, u64) {
     if (g_pending_slot == nullptr) {
-        return;
+        u8* const slot = SceneRing::Begin();
+        if (slot == nullptr) {
+            return;
+        }
+        g_pending_header = {};
+        g_pending_header.screen_only = 1;
+        g_pending_slot = slot;
     }
-    const auto fade = Read<std::array<float, 4>>(g_module_base + FadeColour - ImageBase);
-    std::array<float, 4> linear{};
-    // As the pass, which draws no fade when its alpha is 0.
-    if (fade[3] != 0.0f && !std::isnan(fade[3])) {
-        linear = {std::pow(fade[0], 2.2f), std::pow(fade[1], 2.2f), std::pow(fade[2], 2.2f),
-                  fade[3]};
-    }
-    g_pending_header.fade = linear;
-    std::memcpy(g_pending_slot + Scene::FrameOffset + offsetof(Scene::FrameConstants, fade),
-                linear.data(), sizeof(linear));
+    Screen::Begin(g_pending_slot, g_pending_header);
+}
+
+void PS4_SYSV_ABI OnScreenPass(u32, const Hooks::Arguments*, u64) {
+    Screen::End();
 }
 
 void PS4_SYSV_ABI OnRenderFrameEnd(u32, const Hooks::Arguments*, u64) {
@@ -1582,14 +1582,17 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         const auto hooked = [](Hooks::Result result) {
             return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
         };
-        if (!hooked(Hooks::ObserveReturn(module_base, ScreenPass, c, capacity, &OnScreenPass, 0)) ||
+        if (!hooked(
+                Hooks::ObserveEntry(module_base, ScreenPass, c, capacity, &OnScreenPassBegin, 0)) ||
+            !hooked(Hooks::ObserveReturn(module_base, ScreenPass, c, capacity, &OnScreenPass, 0)) ||
             !hooked(Hooks::ObserveReturn(module_base, RenderFrame, c, capacity, &OnRenderFrameEnd,
                                          0))) {
             LOG_ERROR(Render_Vulkan, "GRRport: the render thread's frame is not the expected code");
             return true;
         }
         if (!Meshes::Install(module_base, c, capacity) ||
-            !Textures::Install(module_base, c, capacity)) {
+            !Textures::Install(module_base, c, capacity) ||
+            !Screen::Install(module_base, c, capacity)) {
             return true;
         }
         g_render = true;
