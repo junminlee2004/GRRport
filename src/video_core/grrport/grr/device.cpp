@@ -13,6 +13,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
+#include "video_core/grrport/grr/textures.h"
 
 namespace GrrPort::Grr {
 
@@ -93,6 +94,16 @@ std::string Missing(const Device& d, vk::PhysicalDevice gpu) {
     const vk::FormatProperties depth = gpu.getFormatProperties(DepthFormat, d.dispatch);
     if (!(depth.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment)) {
         Append(missing, "D32_SFLOAT depth attachments");
+    }
+    // mesh.frag's stage holds the bindless array and the shadow map, both counted by these limits.
+    const auto properties =
+        gpu.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceVulkan12Properties>(
+            d.dispatch);
+    const auto& limits12 = properties.get<vk::PhysicalDeviceVulkan12Properties>();
+    constexpr u32 SampledImages = Textures::Descriptors + 1;
+    if (limits12.maxPerStageDescriptorUpdateAfterBindSampledImages < SampledImages ||
+        limits12.maxDescriptorSetUpdateAfterBindSampledImages < SampledImages) {
+        Append(missing, "16385 sampled images per stage after bind");
     }
     const auto [result, available] = gpu.enumerateDeviceExtensionProperties(nullptr, d.dispatch);
     for (const char* extension : NeededExtensions) {

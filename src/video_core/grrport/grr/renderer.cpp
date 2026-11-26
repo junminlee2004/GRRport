@@ -24,6 +24,7 @@
 #include "video_core/grrport/grr/shaders/grr_composite_vert.h"
 #include "video_core/grrport/grr/shaders/grr_debug_frag.h"
 #include "video_core/grrport/grr/shaders/grr_debug_vert.h"
+#include "video_core/grrport/grr/shaders/grr_delay_comp.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_frag.h"
@@ -45,8 +46,15 @@ namespace {
 
 // Frames between two reports, about 10 s at the game's 60 frames per second.
 constexpr u32 ReportFrames = 600;
-// Frames recorded while the GPU still draws earlier ones.
-constexpr u32 SlotCount = 2;
+// Frames recorded while the GPU still draws earlier ones: 2, or GRRPORT_FRAMES_IN_FLIGHT from 1 to
+// MaxSlots, which the timing tests run at both ends. Each holds a scene ring slot until its fence;
+// one more is written and one more waits, so the capture skips no frame for want of a slot.
+constexpr u32 DefaultSlots = 2;
+constexpr u32 MaxSlots = 3;
+static_assert(SceneRing::Slots >= MaxSlots + 2);
+// GRRPORT_GPU_DELAY_US: at most half a second of spinning per frame, under Windows' 2 s GPU
+// timeout.
+constexpr u32 MaxDelayMicroseconds = 500'000;
 // Timestamps per frame: its start, the end of its uploads and shadow passes, and its end.
 constexpr u32 Timestamps = 3;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
@@ -107,6 +115,12 @@ struct Slot {
     u64 frame = 0;
 };
 
+u32 FramesInFlight() {
+    const char* const value = std::getenv("GRRPORT_FRAMES_IN_FLIGHT");
+    return value != nullptr ? static_cast<u32>(std::clamp(std::atoi(value), 1, int{MaxSlots}))
+                            : DefaultSlots;
+}
+
 class Thread {
 public:
     void Run();
@@ -126,6 +140,8 @@ private:
     bool CreateComposite();
     bool CreateSky();
     bool CreateTargets();
+    bool CreateDelay();
+    void RecordDelay(vk::CommandBuffer cmd, u32 iterations);
     void BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                     const Constants& constants);
     void DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
@@ -224,7 +240,19 @@ private:
     bool shadow_layout_set = false;
     vk::CommandPool pool;
     vk::QueryPool timestamps;
-    std::array<Slot, SlotCount> slots{};
+    std::array<Slot, MaxSlots> slots{};
+    u32 slot_count = DefaultSlots;
+    // GRRPORT_SERIAL: the queue drains after every frame, so nothing overlaps.
+    bool serial = false;
+    // GRRPORT_GPU_DELAY_US: a dispatch at each frame's start that spins that long, measured once
+    // in iterations; its set, layout and pipeline, and the buffer it writes its result to.
+    u32 delay_iterations = 0;
+    vk::DescriptorSetLayout delay_set_layout;
+    vk::DescriptorPool delay_pool;
+    vk::DescriptorSet delay_set;
+    vk::PipelineLayout delay_layout;
+    vk::Pipeline delay;
+    Buffer delay_sink;
     u32 next_slot = 0;
     // Frames submitted, and the last of them the GPU has finished.
     u64 frame = 0;
@@ -1488,7 +1516,9 @@ bool Thread::Init() {
         LOG_ERROR(Render_Vulkan, "GRRport: no scene ring");
         return false;
     }
-    if (!Meshes::Create(d, *memory, SlotCount) || !Textures::Create(d, *memory, SlotCount) ||
+    slot_count = FramesInFlight();
+    serial = std::getenv("GRRPORT_SERIAL") != nullptr;
+    if (!Meshes::Create(d, *memory, slot_count) || !Textures::Create(d, *memory, slot_count) ||
         !CreateShadows()) {
         return false;
     }
@@ -1510,10 +1540,10 @@ bool Thread::Init() {
     const vk::CommandBufferAllocateInfo info{
         .commandPool = pool,
         .level = vk::CommandBufferLevel::ePrimary,
-        .commandBufferCount = SlotCount,
+        .commandBufferCount = slot_count,
     };
     const std::vector<vk::CommandBuffer> commands = d.device.allocateCommandBuffers(info, dl).value;
-    for (u32 i = 0; i < SlotCount; i++) {
+    for (u32 i = 0; i < slot_count; i++) {
         slots[i].cmd = commands[i];
         slots[i].done =
             d.device.createFence({.flags = vk::FenceCreateFlagBits::eSignaled}, nullptr, dl).value;
@@ -1522,15 +1552,153 @@ bool Thread::Init() {
     if (d.timestamp_period != 0.0) {
         const vk::QueryPoolCreateInfo query_info{
             .queryType = vk::QueryType::eTimestamp,
-            .queryCount = Timestamps * SlotCount,
+            .queryCount = Timestamps * slot_count,
         };
         timestamps = d.device.createQueryPool(query_info, nullptr, dl).value;
     }
+    if (!CreateDelay()) {
+        return false;
+    }
     SceneRing::Attach(ring.mapped);
     const vk::Extent2D extent = swapchain->Extent();
-    LOG_INFO(Render_Vulkan, "GRRport: renderer window {}x{}, {}; scene ring {} MB", extent.width,
-             extent.height, vk::to_string(swapchain->Format()), ring.size >> 20);
+    LOG_INFO(Render_Vulkan,
+             "GRRport: renderer window {}x{}, {}; scene ring {} MB; {} frames in flight{}; GPU "
+             "delay {} iterations a frame",
+             extent.width, extent.height, vk::to_string(swapchain->Format()), ring.size >> 20,
+             slot_count, serial ? ", the queue drained after each" : "", delay_iterations);
     return true;
+}
+
+// GRRPORT_GPU_DELAY_US=n: the spin's pipeline, and its iterations for n microseconds, from
+// timestamps around a measured run, doubled until it lasts 2 ms. Off without timestamps.
+bool Thread::CreateDelay() {
+    const char* const value = std::getenv("GRRPORT_GPU_DELAY_US");
+    if (value == nullptr) {
+        return true;
+    }
+    const auto& dl = d.dispatch;
+    const u32 microseconds =
+        static_cast<u32>(std::clamp<long long>(std::atoll(value), 1, MaxDelayMicroseconds));
+    if (!timestamps) {
+        LOG_ERROR(Render_Vulkan, "GRRport: GRRPORT_GPU_DELAY_US needs timestamps; off");
+        return true;
+    }
+    delay_sink =
+        memory->CreateBuffer(256, vk::BufferUsageFlagBits::eStorageBuffer, Placement::Device);
+    const vk::DescriptorSetLayoutBinding binding{
+        .binding = 0,
+        .descriptorType = vk::DescriptorType::eStorageBuffer,
+        .descriptorCount = 1,
+        .stageFlags = vk::ShaderStageFlagBits::eCompute,
+    };
+    delay_set_layout =
+        d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
+            .value;
+    const vk::DescriptorPoolSize size{vk::DescriptorType::eStorageBuffer, 1};
+    delay_pool = d.device
+                     .createDescriptorPool({.maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size},
+                                           nullptr, dl)
+                     .value;
+    if (!delay_sink.buffer || !delay_set_layout || !delay_pool) {
+        return false;
+    }
+    delay_set = d.device
+                    .allocateDescriptorSets({.descriptorPool = delay_pool,
+                                             .descriptorSetCount = 1,
+                                             .pSetLayouts = &delay_set_layout},
+                                            dl)
+                    .value[0];
+    const vk::DescriptorBufferInfo sink_info{delay_sink.buffer, 0, VK_WHOLE_SIZE};
+    const vk::WriteDescriptorSet write{
+        .dstSet = delay_set,
+        .dstBinding = 0,
+        .descriptorCount = 1,
+        .descriptorType = vk::DescriptorType::eStorageBuffer,
+        .pBufferInfo = &sink_info,
+    };
+    d.device.updateDescriptorSets(write, {}, dl);
+    const vk::PushConstantRange range{
+        .stageFlags = vk::ShaderStageFlagBits::eCompute,
+        .size = sizeof(u32),
+    };
+    delay_layout = d.device
+                       .createPipelineLayout({.setLayoutCount = 1,
+                                              .pSetLayouts = &delay_set_layout,
+                                              .pushConstantRangeCount = 1,
+                                              .pPushConstantRanges = &range},
+                                             nullptr, dl)
+                       .value;
+    const vk::ShaderModule module = d.device
+                                        .createShaderModule({.codeSize = sizeof(GRR_DELAY_COMP),
+                                                             .pCode = std::data(GRR_DELAY_COMP)},
+                                                            nullptr, dl)
+                                        .value;
+    delay = d.device
+                .createComputePipeline({},
+                                       {
+                                           .stage =
+                                               {
+                                                   .stage = vk::ShaderStageFlagBits::eCompute,
+                                                   .module = module,
+                                                   .pName = "main",
+                                               },
+                                           .layout = delay_layout,
+                                       },
+                                       nullptr, dl)
+                .value;
+    d.device.destroyShaderModule(module, nullptr, dl);
+    if (!delay) {
+        return false;
+    }
+    const vk::CommandBuffer cmd = slots[0].cmd;
+    const vk::Fence done = slots[0].done;
+    for (u32 iterations = 1u << 12; iterations <= (1u << 30); iterations <<= 1) {
+        (void)d.device.resetFences(done, dl);
+        (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, dl);
+        cmd.resetQueryPool(timestamps, 0, 2, dl);
+        cmd.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, timestamps, 0, dl);
+        RecordDelay(cmd, iterations);
+        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps, 1, dl);
+        (void)cmd.end(dl);
+        const vk::SubmitInfo submit{.commandBufferCount = 1, .pCommandBuffers = &cmd};
+        if (d.queue.submit(submit, done, dl) != vk::Result::eSuccess ||
+            d.device.waitForFences(done, true, UINT64_MAX, dl) != vk::Result::eSuccess) {
+            return false;
+        }
+        // Without a valid time the doubling could reach a run past the GPU timeout: stay off.
+        std::array<u64, 2> ticks{};
+        if (d.device.getQueryPoolResults(timestamps, 0, 2, sizeof(ticks), ticks.data(), sizeof(u64),
+                                         vk::QueryResultFlagBits::e64,
+                                         dl) != vk::Result::eSuccess ||
+            ticks[1] <= ticks[0]) {
+            LOG_ERROR(Render_Vulkan, "GRRport: GRRPORT_GPU_DELAY_US got no valid time; off");
+            return true;
+        }
+        const double spun = static_cast<double>(ticks[1] - ticks[0]) * d.timestamp_period * 1e-3;
+        if (spun >= 2000.0 || iterations == (1u << 30)) {
+            delay_iterations = static_cast<u32>(
+                std::min(static_cast<double>(iterations) * microseconds / spun, 2147483647.0));
+            break;
+        }
+    }
+    return true;
+}
+
+// The spin of GRRPORT_GPU_DELAY_US, then every later command waits for it. Its result is written
+// again by the next frame's spin.
+void Thread::RecordDelay(vk::CommandBuffer cmd, u32 iterations) {
+    const auto& dl = d.dispatch;
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, delay, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, delay_layout, 0, delay_set, {}, dl);
+    cmd.pushConstants(delay_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(iterations),
+                      &iterations, dl);
+    cmd.dispatch(1, 1, 1, dl);
+    const vk::MemoryBarrier barrier{
+        .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+        .dstAccessMask = vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                        vk::PipelineStageFlagBits::eAllCommands, {}, barrier, {}, {}, dl);
 }
 
 bool Thread::Recreate() {
@@ -1720,6 +1888,9 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, timestamps,
                            Timestamps * slot_index, dl);
     }
+    if (delay_iterations != 0) {
+        RecordDelay(cmd, delay_iterations);
+    }
     Meshes::Upload(cmd, slot_index, frame, completed);
     Textures::Upload(cmd, slot_index, frame, completed);
     RecordShadows(cmd, packet);
@@ -1896,7 +2067,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     const auto start = std::chrono::steady_clock::now();
     const auto& dl = d.dispatch;
     const u32 slot_index = next_slot;
-    next_slot = (next_slot + 1) % SlotCount;
+    next_slot = (next_slot + 1) % slot_count;
     Slot& slot = slots[slot_index];
     (void)d.device.waitForFences(slot.done, true, UINT64_MAX, dl);
     completed = std::max(completed, slot.frame);
@@ -1946,6 +2117,9 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     if (!swapchain->Present(image)) {
         Recreate();
     }
+    if (serial) {
+        (void)d.queue.waitIdle(dl);
+    }
     markers = packet.header->markers;
     draws = packet.header->draws;
     commands = packet.header->commands;
@@ -1966,24 +2140,27 @@ void Thread::Report() {
     memory->Refresh(frame);
     constexpr double Mb = 1.0 / (1 << 20);
     LOG_INFO(Render_Vulkan,
-             "GRRport: meshes: {} resident ({:.1f} MB of positions, {:.1f} MB of indices), {} "
+             "GRRport: meshes: {} resident ({:.1f} of {} MB of positions, {:.1f} of {} MB of "
+             "indices), {} "
              "uploaded since the last report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} "
              "without data, {} in other formats, {} with bad indices, {} too large, {} without "
              "room, {} table collisions, {} without texture coordinates, {} without normals; {} "
              "padding indices; {} skinned, {} drawn without their skin; renderer memory {:.0f} MB",
-             m.resident, m.vertex_bytes * Mb, m.index_bytes * Mb, m.uploaded, m.uploaded_bytes * Mb,
-             m.waiting, m.waiting_bytes * Mb, m.no_data, m.other_format, m.bad_indices, m.too_large,
-             m.no_room, m.collisions, m.no_texcoord, m.no_normal, m.padding, m.skinned, m.bad_skin,
+             m.resident, m.vertex_bytes * Mb, Meshes::VertexBytes >> 20, m.index_bytes * Mb,
+             Meshes::IndexBytes >> 20, m.uploaded, m.uploaded_bytes * Mb, m.waiting,
+             m.waiting_bytes * Mb, m.no_data, m.other_format, m.bad_indices, m.too_large, m.no_room,
+             m.collisions, m.no_texcoord, m.no_normal, m.padding, m.skinned, m.bad_skin,
              memory->DeviceBudget().own * Mb);
     const Textures::Stats t = Textures::TakeStats();
     LOG_INFO(Render_Vulkan,
-             "GRRport: textures: {} resident ({:.1f} MB of images), {} uploaded since the last "
+             "GRRport: textures: {} of {} resident ({:.1f} MB of images), {} uploaded since the "
+             "last "
              "report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} without memory, {} not 2D, "
              "{} in other formats or tilings, {} past their memory, {} too large, {} without room, "
              "{} table collisions",
-             t.resident, t.image_bytes * Mb, t.uploaded, t.uploaded_bytes * Mb, t.waiting,
-             t.waiting_bytes * Mb, t.no_data, t.not_2d, t.unsupported, t.past_memory, t.too_large,
-             t.no_room, t.collisions);
+             t.resident, Textures::Descriptors - 1, t.image_bytes * Mb, t.uploaded,
+             t.uploaded_bytes * Mb, t.waiting, t.waiting_bytes * Mb, t.no_data, t.not_2d,
+             t.unsupported, t.past_memory, t.too_large, t.no_room, t.collisions);
     frames = 0;
     not_drawn = 0;
     cpu = {};

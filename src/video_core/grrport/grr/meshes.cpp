@@ -101,8 +101,6 @@ constexpr u32 TableMask = (1u << TableBits) - 1;
 constexpr u64 ReadyBit = 1ull << 31;
 constexpr u64 HandleMask = ReadyBit - 1;
 
-constexpr u64 VertexBytes = 128_MB;
-constexpr u64 IndexBytes = 64_MB;
 // The upload budget of one frame.
 constexpr u64 StagingBytes = 32_MB;
 constexpr u32 LoggedRejects = 6;

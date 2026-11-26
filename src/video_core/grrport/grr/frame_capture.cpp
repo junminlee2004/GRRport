@@ -221,6 +221,20 @@ bool g_checked = false;
 bool g_mesh_items = false;
 std::chrono::nanoseconds g_capture{};
 Scene::Header g_last{};
+// Since the last report: the most each per-frame room held in a frame, and the most it dropped.
+struct Peaks {
+    u32 draws = 0;
+    u32 commands = 0;
+    u32 casters = 0;
+    u32 cascade_commands = 0;
+    u32 bone_rows = 0;
+    u32 pixel_rows = 0;
+    u32 lost_draws = 0;
+    u32 lost_casters = 0;
+    u32 lost_bones = 0;
+    u32 lost_pixel_constants = 0;
+};
+Peaks g_peaks{};
 // The last frame's sky constants, for the report.
 std::array<std::array<float, 4>, Scene::SkyRows> g_sky{};
 std::array<u32, Categories> g_drawn{};
@@ -1008,6 +1022,17 @@ void Capture(u64 packet, u64 renderer) {
     std::memcpy(slot + Scene::FrameOffset, &frame, sizeof(frame));
     SceneRing::Publish(++g_frame, header);
     g_last = header;
+    Peaks& p = g_peaks;
+    p.draws = std::max(p.draws, header.draws);
+    p.commands = std::max(p.commands, header.commands);
+    p.casters = std::max(p.casters, header.casters);
+    p.cascade_commands = std::max(p.cascade_commands, std::ranges::max(header.cascade_commands));
+    p.bone_rows = std::max(p.bone_rows, header.bone_rows);
+    p.pixel_rows = std::max(p.pixel_rows, header.pixel_rows);
+    p.lost_draws = std::max(p.lost_draws, header.overflow);
+    p.lost_casters = std::max(p.lost_casters, header.lost_casters);
+    p.lost_bones = std::max(p.lost_bones, header.lost_bones);
+    p.lost_pixel_constants = std::max(p.lost_pixel_constants, header.lost_pixel_constants);
     g_capture += std::chrono::steady_clock::now() - start;
 }
 
@@ -1065,6 +1090,16 @@ void Report(u64 packet) {
                  "GRRport: skinning: {} skinned draws, {} bone rows, {} items whose bones found no "
                  "room",
                  g_last.skinned_draws, g_last.bone_rows, g_last.lost_bones);
+        const Peaks& p = g_peaks;
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: rooms, the most a frame used since the last report of each room: draws "
+                 "{} of {}, commands {} of {}, caster draws {} of {}, commands in a cascade {} of "
+                 "{}, bone rows {} of {}, material rows {} of {}; the most a frame dropped: {} "
+                 "draws, {} casters, {} skins, {} materials",
+                 p.draws, Scene::MaxDraws, p.commands, Scene::MaxDraws, p.casters,
+                 Scene::MaxCasters, p.cascade_commands, Scene::MaxCasters, p.bone_rows,
+                 Scene::MaxBoneRows, p.pixel_rows, Scene::MaxPixelRows, p.lost_draws,
+                 p.lost_casters, p.lost_bones, p.lost_pixel_constants);
         LOG_INFO(Render_Vulkan,
                  "GRRport: look: composite variant {:#x}, {} bloom blurs; exposure {} x {}; "
                  "light constants {}; {} sky commands to the sky's target, {} stand-in commands "
@@ -1084,6 +1119,7 @@ void Report(u64 packet) {
                  s[3][1], s[3][2], s[3][3]);
     }
     g_capture = {};
+    g_peaks = {};
 }
 
 void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {

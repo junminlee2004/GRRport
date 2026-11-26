@@ -1,0 +1,27 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+
+// GRRPORT_GPU_DELAY_US: one invocation runs a chain of dependent multiply-adds, so the frame's
+// later work starts that much later, as on a far slower GPU. The result is stored so the chain
+// stays.
+
+layout(local_size_x = 1) in;
+
+layout(push_constant) uniform Constants {
+    uint iterations;
+} pc;
+
+layout(set = 0, binding = 0, std430) buffer Sink {
+    float value;
+} sink;
+
+void main() {
+    float x = sink.value;
+    for (uint i = 0u; i < pc.iterations; i++) {
+        // Converges to 10^7: never infinite, never denormal.
+        x = x * 0.9999999 + 1.0;
+    }
+    sink.value = x;
+}

@@ -19,6 +19,11 @@ class CodeGenerator;
 // gave its index buffer, through a table indexed by that serial: no game memory is written.
 namespace GrrPort::Grr::Meshes {
 
+/// The pools of the resident meshes' vertices and indices. shortcut: picked, not sized from the
+/// game; the save's interior filled 87 MB and 40 MB; size them at the heaviest scene.
+inline constexpr u64 VertexBytes = 128_MB;
+inline constexpr u64 IndexBytes = 64_MB;
+
 /// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
 /// and their weights in 255ths (zeros for other meshes), the first texture coordinates, and the
 /// normal in 127ths (zeros for a mesh without normals). Indices are 32 bits each.
