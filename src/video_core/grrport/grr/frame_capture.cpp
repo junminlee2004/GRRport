@@ -237,6 +237,17 @@ constexpr u64 VegetationMask = 0x84;
 constexpr u64 VegetationHeader = 0x40;
 constexpr u64 VegetationRecord = 0x60;
 constexpr u64 VegetationWorld = 0x20;
+// The leaf class's programs' byte (FUN_01246f50's draws): bits 0 to 2 the vertex program (PL,
+// ShadowCast, Wind), bits 0 and 3 the punch-through pixel program (PL, Dither).
+constexpr u64 LeafClass = 0x1ac6ee0;
+constexpr u64 LeafPrograms = 0x80;
+constexpr u32 LeafPointLit = 1;
+constexpr u32 LeafWind = 4;
+// A leaf record's rows the wind variants read: its first two (the bend's terms, then the wind's
+// direction in the world and its strength) and World's three rotation rows.
+constexpr u64 LeafWindRow = 0x10;
+constexpr u64 LeafWorld = 0x40;
+
 // The classes whose vertex programs read World * ViewProj from a record per instance of their
 // constants: G_BG_Glow_vso (the glow class), after a header whose rows 0, 1 and 3 transform the
 // texture coordinates (u's row, v's row, the offset), 64-byte records of World * ViewProj alone;
@@ -734,8 +745,13 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
         }
     }
     const Bones bones = CaptureBones(out, item, range);
-    const Extra extra{
-        .flags = pixel.count == Scene::GlowRows && layout.transform ? Scene::DrawTransform : 0u};
+    Extra extra{.flags =
+                    pixel.count == Scene::GlowRows && layout.transform ? Scene::DrawTransform : 0u};
+    if (layout.vtable == LeafClass) {
+        extra.flags |=
+            Scene::DrawLeaf |
+            ((Read<u8>(item + LeafPrograms) & LeafPointLit) != 0 ? Scene::DrawLeafLights : 0u);
+    }
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
         const u64 at = layout.first + u64{n} * layout.stride + layout.world_view_proj;
@@ -753,7 +769,24 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
             header.bad_instances++;
             continue;
         }
-        AddDraw(out, world_view_proj, category, texture, bones, extra, pixel);
+        Extra instance = extra;
+        if (layout.vtable == LeafClass && (Read<u8>(item + LeafPrograms) & LeafWind) != 0) {
+            // G_BG_Leaf_Wind_vso turns the wind into the mesh's space by World's rotation rows.
+            const u64 record = address + layout.first + u64{n} * layout.stride;
+            const auto wind = Read<std::array<float, 4>>(record + LeafWindRow);
+            instance.flags |= Scene::DrawWind;
+            for (u32 r = 0; r < 3; r++) {
+                const auto row = Read<std::array<float, 3>>(record + LeafWorld + r * 16ull);
+                instance.contour_plane[r] = row[0] * wind[0] + row[1] * wind[1] + row[2] * wind[2];
+            }
+            instance.contour_plane[3] = wind[3];
+            const auto bend = Read<std::array<float, 4>>(record);
+            instance.contour_width = bend[0];
+            instance.contour_range = bend[1];
+            instance.contour_cut = bend[2];
+            instance.fixed_depth = bend[3];
+        }
+        AddDraw(out, world_view_proj, category, texture, bones, instance, pixel);
     }
     if (header.draws != first_draw) {
         AddCommand(out, range, first_draw, category);

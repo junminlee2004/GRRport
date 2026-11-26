@@ -8,7 +8,8 @@
 // normal, comes back through the inverse of the camera's view-projection. A contour shell is first
 // pushed out along its normals as the game's contour vertex shaders do (G_CH_Contour_Export_vso,
 // G_CH_Contour_Export_Skin_vso). A sky or cloud draw goes at its fixed depth k, as the game's
-// G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it.
+// G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it. A leaf may bend
+// in the wind (G_BG_Leaf_Wind_vso).
 
 layout(push_constant) uniform Constants {
     // The inverse of the game's view-projection in its order: rows load as columns, as the
@@ -36,11 +37,24 @@ layout(location = 11) in vec4 vertex_normal;
 // contour shell's colour in four half floats.
 layout(location = 12) in uvec4 draw_pixel;
 
-// Scene::DrawContour and Scene::DrawFixedDepth.
+// Scene::DrawContour, Scene::DrawFixedDepth and Scene::DrawWind.
 const uint DrawContour = 0x80000000u;
 const uint DrawFixedDepth = 0x20000000u;
+const uint DrawWind = 0x01000000u;
 
 #include "skin.glsl"
+
+// A leaf the wind bends, as G_BG_Leaf_Wind_vso does: by the wind's direction in the mesh's space
+// across the vertex's normal, and by terms of its height and the record's first row; then put back
+// at its distance from the mesh's origin.
+vec3 Wind(vec3 p, vec3 normal, vec4 wind, vec4 terms) {
+    const float across = dot(wind.xyz, normal);
+    const float height = p.y * terms.x;
+    const float sway = terms.y * height;
+    const float bend = height * wind.w * across * (terms.z + terms.w * height);
+    const vec3 bent = p + normal * bend + vec3(normal.x, 0.0, normal.z) * sway;
+    return bent * (length(p) * inversesqrt(max(dot(bent, bent), 1e-37)));
+}
 
 layout(location = 0) out vec3 world_position;
 layout(location = 1) out vec2 uv;
@@ -59,6 +73,9 @@ void main() {
     // A draw of a mesh without skin has no bones (Scene::NoBones).
     if (draw.z != 0xffffffffu) {
         SkinWithNormal(posed, normal, bone_index, bone_weight, draw.z, draw.w);
+    }
+    if ((draw.x & DrawWind) != 0u) {
+        posed = Wind(posed, normal, contour_plane, uintBitsToFloat(contour));
     }
     if ((draw.x & DrawContour) != 0u) {
         // Out by the depth past the plane, less the part of it between the two widths.

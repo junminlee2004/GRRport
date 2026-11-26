@@ -56,6 +56,8 @@ const uint CloudCategory = 0x44u;
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 const uint DrawTransform = 0x08000000u;
+const uint DrawLeaf = 0x04000000u;
+const uint DrawLeafLights = 0x02000000u;
 
 const float ShadowTexel = 1.0 / 2048.0;
 const float ShadowBias = 0.0015;
@@ -111,15 +113,15 @@ float Shadow(vec3 position) {
 // toward it. The lights' positions are relative to the eye, as G_BG_Main_vso's position output
 // (the world position less the eye) is. An index past the frame's lights reads nothing, as the
 // PS4's buffer loads do.
-vec3 PointLights(vec3 normal) {
+vec3 PointLights(vec3 normal, uint count_row, bool facing) {
     vec3 sum = vec3(0.0);
     const uint first = frame.point_lights.x;
     const uint lights = frame.point_lights.y;
     if (lights == 0u) {
         return sum;
     }
-    const int count = floatBitsToInt(PixelRow(4u, vec4(0.0)).x);
-    const ivec4 indices = floatBitsToInt(PixelRow(5u, vec4(0.0)));
+    const int count = floatBitsToInt(PixelRow(count_row, vec4(0.0)).x);
+    const ivec4 indices = floatBitsToInt(PixelRow(count_row + 1u, vec4(0.0)));
     // The game's buffer holds at most 33 lights.
     for (int i = 0; i < min(count, 33); i++) {
         const uint index = uint(indices[i & 3]);
@@ -132,7 +134,7 @@ vec3 PointLights(vec3 normal) {
         const float d = max(length(to_light), 1.0);
         const float fade = position.w / (position.w + 9.0 * (d - 1.0));
         const float lit = max(fade * fade - 0.01, 0.0);
-        sum += colour * lit * max(dot(normal, normalize(to_light)), 0.0);
+        sum += colour * lit * (facing ? max(dot(normal, normalize(to_light)), 0.0) : 1.0);
     }
     return sum;
 }
@@ -184,6 +186,26 @@ void main() {
         character = 1.0;
         return;
     }
+    // A leaf (G_BG_Leaf_PT_fso, G_BG_Leaf_PT_PL_fso): cut where its texture's sum of colours is
+    // under the material's first alpha, then the texture times the material's colour under the
+    // material's own light, the point lights whatever their angle, and the sun in its shadow; alpha
+    // 1.
+    if ((flags & DrawLeaf) != 0u) {
+        const vec4 m0 = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
+        if (m0.w > base.r + base.g + base.b) {
+            discard;
+        }
+        vec3 light = PixelRow(1u, vec4(1.0)).rgb;
+        if ((flags & DrawLeafLights) != 0u) {
+            light += PointLights(vec3(0.0), 3u, false);
+        }
+        if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
+            light += frame.light[4].rgb * Shadow(world_position);
+        }
+        colour = vec4(base.rgb * m0.rgb * light, 1.0);
+        character = 0.0;
+        return;
+    }
     if (category == CloudCategory) {
         colour = base * PixelRow(0u, vec4(1.0));
         character = 0.0;
@@ -233,7 +255,7 @@ void main() {
     // constants 0-2 are the material's colour, 17 lets the sun in.
     vec3 light = frame.light[3].rgb + frame.light[2].rgb * facing;
     if (category == PointLitCategory) {
-        light += PointLights(normal);
+        light += PointLights(normal, 4u, true);
     }
     if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
         const vec4 fade = frame.light[1];
