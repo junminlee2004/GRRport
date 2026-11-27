@@ -394,6 +394,8 @@ Peaks g_peaks{};
 std::array<std::array<float, 4>, Scene::SkyRows> g_sky{};
 std::array<u32, Categories> g_drawn{};
 std::array<u32, Categories> g_not_drawn{};
+// The most queue keys a frame held of each category since the last report.
+std::array<u32, Categories> g_most_keys{};
 
 template <typename T>
 T Read(u64 address) {
@@ -1566,6 +1568,9 @@ void Capture(u64 packet, u64 renderer) {
     };
     g_drawn = {};
     g_not_drawn = {};
+    for (u32 c = 0; c < Categories; c++) {
+        g_most_keys[c] = std::max(g_most_keys[c], Read<u32>(packet + CategoryCounts + c * 4));
+    }
     CapturePointLights(out, packet, block, overflow, frame);
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
     u32 first_vein = 0;
@@ -1739,6 +1744,9 @@ void Report(u64 packet) {
         LOG_INFO(Render_Vulkan, "GRRport: drawn by category{}; crosses by category{}",
                  Largest(g_drawn, Categories), Largest(g_not_drawn, Categories));
         LOG_INFO(Render_Vulkan,
+                 "GRRport: categories, the most keys a frame held of each since the last report:{}",
+                 Largest(g_most_keys, Categories));
+        LOG_INFO(Render_Vulkan,
                  "GRRport: shadows: {} cascades; {} caster items in {} draws, commands per cascade "
                  "{} {} {} {}; {} of them skinned, {} without a mesh, mask or World",
                  g_last.cascades, g_last.caster_items, g_last.casters, g_last.cascade_commands[0],
@@ -1785,6 +1793,7 @@ void Report(u64 packet) {
     }
     g_capture = {};
     g_peaks = {};
+    g_most_keys = {};
 }
 
 void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
