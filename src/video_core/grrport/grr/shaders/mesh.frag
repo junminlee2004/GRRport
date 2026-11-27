@@ -20,7 +20,7 @@
 // A draw without a texture samples descriptor 0, white, and shows the tint of its queue category.
 // A contour shell draws its back faces in its colour where its texture's alpha reaches its cut.
 
-layout(set = 0, binding = 0) uniform texture2D textures[];
+layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
 
 #define FRAME_SET 1

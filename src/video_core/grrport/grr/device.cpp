@@ -54,6 +54,8 @@ constexpr std::array Needs12{
     Need<Features12>{"descriptorBindingPartiallyBound",
                      &Features12::descriptorBindingPartiallyBound},
     Need<Features12>{"runtimeDescriptorArray", &Features12::runtimeDescriptorArray},
+    Need<Features12>{"descriptorBindingVariableDescriptorCount",
+                     &Features12::descriptorBindingVariableDescriptorCount},
     Need<Features12>{"bufferDeviceAddress", &Features12::bufferDeviceAddress},
 };
 
@@ -100,7 +102,7 @@ std::string Missing(const Device& d, vk::PhysicalDevice gpu) {
         gpu.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceVulkan12Properties>(
             d.dispatch);
     const auto& limits12 = properties.get<vk::PhysicalDeviceVulkan12Properties>();
-    constexpr u32 SampledImages = Textures::Descriptors + 1;
+    constexpr u32 SampledImages = Textures::FirstDescriptors + 1;
     if (limits12.maxPerStageDescriptorUpdateAfterBindSampledImages < SampledImages ||
         limits12.maxDescriptorSetUpdateAfterBindSampledImages < SampledImages) {
         Append(missing, "16385 sampled images per stage after bind");

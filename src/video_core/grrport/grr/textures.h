@@ -16,13 +16,14 @@ class CodeGenerator;
 // image of the same format, block-compressed formats kept, and puts the image in one array of
 // sampled images. When the game frees a texture, it stops being drawn at once, and its image is
 // freed once no frame in flight samples it. A texture is found by the serial the game gave it,
-// through a table indexed by that serial: no game memory is written. The textures the game builds
+// through a table of those serials: no game memory is written. The textures the game builds
 // at run time and fills afterwards (the fonts' glyphs, solid colours, images it decodes itself)
 // are copied when a draw first needs them, and again when their data changes.
 namespace GrrPort::Grr::Textures {
 
-/// The descriptors of the texture array; descriptor 0 is a white texture.
-inline constexpr u32 Descriptors = 1u << 14;
+/// The texture array's first size, which doubles as textures come, up to the device's limit;
+/// descriptor 0 is a white texture.
+inline constexpr u32 FirstDescriptors = 1u << 14;
 
 /// When the executable loads: observes the GNF and run-time texture builds and the texture frees.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
@@ -50,8 +51,8 @@ bool Create(const Device& device, Memory& memory, u32 slots);
 /// render thread's frames; each frame draws the scene it took before this call.
 void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed);
 
-/// The set with the texture array at binding 0 and a repeating sampler at binding 1, for
-/// fragment shaders.
+/// The set with a repeating sampler at binding 1 and the texture array at binding 2 (the last, as
+/// its count varies), for fragment shaders. A frame binds the set Set returns after Upload.
 vk::DescriptorSetLayout SetLayout();
 vk::DescriptorSet Set();
 
@@ -63,14 +64,15 @@ struct Stats {
     /// Since the last call.
     u32 uploaded;
     u64 uploaded_bytes;
+    /// The texture array's size now.
+    u32 descriptors;
     /// Since the start: textures without memory, not a single 2D image, with a tiling, texel size
-    /// or format not converted, with a layout past their memory, too large for a frame's staging,
-    /// without an image or a handle, and with the table entry of a resident texture.
+    /// or format not converted, with a layout past their memory, without an image or past the
+    /// device's descriptors, and with the serial of a resident texture.
     u32 no_data;
     u32 not_2d;
     u32 unsupported;
     u32 past_memory;
-    u32 too_large;
     u32 no_room;
     u32 collisions;
     /// Since the last call: copies of run-time textures, and their checks.

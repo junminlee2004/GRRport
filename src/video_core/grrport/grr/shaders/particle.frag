@@ -11,7 +11,7 @@
 
 #include "particle.glsl"
 
-layout(set = 0, binding = 0) uniform texture2D textures[];
+layout(set = 0, binding = 2) uniform texture2D textures[];
 // By Scene::ScreenSampler bits: repeated or clamped, filtered or by point.
 layout(set = 1, binding = 2) uniform sampler samplers[4];
 

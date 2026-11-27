@@ -20,7 +20,7 @@
 // that alpha is 0, or under the reference with the step (Discard); the colour times the colour
 // scale and the alpha.
 
-layout(set = 0, binding = 0) uniform texture2D textures[];
+layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
 // The pixel constants of the frame's items (Scene::PixelOffset).
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {

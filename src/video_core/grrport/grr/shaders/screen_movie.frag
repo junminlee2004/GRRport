@@ -11,7 +11,7 @@
 
 #include "screen.glsl"
 
-layout(set = 0, binding = 0) uniform texture2D textures[];
+layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 1, binding = 3) uniform sampler repeat_sampler;
 layout(set = 1, binding = 4) uniform sampler clamp_sampler;
 layout(set = 1, binding = 6) uniform sampler repeat_point_sampler;

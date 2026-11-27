@@ -2793,12 +2793,11 @@ void Thread::Report() {
              "GRRport: textures: {} of {} resident ({:.1f} MB of images), {} uploaded since the "
              "last "
              "report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} without memory, {} not 2D, "
-             "{} in other formats or tilings, {} past their memory, {} too large, {} without room, "
-             "{} table collisions; {} copies of run-time textures after {} checks",
-             t.resident, Textures::Descriptors - 1, t.image_bytes * Mb, t.uploaded,
-             t.uploaded_bytes * Mb, t.waiting, t.waiting_bytes * Mb, t.no_data, t.not_2d,
-             t.unsupported, t.past_memory, t.too_large, t.no_room, t.collisions, t.runtime_copies,
-             t.runtime_checks);
+             "{} in other formats or tilings, {} past their memory, {} without room, {} with a "
+             "resident serial; {} copies of run-time textures after {} checks",
+             t.resident, t.descriptors - 1, t.image_bytes * Mb, t.uploaded, t.uploaded_bytes * Mb,
+             t.waiting, t.waiting_bytes * Mb, t.no_data, t.not_2d, t.unsupported, t.past_memory,
+             t.no_room, t.collisions, t.runtime_copies, t.runtime_checks);
     frames = 0;
     not_drawn = 0;
     cpu = {};

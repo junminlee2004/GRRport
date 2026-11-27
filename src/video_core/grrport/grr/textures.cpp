@@ -17,6 +17,7 @@
 #include "video_core/amdgpu/pixel_format.h"
 #include "video_core/amdgpu/resource.h"
 #include "video_core/amdgpu/tiling.h"
+#include "video_core/grrport/grr/serial_table.h"
 #include "video_core/grrport/grr/shaders/grr_detile_macro_128_comp.h"
 #include "video_core/grrport/grr/shaders/grr_detile_macro_32_comp.h"
 #include "video_core/grrport/grr/shaders/grr_detile_macro_64_comp.h"
@@ -56,15 +57,15 @@ constexpr u64 TextureSharp = 0x28;
 constexpr u64 RecordBytes = 0x8;
 
 // Resident textures, and the table of their serials: an entry holds serial << 32, the ready bit
-// once the texture is uploaded, and its handle + 1, which is its descriptor.
-constexpr u32 Capacity = Descriptors - 1;
-constexpr u32 TableBits = 16;
-constexpr u32 TableMask = (1u << TableBits) - 1;
+// once the texture is uploaded, and its handle + 1, which is its descriptor. The array leaves
+// ReservedImages of the device's sampled images a stage to the other bindings.
+constexpr u32 ReservedImages = 64;
 constexpr u64 ReadyBit = 1ull << 31;
 constexpr u64 HandleMask = ReadyBit - 1;
 
-// The upload budget of one frame and the most detiles it records. Each upload in the staging
-// buffer holds the detile parameters, then the texture data.
+// The upload budget of one frame and the most detiles it records; a texture larger than it is
+// staged alone in staging and scratch buffers grown to its size. Each upload in the staging buffer
+// holds the detile parameters, then the texture data.
 constexpr u64 StagingBytes = 32_MB;
 constexpr u32 DetilesPerFrame = 256;
 constexpr u64 ParamsBytes = 256;
@@ -214,7 +215,9 @@ struct Job {
     std::vector<u8> data;
 };
 
-std::array<std::atomic<u64>, 1u << TableBits> g_table{};
+SerialTable g_table;
+// The device's most descriptors for the array (FirstDescriptors until Create).
+u32 g_max_descriptors = FirstDescriptors;
 
 // Guards the handles, the jobs, the unloaded handles and the counters below.
 std::mutex g_mutex;
@@ -252,11 +255,25 @@ struct Retiring {
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
 std::vector<Slot> g_slots;
-std::array<Image, Capacity> g_images{};
+std::vector<Image> g_images;
 std::vector<Retiring> g_retiring;
 vk::DescriptorSetLayout g_set_layout;
 vk::DescriptorPool g_set_pool;
 vk::DescriptorSet g_set;
+u32 g_descriptors = 0;
+// Sets and pools replaced by larger ones, and the last frame that binds them.
+struct OldSet {
+    vk::DescriptorPool pool;
+    u64 frame;
+};
+std::vector<OldSet> g_old_sets;
+
+Image& ImageAt(u32 handle) {
+    if (handle >= g_images.size()) {
+        g_images.resize(handle + 1);
+    }
+    return g_images[handle];
+}
 vk::Sampler g_sampler;
 Image g_white;
 bool g_white_cleared = false;
@@ -313,7 +330,7 @@ void Register(u64 texture) {
     };
     std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
     std::scoped_lock lock{g_mutex};
-    if (g_free.empty() && g_unused == Capacity) {
+    if (g_free.empty() && g_unused + 1 >= g_max_descriptors) {
         g_counts.no_room++;
         return;
     }
@@ -323,9 +340,7 @@ void Register(u64 texture) {
         job.handle = g_free.back();
         g_free.pop_back();
     }
-    u64 empty = 0;
-    if (!g_table[serial & TableMask].compare_exchange_strong(empty, Entry(serial, job.handle),
-                                                             std::memory_order_acq_rel)) {
+    if (!g_table.Insert(Entry(serial, job.handle))) {
         g_free.push_back(job.handle);
         g_counts.collisions++;
         return;
@@ -336,13 +351,11 @@ void Register(u64 texture) {
 
 // Takes the serial's entry out of the table and hands its handle to the render thread.
 void Unload(u32 serial) {
-    std::atomic<u64>& entry = g_table[serial & TableMask];
-    u64 value = entry.load(std::memory_order_acquire);
-    if (value == 0 || (value >> 32) != serial ||
-        !entry.compare_exchange_strong(value, 0, std::memory_order_acq_rel)) {
+    std::scoped_lock lock{g_mutex};
+    const u64 value = g_table.Load(serial);
+    if (value == 0 || !g_table.Exchange(value, 0)) {
         return;
     }
-    std::scoped_lock lock{g_mutex};
     g_unloaded.push_back(static_cast<u32>(value & HandleMask) - 1);
 }
 
@@ -372,7 +385,7 @@ void Unregister(u64 texture) {
 
 // The descriptor of the serial's entry once its texture is resident, else 0.
 u32 Resident(u32 serial) {
-    const u64 value = g_table[serial & TableMask].load(std::memory_order_acquire);
+    const u64 value = g_table.Load(serial);
     if (serial == 0 || (value >> 32) != serial || (value & ReadyBit) == 0) {
         return 0;
     }
@@ -388,7 +401,7 @@ u32 Copy(const Layout& layout, u64 data) {
     };
     std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
     std::scoped_lock lock{g_mutex};
-    if (g_free.empty() && g_unused == Capacity) {
+    if (g_free.empty() && g_unused + 1 >= g_max_descriptors) {
         g_counts.no_room++;
         return 0;
     }
@@ -401,9 +414,7 @@ u32 Copy(const Layout& layout, u64 data) {
     for (u32 i = 0; i < CopySerialTries; i++) {
         const u32 serial = g_next_copy;
         g_next_copy = g_next_copy == ~0u ? CopySerials : g_next_copy + 1;
-        u64 empty = 0;
-        if (g_table[serial & TableMask].compare_exchange_strong(empty, Entry(serial, job.handle),
-                                                                std::memory_order_acq_rel)) {
+        if (g_table.Insert(Entry(serial, job.handle))) {
             job.serial = serial;
             g_job_bytes += job.data.size();
             g_jobs.push_back(std::move(job));
@@ -443,7 +454,7 @@ void WriteDescriptor(u32 descriptor, vk::ImageView view) {
     };
     const vk::WriteDescriptorSet write{
         .dstSet = g_set,
-        .dstBinding = 0,
+        .dstBinding = 2,
         .dstArrayElement = descriptor,
         .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eSampledImage,
@@ -468,7 +479,7 @@ void Retire(u64 frame, u64 completed) {
         if (completed < r.frame) {
             return false;
         }
-        Image& image = g_images[r.handle];
+        Image& image = ImageAt(r.handle);
         if (image.image) {
             WriteDescriptor(r.handle + 1, g_white.view);
             g_image_bytes -= image.size;
@@ -484,9 +495,8 @@ void Retire(u64 frame, u64 completed) {
 
 // Drops a job whose texture will not be converted; its handle is retired with the unloaded ones.
 void Drop(const Job& job, u64 frame) {
-    u64 value = Entry(job.serial, job.handle);
-    if (g_table[job.serial & TableMask].compare_exchange_strong(value, 0,
-                                                                std::memory_order_acq_rel)) {
+    std::scoped_lock lock{g_mutex};
+    if (g_table.Exchange(Entry(job.serial, job.handle), 0)) {
         g_retiring.push_back({job.handle, frame});
     }
 }
@@ -644,27 +654,93 @@ bool CreateDetile(const Device& d) {
     return true;
 }
 
+// A set of count descriptors in the texture array, from a pool of its own.
+bool MakeSet(const Device& d, u32 count, vk::DescriptorPool& pool, vk::DescriptorSet& set) {
+    const auto& dl = d.dispatch;
+    const std::array sizes{
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, count},
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 1},
+    };
+    pool = d.device
+               .createDescriptorPool(
+                   {
+                       .flags = vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind,
+                       .maxSets = 1,
+                       .poolSizeCount = static_cast<u32>(sizes.size()),
+                       .pPoolSizes = sizes.data(),
+                   },
+                   nullptr, dl)
+               .value;
+    if (!pool) {
+        return false;
+    }
+    const vk::DescriptorSetVariableDescriptorCountAllocateInfo variable{
+        .descriptorSetCount = 1,
+        .pDescriptorCounts = &count,
+    };
+    const auto [result, sets] = d.device.allocateDescriptorSets({.pNext = &variable,
+                                                                 .descriptorPool = pool,
+                                                                 .descriptorSetCount = 1,
+                                                                 .pSetLayouts = &g_set_layout},
+                                                                dl);
+    if (result != vk::Result::eSuccess) {
+        d.device.destroyDescriptorPool(pool, nullptr, dl);
+        pool = nullptr;
+        return false;
+    }
+    set = sets[0];
+    return true;
+}
+
+// Writes the white texture into descriptors first to end.
+void FillWhite(u32 first, u32 end) {
+    const std::vector<vk::DescriptorImageInfo> whites(
+        end - first,
+        {.imageView = g_white.view, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal});
+    const vk::WriteDescriptorSet fill{
+        .dstSet = g_set,
+        .dstBinding = 2,
+        .dstArrayElement = first,
+        .descriptorCount = end - first,
+        .descriptorType = vk::DescriptorType::eSampledImage,
+        .pImageInfo = whites.data(),
+    };
+    g_device->device.updateDescriptorSets(fill, {}, g_device->dispatch);
+}
+
 bool CreateSet(const Device& d) {
     const auto& dl = d.dispatch;
+    const auto properties =
+        d.gpu.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceVulkan12Properties>(
+            dl);
+    const auto& limits12 = properties.get<vk::PhysicalDeviceVulkan12Properties>();
+    const u32 most = std::min(limits12.maxPerStageDescriptorUpdateAfterBindSampledImages,
+                              limits12.maxDescriptorSetUpdateAfterBindSampledImages) -
+                     ReservedImages;
+    {
+        std::scoped_lock lock{g_mutex};
+        g_max_descriptors = most;
+    }
     const std::array bindings{
-        vk::DescriptorSetLayoutBinding{
-            .binding = 0,
-            .descriptorType = vk::DescriptorType::eSampledImage,
-            .descriptorCount = Descriptors,
-            .stageFlags = vk::ShaderStageFlagBits::eFragment,
-        },
         vk::DescriptorSetLayoutBinding{
             .binding = 1,
             .descriptorType = vk::DescriptorType::eSampler,
             .descriptorCount = 1,
             .stageFlags = vk::ShaderStageFlagBits::eFragment,
         },
+        vk::DescriptorSetLayoutBinding{
+            .binding = 2,
+            .descriptorType = vk::DescriptorType::eSampledImage,
+            .descriptorCount = most,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
     };
     const std::array<vk::DescriptorBindingFlags, 2> binding_flags{
+        vk::DescriptorBindingFlags{},
         vk::DescriptorBindingFlagBits::ePartiallyBound |
             vk::DescriptorBindingFlagBits::eUpdateAfterBind |
-            vk::DescriptorBindingFlagBits::eUpdateUnusedWhilePending,
-        {},
+            vk::DescriptorBindingFlagBits::eUpdateUnusedWhilePending |
+            vk::DescriptorBindingFlagBits::eVariableDescriptorCount,
     };
     const vk::DescriptorSetLayoutBindingFlagsCreateInfo flags_info{
         .bindingCount = static_cast<u32>(binding_flags.size()),
@@ -680,29 +756,10 @@ bool CreateSet(const Device& d) {
                            },
                            nullptr, dl)
                        .value;
-    const std::array sizes{
-        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, Descriptors},
-        vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 1},
-    };
-    g_set_pool = d.device
-                     .createDescriptorPool(
-                         {
-                             .flags = vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind,
-                             .maxSets = 1,
-                             .poolSizeCount = static_cast<u32>(sizes.size()),
-                             .pPoolSizes = sizes.data(),
-                         },
-                         nullptr, dl)
-                     .value;
-    if (!g_set_layout || !g_set_pool) {
+    if (!g_set_layout || !MakeSet(d, FirstDescriptors, g_set_pool, g_set)) {
         return false;
     }
-    const auto [result, sets] = d.device.allocateDescriptorSets(
-        {.descriptorPool = g_set_pool, .descriptorSetCount = 1, .pSetLayouts = &g_set_layout}, dl);
-    if (result != vk::Result::eSuccess) {
-        return false;
-    }
-    g_set = sets[0];
+    g_descriptors = FirstDescriptors;
     const auto limits = d.gpu.getProperties(dl).limits;
     g_sampler = d.device
                     .createSampler(
@@ -866,17 +923,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     if (!g_white.image) {
         return false;
     }
-    const std::vector<vk::DescriptorImageInfo> whites(
-        Descriptors,
-        {.imageView = g_white.view, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal});
-    const vk::WriteDescriptorSet fill{
-        .dstSet = g_set,
-        .dstBinding = 0,
-        .descriptorCount = Descriptors,
-        .descriptorType = vk::DescriptorType::eSampledImage,
-        .pImageInfo = whites.data(),
-    };
-    device.device.updateDescriptorSets(fill, {}, dl);
+    FillWhite(0, g_descriptors);
     const vk::DescriptorPoolSize size{vk::DescriptorType::eStorageBuffer, 3 * DetilesPerFrame};
     for (u32 i = 0; i < slots; i++) {
         Slot slot{
@@ -901,8 +948,46 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
         g_slots.push_back(slot);
     }
     LOG_INFO(Render_Vulkan,
-             "GRRport: textures: {} descriptors, {} MB of staging and detile memory per frame",
-             Descriptors, StagingBytes >> 20);
+             "GRRport: textures: {} descriptors (up to {}), {} MB of staging and detile memory "
+             "per frame",
+             g_descriptors, g_max_descriptors, StagingBytes >> 20);
+    return true;
+}
+
+// Makes the texture array hold descriptor: a set twice the size (or more) takes the old one's
+// descriptors, the rest white, and the old one's pool is freed once no frame in flight binds it.
+// False past the device's limit.
+bool GrowSet(u32 descriptor, u64 frame) {
+    if (descriptor < g_descriptors) {
+        return true;
+    }
+    u32 count = g_descriptors;
+    while (count <= descriptor && count < g_max_descriptors) {
+        count = std::min(count * 2, g_max_descriptors);
+    }
+    vk::DescriptorPool pool;
+    vk::DescriptorSet set;
+    if (count <= descriptor || !MakeSet(*g_device, count, pool, set)) {
+        LOG_WARNING(Render_Vulkan, "GRRport: the texture array cannot grow past {} descriptors",
+                    g_descriptors);
+        return false;
+    }
+    const std::array copies{
+        vk::CopyDescriptorSet{
+            .srcSet = g_set, .srcBinding = 1, .dstSet = set, .dstBinding = 1, .descriptorCount = 1},
+        vk::CopyDescriptorSet{.srcSet = g_set,
+                              .srcBinding = 2,
+                              .dstSet = set,
+                              .dstBinding = 2,
+                              .descriptorCount = g_descriptors},
+    };
+    g_device->device.updateDescriptorSets({}, copies, g_device->dispatch);
+    g_old_sets.push_back({g_set_pool, frame});
+    g_set_pool = pool;
+    g_set = set;
+    FillWhite(g_descriptors, count);
+    LOG_INFO(Render_Vulkan, "GRRport: the texture array grew to {} descriptors", count);
+    g_descriptors = count;
     return true;
 }
 
@@ -913,43 +998,73 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
         ClearWhite(cmd);
     }
 
+    std::erase_if(g_old_sets, [completed](const OldSet& old) {
+        if (completed < old.frame) {
+            return false;
+        }
+        g_device->device.destroyDescriptorPool(old.pool, nullptr, g_device->dispatch);
+        return true;
+    });
+
+    // The frame's jobs within the staging buffer's size, or one larger job alone, for which the
+    // slot's staging and scratch buffers grow (no frame in flight uses them).
+    Slot& slot = g_slots[slot_index];
     std::vector<Job> jobs;
     u64 staged = 0;
     {
         std::scoped_lock lock{g_mutex};
         while (!g_jobs.empty() && jobs.size() < DetilesPerFrame) {
             const u64 bytes = ParamsBytes + AlignUp(g_jobs.front().data.size(), Alignment);
-            if (bytes > StagingBytes) {
-                g_counts.too_large++;
-            } else if (staged + bytes > StagingBytes) {
+            if (staged != 0 && staged + bytes > slot.staging.size) {
                 break;
-            } else {
-                staged += bytes;
             }
+            staged += bytes;
             g_job_bytes -= g_jobs.front().data.size();
             jobs.push_back(std::move(g_jobs.front()));
             g_jobs.pop_front();
+            if (staged > slot.staging.size) {
+                break;
+            }
         }
     }
     if (jobs.empty()) {
         return;
     }
+    if (staged > slot.staging.size) {
+        const vk::BufferUsageFlags usage =
+            vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc;
+        Buffer staging = g_memory->CreateBuffer(staged, usage, Placement::Staging);
+        Buffer scratch = g_memory->CreateBuffer(staged, usage, Placement::Device);
+        if (staging.mapped == nullptr || !scratch.buffer) {
+            LOG_WARNING(Render_Vulkan, "GRRport: no staging memory for a texture of {} MB",
+                        staged >> 20);
+            for (Buffer* b : {&staging, &scratch}) {
+                if (b->buffer) {
+                    g_memory->Destroy(*b);
+                }
+            }
+            std::scoped_lock lock{g_mutex};
+            for (auto job = jobs.rbegin(); job != jobs.rend(); ++job) {
+                g_job_bytes += job->data.size();
+                g_jobs.push_front(std::move(*job));
+            }
+            return;
+        }
+        g_memory->Destroy(slot.staging);
+        g_memory->Destroy(slot.scratch);
+        slot.staging = staging;
+        slot.scratch = scratch;
+    }
 
     const auto& dl = g_device->dispatch;
-    Slot& slot = g_slots[slot_index];
     (void)g_device->device.resetDescriptorPool(slot.pool, {}, dl);
     std::vector<Pending> pending;
     u64 offset = 0;
     u64 scratch = 0;
     for (const Job& job : jobs) {
         const Layout& layout = job.layout;
-        if (ParamsBytes + AlignUp(job.data.size(), Alignment) > StagingBytes) {
-            Drop(job, frame);
-            continue;
-        }
         // A texture freed since its build is retired with the unloaded ones.
-        if (g_table[job.serial & TableMask].load(std::memory_order_acquire) !=
-            Entry(job.serial, job.handle)) {
+        if (g_table.Load(job.serial) != Entry(job.serial, job.handle)) {
             continue;
         }
         if (!FormatSupported(layout.format)) {
@@ -960,8 +1075,10 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
             Drop(job, frame);
             continue;
         }
-        Image image =
-            g_memory->CreateTexture(layout.format, layout.extent, layout.levels, layout.mapping);
+        Image image = GrowSet(job.handle + 1, frame)
+                          ? g_memory->CreateTexture(layout.format, layout.extent, layout.levels,
+                                                    layout.mapping)
+                          : Image{};
         if (!image.image) {
             {
                 std::scoped_lock lock{g_mutex};
@@ -1055,16 +1172,17 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
     u64 bytes = 0;
     for (const Pending& upload : pending) {
         const Job& job = *upload.job;
-        g_images[job.handle] = upload.image;
+        ImageAt(job.handle) = upload.image;
         WriteDescriptor(job.handle + 1, upload.image.view);
         g_resident_count++;
         g_image_bytes += upload.image.size;
         bytes += job.data.size();
-        u64 value = Entry(job.serial, job.handle);
-        g_table[job.serial & TableMask].compare_exchange_strong(value, value | ReadyBit,
-                                                                std::memory_order_release);
     }
     std::scoped_lock lock{g_mutex};
+    for (const Pending& upload : pending) {
+        const u64 value = Entry(upload.job->serial, upload.job->handle);
+        g_table.Exchange(value, value | ReadyBit);
+    }
     g_counts.uploaded += static_cast<u32>(pending.size());
     g_counts.uploaded_bytes += bytes;
 }
@@ -1084,6 +1202,7 @@ Stats TakeStats() {
     stats.waiting = static_cast<u32>(g_jobs.size());
     stats.waiting_bytes = g_job_bytes;
     stats.image_bytes = g_image_bytes;
+    stats.descriptors = g_descriptors;
     g_counts.uploaded = 0;
     g_counts.uploaded_bytes = 0;
     g_counts.runtime_copies = 0;
