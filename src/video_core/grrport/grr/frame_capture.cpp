@@ -95,13 +95,11 @@ constexpr u64 SkyOn = 0x4bf4;
 // The anti-aliasing's switch (FUN_00650c90 runs FUN_00650cb0 when it is 2), a game global.
 constexpr u64 PostAntiAliasing = 0x19e832c;
 constexpr u32 PostAntiAliasingOn = 2;
-// The bloom's blurs across and down (FUN_00670e20), a game global; at most this many are run.
+// The bloom's blurs across and down (FUN_00670e20), a game global.
 constexpr u64 BloomBlurs = 0x19e8344;
-constexpr u32 MaxBloomBlurs = 8;
 // SSAO's globals (FUN_00652800 and its passes): its switch and its camera-space depth's (bytes);
 // the blur's passes across and down; the radius, the bias, Apply's strength and offset (floats);
-// the blur's edge divisor (an integer); and the projection it inverts (frame packet +0xb0). At
-// most MaxSsaoBlurs blurs are run.
+// the blur's edge divisor (an integer); and the projection it inverts (frame packet +0xb0).
 constexpr u64 SsaoOn = 0x19e8310;
 constexpr u64 SsaoDepth = 0x19e8311;
 constexpr u64 SsaoBlurs = 0x19e8314;
@@ -111,7 +109,6 @@ constexpr u64 SsaoStrength = 0x19e8320;
 constexpr u64 SsaoOffset = 0x19e8324;
 constexpr u64 SsaoEdge = 0x19e8328;
 constexpr u64 Projection = 0xb0;
-constexpr u32 MaxSsaoBlurs = 8;
 // The depth of field's globals (FUN_00650080): its switch (a byte), its focus distance and range.
 constexpr u64 DofOn = 0x19e8338;
 constexpr u64 DofFocus = 0x19e833c;
@@ -196,8 +193,8 @@ constexpr u64 ContourWidths = 0x7c;
 constexpr u64 ContourPlane = 0x90;
 constexpr u64 ItemPixelConstants = 0x60;
 constexpr u64 ContourCutConstants = 0xb8;
-// The pixel constants a frame copies for one item, at most.
-constexpr u32 MaxItemPixelRows = 16;
+// The pixel constants a frame copies for one item, at most: a constant buffer's 64 KB.
+constexpr u32 MaxItemPixelRows = 64 * 1024 / 16;
 // The character classes (categories 0x1c and 0x1d, G_CH_Main_2): their pixel shaders take their
 // texture's colour without its alpha. Their draws (FUN_0124e790, FUN_012505b0) pick the programs
 // by the item's +0xa bits: the point lights (PL) and the reflection, whose second texture is the
@@ -253,14 +250,12 @@ constexpr u32 SmokeEyeRow = 3 + 4;
 constexpr u32 SmokeVertexBytes = 14 * 16;
 constexpr u32 SmokePixelBytes = 12 * 4;
 
-// Kat's veins (G_CH_Vein, category 0x18): the transparents pass draws them (FUN_012d6c00) by blend
-// mode 3, the depth untested, back faces culled, where the stencil holds Kat's (item +0x84, 0x81).
-// Their vertex constants: World * ViewProj, then the second texture coordinates' transform (rows
-// 4 and 5); their pixel constants one row.
+// Kat's veins (G_CH_Vein, category 0x18): the transparents pass draws them (FUN_012d6c00) in
+// Scene::VeinEffectState where the stencil holds Kat's (item +0x84, 0x81). Their vertex
+// constants: World * ViewProj, then the second texture coordinates' transform (rows 4 and 5);
+// their pixel constants one row.
 constexpr u32 VeinCategory = 0x18;
 constexpr u64 VeinClass = 0x1ac72e0;
-constexpr u32 VeinBlend = 3;
-constexpr u32 VeinDepthMode = 1;
 constexpr std::array<u32, 2> VeinVertexRows{4, 5};
 constexpr u32 VeinVertexBytes = 6 * 16;
 
@@ -656,6 +651,7 @@ bool FindMeshRange(u64 item, Scene::Header& header, MeshRange& range) {
 // The ring slot of one frame, which the CPU only writes, in order.
 struct Output {
     Scene::Header& header;
+    const Scene::Capacities& room;
     Scene::Marker* markers;
     Scene::Draw* draws;
     Scene::DrawCommand* commands;
@@ -692,7 +688,8 @@ Bones CaptureBones(Output& out, u64 item, const MeshRange& range) {
             return {out.palettes[i].second, count};
         }
     }
-    if (header.bone_rows + count * 3 > Scene::MaxBoneRows) {
+    if (header.bone_rows + count * 3 > out.room.bone_rows) {
+        header.full |= Scene::FullBones;
         header.lost_bones++;
         return {};
     }
@@ -714,7 +711,8 @@ PixelConstants CapturePixelConstants(Output& out, u64 item, u64 block, u64 overf
     if (constants == 0 || (constants != block && constants != overflow) || count == 0) {
         return {};
     }
-    if (header.pixel_rows + count > Scene::MaxPixelRows) {
+    if (header.pixel_rows + count > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
         header.lost_pixel_constants++;
         return {};
     }
@@ -809,7 +807,8 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     const u32 texture = FindItemTexture(item, category, *item_class);
     PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
     if (layout.transform && pixel.count != 0) {
-        if (pixel.first + Scene::GlowRows > Scene::MaxPixelRows) {
+        if (pixel.first + Scene::GlowRows > out.room.pixel_rows) {
+            header.full |= Scene::FullPixels;
             header.lost_pixel_constants++;
             pixel = {};
         } else {
@@ -837,7 +836,8 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
             header.bad_instances += instances - n;
             break;
         }
-        if (header.draws == Scene::MaxDraws) {
+        if (header.draws == out.room.draws) {
+            header.full |= Scene::FullDraws;
             header.overflow++;
             break;
         }
@@ -916,7 +916,8 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     const u32 texture = FindItemTexture(item, category, *item_class);
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
-        if (header.draws == Scene::MaxDraws) {
+        if (header.draws == out.room.draws) {
+            header.full |= Scene::FullDraws;
             header.overflow++;
             break;
         }
@@ -959,7 +960,11 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
     const Bones bones = vegetation ? Bones{} : CaptureBones(out, item, range);
     header.skinned_casters += bones.first != Scene::NoBones ? 1 : 0;
     const u32 first_caster = header.casters;
-    for (u32 n = 0; n < instances && header.casters < Scene::MaxCasters; n++) {
+    for (u32 n = 0; n < instances; n++) {
+        if (header.casters == out.room.casters) {
+            header.full |= Scene::FullCasters;
+            break;
+        }
         const Matrix world = Read<Matrix>(address + first + n * stride);
         if (!IsAffine(world)) {
             continue;
@@ -985,10 +990,14 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
         .first_instance = first_caster,
     };
     for (u32 c = 0; c < header.cascades; c++) {
-        if (((mask >> c) & 1) == 0 || header.cascade_commands[c] == Scene::MaxCasters) {
+        if (((mask >> c) & 1) == 0) {
             continue;
         }
-        Scene::DrawCommand* const commands = out.cascade_commands + c * Scene::MaxCasters;
+        if (header.cascade_commands[c] == out.room.casters) {
+            header.full |= Scene::FullCasters;
+            continue;
+        }
+        Scene::DrawCommand* const commands = out.cascade_commands + c * out.room.casters;
         std::memcpy(&commands[header.cascade_commands[c]++], &command, sizeof(command));
     }
     header.caster_items++;
@@ -1106,7 +1115,7 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     variant |= Read<u8>(packet + ExposureOn) != 0 ? Scene::CompositeExposure : 0;
     frame.composite = variant;
     header.composite = variant;
-    header.bloom_blurs = std::min(Read<u32>(g_module_base + BloomBlurs - ImageBase), MaxBloomBlurs);
+    header.bloom_blurs = Read<u32>(g_module_base + BloomBlurs - ImageBase);
     header.post_aa =
         Read<u32>(g_module_base + PostAntiAliasing - ImageBase) == PostAntiAliasingOn ? 1 : 0;
     header.exposure = exposure;
@@ -1135,7 +1144,7 @@ void CaptureSsao(u64 packet, Scene::Header& header) {
     header.projection_y = projection[5];
     header.ssao_radius = Read<float>(global(SsaoRadius));
     header.ssao_bias = Read<float>(global(SsaoBias));
-    header.ssao_blurs = std::min(Read<u32>(global(SsaoBlurs)), MaxSsaoBlurs);
+    header.ssao_blurs = Read<u32>(global(SsaoBlurs));
     const s32 edge = Read<s32>(global(SsaoEdge));
     header.ssao_edge = edge != 0 ? 65535.0f / static_cast<float>(edge) : 0.0f;
     header.ssao_strength = Read<float>(global(SsaoStrength));
@@ -1188,7 +1197,8 @@ void CapturePointLights(Output& out, u64 packet, u64 block, u64 overflow,
     if (constants == 0 || (constants != block && constants != overflow) || rows == 0) {
         return;
     }
-    if (header.pixel_rows + rows > Scene::MaxPixelRows) {
+    if (header.pixel_rows + rows > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
         header.lost_pixel_constants++;
         return;
     }
@@ -1208,8 +1218,11 @@ void CaptureCharacter(Output& out, u64 item, u64 address, u32 size, Extra& extra
     const u32 variant = Read<u16>(item + ItemVariant) & CharacterVariantBits;
     extra.flags |= (variant & CharacterLights) != 0 ? Scene::DrawLights : 0u;
     if ((variant & CharacterReflection) == 0 || pixel.count == 0 ||
-        size < (ReflectionWords.back() + 1) * 4 || pixel.first + pixel.count != header.pixel_rows ||
-        header.pixel_rows + Scene::ReflectionRows > Scene::MaxPixelRows) {
+        size < (ReflectionWords.back() + 1) * 4 || pixel.first + pixel.count != header.pixel_rows) {
+        return;
+    }
+    if (header.pixel_rows + Scene::ReflectionRows > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
         return;
     }
     const u64 texture = Read<u64>(item + ReflectionTexture);
@@ -1287,7 +1300,8 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     if (!IsWorldViewProj(world_view_proj, inverse, position)) {
         return false;
     }
-    if (header.draws == Scene::MaxDraws) {
+    if (header.draws == out.room.draws) {
+        header.full |= Scene::FullDraws;
         header.overflow++;
         return false;
     }
@@ -1295,7 +1309,8 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
         return false;
     }
     const u32 row_count = smoke ? Scene::SmokeRows : Scene::EffectRows;
-    if (header.pixel_rows + row_count > Scene::MaxPixelRows) {
+    if (header.pixel_rows + row_count > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
         header.lost_pixel_constants++;
         return false;
     }
@@ -1360,11 +1375,13 @@ bool CaptureVein(Output& out, u64 item, const Inverse& inverse, u64 block, u64 o
         !FindMeshRange(item, header, range)) {
         return false;
     }
-    if (header.draws == Scene::MaxDraws) {
+    if (header.draws == out.room.draws) {
+        header.full |= Scene::FullDraws;
         header.overflow++;
         return false;
     }
-    if (header.pixel_rows + Scene::VeinRows > Scene::MaxPixelRows) {
+    if (header.pixel_rows + Scene::VeinRows > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
         header.lost_pixel_constants++;
         return false;
     }
@@ -1392,44 +1409,31 @@ bool CaptureVein(Output& out, u64 item, const Inverse& inverse, u64 block, u64 o
     };
     const u32 first_draw = header.draws;
     std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
-    Extend(header.effects[1], header.commands);
+    Extend(header.veins, header.commands);
     WriteCommand(out, range, first_draw);
     return true;
 }
 
-// The vein items of the render queue's keys first to end, which the transparents draw before the
-// list after them, then the effect lists' effect material items, a draw each, in the order the
-// frame draws them, and their states. FUN_006707e0 leaves the blend as it was for a mode past 6;
-// each list's pass sets mode 0 first.
+// The vein items of the render queue's keys first to end, the last commands of the queue's
+// (Scene::Header::veins), then the effect lists' effect material items, a draw each, in the order
+// the frame draws them, and their states. FUN_006707e0 leaves the blend as it was for a mode past
+// 6; each list's pass sets mode 0 first.
 void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_vein, u32 end_vein,
                     const Inverse& inverse, u64 block, u64 overflow) {
     Scene::Header& header = out.header;
+    for (u32 i = first_vein; i < end_vein; i++) {
+        const u64 key = Read<u64>(keys + i * 8ull);
+        const u64 item = items + ((key >> 32) << 4);
+        if (((key >> 24) & 0xff) == VeinCategory && IsVein(item) &&
+            !CaptureVein(out, item, inverse, block, overflow)) {
+            header.lost_effects++;
+        }
+    }
     header.queue_commands = header.commands;
     std::array<EffectEntry, std::ranges::max(EffectCapacities)> entries;
     // The normal map slot 2 holds through the lists, none before the first smoke draw's.
     u64 normal_map = 0;
-    const auto room = [&] {
-        if (header.commands - header.queue_commands < Scene::MaxEffects) {
-            return true;
-        }
-        header.lost_effects++;
-        return false;
-    };
     for (u32 l = 0; l < Scene::EffectLists; l++) {
-        for (u32 i = first_vein; l == 1 && i < end_vein; i++) {
-            const u64 key = Read<u64>(keys + i * 8ull);
-            const u64 item = items + ((key >> 32) << 4);
-            if (((key >> 24) & 0xff) != VeinCategory || !IsVein(item) || !room()) {
-                continue;
-            }
-            const u32 command = header.commands;
-            if (!CaptureVein(out, item, inverse, block, overflow)) {
-                header.lost_effects++;
-                continue;
-            }
-            header.effect_states[command - header.queue_commands] =
-                static_cast<u8>(VeinBlend * Scene::EffectDepthModes + VeinDepthMode);
-        }
         const u64 list = packet + EffectListOffsets[l];
         const u64 first = Read<u64>(list + 8);
         const u32 count =
@@ -1448,9 +1452,6 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_vein
             const u32 mode = Read<u16>(item + (smoke ? SmokeBlend : EffectBlend));
             blend = mode < Scene::EffectBlendModes ? mode : blend;
             const u32 command = header.commands;
-            if (!room()) {
-                continue;
-            }
             if (!CaptureEffect(out, item, l, inverse, block, overflow, normal_map)) {
                 header.lost_effects++;
                 continue;
@@ -1484,11 +1485,13 @@ void Capture(u64 packet, u64 renderer) {
         g_mesh_items = CheckMeshItems();
     }
     PublishPending();
-    u8* const slot = SceneRing::Begin();
+    Scene::Layout layout;
+    u8* const slot = SceneRing::Begin(layout);
     if (slot == nullptr) {
         return;
     }
     Scene::Header header{};
+    header.layout = layout;
     header.view_proj = Read<Matrix>(packet + ViewProj);
     Inverse inverse{};
     if (Invert(header.view_proj, inverse)) {
@@ -1510,14 +1513,14 @@ void Capture(u64 packet, u64 renderer) {
     CaptureSky(packet, frame, header);
     Output out{
         .header = header,
+        .room = layout.size,
         .markers = reinterpret_cast<Scene::Marker*>(slot),
-        .draws = reinterpret_cast<Scene::Draw*>(slot + Scene::DrawsOffset),
-        .commands = reinterpret_cast<Scene::DrawCommand*>(slot + Scene::CommandsOffset),
-        .casters = reinterpret_cast<Scene::Draw*>(slot + Scene::CasterDrawsOffset),
-        .cascade_commands =
-            reinterpret_cast<Scene::DrawCommand*>(slot + Scene::CasterCommandsOffset),
-        .bone_rows = slot + Scene::BonesOffset,
-        .pixel_rows = slot + Scene::PixelOffset,
+        .draws = reinterpret_cast<Scene::Draw*>(slot + layout.draws),
+        .commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.commands),
+        .casters = reinterpret_cast<Scene::Draw*>(slot + layout.caster_draws),
+        .cascade_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.caster_commands),
+        .bone_rows = slot + layout.bones,
+        .pixel_rows = slot + layout.pixels,
     };
     g_drawn = {};
     g_not_drawn = {};
@@ -1599,7 +1602,8 @@ void Capture(u64 packet, u64 renderer) {
         if (const MeshItemClass* const item_class = FindClass(item)) {
             header.mesh_items++;
             MeshRange range;
-            if (header.draws == Scene::MaxDraws) {
+            if (header.draws == out.room.draws) {
+                header.full |= Scene::FullDraws;
                 header.overflow++;
             } else if (FindMeshRange(item, header, range)) {
                 const u32 first_draw = header.draws;
@@ -1628,7 +1632,7 @@ void Capture(u64 packet, u64 renderer) {
     for (u32 c = 0; c < header.cascades; c++) {
         frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;
     }
-    std::memcpy(slot + Scene::FrameOffset, &frame, sizeof(frame));
+    std::memcpy(slot + layout.frame, &frame, sizeof(frame));
     g_pending_header = header;
     g_pending_slot = slot;
     Particles::Begin(slot, &g_pending_header);
@@ -1708,10 +1712,11 @@ void Report(u64 packet) {
                  "{} of {}, commands {} of {}, caster draws {} of {}, commands in a cascade {} of "
                  "{}, bone rows {} of {}, material rows {} of {}; the most a frame dropped: {} "
                  "draws, {} casters, {} skins, {} materials",
-                 p.draws, Scene::MaxDraws, p.commands, Scene::MaxDraws, p.casters,
-                 Scene::MaxCasters, p.cascade_commands, Scene::MaxCasters, p.bone_rows,
-                 Scene::MaxBoneRows, p.pixel_rows, Scene::MaxPixelRows, p.lost_draws,
-                 p.lost_casters, p.lost_bones, p.lost_pixel_constants);
+                 p.draws, g_last.layout.size.draws, p.commands, g_last.layout.size.draws, p.casters,
+                 g_last.layout.size.casters, p.cascade_commands, g_last.layout.size.casters,
+                 p.bone_rows, g_last.layout.size.bone_rows, p.pixel_rows,
+                 g_last.layout.size.pixel_rows, p.lost_draws, p.lost_casters, p.lost_bones,
+                 p.lost_pixel_constants);
         LOG_INFO(Render_Vulkan,
                  "GRRport: look: composite variant {:#x}, {} bloom blurs, anti-aliasing {}; "
                  "exposure {} x {}; "
@@ -1760,11 +1765,13 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
 // frame has no 3D scene.
 void PS4_SYSV_ABI OnScreenPassBegin(u32, const Hooks::Registers*, u64) {
     if (g_pending_slot == nullptr) {
-        u8* const slot = SceneRing::Begin();
+        Scene::Layout layout;
+        u8* const slot = SceneRing::Begin(layout);
         if (slot == nullptr) {
             return;
         }
         g_pending_header = {};
+        g_pending_header.layout = layout;
         g_pending_header.screen_only = 1;
         g_pending_slot = slot;
     }

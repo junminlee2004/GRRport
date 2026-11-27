@@ -8,19 +8,22 @@
 
 // The slots the game's draw thread writes each frame's scene into and the render thread draws
 // from. The GPU reads a slot in place. The draw thread never waits: when no slot is free, its
-// frame is skipped.
+// frame is skipped. The render thread offers a larger ring when a frame needs more room; the draw
+// thread takes it up at its next frame, and frames written in an earlier ring are not taken.
 namespace GrrPort::Grr::SceneRing {
 
 // The renderer's frames in flight (at most 3) each hold one; one more is written, one waits.
 inline constexpr u32 Slots = 5;
-inline constexpr u64 SlotBytes = 6_MB;
-static_assert(Scene::PacketBytes <= SlotBytes);
 
-/// Hands the ring's memory to the draw thread: Slots slots of SlotBytes, mapped at cpu.
-void Attach(u8* cpu);
+/// Render thread: a ring of Slots slots of layout.bytes, mapped at cpu, for the draw thread to
+/// take up at its next Begin. Not again before TakenUp.
+void Offer(u8* cpu, const Scene::Layout& layout);
 
-/// Draw thread: a free slot to write this frame's scene into, or null.
-u8* Begin();
+/// Render thread: the draw thread writes into the ring last offered, no longer into an earlier one.
+bool TakenUp();
+
+/// Draw thread: a free slot to write this frame's scene into, and its layout, or null.
+u8* Begin(Scene::Layout& layout);
 
 /// Draw thread: the slot Begin returned holds frame's scene, described by header.
 void Publish(u64 frame, const Scene::Header& header);

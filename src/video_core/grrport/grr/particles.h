@@ -26,7 +26,10 @@ void Begin(u8* slot, Scene::Header* header);
 
 /// Render thread: the set and the pipelines, which draw in overlay_pass's kind; ring holds the
 /// scene ring's slots.
-bool Create(const Device& device, vk::RenderPass overlay_pass, vk::Buffer ring);
+bool Create(const Device& device, vk::RenderPass overlay_pass);
+
+/// Render thread: points the particles' set at ring.
+void Rebind(vk::Buffer ring);
 
 /// Render thread, inside the pass over the scene with its viewport set: the packet's particles,
 /// at offset in the ring. Leaves its own pipeline and sets bound.

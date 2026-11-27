@@ -137,6 +137,12 @@ constexpr std::array<EffectBlend, Scene::EffectBlendModes> EffectBlends{{
 constexpr u32 EffectTests = 3;
 constexpr u32 EffectPipelines = Scene::EffectBlendModes * 2 * EffectTests;
 
+// The scene ring's uses: per-instance draws, indirect commands, the frame's constants, the bones,
+// materials, 2D and particle data.
+constexpr vk::BufferUsageFlags RingUsage =
+    vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eIndirectBuffer |
+    vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eStorageBuffer;
+
 // The pipeline of an effect's state (Scene::Header::effect_states).
 u32 EffectPipeline(u32 state) {
     const u32 depth = state % Scene::EffectDepthModes;
@@ -230,6 +236,8 @@ private:
     void RecordAntiAliasing(vk::CommandBuffer cmd);
     void RecordPresent(vk::CommandBuffer cmd, u32 image);
     bool Recreate();
+    void WriteRingDescriptors();
+    bool GrowRing(const Scene::Capacities& wanted);
     vk::Framebuffer Framebuffer(u32 image);
     void Frame(const SceneRing::Packet& packet);
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, const SceneRing::Packet& packet);
@@ -239,6 +247,12 @@ private:
     Device d;
     std::unique_ptr<Memory> memory;
     Buffer ring;
+    // The ring's layout; the ring it replaced, freed once the draw thread no longer writes it; the
+    // device's largest storage buffer range.
+    Scene::Layout ring_layout = Scene::MakeLayout({});
+    Buffer old_ring;
+    u64 max_storage_range = 0;
+    bool ring_full_logged = false;
     std::unique_ptr<Swapchain> swapchain;
     Image depth;
     // The scene's targets and their framebuffer, the pass that draws the scene into them; after
@@ -1183,15 +1197,6 @@ bool Thread::CreateComposite() {
         return false;
     }
     composite_set = sets[0];
-    const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
-    const vk::WriteDescriptorSet write{
-        .dstSet = composite_set,
-        .dstBinding = 2,
-        .descriptorCount = 1,
-        .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
-        .pBufferInfo = &frame_info,
-    };
-    d.device.updateDescriptorSets(write, {}, dl);
     composite_layout =
         d.device
             .createPipelineLayout({.setLayoutCount = 1, .pSetLayouts = &composite_set_layout},
@@ -1273,15 +1278,6 @@ bool Thread::CreateSky() {
         return false;
     }
     sky_set = sets[0];
-    const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
-    const vk::WriteDescriptorSet write{
-        .dstSet = sky_set,
-        .dstBinding = 3,
-        .descriptorCount = 1,
-        .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
-        .pBufferInfo = &frame_info,
-    };
-    d.device.updateDescriptorSets(write, {}, dl);
     sky_layout = d.device
                      .createPipelineLayout({.setLayoutCount = 1, .pSetLayouts = &sky_set_layout},
                                            nullptr, dl)
@@ -1457,45 +1453,119 @@ bool Thread::CreateShadows() {
         return false;
     }
     frame_set = sets[0];
-    const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
-    const vk::DescriptorBufferInfo bones_info{ring.buffer, 0, Scene::MaxBoneRows * 16ull};
-    const vk::DescriptorBufferInfo pixel_info{ring.buffer, 0, Scene::MaxPixelRows * 16ull};
     const vk::DescriptorImageInfo shadow_info{
         .sampler = shadow_sampler,
         .imageView = shadow_map.view,
         .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
     };
-    const std::array writes{
-        vk::WriteDescriptorSet{
-            .dstSet = frame_set,
-            .dstBinding = 0,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
-            .pBufferInfo = &frame_info,
-        },
-        vk::WriteDescriptorSet{
-            .dstSet = frame_set,
-            .dstBinding = 1,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-            .pImageInfo = &shadow_info,
-        },
-        vk::WriteDescriptorSet{
-            .dstSet = frame_set,
-            .dstBinding = 2,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
-            .pBufferInfo = &bones_info,
-        },
-        vk::WriteDescriptorSet{
-            .dstSet = frame_set,
-            .dstBinding = 3,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
-            .pBufferInfo = &pixel_info,
-        },
+    const vk::WriteDescriptorSet write{
+        .dstSet = frame_set,
+        .dstBinding = 1,
+        .descriptorCount = 1,
+        .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+        .pImageInfo = &shadow_info,
     };
-    d.device.updateDescriptorSets(writes, {}, dl);
+    d.device.updateDescriptorSets(write, {}, dl);
+    return true;
+}
+
+// Points every set that reads the scene ring at it, with ranges its layout's rooms need.
+void Thread::WriteRingDescriptors() {
+    const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
+    const vk::DescriptorBufferInfo bones_info{ring.buffer, 0, ring_layout.size.bone_rows * 16ull};
+    const vk::DescriptorBufferInfo pixel_info{ring.buffer, 0, ring_layout.size.pixel_rows * 16ull};
+    const auto buffer = [](vk::DescriptorSet set, u32 binding, vk::DescriptorType type,
+                           const vk::DescriptorBufferInfo& info) {
+        return vk::WriteDescriptorSet{.dstSet = set,
+                                      .dstBinding = binding,
+                                      .descriptorCount = 1,
+                                      .descriptorType = type,
+                                      .pBufferInfo = &info};
+    };
+    using Type = vk::DescriptorType;
+    const std::array writes{
+        buffer(frame_set, 0, Type::eUniformBufferDynamic, frame_info),
+        buffer(frame_set, 2, Type::eStorageBufferDynamic, bones_info),
+        buffer(frame_set, 3, Type::eStorageBufferDynamic, pixel_info),
+        buffer(composite_set, 2, Type::eUniformBufferDynamic, frame_info),
+        buffer(sky_set, 3, Type::eUniformBufferDynamic, frame_info),
+    };
+    d.device.updateDescriptorSets(writes, {}, d.dispatch);
+    Screen::Rebind(ring.buffer, ring_layout);
+    Particles::Rebind(ring.buffer);
+}
+
+// The rooms the frames after header's need: each one it overflowed, or filled more than half of,
+// doubled until it holds twice what the frame used.
+Scene::Capacities Wanted(const Scene::Header& header) {
+    Scene::Capacities c = header.layout.size;
+    const auto grow = [](u32& room, u64 used, bool full) {
+        if (full) {
+            room *= 2;
+        }
+        while (used * 2 > room) {
+            room *= 2;
+        }
+    };
+    grow(c.draws, std::max(header.draws, header.commands), header.full & Scene::FullDraws);
+    grow(c.casters, std::max(header.casters, std::ranges::max(header.cascade_commands)),
+         header.full & Scene::FullCasters);
+    grow(c.bone_rows, header.bone_rows, header.full & Scene::FullBones);
+    grow(c.pixel_rows, header.pixel_rows, header.full & Scene::FullPixels);
+    grow(c.screen_draws, header.screen_draws, header.full & Scene::FullScreenDraws);
+    grow(c.screen_words, header.screen_words, header.full & Scene::FullScreenWords);
+    return c;
+}
+
+// When a frame needs more room than its slot's (wanted, Wanted): a ring with that room, which the
+// draw thread takes up at its next frame. The GPU is drained first, so no frame reads the old ring
+// again, and the sets that read the ring are pointed at the new one. Its slots stay 4 GB at most
+// (dynamic offsets are 32 bits) and each room within the device's storage buffer range. False
+// when it did not grow.
+bool Thread::GrowRing(const Scene::Capacities& wanted) {
+    if (old_ring.buffer && SceneRing::TakenUp()) {
+        memory->Destroy(old_ring);
+    }
+    if (wanted == ring_layout.size || old_ring.buffer) {
+        return false;
+    }
+    const Scene::Layout grown = Scene::MakeLayout(wanted);
+    const u64 bytes = SceneRing::Slots * grown.bytes;
+    Buffer bigger;
+    if (bytes <= (1ull << 32) && wanted.bone_rows * 16ull <= max_storage_range &&
+        wanted.pixel_rows * 16ull <= max_storage_range &&
+        wanted.screen_words * 4ull <= max_storage_range) {
+        bigger = memory->CreateBuffer(bytes, RingUsage, Placement::Upload);
+    }
+    if (bigger.mapped == nullptr) {
+        if (bigger.buffer) {
+            memory->Destroy(bigger);
+        }
+        if (!ring_full_logged) {
+            ring_full_logged = true;
+            LOG_WARNING(Render_Vulkan, "GRRport: the scene ring cannot grow to {} MB", bytes >> 20);
+        }
+        return false;
+    }
+    const auto& dl = d.dispatch;
+    (void)d.queue.waitIdle(dl);
+    for (Slot& slot : slots) {
+        if (slot.scene != SceneRing::Slots) {
+            SceneRing::Release(slot.scene);
+            slot.scene = SceneRing::Slots;
+        }
+        completed = std::max(completed, slot.frame);
+    }
+    old_ring = ring;
+    ring = bigger;
+    ring_layout = grown;
+    WriteRingDescriptors();
+    SceneRing::Offer(ring.mapped, ring_layout);
+    LOG_INFO(Render_Vulkan,
+             "GRRport: the scene ring grew to {} MB: room for {} draws, {} caster draws, {} bone "
+             "rows, {} material rows, {} 2D draws and {} 2D words a frame",
+             ring.size >> 20, wanted.draws, wanted.casters, wanted.bone_rows, wanted.pixel_rows,
+             wanted.screen_draws, wanted.screen_words);
     return true;
 }
 
@@ -1527,12 +1597,13 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         .maxDepth = 1.0f,
     };
     const vk::Rect2D area{.extent = {ShadowSize, ShadowSize}};
+    const Scene::Layout& where = header.layout;
     const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
-    const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + Scene::CasterDrawsOffset};
+    const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + where.caster_draws};
     const std::array sets{Textures::Set(), frame_set};
-    const std::array<u32, 3> frame_offsets{static_cast<u32>(packet.offset + Scene::FrameOffset),
-                                           static_cast<u32>(packet.offset + Scene::BonesOffset),
-                                           static_cast<u32>(packet.offset + Scene::PixelOffset)};
+    const std::array<u32, 3> frame_offsets{static_cast<u32>(packet.offset + where.frame),
+                                           static_cast<u32>(packet.offset + where.bones),
+                                           static_cast<u32>(packet.offset + where.pixels)};
     for (u32 c = 0; c < header.cascades; c++) {
         // The mesh pass reads no layer of a cascade without casters.
         if (header.cascade_commands[c] == 0) {
@@ -1557,10 +1628,9 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         const Constants constants{.matrix = header.cascade_view_proj[c], .eye = header.eye};
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
                           &constants, dl);
-        cmd.drawIndexedIndirect(ring.buffer,
-                                packet.offset + Scene::CasterCommandsOffset +
-                                    c * Scene::CascadeCommandsBytes,
-                                header.cascade_commands[c], sizeof(Scene::DrawCommand), dl);
+        cmd.drawIndexedIndirect(
+            ring.buffer, packet.offset + where.caster_commands + c * where.cascade_commands_bytes,
+            header.cascade_commands[c], sizeof(Scene::DrawCommand), dl);
         cmd.endRenderPass(dl);
     }
 }
@@ -1853,11 +1923,8 @@ bool Thread::Init() {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory allocator for the renderer");
         return false;
     }
-    ring = memory->CreateBuffer(
-        SceneRing::Slots * SceneRing::SlotBytes,
-        vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eIndirectBuffer |
-            vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eStorageBuffer,
-        Placement::Upload);
+    max_storage_range = d.gpu.getProperties(dl).limits.maxStorageBufferRange;
+    ring = memory->CreateBuffer(SceneRing::Slots * ring_layout.bytes, RingUsage, Placement::Upload);
     if (ring.mapped == nullptr) {
         LOG_ERROR(Render_Vulkan, "GRRport: no scene ring");
         return false;
@@ -1866,7 +1933,7 @@ bool Thread::Init() {
     serial = std::getenv("GRRPORT_SERIAL") != nullptr;
     debug_lines = std::getenv("GRRPORT_DEBUG_LINES") != nullptr;
     if (!Meshes::Create(d, *memory, slot_count) || !Textures::Create(d, *memory, slot_count) ||
-        !Screen::Create(d, *memory, ring.buffer) || !Exposure::Create(d, *memory, slot_count) ||
+        !Screen::Create(d, *memory) || !Exposure::Create(d, *memory, slot_count) ||
         !CreateShadows()) {
         return false;
     }
@@ -1878,8 +1945,7 @@ bool Thread::Init() {
     }
     // Every pipeline is built before the first frame.
     if (!CreateRenderPass() || !Ssao::Create(d, *memory, fog_pass) ||
-        !Dof::Create(d, *memory, overlay_pass) ||
-        !Particles::Create(d, overlay_pass, ring.buffer) ||
+        !Dof::Create(d, *memory, overlay_pass) || !Particles::Create(d, overlay_pass) ||
         !ImGuiRelay::StartGrr(d, *memory, composite_pass) || !CreatePipelines() ||
         !CreateTargets()) {
         return false;
@@ -1911,7 +1977,8 @@ bool Thread::Init() {
     if (!CreateDelay()) {
         return false;
     }
-    SceneRing::Attach(ring.mapped);
+    WriteRingDescriptors();
+    SceneRing::Offer(ring.mapped, ring_layout);
     const vk::Extent2D extent = swapchain->Extent();
     LOG_INFO(Render_Vulkan,
              "GRRport: renderer window {}x{}, {}; scene ring {} MB; {} frames in flight{}; GPU "
@@ -2124,13 +2191,14 @@ Scene::CommandRange Within(const Scene::Header& header, Scene::CommandRange rang
 void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                         const Constants& constants) {
     const auto& dl = d.dispatch;
+    const Scene::Layout& where = packet.header->layout;
     const std::array sets{Textures::Set(), frame_set};
-    const std::array<u32, 3> frame_offsets{static_cast<u32>(packet.offset + Scene::FrameOffset),
-                                           static_cast<u32>(packet.offset + Scene::BonesOffset),
-                                           static_cast<u32>(packet.offset + Scene::PixelOffset)};
+    const std::array<u32, 3> frame_offsets{static_cast<u32>(packet.offset + where.frame),
+                                           static_cast<u32>(packet.offset + where.bones),
+                                           static_cast<u32>(packet.offset + where.pixels)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets, dl);
     const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
-    const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + Scene::DrawsOffset};
+    const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + where.draws};
     cmd.bindVertexBuffers(0, buffers, offsets, dl);
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
     cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants), &constants,
@@ -2141,7 +2209,7 @@ void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet
                           Scene::CommandRange range) {
     if (range.count != 0) {
         cmd.drawIndexedIndirect(ring.buffer,
-                                packet.offset + Scene::CommandsOffset +
+                                packet.offset + packet.header->layout.commands +
                                     range.first * sizeof(Scene::DrawCommand),
                                 range.count, sizeof(Scene::DrawCommand), d.dispatch);
     }
@@ -2214,7 +2282,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     };
     const auto draw_sky = [&](vk::Pipeline pipeline) {
-        const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
+        const u32 frame_offset = static_cast<u32>(packet.offset + header.layout.frame);
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, sky_layout, 0, sky_set,
                                frame_offset, dl);
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
@@ -2238,7 +2306,8 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         BindMeshes(cmd, packet, constants);
         DrawCommands(cmd, packet, cloud_commands);
     }
-    if (header.commands > header.queue_commands) {
+    const bool effect_draws = header.commands > header.queue_commands || header.veins.count != 0;
+    if (effect_draws) {
         BindMeshes(cmd, packet, constants);
     }
     for (u32 l = 0; l < Scene::LateEffects; l++) {
@@ -2255,9 +2324,15 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             Dof::Record(cmd, header);
             begin(overlay_second_pass, overlay_framebuffer);
             Dof::RecordApply(cmd, header);
-            if (header.commands > header.queue_commands) {
+            if (effect_draws) {
                 BindMeshes(cmd, packet, constants);
             }
+        }
+        // Kat's veins, which the transparents draw before the list after them.
+        if (l == 1 && header.veins.count != 0) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                             effects[EffectPipeline(Scene::VeinEffectState)], dl);
+            DrawCommands(cmd, packet, Within(header, header.veins));
         }
         DrawEffects(cmd, packet, Within(header, header.effects[l]), effects);
     }
@@ -2398,10 +2473,11 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             Scene::CommandRange range;
             vk::Pipeline pipeline;
         };
-        std::array<Apart, 3> apart{{
+        std::array<Apart, 4> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
+            {Within(header, header.veins), {}},
         }};
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
         u32 next = 0;
@@ -2646,7 +2722,7 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, post ? composite_post : composite, dl);
-    const u32 frame_offset = static_cast<u32>(packet.offset + Scene::FrameOffset);
+    const u32 frame_offset = static_cast<u32>(packet.offset + packet.header->layout.frame);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0, composite_set,
                            frame_offset, dl);
     cmd.draw(3, 1, 0, 0, dl);
@@ -2821,7 +2897,18 @@ void Thread::Run() {
         }
         not_drawn += packet.frame - seen - 1;
         seen = packet.frame;
+        // Read before Frame, which may hand the slot back.
+        const Scene::Header& header = *packet.header;
+        const Scene::Capacities wanted =
+            header.layout.size == ring_layout.size ? Wanted(header) : ring_layout.size;
+        // A frame that found a room full is not drawn once the ring has grown: the frame before
+        // stays on screen, and the next frames have the room.
+        if (header.full != 0 && GrowRing(wanted)) {
+            SceneRing::Release(packet.slot);
+            continue;
+        }
         Frame(packet);
+        GrowRing(wanted);
         if (frames >= ReportFrames) {
             Report();
         }

@@ -87,12 +87,10 @@ inline constexpr u32 GlowRows = 4;
 /// (frame packet +0x4a30, FUN_006769c0), after the transparents (+0x4a00, FUN_00676120), after
 /// the distortion (+0x4a10, FUN_00676780) and after the composite and the anti-aliasing (+0x4a20,
 /// FUN_006768a0: over the screen, as the fly-in's JAPAN Studio logo). FUN_0066a710 makes room for
-/// 512, 512, 64 and 8 items in them; the renderer for 64 vein items more (the render queue's
-/// G_CH_Vein, which the transparents draw before the list after them), effects past the room left
-/// out.
+/// 512, 512, 64 and 8 items in them.
 inline constexpr u32 EffectLists = 4;
 inline constexpr u32 LateEffects = 3;
-inline constexpr u32 MaxEffects = 512 + 512 + 64 + 8 + 64;
+inline constexpr u32 MaxEffects = 512 + 512 + 64 + 8;
 /// An effect's pixel rows: its pixel constants (the alpha reference, the fresnel's two borders,
 /// the colour scale), then of its vertex constants the texture coordinates' transform (rows 4, 5
 /// and 7), the colour (row 8) and the eye in the mesh's space (row 9, y to w).
@@ -112,6 +110,9 @@ inline constexpr u32 VeinRows = 3;
 /// (FUN_01252a50, 0 to 7).
 inline constexpr u32 EffectBlendModes = 7;
 inline constexpr u32 EffectDepthModes = 8;
+/// Kat's veins' state (G_CH_Vein, drawn by FUN_012d6c00): blend mode 3, the depth untested, back
+/// faces culled.
+inline constexpr u32 VeinEffectState = 3 * EffectDepthModes + 1;
 
 /// VkDrawIndexedIndirectCommand.
 struct DrawCommand {
@@ -174,26 +175,9 @@ struct FrameConstants {
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
-/// The queue holds at most this many keys (FUN_006705a0).
+/// The game's queue holds at most this many keys (FUN_0066a5c0 writes none past them).
 inline constexpr u32 MaxMarkers = 0x8000;
-inline constexpr u32 MaxDraws = 8192;
-/// Caster draws hold World in place of World * ViewProj.
-inline constexpr u32 MaxCasters = 4096;
-inline constexpr u64 DrawsOffset = MaxMarkers * sizeof(Marker);
-inline constexpr u64 CommandsOffset = DrawsOffset + MaxDraws * sizeof(Draw);
-inline constexpr u64 FrameOffset =
-    (CommandsOffset + MaxDraws * sizeof(DrawCommand) + 255) & ~255ull;
-inline constexpr u64 CasterDrawsOffset = FrameOffset + 1024;
-inline constexpr u64 CasterCommandsOffset = CasterDrawsOffset + MaxCasters * sizeof(Draw);
-/// The commands of cascade c start at CasterCommandsOffset + c * CascadeCommandsBytes.
-inline constexpr u64 CascadeCommandsBytes = MaxCasters * sizeof(DrawCommand);
-/// The frame's bones: 3 rows of 4 floats each, a 3 x 4 matrix that maps a column vector.
-inline constexpr u32 MaxBoneRows = 0x10000;
-inline constexpr u64 BonesOffset =
-    (CasterCommandsOffset + MaxCascades * CascadeCommandsBytes + 255) & ~255ull;
-/// The frame's pixel rows: the pixel constants of the items drawn (their material), 4 floats a row.
-inline constexpr u32 MaxPixelRows = 0x4000;
-inline constexpr u64 PixelOffset = BonesOffset + MaxBoneRows * 16ull;
+static_assert(sizeof(FrameConstants) <= 1024);
 
 /// The 2D pass (FUN_00467a20, after the 3D frame): the game's draws through its device wrapper
 /// (FUN_00413d30, FUN_004142c0) with the programs the renderer ports, the Screen and ComicDemo
@@ -289,14 +273,6 @@ inline constexpr u32 ScreenWidth = 1920;
 inline constexpr u32 ScreenHeight = 1080;
 inline constexpr u32 MaskWidth = 960;
 inline constexpr u32 MaskHeight = 544;
-/// Room for a frame's 2D draws and their data (01-spectrum-methodology.md section 9: the route's
-/// peaks are 42 draws and about 13,000 words).
-inline constexpr u32 MaxScreenDraws = 1024;
-inline constexpr u32 ScreenWords = 256 * 1024;
-inline constexpr u64 ScreenDrawsOffset = (PixelOffset + MaxPixelRows * 16ull + 255) & ~255ull;
-inline constexpr u64 ScreenCallsOffset = ScreenDrawsOffset + MaxScreenDraws * sizeof(ScreenDraw);
-inline constexpr u64 ScreenDataOffset =
-    (ScreenCallsOffset + MaxScreenDraws * sizeof(ScreenCall) + 255) & ~255ull;
 /// A particle emitter's draw (JfParticle, FUN_006a63c0): its quads (the game's index buffer
 /// 0x22fbdf0 makes each 4 vertices the triangles 0 1 2 and 0 2 3), the word of its first vertex in
 /// the particle data (ParticleVertexWords each: the position and the z offset as 4 floats, the
@@ -328,11 +304,76 @@ inline constexpr u32 MaxParticleQuads = 1024;
 inline constexpr u32 MaxParticleDraws = 1024;
 inline constexpr u32 ParticleWords =
     MaxParticleQuads * 4 * ParticleVertexWords + MaxParticleDraws * ParticleConstantWords;
-inline constexpr u64 ParticleDrawsOffset = (ScreenDataOffset + ScreenWords * 4ull + 255) & ~255ull;
-inline constexpr u64 ParticleDataOffset =
-    ParticleDrawsOffset + MaxParticleDraws * sizeof(ParticleDraw);
-inline constexpr u64 PacketBytes = ParticleDataOffset + ParticleWords * 4ull;
-static_assert(sizeof(FrameConstants) <= CasterDrawsOffset - FrameOffset);
+
+/// The room a ring slot has for the records whose count the game does not bound: draws, one per
+/// drawn instance (and as many indirect commands); shadow caster draws, which hold World in place
+/// of World * ViewProj (and as many commands a cascade); bone rows (3 rows of 4 floats a bone, a
+/// 3 x 4 matrix that maps a column vector); pixel rows (the pixel constants of the items drawn,
+/// their material, 4 floats a row); 2D draws (ScreenDraw, ScreenCall) and the words of their data.
+/// The first room; the renderer doubles one when a frame overflowed it or filled more than half of
+/// it, and the following frames have that room.
+struct Capacities {
+    u32 draws = 8192;
+    u32 casters = 4096;
+    u32 bone_rows = 0x10000;
+    u32 pixel_rows = 0x4000;
+    u32 screen_draws = 1024;
+    u32 screen_words = 256 * 1024;
+    bool operator==(const Capacities&) const = default;
+};
+
+/// Where a slot's records lie for its capacities, in bytes from the slot's start: the markers, the
+/// draws, their commands, the frame's constants, the caster draws, the casters' commands (those of
+/// cascade c from caster_commands + c * cascade_commands_bytes), the bone rows, the pixel rows, the
+/// 2D draws, their calls and data, the particle draws and data; and the slot's size.
+struct Layout {
+    Capacities size;
+    u64 draws;
+    u64 commands;
+    u64 frame;
+    u64 caster_draws;
+    u64 caster_commands;
+    u64 cascade_commands_bytes;
+    u64 bones;
+    u64 pixels;
+    u64 screen_draws;
+    u64 screen_calls;
+    u64 screen_data;
+    u64 particle_draws;
+    u64 particle_data;
+    u64 bytes;
+};
+
+constexpr u64 Align256(u64 value) {
+    return (value + 255) & ~255ull;
+}
+
+constexpr Layout MakeLayout(const Capacities& c) {
+    Layout l{.size = c};
+    l.draws = MaxMarkers * sizeof(Marker);
+    l.commands = l.draws + u64{c.draws} * sizeof(Draw);
+    l.frame = Align256(l.commands + u64{c.draws} * sizeof(DrawCommand));
+    l.caster_draws = l.frame + 1024;
+    l.caster_commands = l.caster_draws + u64{c.casters} * sizeof(Draw);
+    l.cascade_commands_bytes = u64{c.casters} * sizeof(DrawCommand);
+    l.bones = Align256(l.caster_commands + MaxCascades * l.cascade_commands_bytes);
+    l.pixels = Align256(l.bones + u64{c.bone_rows} * 16);
+    l.screen_draws = Align256(l.pixels + u64{c.pixel_rows} * 16);
+    l.screen_calls = l.screen_draws + u64{c.screen_draws} * sizeof(ScreenDraw);
+    l.screen_data = Align256(l.screen_calls + u64{c.screen_draws} * sizeof(ScreenCall));
+    l.particle_draws = Align256(l.screen_data + u64{c.screen_words} * 4);
+    l.particle_data = l.particle_draws + MaxParticleDraws * sizeof(ParticleDraw);
+    l.bytes = Align256(l.particle_data + ParticleWords * 4ull);
+    return l;
+}
+
+/// The rooms a frame found full (Header::full).
+inline constexpr u32 FullDraws = 1;
+inline constexpr u32 FullCasters = 2;
+inline constexpr u32 FullBones = 4;
+inline constexpr u32 FullPixels = 8;
+inline constexpr u32 FullScreenDraws = 16;
+inline constexpr u32 FullScreenWords = 32;
 
 /// A range of the frame's indirect commands.
 struct CommandRange {
@@ -360,6 +401,9 @@ struct Header {
     u32 bloom_blurs = 0;
     /// Frames whose light constants are not in the frame's constant memory.
     u32 no_light = 0;
+    /// Where the slot's records lie, and the rooms it found full (Full*).
+    Layout layout{};
+    u32 full = 0;
     u32 markers = 0;
     /// Draws in the slot, one per drawn instance, and the indirect commands that draw them.
     u32 draws = 0;
@@ -410,6 +454,9 @@ struct Header {
     CommandRange sky;
     CommandRange dummies;
     CommandRange clouds;
+    /// Kat's veins (G_CH_Vein, category 0x18), drawn as effects of VeinEffectState after the
+    /// depth of field, before the effect list after the transparents.
+    CommandRange veins;
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;

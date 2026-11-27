@@ -69,7 +69,8 @@ constexpr u64 ProgramName = 0x8;
 constexpr u64 ProgramBlock = 0x100;
 constexpr u64 ProgramBlockBytes = 0x104;
 constexpr u64 ProgramBlockData = 0x318;
-constexpr u32 MaxBlockBytes = 1024;
+// A constant buffer's most.
+constexpr u32 MaxBlockBytes = 64 * 1024;
 constexpr u32 MaxNameBytes = 64;
 // CB_COLOR_INFO's format field, COLOR_8 and COLOR_8_8_8_8.
 constexpr u32 FormatShift = 2;
@@ -308,7 +309,7 @@ u32 Append(u64 address, u64 bytes) {
     Scene::Header& header = *g_header;
     const u32 first = header.screen_words;
     if (bytes != 0) {
-        std::memcpy(g_slot + Scene::ScreenDataOffset + first * 4ull,
+        std::memcpy(g_slot + header.layout.screen_data + first * 4ull,
                     reinterpret_cast<const void*>(address), bytes);
     }
     header.screen_words += Words(bytes);
@@ -322,7 +323,8 @@ u16 Clamp16(s64 value) {
 // Writes the draw the device is making into the slot, or says why it is left out.
 Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     Scene::Header& header = *g_header;
-    if (header.screen_draws == Scene::MaxScreenDraws) {
+    if (header.screen_draws == header.layout.size.screen_draws) {
+        header.full |= Scene::FullScreenDraws;
         return LostRoom;
     }
     const u64 vertex_program = Read<u64>(device + DeviceVertexProgram);
@@ -502,7 +504,8 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     const u64 words = u64{Words(u64{count} * index_bytes)} + Words(u64{vertices} * stride) +
                       Words(vertex_block.bytes) + Words(pixel_block.bytes) + Words(skin_bytes) +
                       Words(bone_bytes);
-    if (header.screen_words + words > Scene::ScreenWords) {
+    if (header.screen_words + words > header.layout.size.screen_words) {
+        header.full |= Scene::FullScreenWords;
         return LostRoom;
     }
     const u32 index_word = indexed ? Append(indices, u64{count} * index_bytes) : 0;
@@ -537,8 +540,8 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
                      Clamp16(viewport[3])},
     };
     const u32 n = header.screen_draws++;
-    std::memcpy(g_slot + Scene::ScreenDrawsOffset + n * sizeof(draw), &draw, sizeof(draw));
-    std::memcpy(g_slot + Scene::ScreenCallsOffset + n * sizeof(call), &call, sizeof(call));
+    std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
+    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
     return Kept;
 }
 
@@ -566,10 +569,10 @@ void Report() {
              "targets, {} of other primitives, {} with other blends, {} with other vertices or "
              "indices, {} with constants past {} bytes, {} without a resident texture or the "
              "mask, {} without room",
-             g_peak_draws, Scene::MaxScreenDraws, g_peak_words, Scene::ScreenWords, ReportPasses,
-             g_lost[LostProgram], g_lost[LostTarget], g_lost[LostPrimitive], g_lost[LostBlend],
-             g_lost[LostVertices], g_lost[LostConstants], MaxBlockBytes, g_lost[LostTexture],
-             g_lost[LostRoom]);
+             g_peak_draws, g_header->layout.size.screen_draws, g_peak_words,
+             g_header->layout.size.screen_words, ReportPasses, g_lost[LostProgram],
+             g_lost[LostTarget], g_lost[LostPrimitive], g_lost[LostBlend], g_lost[LostVertices],
+             g_lost[LostConstants], MaxBlockBytes, g_lost[LostTexture], g_lost[LostRoom]);
     g_lost = {};
 }
 
@@ -678,7 +681,7 @@ vk::Sampler CreateSampler(vk::Filter filter, vk::SamplerAddressMode address) {
         .value;
 }
 
-bool CreateSet(vk::Buffer ring) {
+bool CreateSet() {
     const auto& d = *g_device;
     const auto& dl = d.dispatch;
     const auto both = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
@@ -726,9 +729,6 @@ bool CreateSet(vk::Buffer ring) {
         return false;
     }
     g_set = sets[0];
-    const vk::DescriptorBufferInfo draws{ring, 0,
-                                         Scene::MaxScreenDraws * sizeof(Scene::ScreenDraw)};
-    const vk::DescriptorBufferInfo data{ring, 0, Scene::ScreenWords * 4ull};
     const vk::DescriptorImageInfo mask{
         .sampler = g_mask_sampler,
         .imageView = g_mask_target.view,
@@ -745,16 +745,6 @@ bool CreateSet(vk::Buffer ring) {
     const vk::DescriptorImageInfo repeat_point{.sampler = g_repeat_point_sampler};
     const vk::DescriptorImageInfo clamp_point{.sampler = g_clamp_point_sampler};
     const std::array writes{
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 0,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
-                               .pBufferInfo = &draws},
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 1,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
-                               .pBufferInfo = &data},
         vk::WriteDescriptorSet{.dstSet = g_set,
                                .dstBinding = 2,
                                .descriptorCount = 1,
@@ -998,7 +988,26 @@ void End() {
     }
 }
 
-bool Create(const Device& device, Memory& memory, vk::Buffer ring) {
+void Rebind(vk::Buffer ring, const Scene::Layout& layout) {
+    const vk::DescriptorBufferInfo draws{ring, 0,
+                                         layout.size.screen_draws * sizeof(Scene::ScreenDraw)};
+    const vk::DescriptorBufferInfo data{ring, 0, layout.size.screen_words * 4ull};
+    const std::array writes{
+        vk::WriteDescriptorSet{.dstSet = g_set,
+                               .dstBinding = 0,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
+                               .pBufferInfo = &draws},
+        vk::WriteDescriptorSet{.dstSet = g_set,
+                               .dstBinding = 1,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
+                               .pBufferInfo = &data},
+    };
+    g_device->device.updateDescriptorSets(writes, {}, g_device->dispatch);
+}
+
+bool Create(const Device& device, Memory& memory) {
     g_device = &device;
     const auto& dl = device.dispatch;
     g_load_pass = CreatePass(vk::Format::eR8G8B8A8Srgb);
@@ -1027,7 +1036,7 @@ bool Create(const Device& device, Memory& memory, vk::Buffer ring) {
     g_clamp_point_sampler =
         CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
     if (!g_mask_framebuffer || !g_movie_framebuffer || !g_mask_sampler || !g_repeat_sampler ||
-        !g_clamp_sampler || !g_repeat_point_sampler || !g_clamp_point_sampler || !CreateSet(ring)) {
+        !g_clamp_sampler || !g_repeat_point_sampler || !g_clamp_point_sampler || !CreateSet()) {
         return false;
     }
     const std::array set_layouts{Textures::SetLayout(), g_set_layout};
@@ -1099,16 +1108,16 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
         return;
     }
     const std::array sets{Textures::Set(), g_set};
-    const std::array dynamic{static_cast<u32>(offset + Scene::ScreenDrawsOffset),
-                             static_cast<u32>(offset + Scene::ScreenDataOffset)};
+    const std::array dynamic{static_cast<u32>(offset + header.layout.screen_draws),
+                             static_cast<u32>(offset + header.layout.screen_data)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, sets, dynamic, dl);
     const PushConstants constants{{1.0f / extent.width, 1.0f / extent.height,
                                    static_cast<float>(Scene::ScreenWidth) / extent.width,
                                    static_cast<float>(Scene::ScreenHeight) / extent.height}};
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
                       &constants, dl);
-    std::array<Scene::ScreenCall, Scene::MaxScreenDraws> calls;
-    std::memcpy(calls.data(), slot + Scene::ScreenCallsOffset,
+    std::vector<Scene::ScreenCall> calls(header.screen_draws);
+    std::memcpy(calls.data(), slot + header.layout.screen_calls,
                 header.screen_draws * sizeof(Scene::ScreenCall));
     for (u32 i = 0; i < header.screen_draws;) {
         // A run of draws into one target: the screen's target, the mask or the movie's target.

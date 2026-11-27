@@ -169,7 +169,7 @@ Stream ReadStream(u64 address) {
 // first word.
 u32 Append(u64 address, u64 bytes) {
     const u32 first = g_header->particle_words;
-    std::memcpy(g_slot + Scene::ParticleDataOffset + first * 4ull,
+    std::memcpy(g_slot + g_header->layout.particle_data + first * 4ull,
                 reinterpret_cast<const void*>(address), bytes);
     g_header->particle_words += static_cast<u32>(bytes / 4);
     return first;
@@ -241,7 +241,7 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
         .blend = static_cast<u32>(found - BlendControls.begin()),
         .scale = Read<float>(Global(ColourScale)),
     };
-    std::memcpy(g_slot + Scene::ParticleDrawsOffset + header.particle_draws * sizeof(draw), &draw,
+    std::memcpy(g_slot + header.layout.particle_draws + header.particle_draws * sizeof(draw), &draw,
                 sizeof(draw));
     header.particle_draws++;
     g_quads += quads;
@@ -392,7 +392,7 @@ vk::ShaderModule CreateModule(std::span<const u32> code) {
 
 // The set the programs read: the draws and the data (both at the packet's offset), and the
 // samplers by ScreenSampler bits.
-bool CreateSet(vk::Buffer ring) {
+bool CreateSet() {
     const auto& d = *g_device;
     const auto& dl = d.dispatch;
     const auto both = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
@@ -428,31 +428,16 @@ bool CreateSet(vk::Buffer ring) {
         return false;
     }
     g_set = sets[0];
-    const vk::DescriptorBufferInfo draws{ring, 0,
-                                         Scene::MaxParticleDraws * sizeof(Scene::ParticleDraw)};
-    const vk::DescriptorBufferInfo data{ring, 0, Scene::ParticleWords * 4ull};
     std::array<vk::DescriptorImageInfo, 4> samplers;
     for (u32 i = 0; i < samplers.size(); i++) {
         samplers[i] = {.sampler = g_samplers[i]};
     }
-    const std::array writes{
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 0,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
-                               .pBufferInfo = &draws},
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 1,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
-                               .pBufferInfo = &data},
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 2,
-                               .descriptorCount = static_cast<u32>(samplers.size()),
-                               .descriptorType = vk::DescriptorType::eSampler,
-                               .pImageInfo = samplers.data()},
-    };
-    d.device.updateDescriptorSets(writes, {}, dl);
+    const vk::WriteDescriptorSet write{.dstSet = g_set,
+                                       .dstBinding = 2,
+                                       .descriptorCount = static_cast<u32>(samplers.size()),
+                                       .descriptorType = vk::DescriptorType::eSampler,
+                                       .pImageInfo = samplers.data()};
+    d.device.updateDescriptorSets(write, {}, dl);
     return true;
 }
 
@@ -478,7 +463,26 @@ void Begin(u8* slot, Scene::Header* header) {
     g_active = false;
 }
 
-bool Create(const Device& device, vk::RenderPass overlay_pass, vk::Buffer ring) {
+void Rebind(vk::Buffer ring) {
+    const vk::DescriptorBufferInfo draws{ring, 0,
+                                         Scene::MaxParticleDraws * sizeof(Scene::ParticleDraw)};
+    const vk::DescriptorBufferInfo data{ring, 0, Scene::ParticleWords * 4ull};
+    const std::array writes{
+        vk::WriteDescriptorSet{.dstSet = g_set,
+                               .dstBinding = 0,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
+                               .pBufferInfo = &draws},
+        vk::WriteDescriptorSet{.dstSet = g_set,
+                               .dstBinding = 1,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
+                               .pBufferInfo = &data},
+    };
+    g_device->device.updateDescriptorSets(writes, {}, g_device->dispatch);
+}
+
+bool Create(const Device& device, vk::RenderPass overlay_pass) {
     g_device = &device;
     const auto& dl = device.dispatch;
     // By Scene::ScreenSampler bits: repeated or clamped, filtered or by point.
@@ -505,7 +509,7 @@ bool Create(const Device& device, vk::RenderPass overlay_pass, vk::Buffer ring) 
             return false;
         }
     }
-    if (!CreateSet(ring)) {
+    if (!CreateSet()) {
         return false;
     }
     const std::array set_layouts{Textures::SetLayout(), g_set_layout};
@@ -538,11 +542,11 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
     }
     const auto& dl = g_device->dispatch;
     const std::array sets{Textures::Set(), g_set};
-    const std::array dynamic{static_cast<u32>(offset + Scene::ParticleDrawsOffset),
-                             static_cast<u32>(offset + Scene::ParticleDataOffset)};
+    const std::array dynamic{static_cast<u32>(offset + header.layout.particle_draws),
+                             static_cast<u32>(offset + header.layout.particle_data)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, sets, dynamic, dl);
     std::array<Scene::ParticleDraw, Scene::MaxParticleDraws> draws;
-    std::memcpy(draws.data(), slot + Scene::ParticleDrawsOffset,
+    std::memcpy(draws.data(), slot + header.layout.particle_draws,
                 header.particle_draws * sizeof(Scene::ParticleDraw));
     u32 bound = Scene::ParticleBlends;
     for (u32 i = 0; i < header.particle_draws; i++) {

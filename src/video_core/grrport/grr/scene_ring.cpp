@@ -20,13 +20,22 @@ enum State : u32 {
 struct Slot {
     std::atomic<u32> state{Free};
     std::atomic<u64> frame{0};
+    // The ring it was written in, set by the draw thread before it is ready.
+    u32 ring = 0;
     // Written by the draw thread before the slot is ready, read by the render thread while it is
     // in use.
     Scene::Header header;
 };
 
 std::array<Slot, Slots> g_slots;
-std::atomic<u8*> g_cpu{nullptr};
+// The ring the render thread offered last, written before g_offered counts it; the one the draw
+// thread took up, and writes (the draw thread's alone).
+u8* g_offered_cpu = nullptr;
+Scene::Layout g_offered_layout{};
+std::atomic<u32> g_offered{0};
+std::atomic<u32> g_taken{0};
+u8* g_cpu = nullptr;
+Scene::Layout g_layout{};
 std::atomic<u64> g_published{0};
 std::atomic<u64> g_skipped{0};
 // The slot the draw thread is writing; only the draw thread touches it.
@@ -34,13 +43,24 @@ u32 g_writing = Slots;
 
 } // namespace
 
-void Attach(u8* cpu) {
-    g_cpu.store(cpu, std::memory_order_release);
+void Offer(u8* cpu, const Scene::Layout& layout) {
+    g_offered_cpu = cpu;
+    g_offered_layout = layout;
+    g_offered.fetch_add(1, std::memory_order_release);
 }
 
-u8* Begin() {
-    u8* const cpu = g_cpu.load(std::memory_order_acquire);
-    if (cpu == nullptr) {
+bool TakenUp() {
+    return g_taken.load(std::memory_order_acquire) == g_offered.load(std::memory_order_relaxed);
+}
+
+u8* Begin(Scene::Layout& layout) {
+    const u32 offered = g_offered.load(std::memory_order_acquire);
+    if (offered != g_taken.load(std::memory_order_relaxed)) {
+        g_cpu = g_offered_cpu;
+        g_layout = g_offered_layout;
+        g_taken.store(offered, std::memory_order_release);
+    }
+    if (g_cpu == nullptr) {
         return nullptr;
     }
     for (u32 i = 0; i < Slots; i++) {
@@ -48,7 +68,9 @@ u8* Begin() {
         if (g_slots[i].state.compare_exchange_strong(expected, Writing,
                                                      std::memory_order_acquire)) {
             g_writing = i;
-            return cpu + i * SlotBytes;
+            g_slots[i].ring = offered;
+            layout = g_layout;
+            return g_cpu + i * g_layout.bytes;
         }
     }
     g_skipped.fetch_add(1, std::memory_order_relaxed);
@@ -68,10 +90,17 @@ void Publish(u64 frame, const Scene::Header& header) {
 
 bool Take(u64 seen, Packet& packet) {
     g_published.wait(seen, std::memory_order_acquire);
+    const u32 ring = g_offered.load(std::memory_order_relaxed);
     u32 newest = Slots;
     u64 newest_frame = 0;
     for (u32 i = 0; i < Slots; i++) {
         if (g_slots[i].state.load(std::memory_order_acquire) != Ready) {
+            continue;
+        }
+        // Written in an earlier ring.
+        if (g_slots[i].ring != ring) {
+            u32 expected = Ready;
+            g_slots[i].state.compare_exchange_strong(expected, Free, std::memory_order_acq_rel);
             continue;
         }
         const u64 frame = g_slots[i].frame.load(std::memory_order_relaxed);
@@ -94,7 +123,7 @@ bool Take(u64 seen, Packet& packet) {
     packet = {
         .slot = newest,
         .frame = newest_frame,
-        .offset = newest * SlotBytes,
+        .offset = newest * g_offered_layout.bytes,
         .header = &g_slots[newest].header,
     };
     return true;
