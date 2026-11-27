@@ -73,6 +73,13 @@ inline constexpr u32 DrawReflection = 1u << 23;
 inline constexpr u32 DrawReflectionAdd = 1u << 22;
 inline constexpr u32 DrawSmoke = 1u << 21;
 inline constexpr u32 DrawVein = 1u << 20;
+/// A G_BG_Main draw (categories 0x13, 0x14, 0x15 and 0x34) keeps its item's variant byte above
+/// the category: 2 the Normal programs (contour_colour's second word holds the normal map's
+/// descriptor), 4 Specular (its first the specular map's), 8 by the category (0x13 FixedShadow,
+/// the others PL), 16 Dither. A G_BG_Vblend draw (category 0x16) too: 2 Specular, 4 SubSpecular, 8
+/// PL, 16 Dither; contour_colour holds its second texture's descriptor and its specular map's,
+/// contour_cut's bits its second specular map's.
+inline constexpr u32 DrawVariantShift = 8;
 
 /// A character's reflection rows, after its pixel constants: its second texture's coordinates as
 /// its vertex program makes them from the mesh's (vertex constants words 28, 29, 32 and 33, then
@@ -177,6 +184,9 @@ struct FrameConstants {
     /// shadow's coordinates, whose w is the camera's depth; the cascades' split by that depth;
     /// each cascade's texture coordinates' scale and offset, and its texel.
     std::array<float, 16> character_shadow;
+    /// What the programs add to a world position before the shadow matrix, times the clip w:
+    /// towards the sun, 1/1000 of the distance.
+    std::array<float, 4> shadow_offset;
     std::array<float, 4> shadow_split;
     std::array<std::array<float, 4>, MaxCascades> cascade_texture;
     std::array<std::array<float, 4>, MaxCascades> cascade_texel;
@@ -450,6 +460,9 @@ struct Header {
     std::array<std::array<float, 16>, MaxCascades> cascade_view_proj{};
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
+    /// The casters' depth bias by their slope (frame packet +0x2a30; FUN_00674b30 sets it times
+    /// 16 as the polygon offset's scale, with an offset of 1).
+    float caster_slope_bias = 0.0f;
     /// Shadow caster items: drawn, skinned ones among them, and ones without a resident mesh, an
     /// affine World or room.
     u32 caster_items = 0;

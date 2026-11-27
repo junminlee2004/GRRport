@@ -75,11 +75,15 @@ constexpr u64 ListCount = 0x94;
 constexpr u32 FixedPointFirst = 0x1d;
 constexpr u32 FixedPointLast = 0x20;
 
-// The binding slots of the normal, the colour and the first texture coordinates (TEXCOORD0 in Cg's
-// attribute numbering, which the meshes' slots follow: position 0, normal 2, colour 3).
+// The binding slots of the normal, the colour, the two texture coordinates, the tangent and the
+// binormal (Cg's attribute numbering, which the meshes' slots follow: position 0, normal 2, colour
+// 3, TEXCOORD0 8, TEXCOORD1 9, TANGENT 14, BINORMAL 15).
 constexpr u32 NormalSlot = 2;
 constexpr u32 ColourSlot = 3;
 constexpr u32 TexcoordSlot = 8;
+constexpr u32 Texcoord1Slot = 9;
+constexpr u32 TangentSlot = 14;
+constexpr u32 BinormalSlot = 15;
 
 // V# formats: positions and normals in 16_16_16_16, 32_32_32 or 32_32_32_32 FLOAT; texture
 // coordinates in 16_16 of any number format but SNORM_NZ, or 32_32 FLOAT.
@@ -268,15 +272,16 @@ std::array<float, 2> ReadTexcoord(const Sharp& texcoord, u32 v, float scale) {
             ConvertTexcoord(raw[1], texcoord.number_format) * scale};
 }
 
-// The scale of the mesh's texture coordinates: 1/1024 when the element's format is fixed-point.
-float TexcoordScale(u64 mesh) {
+// The scale of the mesh's texture coordinates in slot: 1/1024 when the element's format is
+// fixed-point.
+float TexcoordScale(u64 mesh, u32 slot) {
     const u32 streams = std::min<u32>(Read<u16>(mesh + MeshStreamCount), 16);
     for (u32 s = 0; s < streams; s++) {
         const u64 stream = Read<u64>(mesh + MeshStream + s * 8);
         const u32 elements =
             stream != 0 ? std::min<u32>(Read<u16>(stream + StreamElements), 16) : 0;
         for (u32 i = 0; i < elements; i++) {
-            if ((Read<u32>(stream + StreamSlots + i * 4) & 0xff) != TexcoordSlot) {
+            if ((Read<u32>(stream + StreamSlots + i * 4) & 0xff) != slot) {
                 continue;
             }
             const u32 format = Read<u32>(stream + StreamFormats + i * 4) & 0x3f;
@@ -419,6 +424,9 @@ void Register(u64 mesh) {
     const Sharp position = ReadSharp(mesh + MeshSharps);
     const Sharp normal = ReadSharp(mesh + MeshSharps + NormalSlot * 16);
     const Sharp texcoord = ReadSharp(mesh + MeshSharps + TexcoordSlot * 16);
+    const Sharp texcoord1 = ReadSharp(mesh + MeshSharps + Texcoord1Slot * 16);
+    const Sharp tangent = ReadSharp(mesh + MeshSharps + TangentSlot * 16);
+    const Sharp binormal = ReadSharp(mesh + MeshSharps + BinormalSlot * 16);
     const Sharp colour = ReadSharp(mesh + MeshSharps + ColourSlot * 16);
     const u64 index_address = Read<u64>(index_record);
     const u32 indices = Read<u32>(index_record + RecordBytes) >> (wide ? 2 : 1);
@@ -446,11 +454,18 @@ void Register(u64 mesh) {
     };
     const bool has_texcoord = ((vertex_slots >> TexcoordSlot) & 1) != 0 &&
                               TexcoordFormat(texcoord) && texcoord.records >= position.records;
-    const float scale = TexcoordScale(mesh);
+    const float scale = TexcoordScale(mesh, TexcoordSlot);
+    const bool has_texcoord1 = ((vertex_slots >> Texcoord1Slot) & 1) != 0 &&
+                               TexcoordFormat(texcoord1) && texcoord1.records >= position.records;
+    const float scale1 = TexcoordScale(mesh, Texcoord1Slot);
     u32 normal_bytes;
-    const bool has_normal = ((vertex_slots >> NormalSlot) & 1) != 0 &&
-                            VectorFormat(normal, normal_bytes) &&
-                            normal.records >= position.records;
+    const auto has_vector = [&](u32 slot, const Sharp& sharp) {
+        return ((vertex_slots >> slot) & 1) != 0 && VectorFormat(sharp, normal_bytes) &&
+               sharp.records >= position.records;
+    };
+    const bool has_normal = has_vector(NormalSlot, normal);
+    const bool has_tangents =
+        has_vector(TangentSlot, tangent) && has_vector(BinormalSlot, binormal);
     // The effect material (G_EF_Main) reads the colour as 8_8_8_8 UNORM, 4 bytes.
     const bool colour_slot = ((vertex_slots >> ColourSlot) & 1) != 0;
     const bool has_colour = colour_slot && colour.base != 0 && colour.data_format == Data8x4 &&
@@ -467,7 +482,10 @@ void Register(u64 mesh) {
             .normal = has_normal ? ReadNormal(normal, v) : std::array<s8, 4>{},
             .colour = has_colour ? Read<std::array<u8, 4>>(colour.base + u64{v} * colour.stride)
                                  : std::array<u8, 4>{255, 255, 255, 255},
+            .tangent = has_tangents ? ReadNormal(tangent, v) : std::array<s8, 4>{},
+            .binormal = has_tangents ? ReadNormal(binormal, v) : std::array<s8, 4>{},
         };
+        vertex.texcoord1 = has_texcoord1 ? ReadTexcoord(texcoord1, v, scale1) : vertex.texcoord;
         if (skinned) {
             skinned = ReadVertexSkin(skin, v, vertex.bones, vertex.weights);
         }

@@ -26,19 +26,23 @@ inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 
 /// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
-/// and their weights in 255ths (zeros for other meshes), the first texture coordinates, the normal
-/// in 127ths (zeros for a mesh without normals), and the colour in 255ths (white for a mesh
-/// without colours, or with colours in a format other than 8_8_8_8 UNORM). Indices are 32 bits
-/// each.
+/// and their weights in 255ths (zeros for other meshes), the first texture coordinates and the
+/// second (the first again for a mesh without them), the normal in 127ths (zeros for a mesh
+/// without normals), the colour in 255ths (white for a mesh without colours, or with colours in a
+/// format other than 8_8_8_8 UNORM), and the tangent and binormal in 127ths (zeros for a mesh
+/// without them). Indices are 32 bits each.
 struct Vertex {
     std::array<float, 3> position;
     std::array<u8, 4> bones;
     std::array<float, 2> texcoord;
+    std::array<float, 2> texcoord1;
     std::array<u8, 4> weights;
     std::array<s8, 4> normal;
     std::array<u8, 4> colour;
+    std::array<s8, 4> tangent;
+    std::array<s8, 4> binormal;
 };
-static_assert(sizeof(Vertex) == 36);
+static_assert(sizeof(Vertex) == 52);
 
 /// Where a resident mesh lies in the renderer's buffers, in vertices and in indices.
 struct Resident {

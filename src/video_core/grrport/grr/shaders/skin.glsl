@@ -49,3 +49,17 @@ void SkinWithNormal(inout vec3 p, inout vec3 n, uvec4 index, vec4 weight, uint f
     p = vec3(dot(row0, q), dot(row1, q), dot(row2, q));
     n = vec3(dot(row0.xyz, n), dot(row1.xyz, n), dot(row2.xyz, n));
 }
+
+// The same with the tangent t and binormal b, which turn as the normal does.
+void SkinWithFrame(inout vec3 p, inout vec3 n, inout vec3 t, inout vec3 b, uvec4 index,
+                   vec4 weight, uint first, uint count) {
+    vec4 row0;
+    vec4 row1;
+    vec4 row2;
+    Blend(index, weight, first, count, row0, row1, row2);
+    const vec4 q = vec4(p, 1.0);
+    p = vec3(dot(row0, q), dot(row1, q), dot(row2, q));
+    n = vec3(dot(row0.xyz, n), dot(row1.xyz, n), dot(row2.xyz, n));
+    t = vec3(dot(row0.xyz, t), dot(row1.xyz, t), dot(row2.xyz, t));
+    b = vec3(dot(row0.xyz, b), dot(row1.xyz, b), dot(row2.xyz, b));
+}

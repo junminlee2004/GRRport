@@ -26,7 +26,8 @@ layout(location = 3) in vec4 world_view_proj2;
 layout(location = 4) in vec4 world_view_proj3;
 // The draw's queue category and flags, texture descriptor, first bone row and bone count.
 layout(location = 5) in uvec4 draw;
-layout(location = 6) in vec2 texcoord;
+// The first texture coordinates and the second.
+layout(location = 6) in vec4 texcoord;
 layout(location = 7) in uvec4 bone_index;
 layout(location = 8) in vec4 bone_weight;
 // A contour shell's plane in the mesh's space; its two widths and cut, as bits.
@@ -36,6 +37,9 @@ layout(location = 11) in vec4 vertex_normal;
 // The first row of the draw's pixel constants in the frame's pixel rows and their count, and a
 // contour shell's colour in four half floats.
 layout(location = 12) in uvec4 draw_pixel;
+layout(location = 13) in vec4 vertex_colour;
+layout(location = 14) in vec4 vertex_tangent;
+layout(location = 15) in vec4 vertex_binormal;
 
 // Scene::DrawContour, Scene::DrawFixedDepth and Scene::DrawWind.
 const uint DrawContour = 0x80000000u;
@@ -64,15 +68,22 @@ layout(location = 2) flat out uvec4 material;
 layout(location = 3) out vec3 world_normal;
 // The first row of the draw's pixel constants and their count, and a contour shell's cut.
 layout(location = 4) flat out uvec3 pixel;
+// The second texture coordinates, and the tangent and binormal turned as the normal is.
+layout(location = 5) out vec2 uv1;
+layout(location = 6) out vec3 world_tangent;
+layout(location = 7) out vec3 world_binormal;
+layout(location = 8) out vec4 colour;
 
 void main() {
     const mat4 world_view_proj =
         mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);
     vec3 posed = position;
     vec3 normal = vertex_normal.xyz;
+    vec3 tangent = vertex_tangent.xyz;
+    vec3 binormal = vertex_binormal.xyz;
     // A draw of a mesh without skin has no bones (Scene::NoBones).
     if (draw.z != 0xffffffffu) {
-        SkinWithNormal(posed, normal, bone_index, bone_weight, draw.z, draw.w);
+        SkinWithFrame(posed, normal, tangent, binormal, bone_index, bone_weight, draw.z, draw.w);
     }
     if ((draw.x & DrawWind) != 0u) {
         posed = Wind(posed, normal, contour_plane, uintBitsToFloat(contour));
@@ -86,7 +97,11 @@ void main() {
     vec4 clip = world_view_proj * vec4(posed, 1.0);
     const vec4 world = pc.inverse_view_proj * clip;
     world_position = world.xyz / world.w;
-    uv = texcoord;
+    uv = texcoord.xy;
+    uv1 = texcoord.zw;
+    colour = vertex_colour;
+    world_tangent = (pc.inverse_view_proj * (world_view_proj * vec4(tangent, 0.0))).xyz;
+    world_binormal = (pc.inverse_view_proj * (world_view_proj * vec4(binormal, 0.0))).xyz;
     material = uvec4(draw.xy, draw_pixel.zw);
     pixel = uvec3(draw_pixel.xy, contour.z);
     // World * ViewProj, then the inverse of the view-projection, turns a direction as World does.

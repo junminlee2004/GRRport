@@ -42,6 +42,11 @@ layout(location = 3) in vec3 world_normal;
 // The first row of the draw's pixel constants in the frame's pixel rows (Scene::NoConstants
 // without) and their count, and a contour shell's cut.
 layout(location = 4) flat in uvec3 pixel;
+// The second texture coordinates, the tangent and binormal as the normal, the vertex's colour.
+layout(location = 5) in vec2 uv1;
+layout(location = 6) in vec3 world_tangent;
+layout(location = 7) in vec3 world_binormal;
+layout(location = 8) in vec4 vertex_colour;
 
 layout(location = 0) out vec4 colour;
 layout(location = 1) out float character;
@@ -49,7 +54,21 @@ layout(location = 1) out float character;
 // Scene::CategoryBits, Scene::DrawContour, Scene::DrawOpaque and Scene::DrawTransform; the sky,
 // glow and cloud categories, and the point-lit background (G_BG_Main_PL).
 const uint CategoryBits = 0xffu;
+// G_BG_Main's categories (the plain programs, PL, PT and Blend) and its variant's bits above the
+// category (Scene::DrawVariantShift): Specular, and the one each category reads its own way.
+const uint MainCategory = 0x13u;
 const uint PointLitCategory = 0x14u;
+const uint CutCategory = 0x15u;
+const uint BlendCategory = 0x34u;
+const uint DrawVariantShift = 8u;
+const uint VariantNormal = 2u;
+const uint VariantSpecular = 4u;
+const uint VariantByCategory = 8u;
+// G_BG_Vblend's category and its variant's bits.
+const uint VblendCategory = 0x16u;
+const uint VblendSpecular = 2u;
+const uint VblendSubSpecular = 4u;
+const uint VblendLights = 8u;
 const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
 const uint CloudCategory = 0x44u;
@@ -60,9 +79,6 @@ const uint DrawLeaf = 0x04000000u;
 const uint DrawLights = 0x02000000u;
 const uint DrawReflection = 0x00800000u;
 const uint DrawReflectionAdd = 0x00400000u;
-
-const float ShadowTexel = 1.0 / 2048.0;
-const float ShadowBias = 0.0015;
 
 bool HasPixelRow(uint row) {
     return pixel.x != 0xffffffffu && row < pixel.y;
@@ -84,32 +100,7 @@ vec3 CategoryColour(uint category) {
     return clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
 }
 
-// The light reaching the point: 1 when no cascade holds it or the one that does has no casters,
-// else the share of four depth comparisons around it that find no caster nearer the light.
-float Shadow(vec3 position) {
-    for (uint c = 0u; c < min(frame.cascades, 4u); c++) {
-        const vec4 clip = frame.cascade_view_proj[c] * vec4(position, 1.0);
-        const vec3 ndc = clip.xyz / clip.w;
-        if (any(greaterThan(abs(ndc.xy), vec2(0.98))) || abs(ndc.z) > 1.0) {
-            continue;
-        }
-        if (((frame.cascades_with_casters >> c) & 1u) == 0u) {
-            return 1.0;
-        }
-        // The cascades are drawn with a viewport of negative height, as the scene is.
-        const vec2 texel = vec2(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
-        const float depth = (ndc.z + 1.0) * 0.5 - ShadowBias;
-        float lit = 0.0;
-        for (int i = 0; i < 4; i++) {
-            const vec2 offset = (vec2(i & 1, i >> 1) - 0.5) * ShadowTexel;
-            lit += texture(shadow_map, vec4(texel + offset, float(c), depth));
-        }
-        return lit * 0.25;
-    }
-    return 1.0;
-}
-
-// A cascade's four taps of the characters' shadow at its coordinates s (CharacterShadow): its
+// A cascade's four taps of the shadow at its coordinates s (Shadow): its
 // texture coordinates by its scale and offset, the depth s.z on its layer; around them four
 // texels apart by half and one and a half texels, a pattern that moves with each pixel's parity.
 float CascadeTaps(uint c, vec4 s) {
@@ -132,16 +123,19 @@ float CascadeTaps(uint c, vec4 s) {
     return 0.25 * lit;
 }
 
-// The characters' shadow (G_CH_Main_2_*_fso, with Reflection_gso's coordinates): the world
-// position through the frame's shadow matrix; with four cascades
+// The light reaching the point, as every material's pixel program looks it up (G_BG_Main_fso,
+// G_BG_Leaf_*_fso, G_BG_Vblend_fso, G_CH_Main_2_*_fso) from the coordinates its vertex or geometry
+// program makes: the world position, moved by the frame's offset times the clip w, through the
+// frame's shadow matrix; with four cascades
 // (shadow_mode 2) the cascade is picked by the camera's depth in w, z log2(w' y + 1) of w' = (w +
 // x) y clamped (the split's x to w), at most 3.5, the next cascade blended in past 0.9 of the
 // way; else one tap at the coordinates over w. A cascade no caster drew is lit.
-float CharacterShadow(vec3 position) {
+float Shadow(vec3 position) {
     if (frame.cascades == 0u) {
         return 1.0;
     }
-    const vec4 s = frame.character_shadow * vec4(position, 1.0);
+    const vec4 s = frame.character_shadow *
+                   vec4(position + frame.shadow_offset.xyz / gl_FragCoord.w, 1.0);
     if (frame.shadow_mode != 2u) {
         if ((frame.cascades_with_casters & 1u) == 0u) {
             return 1.0;
@@ -210,7 +204,7 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     // Light row 6's last value weights the sun on characters; constant 33 lets it in.
     const bool sunlit = floatBitsToUint(PixelRow(8u, vec4(0.0)).y) != 0u;
     const float sun_weight = sunlit ? frame.light[6].w : 0.0;
-    const float lit = sun_weight != 0.0 ? sun_weight * CharacterShadow(position) : 0.0;
+    const float lit = sun_weight != 0.0 ? sun_weight * Shadow(position) : 0.0;
     const bool lights = (flags & DrawLights) != 0u;
     const vec4 point = lights ? PointLights(normal, 8u, true) : vec4(0.0);
     const float sun = sun_weight * max(-dot(normal, frame.light[5].xyz), 0.0) + point.a;
@@ -297,7 +291,14 @@ void main() {
         return;
     }
     const bool opaque = (flags & DrawOpaque) != 0u;
-    if (base.a < 0.5 && !opaque) {
+    // G_BG_Main's programs cut nothing but the PT ones, under the material's own alpha (its second
+    // row's w).
+    const bool main_material = category == MainCategory || category == PointLitCategory ||
+                               category == CutCategory || category == BlendCategory;
+    const bool vblend = category == VblendCategory;
+    const uint variant = main_material || vblend ? (flags >> DrawVariantShift) & 0xffu : 0u;
+    if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w
+                      : !vblend && base.a < 0.5 && !opaque) {
         discard;
     }
     // The side of the surface the camera sees: the face's normal turned to the eye, and the
@@ -314,6 +315,15 @@ void main() {
             normal = -normal;
         }
     }
+    // The Normal programs of G_BG_Main: the normal map's two channels, from -1 to 1 times the
+    // material's scale, lean the normal along the binormal and the tangent.
+    if (main_material && (variant & VariantNormal) != 0u && material.w != 0u) {
+        const vec2 lean =
+            (2.0 * texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), at).xy -
+             1.0) *
+            PixelRow(1u, vec4(0.0)).z;
+        normal = normalize(normal + lean.x * world_binormal + lean.y * world_tangent);
+    }
     const float facing = max(dot(normal, normalize(to_eye)), 0.0);
     const vec3 surface = texture_index == 0u
                              ? mix(vec3(0.8), CategoryColour(flags & CategoryBits), 0.35)
@@ -326,19 +336,65 @@ void main() {
     }
     // Light rows: 0 the camera's forward axis, 1 the shadows' fade (near, far, scale, offset),
     // 2 the fill colour, 3 the ambient colour, 4 the sun's colour, 5 the sun's direction. Pixel
-    // constants 0-2 are the material's colour, 17 lets the sun in.
+    // constants 0-2 are the material's colour, 4 and 5 the highlight's power and strength, 17 lets
+    // the sun in. The variant's bit by category: the PL programs of the PT and Blend categories,
+    // the FixedShadow ones of the plain category, which take the fade's scale for the sun's share.
+    const bool by_category = (variant & VariantByCategory) != 0u;
     vec3 light = frame.light[3].rgb + frame.light[2].rgb * facing;
-    if (category == PointLitCategory) {
+    if (category == PointLitCategory ||
+        (by_category && (category == CutCategory || category == BlendCategory)) ||
+        (vblend && (variant & VblendLights) != 0u)) {
         light += PointLights(normal, 4u, true).rgb;
     }
+    // G_BG_Vblend: the second texture, at the second coordinates, times the material's second
+    // colour, mixed to the first by the vertex's red; each has its highlight's power and
+    // strength (the material's third row), the strength from its specular map's green in the
+    // Specular and SubSpecular programs.
+    const float mixed = vertex_colour.r;
+    vec3 tinted = surface * (opaque ? vec3(1.0) : PixelRow(0u, vec4(1.0)).rgb);
+    if (vblend) {
+        const vec3 second =
+            texture(sampler2D(textures[nonuniformEXT(material.z)], linear_sampler), uv1).rgb;
+        tinted = mix(second * PixelRow(1u, vec4(1.0)).rgb,
+                     base.rgb * PixelRow(0u, vec4(1.0)).rgb, mixed);
+    }
+    vec3 highlight = vec3(0.0);
     if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
         const vec4 fade = frame.light[1];
-        const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
-        const float shadow = Shadow(world_position);
-        const float lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
-        light += frame.light[4].rgb * lit * max(-dot(normal, frame.light[5].xyz), 0.0);
+        float lit = fade.z;
+        if (!(by_category && category == MainCategory)) {
+            const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
+            const float shadow = Shadow(world_position);
+            lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
+        }
+        const vec3 sun = frame.light[4].rgb * lit;
+        const vec3 from_sun = frame.light[5].xyz;
+        light += sun * max(-dot(normal, from_sun), 0.0);
+        // The Specular programs: the sun mirrored in the surface, towards the eye, to the
+        // material's power, by its strength and the specular map's green.
+        const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
+        const float towards = max(dot(mirrored, normalize(to_eye)), 0.0);
+        if (vblend) {
+            const vec4 m2 = PixelRow(2u, vec4(0.0));
+            const float first_strength =
+                (variant & VblendSpecular) != 0u
+                    ? texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), at).g
+                    : m2.z;
+            const float second_strength =
+                (variant & VblendSubSpecular) != 0u
+                    ? texture(sampler2D(textures[nonuniformEXT(pixel.z)], linear_sampler), at).g
+                    : m2.w;
+            const vec2 powers =
+                towards > 0.0 ? vec2(pow(towards, m2.x), pow(towards, m2.y)) : vec2(0.0);
+            highlight =
+                sun * mix(second_strength * powers.y, first_strength * powers.x, mixed);
+        } else if ((variant & VariantSpecular) != 0u) {
+            const vec4 m1 = PixelRow(1u, vec4(0.0));
+            const float gloss =
+                texture(sampler2D(textures[nonuniformEXT(material.z)], linear_sampler), at).g;
+            highlight = sun * (m1.y * gloss * (towards > 0.0 ? pow(towards, m1.x) : 0.0));
+        }
     }
-    const vec3 tint = opaque ? vec3(1.0) : PixelRow(0u, vec4(1.0)).rgb;
-    colour = vec4(surface * tint * light, opaque ? 0.0 : facing);
+    colour = vec4(highlight + tinted * light, opaque ? 0.0 : facing);
     character = opaque ? 1.0 : 0.0;
 }

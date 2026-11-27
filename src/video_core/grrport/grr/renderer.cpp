@@ -768,9 +768,8 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const vk::PipelineRasterizationStateCreateInfo raster{
         .polygonMode = vk::PolygonMode::eFill,
         .cullMode = states != nullptr ? states->cull : vk::CullModeFlagBits::eNone,
+        // The casters' bias is the frame's (Scene::Header::caster_slope_bias).
         .depthBiasEnable = shadow,
-        .depthBiasConstantFactor = shadow ? 2.0f : 0.0f,
-        .depthBiasSlopeFactor = shadow ? 2.5f : 0.0f,
         .lineWidth = 1.0f,
     };
     const vk::PipelineMultisampleStateCreateInfo multisample{
@@ -830,9 +829,10 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .attachmentCount = shadow ? 0u : (scene ? 2u : 1u),
         .pAttachments = blends.data(),
     };
-    const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+    const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor,
+                             vk::DynamicState::eDepthBias};
     const vk::PipelineDynamicStateCreateInfo dynamic_state{
-        .dynamicStateCount = static_cast<u32>(dynamic.size()),
+        .dynamicStateCount = static_cast<u32>(dynamic.size()) - (shadow ? 0u : 1u),
         .pDynamicStates = dynamic.data(),
     };
     const vk::GraphicsPipelineCreateInfo info{
@@ -959,10 +959,11 @@ bool Thread::CreatePipelines() {
             .format = vk::Format::eR32G32B32A32Uint,
             .offset = offsetof(Scene::Draw, category),
         },
+        // Both texture coordinates in one attribute: a device has 16 locations for certain.
         vk::VertexInputAttributeDescription{
             .location = 6,
             .binding = 0,
-            .format = vk::Format::eR32G32Sfloat,
+            .format = vk::Format::eR32G32B32A32Sfloat,
             .offset = offsetof(Meshes::Vertex, texcoord),
         },
         vk::VertexInputAttributeDescription{
@@ -1007,7 +1008,21 @@ bool Thread::CreatePipelines() {
             .format = vk::Format::eR8G8B8A8Unorm,
             .offset = offsetof(Meshes::Vertex, colour),
         },
+        vk::VertexInputAttributeDescription{
+            .location = 14,
+            .binding = 0,
+            .format = vk::Format::eR8G8B8A8Snorm,
+            .offset = offsetof(Meshes::Vertex, tangent),
+        },
+        vk::VertexInputAttributeDescription{
+            .location = 15,
+            .binding = 0,
+            .format = vk::Format::eR8G8B8A8Snorm,
+            .offset = offsetof(Meshes::Vertex, binormal),
+        },
     };
+    static_assert(offsetof(Meshes::Vertex, texcoord1) ==
+                  offsetof(Meshes::Vertex, texcoord) + 2 * sizeof(float));
     const vk::PipelineVertexInputStateCreateInfo mesh_input{
         .vertexBindingDescriptionCount = static_cast<u32>(mesh_bindings.size()),
         .pVertexBindingDescriptions = mesh_bindings.data(),
@@ -1613,6 +1628,8 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, area, dl);
+        // The game's polygon offset: an offset of 1 and the frame's scale by the slope.
+        cmd.setDepthBias(1.0f, 0.0f, header.caster_slope_bias, dl);
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets,
                                dl);
         cmd.bindVertexBuffers(0, buffers, offsets, dl);

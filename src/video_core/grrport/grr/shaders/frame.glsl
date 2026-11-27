@@ -17,6 +17,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     vec4 sky_constants[4];
     uvec4 point_lights;
     mat4 character_shadow;
+    vec4 shadow_offset;
     vec4 shadow_split;
     vec4 cascade_texture[4];
     vec4 cascade_texel[4];

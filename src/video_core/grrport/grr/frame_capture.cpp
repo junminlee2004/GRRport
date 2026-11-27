@@ -60,6 +60,11 @@ constexpr u64 LightConstants = 0x2cd0;
 // shadow map at the first cascade's.
 constexpr u64 FrameVertexConstants = 0x2cb8;
 constexpr u32 CharacterShadowRow = 8;
+// Row 13 of the frame's vertex constants: every vertex program adds it, times the clip w, to the
+// world position it takes through the shadow matrix (G_BG_Main_vso and the rest). The shadow
+// pass's polygon offset scale (FUN_00674b30: this times 16, with the offset 1).
+constexpr u32 ShadowOffsetRow = 13;
+constexpr u64 CasterSlopeBias = 0x2a30;
 constexpr u64 ShadowSplit = 0x8a0;
 constexpr u64 CascadeTexture = 0x8f0;
 constexpr u64 CascadeSize = 0x968;
@@ -272,6 +277,27 @@ constexpr u32 VeinCategory = 0x18;
 constexpr u64 VeinClass = 0x1ac72e0;
 constexpr std::array<u32, 2> VeinVertexRows{4, 5};
 constexpr u32 VeinVertexBytes = 6 * 16;
+
+// G_BG_Main's categories: the opaque pass draws 0x13 (FUN_00447970's programs; variant bit 8 the
+// FixedShadow ones), 0x14 (FUN_00449b50: PL) and 0x15 (FUN_012d08f0: PT, bit 8 PT_PL), the
+// transparents 0x34 (FUN_012d7650: Blend, bit 8 Blend_PL). An item's variant byte (the low byte
+// of +0xa, the key's bits 16 to 23) picks the programs: 2 Normal, 4 Specular, 16 Dither. The
+// Specular programs read the specular map in slot 2 (item +0x80), the Normal ones the normal map
+// in slot 4 (+0x88), as their input slots name them.
+constexpr std::array<u32, 4> MainCategories{0x13, 0x14, 0x15, 0x34};
+constexpr u32 MainNormal = 2;
+constexpr u32 MainSpecular = 4;
+constexpr u64 MainSpecularMap = 0x80;
+constexpr u64 MainNormalMap = 0x88;
+// G_BG_Vblend (category 0x16, FUN_0044e330's programs): two textures mixed by the vertex's
+// colour, the second (slot 4, item +0x80) at the second texture coordinates. Its variant byte: 2
+// Specular (the map in slot 2, +0x88), 4 SubSpecular (slot 5, +0x90), 8 PL, 16 Dither.
+constexpr u32 VblendCategory = 0x16;
+constexpr u32 VblendSpecular = 2;
+constexpr u32 VblendSubSpecular = 4;
+constexpr u64 VblendSecond = 0x80;
+constexpr u64 VblendSpecularMap = 0x88;
+constexpr u64 VblendSubSpecularMap = 0x90;
 
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
@@ -524,6 +550,12 @@ const MeshItemClass* FindClass(u64 item) {
 // The descriptor of the texture the item's class draws it with; 0, white, while there is none.
 u32 FindTexture(u64 item, const MeshItemClass& item_class) {
     const u64 texture = item_class.texture != 0 ? Read<u64>(item + item_class.texture) : 0;
+    return texture != 0 ? Textures::Find(texture) : 0;
+}
+
+// The descriptor of the texture an item holds at offset; 0, white, while there is none.
+u32 FindTextureAt(u64 item, u64 offset) {
+    const u64 texture = Read<u64>(item + offset);
     return texture != 0 ? Textures::Find(texture) : 0;
 }
 
@@ -1038,6 +1070,7 @@ Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
     Scene::FrameConstants frame{};
     if (Read<u8>(packet + ShadowsOn) != 0) {
         header.cascades = Read<u32>(packet + ShadowMode) == 2 ? Scene::MaxCascades : 1;
+        header.caster_slope_bias = Read<float>(packet + CasterSlopeBias);
     }
     const Matrix light = Read<Matrix>(packet + LightViewProj);
     for (u32 c = 0; c < header.cascades; c++) {
@@ -1061,6 +1094,10 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, Scene::FrameCon
         const u64 rows = Read<u64>(constants) + Read<s32>(packet + FrameVertexConstants + 8) +
                          CharacterShadowRow * 16ull;
         frame.character_shadow = Read<std::array<float, 16>>(rows);
+        if (Read<u32>(packet + FrameVertexConstants + 12) >= (ShadowOffsetRow + 1) * 16) {
+            frame.shadow_offset =
+                Read<std::array<float, 4>>(rows + (ShadowOffsetRow - CharacterShadowRow) * 16ull);
+        }
     }
     frame.shadow_split = Read<std::array<float, 4>>(packet + ShadowSplit);
     const auto first = Read<std::array<u32, 2>>(packet + CascadeSize);
@@ -1656,6 +1693,27 @@ void Capture(u64 packet, u64 renderer) {
                 const u32 first_draw = header.draws;
                 const u32 texture = FindItemTexture(item, category, *item_class);
                 Extra extra = FindExtra(item, *item_class, block, overflow);
+                if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
+                    const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
+                    extra.flags |= variant << Scene::DrawVariantShift;
+                    if ((variant & MainSpecular) != 0) {
+                        extra.contour_colour[0] = FindTextureAt(item, MainSpecularMap);
+                    }
+                    if ((variant & MainNormal) != 0) {
+                        extra.contour_colour[1] = FindTextureAt(item, MainNormalMap);
+                    }
+                } else if (category == VblendCategory) {
+                    const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
+                    extra.flags |= variant << Scene::DrawVariantShift;
+                    extra.contour_colour[0] = FindTextureAt(item, VblendSecond);
+                    if ((variant & VblendSpecular) != 0) {
+                        extra.contour_colour[1] = FindTextureAt(item, VblendSpecularMap);
+                    }
+                    if ((variant & VblendSubSpecular) != 0) {
+                        extra.contour_cut =
+                            std::bit_cast<float>(FindTextureAt(item, VblendSubSpecularMap));
+                    }
+                }
                 PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
                 if ((extra.flags & Scene::DrawOpaque) != 0) {
                     CaptureCharacter(out, item, address, size, extra, pixel);
