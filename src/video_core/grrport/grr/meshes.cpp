@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/meshes.h"
+#include "video_core/grrport/grr/serial_table.h"
 #include "video_core/grrport/hooks.h"
 
 // After vk_common.h, which sets the Vulkan header options.
@@ -96,14 +98,16 @@ constexpr u32 Data32x3 = 13;
 constexpr u32 Data32x4 = 14;
 
 // Resident meshes, and the table of their serials: an entry holds serial << 32, the ready bit
-// once the mesh is uploaded, and its handle + 1. The table outlasts 2^18 index buffer creations.
-constexpr u32 Capacity = 1u << 16;
-constexpr u32 TableBits = 18;
-constexpr u32 TableMask = (1u << TableBits) - 1;
+// once the mesh is uploaded, and its handle + 1. Handles index chunks of ChunkSize residents,
+// made as handles are handed out and never moved.
 constexpr u64 ReadyBit = 1ull << 31;
 constexpr u64 HandleMask = ReadyBit - 1;
+constexpr u32 ChunkBits = 12;
+constexpr u32 ChunkSize = 1u << ChunkBits;
+constexpr u32 Chunks = 1u << 19;
 
-// The upload budget of one frame.
+// The upload budget of one frame; a mesh larger than it is staged alone in a staging buffer grown
+// to its size.
 constexpr u64 StagingBytes = 32_MB;
 constexpr u32 LoggedRejects = 6;
 
@@ -296,9 +300,14 @@ struct Job {
     std::vector<u8> data;
 };
 
-std::array<std::atomic<u64>, 1u << TableBits> g_table{};
+SerialTable g_table;
 // Written by the render thread before the ready bit, read by the draw thread after it.
-std::array<Resident, Capacity> g_resident{};
+std::array<std::atomic<Resident*>, Chunks> g_chunks{};
+std::vector<std::unique_ptr<Resident[]>> g_chunk_memory;
+
+Resident& ResidentAt(u32 handle) {
+    return g_chunks[handle >> ChunkBits].load(std::memory_order_acquire)[handle & (ChunkSize - 1)];
+}
 
 // Guards the handles, the jobs, the unloaded handles and the counters below.
 std::mutex g_mutex;
@@ -311,11 +320,37 @@ Stats g_counts{};
 std::atomic<u32> g_logged_rejects{0};
 
 // Render thread only.
+// A pool of device memory meshes take their place in, in units (a vertex, or a byte of indices):
+// its buffer, and its regions, each a virtual block of the units from its first on. When full, it
+// doubles: a buffer twice the size takes a copy of the old one and a region for its new half, and
+// the old buffer is freed once no frame in flight reads it.
+struct Region {
+    VmaVirtualBlock block;
+    u64 first;
+};
+struct Pool {
+    const char* name;
+    vk::BufferUsageFlags usage;
+    u64 unit_bytes;
+    u64 alignment;
+    Buffer buffer;
+    std::vector<Region> regions;
+    u64 units = 0;
+};
+struct Place {
+    VmaVirtualAllocation allocation = VK_NULL_HANDLE;
+    u32 region = 0;
+};
 struct Allocation {
-    VmaVirtualAllocation vertices = VK_NULL_HANDLE;
-    VmaVirtualAllocation indices = VK_NULL_HANDLE;
+    Place vertices;
+    Place indices;
     u32 vertex_bytes = 0;
     u32 index_bytes = 0;
+};
+struct OldBuffer {
+    Buffer buffer;
+    // The last frame that reads it.
+    u64 frame;
 };
 struct Retiring {
     u32 handle;
@@ -323,17 +358,18 @@ struct Retiring {
     u64 frame;
 };
 const Device* g_device = nullptr;
-Buffer g_vertex_buffer;
-Buffer g_index_buffer;
+Memory* g_memory = nullptr;
+Pool g_vertices{"vertex", vk::BufferUsageFlagBits::eVertexBuffer, sizeof(Vertex), 1};
+Pool g_indices{"index", vk::BufferUsageFlagBits::eIndexBuffer, 1, 4};
+// The device's largest buffer, and largest single allocation.
+u64 g_max_buffer_bytes = 0;
 std::vector<Buffer> g_staging;
-VmaVirtualBlock g_vertex_block = VK_NULL_HANDLE;
-VmaVirtualBlock g_index_block = VK_NULL_HANDLE;
-std::array<Allocation, Capacity> g_allocations{};
+std::vector<Allocation> g_allocations;
+std::vector<OldBuffer> g_old_buffers;
 std::vector<Retiring> g_retiring;
 u32 g_resident_count = 0;
 u64 g_vertex_used = 0;
 u64 g_index_used = 0;
-bool g_logged_full = false;
 
 void LogMesh(const char* what, u64 mesh, u32 serial, const Sharp& position, u32 indices,
              bool wide) {
@@ -467,19 +503,22 @@ void Register(u64 mesh) {
         g_counts.bad_indices++;
         return;
     }
-    if (g_free.empty() && g_unused == Capacity) {
+    if (g_free.empty() && g_unused == Chunks * ChunkSize) {
         g_counts.no_room++;
         return;
     }
     if (g_free.empty()) {
         job.handle = g_unused++;
+        if ((job.handle & (ChunkSize - 1)) == 0) {
+            g_chunk_memory.push_back(std::make_unique<Resident[]>(ChunkSize));
+            g_chunks[job.handle >> ChunkBits].store(g_chunk_memory.back().get(),
+                                                    std::memory_order_release);
+        }
     } else {
         job.handle = g_free.back();
         g_free.pop_back();
     }
-    u64 empty = 0;
-    if (!g_table[serial & TableMask].compare_exchange_strong(empty, Entry(serial, job.handle),
-                                                             std::memory_order_acq_rel)) {
+    if (!g_table.Insert(Entry(serial, job.handle))) {
         g_free.push_back(job.handle);
         g_counts.collisions++;
         return;
@@ -494,13 +533,11 @@ void Unregister(u64 mesh) {
         return;
     }
     const u32 serial = Read<u32>(mesh + MeshSerial);
-    std::atomic<u64>& entry = g_table[serial & TableMask];
-    u64 value = entry.load(std::memory_order_acquire);
-    if (value == 0 || (value >> 32) != serial ||
-        !entry.compare_exchange_strong(value, 0, std::memory_order_acq_rel)) {
+    std::scoped_lock lock{g_mutex};
+    const u64 value = g_table.Load(serial);
+    if (value == 0 || !g_table.Exchange(value, 0)) {
         return;
     }
-    std::scoped_lock lock{g_mutex};
     g_unloaded.push_back(static_cast<u32>(value & HandleMask) - 1);
 }
 
@@ -531,6 +568,84 @@ void PS4_SYSV_ABI OnFreeMesh(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
+Allocation& AllocationAt(u32 handle) {
+    if (handle >= g_allocations.size()) {
+        g_allocations.resize(handle + 1);
+    }
+    return g_allocations[handle];
+}
+
+void Free(Pool& pool, Place& place) {
+    if (place.allocation != VK_NULL_HANDLE) {
+        vmaVirtualFree(pool.regions[place.region].block, place.allocation);
+        place = {};
+    }
+}
+
+// Doubles pool, or adds room for units more when they are more: copies the old buffer into the
+// new one in cmd. False when the device has no buffer or memory that large.
+bool Grow(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame) {
+    const auto& dl = g_device->dispatch;
+    const u64 added = std::max(pool.units, units);
+    const u64 bytes = (pool.units + added) * pool.unit_bytes;
+    Buffer bigger;
+    VmaVirtualBlock block = VK_NULL_HANDLE;
+    const VmaVirtualBlockCreateInfo info{.size = added};
+    if (bytes <= g_max_buffer_bytes) {
+        bigger = g_memory->CreateBuffer(bytes,
+                                        pool.usage | vk::BufferUsageFlagBits::eTransferSrc |
+                                            vk::BufferUsageFlagBits::eTransferDst,
+                                        Placement::Device);
+    }
+    if (!bigger.buffer || vmaCreateVirtualBlock(&info, &block) != VK_SUCCESS) {
+        if (bigger.buffer) {
+            g_memory->Destroy(bigger);
+        }
+        LOG_WARNING(Render_Vulkan,
+                    "GRRport: the mesh {} pool cannot grow to {} MB (the device's largest buffer "
+                    "is {} MB)",
+                    pool.name, bytes >> 20, g_max_buffer_bytes >> 20);
+        return false;
+    }
+    // The uploads into the old buffer, of earlier frames and this one, before its copy; the copy
+    // before this frame's uploads into the same range.
+    const vk::MemoryBarrier before{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
+                        {}, before, nullptr, nullptr, dl);
+    cmd.copyBuffer(pool.buffer.buffer, bigger.buffer,
+                   vk::BufferCopy{.size = pool.units * pool.unit_bytes}, dl);
+    const vk::MemoryBarrier after{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
+                        {}, after, nullptr, nullptr, dl);
+    g_old_buffers.push_back({pool.buffer, frame});
+    pool.buffer = bigger;
+    pool.regions.push_back({block, pool.units});
+    pool.units += added;
+    LOG_INFO(Render_Vulkan, "GRRport: the mesh {} pool grew to {} MB", pool.name, bytes >> 20);
+    return true;
+}
+
+// A place for units in pool, which grows when no region has room; false when it cannot.
+bool Allocate(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame, Place& place, u64& first) {
+    const VmaVirtualAllocationCreateInfo info{.size = units, .alignment = pool.alignment};
+    for (u32 r = 0; r < pool.regions.size(); r++) {
+        VkDeviceSize offset = 0;
+        if (vmaVirtualAllocate(pool.regions[r].block, &info, &place.allocation, &offset) ==
+            VK_SUCCESS) {
+            place.region = r;
+            first = pool.regions[r].first + offset;
+            return true;
+        }
+    }
+    return Grow(pool, units, cmd, frame) && Allocate(pool, units, cmd, frame, place, first);
+}
+
 // Frees the memory of the unloaded meshes no frame in flight draws.
 void Retire(u64 frame, u64 completed) {
     std::vector<u32> unloaded;
@@ -547,10 +662,10 @@ void Retire(u64 frame, u64 completed) {
         if (completed < r.frame) {
             return false;
         }
-        Allocation& allocation = g_allocations[r.handle];
-        if (allocation.vertices != VK_NULL_HANDLE) {
-            vmaVirtualFree(g_vertex_block, allocation.vertices);
-            vmaVirtualFree(g_index_block, allocation.indices);
+        Allocation& allocation = AllocationAt(r.handle);
+        if (allocation.vertices.allocation != VK_NULL_HANDLE) {
+            Free(g_vertices, allocation.vertices);
+            Free(g_indices, allocation.indices);
             g_vertex_used -= allocation.vertex_bytes;
             g_index_used -= allocation.index_bytes;
             g_resident_count--;
@@ -560,13 +675,19 @@ void Retire(u64 frame, u64 completed) {
         g_free.push_back(r.handle);
         return true;
     });
+    std::erase_if(g_old_buffers, [completed](OldBuffer& old) {
+        if (completed < old.frame) {
+            return false;
+        }
+        g_memory->Destroy(old.buffer);
+        return true;
+    });
 }
 
 // Drops a job that will never be uploaded; its handle is retired with the unloaded ones.
 void Drop(const Job& job, u64 frame) {
-    u64 value = Entry(job.serial, job.handle);
-    if (g_table[job.serial & TableMask].compare_exchange_strong(value, 0,
-                                                                std::memory_order_acq_rel)) {
+    std::scoped_lock lock{g_mutex};
+    if (g_table.Exchange(Entry(job.serial, job.handle), 0)) {
         g_retiring.push_back({job.handle, frame});
     }
 }
@@ -587,34 +708,43 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 bool Find(u64 mesh, Resident& resident) {
-    const u32 serial = Read<u32>(mesh + MeshSerial);
-    const u64 value = g_table[serial & TableMask].load(std::memory_order_acquire);
-    if ((value >> 32) != serial || (value & ReadyBit) == 0) {
+    const u64 value = g_table.Load(Read<u32>(mesh + MeshSerial));
+    if ((value & ReadyBit) == 0) {
         return false;
     }
-    resident = g_resident[(value & HandleMask) - 1];
+    resident = ResidentAt(static_cast<u32>(value & HandleMask) - 1);
     return true;
 }
 
 bool Create(const Device& device, Memory& memory, u32 slots) {
     g_device = &device;
-    g_vertex_buffer = memory.CreateBuffer(
-        VertexBytes, vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eTransferDst,
-        Placement::Device);
-    g_index_buffer = memory.CreateBuffer(
-        IndexBytes, vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eTransferDst,
-        Placement::Device);
+    g_memory = &memory;
+    const auto properties =
+        device.gpu
+            .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceMaintenance3Properties,
+                            vk::PhysicalDeviceMaintenance4Properties>(device.dispatch);
+    g_max_buffer_bytes =
+        std::min(properties.get<vk::PhysicalDeviceMaintenance3Properties>().maxMemoryAllocationSize,
+                 properties.get<vk::PhysicalDeviceMaintenance4Properties>().maxBufferSize);
+    // The vertex pool counts vertices: VMA's alignments are powers of two, a vertex is not.
+    bool made = true;
+    for (Pool* pool : {&g_vertices, &g_indices}) {
+        pool->units = (pool == &g_vertices ? VertexBytes : IndexBytes) / pool->unit_bytes;
+        pool->buffer = memory.CreateBuffer(pool->units * pool->unit_bytes,
+                                           pool->usage | vk::BufferUsageFlagBits::eTransferSrc |
+                                               vk::BufferUsageFlagBits::eTransferDst,
+                                           Placement::Device);
+        const VmaVirtualBlockCreateInfo info{.size = pool->units};
+        VmaVirtualBlock block = VK_NULL_HANDLE;
+        made = made && pool->buffer.buffer && vmaCreateVirtualBlock(&info, &block) == VK_SUCCESS;
+        pool->regions.push_back({block, 0});
+    }
     for (u32 i = 0; i < slots; i++) {
         g_staging.push_back(memory.CreateBuffer(StagingBytes, vk::BufferUsageFlagBits::eTransferSrc,
                                                 Placement::Staging));
     }
-    // The vertex block counts vertices: VMA's alignments are powers of two, a vertex is not.
-    const VmaVirtualBlockCreateInfo vertex_info{.size = VertexBytes / sizeof(Vertex)};
-    const VmaVirtualBlockCreateInfo index_info{.size = IndexBytes};
-    if (!g_vertex_buffer.buffer || !g_index_buffer.buffer ||
-        std::ranges::any_of(g_staging, [](const Buffer& b) { return b.mapped == nullptr; }) ||
-        vmaCreateVirtualBlock(&vertex_info, &g_vertex_block) != VK_SUCCESS ||
-        vmaCreateVirtualBlock(&index_info, &g_index_block) != VK_SUCCESS) {
+    if (!made ||
+        std::ranges::any_of(g_staging, [](const Buffer& b) { return b.mapped == nullptr; })) {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory for the meshes");
         return false;
     }
@@ -627,59 +757,61 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
 void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
     Retire(frame, completed);
 
+    // The frame's jobs within the staging buffer's size, or one larger job alone, for which the
+    // slot's staging buffer grows (no frame in flight uses it).
     std::vector<Job> jobs;
     u64 staged = 0;
     {
         std::scoped_lock lock{g_mutex};
         while (!g_jobs.empty()) {
             const u64 bytes = g_jobs.front().data.size();
-            if (bytes > StagingBytes) {
-                g_counts.too_large++;
-            } else if (staged + bytes > StagingBytes) {
+            if (staged != 0 && staged + bytes > g_staging[slot].size) {
                 break;
-            } else {
-                staged += bytes;
             }
+            staged += bytes;
             g_job_bytes -= bytes;
             jobs.push_back(std::move(g_jobs.front()));
             g_jobs.pop_front();
+            if (staged > g_staging[slot].size) {
+                break;
+            }
         }
+    }
+    if (staged > g_staging[slot].size) {
+        Buffer bigger = g_memory->CreateBuffer(staged, vk::BufferUsageFlagBits::eTransferSrc,
+                                               Placement::Staging);
+        if (bigger.mapped == nullptr) {
+            LOG_WARNING(Render_Vulkan, "GRRport: no staging memory for a mesh of {} MB",
+                        staged >> 20);
+            std::scoped_lock lock{g_mutex};
+            for (auto job = jobs.rbegin(); job != jobs.rend(); ++job) {
+                g_job_bytes += job->data.size();
+                g_jobs.push_front(std::move(*job));
+            }
+            return;
+        }
+        g_memory->Destroy(g_staging[slot]);
+        g_staging[slot] = bigger;
     }
 
     const auto& dl = g_device->dispatch;
     const Buffer& staging = g_staging[slot];
     u64 offset = 0;
     std::vector<const Job*> uploaded;
+    const u64 pools = g_vertices.units + g_indices.units;
     for (const Job& job : jobs) {
-        if (job.data.size() > StagingBytes) {
-            Drop(job, frame);
-            continue;
-        }
         // A mesh freed since its build is retired with the unloaded ones.
-        if (g_table[job.serial & TableMask].load(std::memory_order_acquire) !=
-            Entry(job.serial, job.handle)) {
+        if (g_table.Load(job.serial) != Entry(job.serial, job.handle)) {
             continue;
         }
         const u32 vertex_bytes = job.vertices * static_cast<u32>(sizeof(Vertex));
         const u32 index_bytes = job.indices * 4;
-        const VmaVirtualAllocationCreateInfo vertex_info{.size = job.vertices};
-        const VmaVirtualAllocationCreateInfo index_info{.size = index_bytes, .alignment = 4};
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
-        VkDeviceSize vertex_offset = 0;
-        VkDeviceSize index_offset = 0;
-        if (vmaVirtualAllocate(g_vertex_block, &vertex_info, &allocation.vertices,
-                               &vertex_offset) != VK_SUCCESS) {
-            allocation.vertices = VK_NULL_HANDLE;
-        } else if (vmaVirtualAllocate(g_index_block, &index_info, &allocation.indices,
-                                      &index_offset) != VK_SUCCESS) {
-            vmaVirtualFree(g_vertex_block, allocation.vertices);
-            allocation.vertices = VK_NULL_HANDLE;
-        }
-        if (allocation.vertices == VK_NULL_HANDLE) {
-            if (!g_logged_full) {
-                g_logged_full = true;
-                LOG_WARNING(Render_Vulkan, "GRRport: the mesh buffers are full");
-            }
+        u64 vertex_offset = 0;
+        u64 index_offset = 0;
+        if (!Allocate(g_vertices, job.vertices, cmd, frame, allocation.vertices, vertex_offset) ||
+            !Allocate(g_indices, index_bytes, cmd, frame, allocation.indices, index_offset)) {
+            Free(g_vertices, allocation.vertices);
             {
                 std::scoped_lock lock{g_mutex};
                 g_counts.no_room++;
@@ -693,16 +825,16 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
             .dstOffset = vertex_offset * sizeof(Vertex),
             .size = vertex_bytes,
         };
-        cmd.copyBuffer(staging.buffer, g_vertex_buffer.buffer, vertex_copy, dl);
+        cmd.copyBuffer(staging.buffer, g_vertices.buffer.buffer, vertex_copy, dl);
         const vk::BufferCopy index_copy{
             .srcOffset = offset + vertex_bytes,
             .dstOffset = index_offset,
             .size = index_bytes,
         };
-        cmd.copyBuffer(staging.buffer, g_index_buffer.buffer, index_copy, dl);
+        cmd.copyBuffer(staging.buffer, g_indices.buffer.buffer, index_copy, dl);
         offset += job.data.size();
-        g_allocations[job.handle] = allocation;
-        g_resident[job.handle] = {
+        AllocationAt(job.handle) = allocation;
+        ResidentAt(job.handle) = {
             .first_vertex = static_cast<u32>(vertex_offset),
             .first_index = static_cast<u32>(index_offset / 4),
             .index_count = job.indices,
@@ -713,7 +845,8 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         g_index_used += index_bytes;
         uploaded.push_back(&job);
     }
-    if (uploaded.empty()) {
+    // A grown pool's copy is read by this frame's draws too.
+    if (uploaded.empty() && g_vertices.units + g_indices.units == pools) {
         return;
     }
     const vk::MemoryBarrier barrier{
@@ -723,22 +856,21 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
                         vk::PipelineStageFlagBits::eVertexInput, {}, barrier, nullptr, nullptr, dl);
     // A mesh freed during the upload keeps its memory until it is retired.
-    for (const Job* job : uploaded) {
-        u64 value = Entry(job->serial, job->handle);
-        g_table[job->serial & TableMask].compare_exchange_strong(value, value | ReadyBit,
-                                                                 std::memory_order_release);
-    }
     std::scoped_lock lock{g_mutex};
+    for (const Job* job : uploaded) {
+        const u64 value = Entry(job->serial, job->handle);
+        g_table.Exchange(value, value | ReadyBit);
+    }
     g_counts.uploaded += static_cast<u32>(uploaded.size());
     g_counts.uploaded_bytes += offset;
 }
 
 vk::Buffer VertexBuffer() {
-    return g_vertex_buffer.buffer;
+    return g_vertices.buffer.buffer;
 }
 
 vk::Buffer IndexBuffer() {
-    return g_index_buffer.buffer;
+    return g_indices.buffer.buffer;
 }
 
 Stats TakeStats() {
@@ -749,6 +881,8 @@ Stats TakeStats() {
     stats.waiting_bytes = g_job_bytes;
     stats.vertex_bytes = g_vertex_used;
     stats.index_bytes = g_index_used;
+    stats.vertex_pool_bytes = g_vertices.units * g_vertices.unit_bytes;
+    stats.index_pool_bytes = g_indices.units * g_indices.unit_bytes;
     g_counts.uploaded = 0;
     g_counts.uploaded_bytes = 0;
     return stats;

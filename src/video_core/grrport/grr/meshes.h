@@ -14,13 +14,14 @@ class CodeGenerator;
 
 // The meshes of Gravity Rush Remastered's .gfx files in the renderer's memory. When the game builds
 // a mesh, its positions and indices are copied out; the render thread uploads them once into one
-// vertex buffer and one index buffer. When the game frees a mesh, it stops being drawn at once,
-// and its memory is freed once no frame in flight draws it. A mesh is found by the serial the game
-// gave its index buffer, through a table indexed by that serial: no game memory is written.
+// vertex buffer and one index buffer, which double when full. When the game frees a mesh, it stops
+// being drawn at once, and its memory is freed once no frame in flight draws it. A mesh is found
+// by the serial the game gave its index buffer, through a table of those serials: no game memory
+// is written.
 namespace GrrPort::Grr::Meshes {
 
-/// The pools of the resident meshes' vertices and indices. shortcut: picked, not sized from the
-/// game; the save's interior filled 87 MB and 40 MB; size them at the heaviest scene.
+/// The first sizes of the pools of the resident meshes' vertices and indices, which double when
+/// full (Episode 25's underground holds 131 MB and 55 MB), up to the device's largest buffer.
 inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 
@@ -73,16 +74,18 @@ struct Stats {
     u64 waiting_bytes;
     u64 vertex_bytes;
     u64 index_bytes;
+    /// The pools' sizes now.
+    u64 vertex_pool_bytes;
+    u64 index_pool_bytes;
     /// Since the last call.
     u32 uploaded;
     u64 uploaded_bytes;
     /// Since the start: meshes without index data or position slot, with positions in another
-    /// format, with indices past their vertices, too large for a frame's staging, with no room
-    /// left in the buffers or in the handles, and with the table entry of a resident mesh.
+    /// format, with indices past their vertices, with no room past the device's largest buffer or
+    /// its memory, and with the serial of a resident mesh.
     u32 no_data;
     u32 other_format;
     u32 bad_indices;
-    u32 too_large;
     u32 no_room;
     u32 collisions;
     /// Indices outside every draw of their mesh and past its vertices, written as 0.

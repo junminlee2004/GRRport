@@ -2779,13 +2779,13 @@ void Thread::Report() {
              "GRRport: meshes: {} resident ({:.1f} of {} MB of positions, {:.1f} of {} MB of "
              "indices), {} "
              "uploaded since the last report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} "
-             "without data, {} in other formats, {} with bad indices, {} too large, {} without "
-             "room, {} table collisions, {} without texture coordinates, {} without normals, {} "
+             "without data, {} in other formats, {} with bad indices, {} without room, {} with a "
+             "resident serial, {} without texture coordinates, {} without normals, {} "
              "with colours in other formats (drawn white); {} padding indices; {} skinned, {} "
              "drawn without their skin; renderer memory {:.0f} MB",
-             m.resident, m.vertex_bytes * Mb, Meshes::VertexBytes >> 20, m.index_bytes * Mb,
-             Meshes::IndexBytes >> 20, m.uploaded, m.uploaded_bytes * Mb, m.waiting,
-             m.waiting_bytes * Mb, m.no_data, m.other_format, m.bad_indices, m.too_large, m.no_room,
+             m.resident, m.vertex_bytes * Mb, m.vertex_pool_bytes >> 20, m.index_bytes * Mb,
+             m.index_pool_bytes >> 20, m.uploaded, m.uploaded_bytes * Mb, m.waiting,
+             m.waiting_bytes * Mb, m.no_data, m.other_format, m.bad_indices, m.no_room,
              m.collisions, m.no_texcoord, m.no_normal, m.other_colour, m.padding, m.skinned,
              m.bad_skin, memory->DeviceBudget().own * Mb);
     const Textures::Stats t = Textures::TakeStats();
