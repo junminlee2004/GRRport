@@ -1679,6 +1679,13 @@ void Capture(u64 packet, u64 renderer) {
         } else if (character && IsWorldViewProj(character_wvp, inverse, position)) {
             header.character_layout++;
             world_view_proj = character_wvp;
+        } else if (category == SkyCategory || category == CloudCategory) {
+            // The sky's and the clouds' programs read their World * ViewProj and nothing of the
+            // frame's: while the camera moves, theirs is not the frame's view-projection's, and
+            // no World comes back out of it.
+            header.wvp_only++;
+            world_view_proj = first;
+            position = {};
         } else {
             header.other_layout++;
             continue;
