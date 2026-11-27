@@ -285,6 +285,9 @@ constexpr u32 VeinVertexBytes = 6 * 16;
 // Specular programs read the specular map in slot 2 (item +0x80), the Normal ones the normal map
 // in slot 4 (+0x88), as their input slots name them.
 constexpr std::array<u32, 4> MainCategories{0x13, 0x14, 0x15, 0x34};
+constexpr u32 BlendCategory = 0x34;
+// The pattern the Dither programs sample by the pixel (slot 6, FUN_00448a80 and the like).
+constexpr u64 DitherPattern = 0x2ce8;
 constexpr u32 MainNormal = 2;
 constexpr u32 MainSpecular = 4;
 constexpr u64 MainSpecularMap = 0x80;
@@ -305,8 +308,10 @@ constexpr u32 PrepassCategory = 0x42;
 // range's start in the queue (frame packet +0x4a40 + 4 c) is read only as the end of the category
 // before's. 0x1f's items cover the whole sky at the title; 0x39's are the fly-in's Japan Studio
 // logo, which the effect list after the composite draws (SmokeClass).
-constexpr std::array<u32, 12> UndrawnCategories{0x07, 0x17, 0x19, 0x1f, 0x23, 0x32,
-                                                0x37, 0x39, 0x3e, 0x40, 0x43, 0x45};
+// 0x3a, 0x3b and 0x3c have no range at all: the blended characters, enemies and contours, items
+// of the effect lists like 0x1f's.
+constexpr std::array<u32, 15> UndrawnCategories{0x07, 0x17, 0x19, 0x1f, 0x23, 0x32, 0x37, 0x39,
+                                                0x3a, 0x3b, 0x3c, 0x3e, 0x40, 0x43, 0x45};
 // The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes only
 // how much they face the camera, which the renderer keeps to alpha and depth. The clouds
 // (G_BG_Cloud, drawn by FUN_006769c0 after the sky when the frame packet's +0x4c68 is set),
@@ -1430,6 +1435,76 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     return true;
 }
 
+// What a G_BG_Main or G_BG_Vblend draw adds for its programs' variant: the variant byte, and the
+// descriptors of the maps its programs read.
+void CaptureVariant(u64 item, u32 category, Extra& extra) {
+    const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
+    if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
+        extra.flags |= variant << Scene::DrawVariantShift;
+        if ((variant & MainSpecular) != 0) {
+            extra.contour_colour[0] = FindTextureAt(item, MainSpecularMap);
+        }
+        if ((variant & MainNormal) != 0) {
+            extra.contour_colour[1] = FindTextureAt(item, MainNormalMap);
+        }
+    } else if (category == VblendCategory) {
+        extra.flags |= variant << Scene::DrawVariantShift;
+        extra.contour_colour[0] = FindTextureAt(item, VblendSecond);
+        if ((variant & VblendSpecular) != 0) {
+            extra.contour_colour[1] = FindTextureAt(item, VblendSpecularMap);
+        }
+        if ((variant & VblendSubSpecular) != 0) {
+            extra.contour_cut = std::bit_cast<float>(FindTextureAt(item, VblendSubSpecularMap));
+        }
+    }
+}
+
+// A draw and a command for a blended background item (Scene::Header::blended), its constants World
+// and World * ViewProj, or World * ViewProj alone; false when its constants, mesh or room are
+// missing.
+bool CaptureBlended(Output& out, u64 item, u32 category, const Inverse& inverse, u64 block,
+                    u64 overflow) {
+    Scene::Header& header = out.header;
+    const MeshItemClass* const item_class = FindClass(item);
+    const u64 constants = Read<u64>(item + ItemConstants);
+    const u32 size = Read<u32>(item + ItemConstants + 12);
+    if (item_class == nullptr || constants == 0 || (constants != block && constants != overflow) ||
+        size < sizeof(Matrix)) {
+        return false;
+    }
+    const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
+    const Matrix first = Read<Matrix>(address);
+    const bool two = size >= 2 * sizeof(Matrix);
+    const Matrix second = two ? Read<Matrix>(address + sizeof(Matrix)) : Matrix{};
+    std::array<float, 3> position;
+    Matrix world_view_proj;
+    if (two && IsProduct(first, header.view_proj, second)) {
+        world_view_proj = second;
+    } else if (IsWorldViewProj(first, inverse, position)) {
+        world_view_proj = first;
+    } else {
+        return false;
+    }
+    MeshRange range;
+    if (header.draws == out.room.draws) {
+        header.full |= Scene::FullDraws;
+        header.overflow++;
+        return false;
+    }
+    if (!FindMeshRange(item, header, range)) {
+        return false;
+    }
+    Extra extra = FindExtra(item, *item_class, block, overflow);
+    CaptureVariant(item, category, extra);
+    const PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
+    const u32 first_draw = header.draws;
+    AddDraw(out, world_view_proj, category, FindItemTexture(item, category, *item_class),
+            CaptureBones(out, item, range), extra, pixel);
+    Extend(header.blended, header.commands);
+    WriteCommand(out, range, first_draw);
+    return true;
+}
+
 bool IsVein(u64 item) {
     const MeshItemClass* const item_class = FindClass(item);
     return item_class != nullptr && item_class->vtable == VeinClass;
@@ -1498,9 +1573,18 @@ bool CaptureVein(Output& out, u64 item, const Inverse& inverse, u64 block, u64 o
 // (Scene::Header::veins), then the effect lists' effect material items, a draw each, in the order
 // the frame draws them, and their states. FUN_006707e0 leaves the blend as it was for a mode past
 // 6; each list's pass sets mode 0 first.
-void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_vein, u32 end_vein,
-                    const Inverse& inverse, u64 block, u64 overflow) {
+void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blended,
+                    u32 end_blended, u32 first_vein, u32 end_vein, const Inverse& inverse,
+                    u64 block, u64 overflow) {
     Scene::Header& header = out.header;
+    for (u32 i = first_blended; i < end_blended; i++) {
+        const u64 key = Read<u64>(keys + i * 8ull);
+        const u64 item = items + ((key >> 32) << 4);
+        if (((key >> 24) & 0xff) == BlendCategory &&
+            !CaptureBlended(out, item, BlendCategory, inverse, block, overflow)) {
+            header.lost_effects++;
+        }
+    }
     for (u32 i = first_vein; i < end_vein; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
@@ -1612,6 +1696,8 @@ void Capture(u64 packet, u64 renderer) {
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
     u32 first_vein = 0;
     u32 end_vein = 0;
+    u32 first_blended = 0;
+    u32 end_blended = 0;
     for (u32 i = 0; i < header.keys; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
@@ -1627,6 +1713,12 @@ void Capture(u64 packet, u64 renderer) {
         }
         if (std::ranges::find(UndrawnCategories, category) != UndrawnCategories.end()) {
             header.undrawn++;
+            continue;
+        }
+        // The blended background items draw with the effects, before the veins (CaptureEffects).
+        if (category == BlendCategory) {
+            first_blended = end_blended == 0 ? i : first_blended;
+            end_blended = i + 1;
             continue;
         }
         // The veins draw with the effects (CaptureEffects).
@@ -1700,27 +1792,7 @@ void Capture(u64 packet, u64 renderer) {
                 const u32 first_draw = header.draws;
                 const u32 texture = FindItemTexture(item, category, *item_class);
                 Extra extra = FindExtra(item, *item_class, block, overflow);
-                if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
-                    const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
-                    extra.flags |= variant << Scene::DrawVariantShift;
-                    if ((variant & MainSpecular) != 0) {
-                        extra.contour_colour[0] = FindTextureAt(item, MainSpecularMap);
-                    }
-                    if ((variant & MainNormal) != 0) {
-                        extra.contour_colour[1] = FindTextureAt(item, MainNormalMap);
-                    }
-                } else if (category == VblendCategory) {
-                    const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
-                    extra.flags |= variant << Scene::DrawVariantShift;
-                    extra.contour_colour[0] = FindTextureAt(item, VblendSecond);
-                    if ((variant & VblendSpecular) != 0) {
-                        extra.contour_colour[1] = FindTextureAt(item, VblendSpecularMap);
-                    }
-                    if ((variant & VblendSubSpecular) != 0) {
-                        extra.contour_cut =
-                            std::bit_cast<float>(FindTextureAt(item, VblendSubSpecularMap));
-                    }
-                }
+                CaptureVariant(item, category, extra);
                 PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
                 if ((extra.flags & Scene::DrawOpaque) != 0) {
                     CaptureCharacter(out, item, address, size, extra, pixel);
@@ -1740,7 +1812,11 @@ void Capture(u64 packet, u64 renderer) {
         const Scene::Marker marker{position[0], position[1], position[2], category};
         std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
-    CaptureEffects(out, packet, items, keys, first_vein, end_vein, inverse, block, overflow);
+    CaptureEffects(out, packet, items, keys, first_blended, end_blended, first_vein, end_vein,
+                   inverse, block, overflow);
+    if (const u64 pattern = Read<u64>(packet + DitherPattern); pattern != 0) {
+        frame.dither[0] = Textures::Find(pattern);
+    }
     for (u32 c = 0; c < header.cascades; c++) {
         frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;
     }

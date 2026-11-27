@@ -64,6 +64,7 @@ const uint DrawVariantShift = 8u;
 const uint VariantNormal = 2u;
 const uint VariantSpecular = 4u;
 const uint VariantByCategory = 8u;
+const uint VariantDither = 16u;
 // G_BG_Vblend's category and its variant's bits.
 const uint VblendCategory = 0x16u;
 const uint VblendSpecular = 2u;
@@ -301,6 +302,18 @@ void main() {
                       : !vblend && base.a < 0.5 && !opaque) {
         discard;
     }
+    // The Dither programs: a material fading out (its fourth row's x under 1) keeps the pixels
+    // the frame's pattern, repeated over the screen by the light's ninth row, lets through.
+    if ((variant & VariantDither) != 0u) {
+        const vec4 fade = PixelRow(3u, vec4(1.0));
+        const float pattern =
+            texture(sampler2D(textures[nonuniformEXT(frame.dither.x)], linear_sampler),
+                    gl_FragCoord.xy * frame.light[8].xy)
+                .r;
+        if (fade.x < 1.0 && (fade.x < pattern ? fade.y : fade.z) <= 0.0) {
+            discard;
+        }
+    }
     // The side of the surface the camera sees: the face's normal turned to the eye, and the
     // vertex's normal turned with it, as the game turns the normal of a back face.
     const vec3 to_eye = frame.eye.xyz - world_position;
@@ -396,5 +409,11 @@ void main() {
         }
     }
     colour = vec4(highlight + tinted * light, opaque ? 0.0 : facing);
+    // The Blend programs: the colour times the material's alpha (its third row's w), which is
+    // the alpha.
+    if (category == BlendCategory) {
+        const float alpha = PixelRow(2u, vec4(1.0)).w;
+        colour = vec4(colour.rgb * alpha, alpha);
+    }
     character = opaque ? 1.0 : 0.0;
 }

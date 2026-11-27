@@ -190,6 +190,8 @@ struct FrameConstants {
     std::array<float, 4> shadow_split;
     std::array<std::array<float, 4>, MaxCascades> cascade_texture;
     std::array<std::array<float, 4>, MaxCascades> cascade_texel;
+    /// The descriptor of the pattern the Dither programs cut by (frame packet +0x2ce8, slot 6).
+    std::array<u32, 4> dither;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -478,6 +480,10 @@ struct Header {
     /// Kat's veins (G_CH_Vein, category 0x18), drawn as effects of VeinEffectState after the
     /// depth of field, before the effect list after the transparents.
     CommandRange veins;
+    /// The blended background items (G_BG_Main's Blend programs, category 0x34), which the
+    /// transparents draw first (FUN_012d7650): over the scene by their own alpha, the depth
+    /// tested, back faces culled.
+    CommandRange blended;
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;

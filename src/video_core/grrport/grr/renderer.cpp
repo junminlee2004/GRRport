@@ -346,6 +346,8 @@ private:
     // (Scene::Header).
     vk::Pipeline dummies;
     vk::Pipeline clouds;
+    // The blended background items (Scene::Header::blended).
+    vk::Pipeline blended;
     // The effect lists' items, over the scene: by blend mode, culling and depth test
     // (EffectPipeline).
     std::array<vk::Pipeline, EffectPipelines> effects{};
@@ -1044,6 +1046,29 @@ bool Thread::CreatePipelines() {
     }
     sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::SkyTarget);
+    // The transparents' blend mode 0 and cull value 2 (FUN_00676120).
+    const PipelineStates blended_states{
+        .blend =
+            {
+                .blendEnable = VK_TRUE,
+                .srcColorBlendFactor = EffectBlends[0].colour_source,
+                .dstColorBlendFactor = EffectBlends[0].colour_target,
+                .colorBlendOp = EffectBlends[0].colour,
+                .srcAlphaBlendFactor = EffectBlends[0].alpha_source,
+                .dstAlphaBlendFactor = EffectBlends[0].alpha_target,
+                .alphaBlendOp = EffectBlends[0].alpha,
+                .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                                  vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+            },
+        .cull = vk::CullModeFlagBits::eBack,
+        .depth_test = true,
+        .depth_write = false,
+    };
+    blended = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                             vk::PrimitiveTopology::eTriangleList, Pass::Over, &blended_states);
+    if (!sky_meshes || !blended) {
+        return false;
+    }
     for (u32 i = 0; i < EffectPipelines; i++) {
         const EffectBlend& blend = EffectBlends[i / (2 * EffectTests)];
         const u32 test = i % EffectTests;
@@ -2314,7 +2339,8 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         BindMeshes(cmd, packet, constants);
         DrawCommands(cmd, packet, cloud_commands);
     }
-    const bool effect_draws = header.commands > header.queue_commands || header.veins.count != 0;
+    const bool effect_draws = header.commands > header.queue_commands || header.veins.count != 0 ||
+                              header.blended.count != 0;
     if (effect_draws) {
         BindMeshes(cmd, packet, constants);
     }
@@ -2335,6 +2361,11 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             if (effect_draws) {
                 BindMeshes(cmd, packet, constants);
             }
+        }
+        // The blended background items, the transparents' first draws.
+        if (l == 1 && header.blended.count != 0) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, blended, dl);
+            DrawCommands(cmd, packet, Within(header, header.blended));
         }
         // Kat's veins, which the transparents draw before the list after them.
         if (l == 1 && header.veins.count != 0) {
@@ -2481,10 +2512,11 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             Scene::CommandRange range;
             vk::Pipeline pipeline;
         };
-        std::array<Apart, 4> apart{{
+        std::array<Apart, 5> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
+            {Within(header, header.blended), {}},
             {Within(header, header.veins), {}},
         }};
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
