@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "common/logging/log.h"
+#include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/particles.h"
 #include "video_core/grrport/grr/shaders/grr_particle_frag.h"
 #include "video_core/grrport/grr/shaders/grr_particle_vert.h"
@@ -363,6 +364,7 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
     const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     const vk::PipelineDynamicStateCreateInfo dynamic_state{
         .dynamicStateCount = static_cast<u32>(dynamic.size()), .pDynamicStates = dynamic.data()};
+    const BuildNote note{vertex, fragment};
     const auto [result, pipeline] =
         g_device->device.createGraphicsPipeline({},
                                                 {
@@ -380,14 +382,11 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
                                                     .renderPass = pass,
                                                 },
                                                 nullptr, dl);
-    return result == vk::Result::eSuccess ? pipeline : vk::Pipeline{};
-}
-
-vk::ShaderModule CreateModule(std::span<const u32> code) {
-    return g_device->device
-        .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()}, nullptr,
-                            g_device->dispatch)
-        .value;
+    if (result != vk::Result::eSuccess) {
+        LogNoPipeline(result);
+        return {};
+    }
+    return pipeline;
 }
 
 // The set the programs read: the draws and the data (both at the packet's offset), and the
@@ -521,8 +520,8 @@ bool Create(const Device& device, vk::RenderPass overlay_pass) {
     if (!g_layout) {
         return false;
     }
-    const vk::ShaderModule vertex = CreateModule(GRR_PARTICLE_VERT);
-    const vk::ShaderModule fragment = CreateModule(GRR_PARTICLE_FRAG);
+    const vk::ShaderModule vertex = CreateModule(*g_device, GRR_PARTICLE_VERT);
+    const vk::ShaderModule fragment = CreateModule(*g_device, GRR_PARTICLE_FRAG);
     bool built = vertex && fragment;
     for (u32 blend = 0; built && blend < Scene::ParticleBlends; blend++) {
         g_pipelines[blend] = CreatePipeline(vertex, fragment, BlendControls[blend], overlay_pass);

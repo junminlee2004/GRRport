@@ -12,6 +12,7 @@
 #include "common/logging/log.h"
 #include "common/types.h"
 #include "video_core/grrport/fault_report.h"
+#include "video_core/grrport/grr/device.h"
 
 namespace GrrPort {
 
@@ -83,6 +84,10 @@ void ReportFault(void* exception_pointers) {
               record.ExceptionCode, access,
               Describe(reinterpret_cast<u64>(record.ExceptionAddress)), c.Rax, c.Rcx, c.Rdx, c.Rbx,
               c.Rsi, c.Rdi, c.R8, c.R9, Stack(c));
+    if (const std::string building = Grr::BeingBuilt(); !building.empty()) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the thread was building a pipeline from modules {}",
+                  building);
+    }
 }
 
 } // namespace GrrPort

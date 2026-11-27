@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include "common/logging/log.h"
+#include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/shaders/grr_screen_frag.h"
 #include "video_core/grrport/grr/shaders/grr_screen_mask_frag.h"
@@ -871,6 +872,7 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
     const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     const vk::PipelineDynamicStateCreateInfo dynamic_state{
         .dynamicStateCount = static_cast<u32>(dynamic.size()), .pDynamicStates = dynamic.data()};
+    const BuildNote note{vertex, fragment};
     const auto [result, pipeline] =
         g_device->device.createGraphicsPipeline({},
                                                 {
@@ -888,14 +890,11 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
                                                     .renderPass = pass,
                                                 },
                                                 nullptr, dl);
-    return result == vk::Result::eSuccess ? pipeline : vk::Pipeline{};
-}
-
-vk::ShaderModule CreateModule(std::span<const u32> code) {
-    return g_device->device
-        .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()}, nullptr,
-                            g_device->dispatch)
-        .value;
+    if (result != vk::Result::eSuccess) {
+        LogNoPipeline(result);
+        return {};
+    }
+    return pipeline;
 }
 
 // The first clear of the mask and the movie's target, which leaves them in the shader-read layout
@@ -1054,10 +1053,10 @@ bool Create(const Device& device, Memory& memory) {
     if (!g_layout) {
         return false;
     }
-    const vk::ShaderModule vertex = CreateModule(GRR_SCREEN_VERT);
-    const vk::ShaderModule fragment = CreateModule(GRR_SCREEN_FRAG);
-    const vk::ShaderModule mask = CreateModule(GRR_SCREEN_MASK_FRAG);
-    const vk::ShaderModule movie = CreateModule(GRR_SCREEN_MOVIE_FRAG);
+    const vk::ShaderModule vertex = CreateModule(*g_device, GRR_SCREEN_VERT);
+    const vk::ShaderModule fragment = CreateModule(*g_device, GRR_SCREEN_FRAG);
+    const vk::ShaderModule mask = CreateModule(*g_device, GRR_SCREEN_MASK_FRAG);
+    const vk::ShaderModule movie = CreateModule(*g_device, GRR_SCREEN_MOVIE_FRAG);
     bool built = vertex && fragment && mask && movie;
     for (u32 blend = 0; built && blend < Scene::ScreenBlends; blend++) {
         g_back_pipelines[blend] = CreatePipeline(vertex, fragment, blend, g_load_pass);

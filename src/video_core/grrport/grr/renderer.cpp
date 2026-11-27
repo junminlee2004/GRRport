@@ -740,17 +740,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                     vk::PrimitiveTopology topology, Pass target,
                                     const PipelineStates* states) {
     const auto& dl = d.dispatch;
-    const vk::ShaderModule vertex =
-        d.device
-            .createShaderModule({.codeSize = vertex_code.size_bytes(), .pCode = vertex_code.data()},
-                                nullptr, dl)
-            .value;
-    const vk::ShaderModule fragment =
-        d.device
-            .createShaderModule(
-                {.codeSize = fragment_code.size_bytes(), .pCode = fragment_code.data()}, nullptr,
-                dl)
-            .value;
+    const vk::ShaderModule vertex = CreateModule(d, vertex_code);
+    const vk::ShaderModule fragment = CreateModule(d, fragment_code);
+    const BuildNote note{vertex, fragment};
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eVertex,
@@ -873,7 +865,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     d.device.destroyShaderModule(vertex, nullptr, dl);
     d.device.destroyShaderModule(fragment, nullptr, dl);
     if (result != vk::Result::eSuccess) {
-        LOG_ERROR(Render_Vulkan, "GRRport: no pipeline: {}", vk::to_string(result));
+        LogNoPipeline(result);
         return {};
     }
     return pipeline;
@@ -2047,11 +2039,8 @@ bool Thread::CreateDelay() {
                                               .pPushConstantRanges = &range},
                                              nullptr, dl)
                        .value;
-    const vk::ShaderModule module = d.device
-                                        .createShaderModule({.codeSize = sizeof(GRR_DELAY_COMP),
-                                                             .pCode = std::data(GRR_DELAY_COMP)},
-                                                            nullptr, dl)
-                                        .value;
+    const vk::ShaderModule module = CreateModule(d, GRR_DELAY_COMP);
+    const BuildNote note{module};
     delay = d.device
                 .createComputePipeline({},
                                        {
@@ -2067,6 +2056,8 @@ bool Thread::CreateDelay() {
                 .value;
     d.device.destroyShaderModule(module, nullptr, dl);
     if (!delay) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no pipeline for GRRPORT_GPU_DELAY_US; modules {}",
+                  BeingBuilt());
         return false;
     }
     const vk::CommandBuffer cmd = slots[0].cmd;

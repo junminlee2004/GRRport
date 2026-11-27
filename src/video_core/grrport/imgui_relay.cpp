@@ -23,6 +23,7 @@
 #include "common/alignment.h"
 #include "common/logging/log.h"
 #include "video_core/grrport/emulated_gpu.h"
+#include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/shaders/grr_imgui_frag.h"
 #include "video_core/grrport/grr/shaders/grr_imgui_vert.h"
 #include "video_core/grrport/imgui_relay.h"
@@ -771,13 +772,6 @@ void GrrUpload(vk::CommandBuffer cmd, u64 frame, u32 texture, Pixels& pixels) {
     pixels.dirty = false;
 }
 
-vk::ShaderModule GrrModule(std::span<const u32> code) {
-    return g_device->device
-        .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()}, nullptr,
-                            g_device->dispatch)
-        .value;
-}
-
 } // namespace
 
 bool StartGrr(const Device& device, Memory& memory, vk::RenderPass window_pass) {
@@ -839,8 +833,9 @@ bool StartGrr(const Device& device, Memory& memory, vk::RenderPass window_pass) 
                                               .pPushConstantRanges = &range},
                                              nullptr, dl)
                        .value;
-    const vk::ShaderModule vertex = GrrModule(GRR_IMGUI_VERT);
-    const vk::ShaderModule fragment = GrrModule(GRR_IMGUI_FRAG);
+    const vk::ShaderModule vertex = Grr::CreateModule(*g_device, GRR_IMGUI_VERT);
+    const vk::ShaderModule fragment = Grr::CreateModule(*g_device, GRR_IMGUI_FRAG);
+    const Grr::BuildNote note{vertex, fragment};
     if (!g_grr_layout || !vertex || !fragment) {
         return false;
     }
@@ -900,6 +895,9 @@ bool StartGrr(const Device& device, Memory& memory, vk::RenderPass window_pass) 
                                              nullptr, dl);
     device.device.destroyShaderModule(vertex, nullptr, dl);
     device.device.destroyShaderModule(fragment, nullptr, dl);
+    if (pipeline_result != vk::Result::eSuccess) {
+        Grr::LogNoPipeline(pipeline_result);
+    }
     g_grr_pipeline = pipeline_result == vk::Result::eSuccess ? pipeline : vk::Pipeline{};
     return static_cast<bool>(g_grr_pipeline);
 }

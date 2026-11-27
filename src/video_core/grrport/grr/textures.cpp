@@ -17,6 +17,7 @@
 #include "video_core/amdgpu/pixel_format.h"
 #include "video_core/amdgpu/resource.h"
 #include "video_core/amdgpu/tiling.h"
+#include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/serial_table.h"
 #include "video_core/grrport/grr/shaders/grr_detile_macro_128_comp.h"
 #include "video_core/grrport/grr/shaders/grr_detile_macro_32_comp.h"
@@ -631,11 +632,8 @@ bool CreateDetile(const Device& d) {
                 .dataSize = count * sizeof(u32),
                 .pData = constants.data(),
             };
-            const vk::ShaderModule module =
-                d.device
-                    .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()},
-                                        nullptr, dl)
-                    .value;
+            const vk::ShaderModule module = CreateModule(d, code);
+            const BuildNote note{module};
             const vk::ComputePipelineCreateInfo info{
                 .flags = vk::PipelineCreateFlagBits::eDispatchBase,
                 .stage = {.stage = vk::ShaderStageFlagBits::eCompute,
@@ -647,8 +645,9 @@ bool CreateDetile(const Device& d) {
             const auto [result, pipeline] = d.device.createComputePipeline({}, info, nullptr, dl);
             d.device.destroyShaderModule(module, nullptr, dl);
             if (result != vk::Result::eSuccess) {
-                LOG_ERROR(Render_Vulkan, "GRRport: no detile pipeline for tile mode {}, {} bits",
-                          static_cast<u32>(tile_mode), bits);
+                LOG_ERROR(Render_Vulkan,
+                          "GRRport: no detile pipeline for tile mode {}, {} bits; modules {}",
+                          static_cast<u32>(tile_mode), bits, BeingBuilt());
                 return false;
             }
             g_detile[m][b] = pipeline;

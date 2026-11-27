@@ -5,6 +5,7 @@
 #include <span>
 
 #include "common/logging/log.h"
+#include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/dof.h"
 #include "video_core/grrport/grr/shaders/grr_composite_vert.h"
 #include "video_core/grrport/grr/shaders/grr_dof_across_frag.h"
@@ -122,13 +123,9 @@ vk::RenderPass CreatePass(vk::Format format) {
 vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass pass, bool blend) {
     const auto& d = *g_device;
     const auto& dl = d.dispatch;
-    const auto module = [&](std::span<const u32> code) {
-        return d.device
-            .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()}, nullptr, dl)
-            .value;
-    };
-    const vk::ShaderModule vertex = module(GRR_COMPOSITE_VERT);
-    const vk::ShaderModule fragment = module(fragment_code);
+    const vk::ShaderModule vertex = CreateModule(d, GRR_COMPOSITE_VERT);
+    const vk::ShaderModule fragment = CreateModule(d, fragment_code);
+    const BuildNote note{vertex, fragment};
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eVertex, .module = vertex, .pName = "main"},
@@ -183,7 +180,11 @@ vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass p
                                         nullptr, dl);
     d.device.destroyShaderModule(vertex, nullptr, dl);
     d.device.destroyShaderModule(fragment, nullptr, dl);
-    return result == vk::Result::eSuccess ? pipeline : vk::Pipeline{};
+    if (result != vk::Result::eSuccess) {
+        LogNoPipeline(result);
+        return {};
+    }
+    return pipeline;
 }
 
 void WriteSet(SetIndex set, vk::ImageView first, vk::ImageLayout first_layout, vk::ImageView second,

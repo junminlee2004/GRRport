@@ -3,6 +3,10 @@
 
 #pragma once
 
+#include <initializer_list>
+#include <span>
+#include <string>
+
 #include "video_core/grrport/device.h"
 
 struct SDL_Window;
@@ -17,5 +21,25 @@ inline constexpr vk::Format DepthFormat = vk::Format::eD32Sfloat;
 /// that draws and presents to the surface. The renderer's shaders use no 64-bit integers, so
 /// shaderInt64 is not among the features.
 bool CreateDevice(SDL_Window* window, Device& device);
+
+/// Makes a shader module of code and notes, under its handle, the 64-bit sum of its bytes (FNV-1a)
+/// and its words, for BuildNote.
+vk::ShaderModule CreateModule(const Device& device, std::span<const u32> code);
+
+/// While it lives, names the modules the thread builds a pipeline from: a build the driver refuses
+/// and a fault inside the driver's compiler then log them (BeingBuilt).
+class BuildNote {
+public:
+    BuildNote(std::initializer_list<vk::ShaderModule> modules);
+    ~BuildNote();
+    BuildNote(const BuildNote&) = delete;
+    BuildNote& operator=(const BuildNote&) = delete;
+};
+
+/// The sum and words of each module the thread's BuildNote names; empty outside one.
+std::string BeingBuilt();
+
+/// Logs a pipeline the driver did not build, with BeingBuilt.
+void LogNoPipeline(vk::Result result);
 
 } // namespace GrrPort::Grr

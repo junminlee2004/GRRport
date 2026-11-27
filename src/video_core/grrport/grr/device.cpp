@@ -5,11 +5,13 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 #include <SDL3/SDL_vulkan.h>
+#include <fmt/format.h>
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
@@ -20,6 +22,18 @@ namespace GrrPort::Grr {
 namespace {
 
 constexpr u32 ApiVersion = VK_API_VERSION_1_2;
+
+// A module's sum and words under its handle. A handle the driver gives out again takes its entry
+// over.
+struct NotedModule {
+    vk::ShaderModule module;
+    u64 sum;
+    u32 words;
+};
+std::mutex g_modules_mutex;
+std::vector<NotedModule> g_modules;
+// The modules of the pipeline the thread is building.
+thread_local std::vector<NotedModule> t_building;
 constexpr const char* ValidationLayer = "VK_LAYER_KHRONOS_validation";
 
 template <typename Features>
@@ -287,10 +301,72 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     if (families[d.queue_family].timestampValidBits != 0) {
         d.timestamp_period = properties.limits.timestampPeriod;
     }
-    LOG_INFO(Render_Vulkan, "GRRport: renderer device {} with Vulkan {}.{} (queue family {})",
+    // The driver's name and version text tell its shader compilers apart (AMD's Windows driver
+    // has two).
+    const auto driver =
+        d.gpu
+            .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceDriverProperties>(
+                d.dispatch)
+            .get<vk::PhysicalDeviceDriverProperties>();
+    LOG_INFO(Render_Vulkan,
+             "GRRport: renderer device {} with Vulkan {}.{} (queue family {}), driver {} {}",
              properties.deviceName.data(), VK_API_VERSION_MAJOR(properties.apiVersion),
-             VK_API_VERSION_MINOR(properties.apiVersion), d.queue_family);
+             VK_API_VERSION_MINOR(properties.apiVersion), d.queue_family, driver.driverName.data(),
+             driver.driverInfo.data());
     return true;
+}
+
+vk::ShaderModule CreateModule(const Device& d, std::span<const u32> code) {
+    const vk::ShaderModule module =
+        d.device
+            .createShaderModule({.codeSize = code.size_bytes(), .pCode = code.data()}, nullptr,
+                                d.dispatch)
+            .value;
+    if (!module) {
+        return module;
+    }
+    u64 sum = 0xcbf29ce484222325;
+    for (const std::byte byte : std::as_bytes(code)) {
+        sum = (sum ^ std::to_integer<u64>(byte)) * 0x100000001b3;
+    }
+    const NotedModule noted{module, sum, static_cast<u32>(code.size())};
+    std::scoped_lock lock{g_modules_mutex};
+    const auto at = std::ranges::find(g_modules, module, &NotedModule::module);
+    if (at != g_modules.end()) {
+        *at = noted;
+    } else {
+        g_modules.push_back(noted);
+    }
+    return module;
+}
+
+BuildNote::BuildNote(std::initializer_list<vk::ShaderModule> modules) {
+    std::scoped_lock lock{g_modules_mutex};
+    t_building.clear();
+    for (const vk::ShaderModule module : modules) {
+        const auto at = std::ranges::find(g_modules, module, &NotedModule::module);
+        if (at != g_modules.end()) {
+            t_building.push_back(*at);
+        }
+    }
+}
+
+BuildNote::~BuildNote() {
+    t_building.clear();
+}
+
+std::string BeingBuilt() {
+    std::string text;
+    for (const NotedModule& noted : t_building) {
+        text +=
+            fmt::format("{}{:016x} of {} words", text.empty() ? "" : ", ", noted.sum, noted.words);
+    }
+    return text;
+}
+
+void LogNoPipeline(vk::Result result) {
+    LOG_ERROR(Render_Vulkan, "GRRport: no pipeline: {}; modules {}", vk::to_string(result),
+              BeingBuilt());
 }
 
 } // namespace GrrPort::Grr

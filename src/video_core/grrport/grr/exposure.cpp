@@ -8,6 +8,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/emulated_gpu.h"
+#include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/exposure.h"
 #include "video_core/grrport/grr/shaders/grr_exposure_comp.h"
 
@@ -101,14 +102,11 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
                                           .pPushConstantRanges = &range},
                                          nullptr, dl)
                    .value;
-    const vk::ShaderModule module = device.device
-                                        .createShaderModule({.codeSize = sizeof(GRR_EXPOSURE_COMP),
-                                                             .pCode = std::data(GRR_EXPOSURE_COMP)},
-                                                            nullptr, dl)
-                                        .value;
+    const vk::ShaderModule module = CreateModule(device, GRR_EXPOSURE_COMP);
     if (!g_layout || !module) {
         return false;
     }
+    const BuildNote note{module};
     g_pipeline = device.device
                      .createComputePipeline({},
                                             {
@@ -124,7 +122,8 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
                      .value;
     device.device.destroyShaderModule(module, nullptr, dl);
     if (!g_pipeline) {
-        LOG_ERROR(Render_Vulkan, "GRRport: no pipeline for the auto exposure");
+        LOG_ERROR(Render_Vulkan, "GRRport: no pipeline for the auto exposure; modules {}",
+                  BeingBuilt());
         return false;
     }
     return true;
