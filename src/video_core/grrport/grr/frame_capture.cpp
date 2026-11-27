@@ -50,6 +50,20 @@ constexpr u64 Keys = 0x2c28;
 // lights (FUN_0066a710 makes room for 0x420 bytes in the frame's constant memory, records of
 // position and range, then colour, 32 bytes a light; FUN_0066f9a0 binds them for G_BG_Main_PL).
 constexpr u64 LightConstants = 0x2cd0;
+// The characters' shadow, which FUN_00675560 binds to the pixel programs' constant buffer 6 after
+// the shadow pass and G_CH_Main_2's programs read: the frame's vertex constants {constant block,
+// offset, size} hold, from row 8, the matrix from the world to the shadow's coordinates (its w
+// the camera's depth; Reflection_gso first adds the eye, row 12, to the items' world relative to
+// it); the frame packet the split of the
+// cascades by that depth, each cascade's second matrix (texture coordinates: x and y scales and
+// offsets at +0, +0x14, +0x30, +0x34) and its size (two words at +0x968), the 2048 texels of the
+// shadow map at the first cascade's.
+constexpr u64 FrameVertexConstants = 0x2cb8;
+constexpr u32 CharacterShadowRow = 8;
+constexpr u64 ShadowSplit = 0x8a0;
+constexpr u64 CascadeTexture = 0x8f0;
+constexpr u64 CascadeSize = 0x968;
+constexpr float ShadowTexel = 1.0f / 2048.0f;
 constexpr u64 PointLightConstants = 0x2d10;
 constexpr u32 PointLightBytes = 0x420;
 constexpr u32 PointLightRecordBytes = 32;
@@ -1034,6 +1048,33 @@ Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
     return frame;
 }
 
+// The characters' shadow (Scene::FrameConstants::character_shadow and the rest), as
+// FUN_00675560 and Reflection_gso make it; without its constants in the frame's constant memory
+// it stays 0.
+void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, Scene::FrameConstants& frame) {
+    frame.shadow_mode = Read<u32>(packet + ShadowMode);
+    const u64 constants = Read<u64>(packet + FrameVertexConstants);
+    if (constants != 0 && (constants == block || constants == overflow) &&
+        Read<u32>(packet + FrameVertexConstants + 12) >= (CharacterShadowRow + 4) * 16) {
+        const u64 rows = Read<u64>(constants) + Read<s32>(packet + FrameVertexConstants + 8) +
+                         CharacterShadowRow * 16ull;
+        frame.character_shadow = Read<std::array<float, 16>>(rows);
+    }
+    frame.shadow_split = Read<std::array<float, 4>>(packet + ShadowSplit);
+    const auto first = Read<std::array<u32, 2>>(packet + CascadeSize);
+    for (u32 c = 0; c < Scene::MaxCascades; c++) {
+        const u64 cascade = packet + c * CascadeStride;
+        frame.cascade_texture[c] = {Read<float>(cascade + CascadeTexture),
+                                    Read<float>(cascade + CascadeTexture + 0x14),
+                                    Read<float>(cascade + CascadeTexture + 0x30),
+                                    Read<float>(cascade + CascadeTexture + 0x34)};
+        const auto size = Read<std::array<u32, 2>>(cascade + CascadeSize);
+        const float x = first[0] != 0 ? ShadowTexel * size[0] / first[0] : 0.0f;
+        const float y = first[1] != 0 ? ShadowTexel * size[1] / first[1] : 0.0f;
+        frame.cascade_texel[c] = {x, y, x, y};
+    }
+}
+
 // The frame's light rows, or none when they are not in the frame's constant memory.
 void CaptureLight(u64 packet, u64 block, u64 overflow, Scene::FrameConstants& frame,
                   Scene::Header& header) {
@@ -1508,6 +1549,7 @@ void Capture(u64 packet, u64 renderer) {
     header.keys = std::min(Read<u32>(packet + QueueCount), Scene::MaxMarkers);
     Scene::FrameConstants frame = CaptureCascades(packet, header);
     CaptureLight(packet, block, overflow, frame, header);
+    CaptureCharacterShadow(packet, block, overflow, frame);
     CaptureComposite(packet, renderer, frame, header);
     CaptureSsao(packet, header);
     CaptureSky(packet, frame, header);

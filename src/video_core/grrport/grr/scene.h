@@ -167,11 +167,19 @@ struct FrameConstants {
     u32 cascades;
     u32 cascades_with_casters;
     u32 composite;
-    u32 padding;
+    /// The shadow's mode (frame packet +0x430): 2 for four cascades.
+    u32 shadow_mode;
     std::array<std::array<float, 4>, LightRows> light;
     std::array<std::array<float, 4>, CompositeRows> composite_constants;
     std::array<std::array<float, 4>, SkyRows> sky_constants;
     std::array<u32, 4> point_lights;
+    /// The characters' shadow (G_CH_Main_2's programs): the matrix from the world to the
+    /// shadow's coordinates, whose w is the camera's depth; the cascades' split by that depth;
+    /// each cascade's texture coordinates' scale and offset, and its texel.
+    std::array<float, 16> character_shadow;
+    std::array<float, 4> shadow_split;
+    std::array<std::array<float, 4>, MaxCascades> cascade_texture;
+    std::array<std::array<float, 4>, MaxCascades> cascade_texel;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 

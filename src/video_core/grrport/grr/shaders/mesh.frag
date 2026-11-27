@@ -109,6 +109,58 @@ float Shadow(vec3 position) {
     return 1.0;
 }
 
+// A cascade's four taps of the characters' shadow at its coordinates s (CharacterShadow): its
+// texture coordinates by its scale and offset, the depth s.z on its layer; around them four
+// texels apart by half and one and a half texels, a pattern that moves with each pixel's parity.
+float CascadeTaps(uint c, vec4 s) {
+    if (((frame.cascades_with_casters >> c) & 1u) == 0u) {
+        return 1.0;
+    }
+    const vec4 crop = frame.cascade_texture[c];
+    const vec2 at = s.xy * crop.xy + crop.zw;
+    const vec2 texel = frame.cascade_texel[c].xy;
+    const bvec2 odd = greaterThan(fract(gl_FragCoord.xy * 0.5), vec2(0.35));
+    float k = float(odd.x) + float(odd.y);
+    k = k > 1.1 ? 0.0 : k;
+    const vec2 x = odd.x ? vec2(-0.5, 1.5) : vec2(-1.5, 0.5);
+    const vec2 y = vec2(k - 1.5, k + 0.5);
+    float lit = 0.0;
+    for (int i = 0; i < 4; i++) {
+        const vec2 offset = vec2(x[i & 1], y[i >> 1]) * texel;
+        lit += texture(shadow_map, vec4(at + offset, float(c), s.z));
+    }
+    return 0.25 * lit;
+}
+
+// The characters' shadow (G_CH_Main_2_*_fso, with Reflection_gso's coordinates): the world
+// position through the frame's shadow matrix; with four cascades
+// (shadow_mode 2) the cascade is picked by the camera's depth in w, z log2(w' y + 1) of w' = (w +
+// x) y clamped (the split's x to w), at most 3.5, the next cascade blended in past 0.9 of the
+// way; else one tap at the coordinates over w. A cascade no caster drew is lit.
+float CharacterShadow(vec3 position) {
+    if (frame.cascades == 0u) {
+        return 1.0;
+    }
+    const vec4 s = frame.character_shadow * vec4(position, 1.0);
+    if (frame.shadow_mode != 2u) {
+        if ((frame.cascades_with_casters & 1u) == 0u) {
+            return 1.0;
+        }
+        return texture(shadow_map, vec4(s.xy / s.w, 0.0, s.z / s.w));
+    }
+    const vec4 split = frame.shadow_split;
+    const float near = clamp((s.w + split.x) * split.y, 0.0, 1.0);
+    const float f = min(split.z * log2(near * split.w + 1.0), 3.5);
+    const uint c = uint(f);
+    float lit = CascadeTaps(c, s);
+    const float past = fract(f);
+    if (past > 0.9) {
+        const float t = clamp((past - 0.9) * 9.9999, 0.0, 1.0);
+        lit += t * t * (3.0 - 2.0 * t) * (CascadeTaps(c + 1u, s) - lit);
+    }
+    return lit;
+}
+
 // The point lights G_BG_Main_PL_fso adds to the fill light: as many as the material's row 4.x
 // names, by the indices of its row 5, cycling through the four; each fades by w / (w + 9 (d - 1))
 // squared, less 0.01, with d the distance (at least 1) and w its range, and lights by the facing
@@ -158,7 +210,7 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     // Light row 6's last value weights the sun on characters; constant 33 lets it in.
     const bool sunlit = floatBitsToUint(PixelRow(8u, vec4(0.0)).y) != 0u;
     const float sun_weight = sunlit ? frame.light[6].w : 0.0;
-    const float lit = sun_weight != 0.0 ? sun_weight * Shadow(position) : 0.0;
+    const float lit = sun_weight != 0.0 ? sun_weight * CharacterShadow(position) : 0.0;
     const bool lights = (flags & DrawLights) != 0u;
     const vec4 point = lights ? PointLights(normal, 8u, true) : vec4(0.0);
     const float sun = sun_weight * max(-dot(normal, frame.light[5].xyz), 0.0) + point.a;
