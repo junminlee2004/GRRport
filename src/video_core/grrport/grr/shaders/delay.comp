@@ -19,7 +19,8 @@ layout(set = 0, binding = 0, std430) buffer Sink {
 
 void main() {
     float x = sink.value;
-    for (uint i = 0u; i < pc.iterations; i++) {
+    // The most the renderer asks for (Thread::CreateDelay).
+    for (uint i = 0u; i < min(pc.iterations, 0x7fffffffu); i++) {
         // Converges to 10^7: never infinite, never denormal.
         x = x * 0.9999999 + 1.0;
     }

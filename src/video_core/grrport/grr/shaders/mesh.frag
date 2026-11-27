@@ -87,7 +87,7 @@ vec3 CategoryColour(uint category) {
 // The light reaching the point: 1 when no cascade holds it or the one that does has no casters,
 // else the share of four depth comparisons around it that find no caster nearer the light.
 float Shadow(vec3 position) {
-    for (uint c = 0u; c < frame.cascades; c++) {
+    for (uint c = 0u; c < min(frame.cascades, 4u); c++) {
         const vec4 clip = frame.cascade_view_proj[c] * vec4(position, 1.0);
         const vec3 ndc = clip.xyz / clip.w;
         if (any(greaterThan(abs(ndc.xy), vec2(0.98))) || abs(ndc.z) > 1.0) {
