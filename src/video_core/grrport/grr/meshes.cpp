@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <fmt/format.h>
 
@@ -719,13 +720,27 @@ bool Find(u64 mesh, Resident& resident) {
 bool Create(const Device& device, Memory& memory, u32 slots) {
     g_device = &device;
     g_memory = &memory;
-    const auto properties =
-        device.gpu
-            .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceMaintenance3Properties,
-                            vk::PhysicalDeviceMaintenance4Properties>(device.dispatch);
+    // The largest allocation (Vulkan 1.1), and the largest buffer where the driver states one
+    // (VK_KHR_maintenance4, core in 1.3; the renderer asks for 1.2).
     g_max_buffer_bytes =
-        std::min(properties.get<vk::PhysicalDeviceMaintenance3Properties>().maxMemoryAllocationSize,
-                 properties.get<vk::PhysicalDeviceMaintenance4Properties>().maxBufferSize);
+        device.gpu
+            .getProperties2<vk::PhysicalDeviceProperties2,
+                            vk::PhysicalDeviceMaintenance3Properties>(device.dispatch)
+            .get<vk::PhysicalDeviceMaintenance3Properties>()
+            .maxMemoryAllocationSize;
+    const auto [result, extensions] =
+        device.gpu.enumerateDeviceExtensionProperties(nullptr, device.dispatch);
+    if (std::ranges::any_of(extensions, [](const vk::ExtensionProperties& e) {
+            return std::string_view{e.extensionName.data()} == VK_KHR_MAINTENANCE_4_EXTENSION_NAME;
+        })) {
+        g_max_buffer_bytes =
+            std::min(g_max_buffer_bytes,
+                     device.gpu
+                         .getProperties2<vk::PhysicalDeviceProperties2,
+                                         vk::PhysicalDeviceMaintenance4Properties>(device.dispatch)
+                         .get<vk::PhysicalDeviceMaintenance4Properties>()
+                         .maxBufferSize);
+    }
     // The vertex pool counts vertices: VMA's alignments are powers of two, a vertex is not.
     bool made = true;
     for (Pool* pool : {&g_vertices, &g_indices}) {

@@ -58,8 +58,11 @@ constexpr u64 RecordBytes = 0x8;
 
 // Resident textures, and the table of their serials: an entry holds serial << 32, the ready bit
 // once the texture is uploaded, and its handle + 1, which is its descriptor. The array leaves
-// ReservedImages of the device's sampled images a stage to the other bindings.
+// ReservedImages of the device's sampled images a stage to the other bindings; a driver that
+// states no limit (AMD's 2^32 - 1) gets LargestArray, the most NVIDIA's state, which keeps the
+// layout's size clear of overflow in drivers.
 constexpr u32 ReservedImages = 64;
+constexpr u32 LargestArray = 1u << 20;
 constexpr u64 ReadyBit = 1ull << 31;
 constexpr u64 HandleMask = ReadyBit - 1;
 
@@ -714,9 +717,10 @@ bool CreateSet(const Device& d) {
         d.gpu.getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceVulkan12Properties>(
             dl);
     const auto& limits12 = properties.get<vk::PhysicalDeviceVulkan12Properties>();
-    const u32 most = std::min(limits12.maxPerStageDescriptorUpdateAfterBindSampledImages,
-                              limits12.maxDescriptorSetUpdateAfterBindSampledImages) -
-                     ReservedImages;
+    const u32 most =
+        std::min({limits12.maxPerStageDescriptorUpdateAfterBindSampledImages,
+                  limits12.maxDescriptorSetUpdateAfterBindSampledImages, LargestArray}) -
+        ReservedImages;
     {
         std::scoped_lock lock{g_mutex};
         g_max_descriptors = most;
