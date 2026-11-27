@@ -14,8 +14,8 @@ struct Draw {
     uint texture;
     uint sampler_bits;
     uint texture2;
-    uint padding0;
-    uint padding1;
+    uint skin;
+    uint bones;
 };
 
 layout(set = 1, binding = 0, std430) readonly buffer Draws {
@@ -31,6 +31,7 @@ const uint Vertex2DColor = 1u;
 const uint Vertex3DMap1Color = 2u;
 const uint Vertex3D = 3u;
 const uint VertexMovie = 4u;
+const uint VertexSkin = 5u;
 const uint PixelColour = 0u;
 const uint PixelTexture = 1u;
 const uint PixelTextureGamma = 2u;

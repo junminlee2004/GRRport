@@ -186,7 +186,10 @@ inline constexpr u64 PixelOffset = BonesOffset + MaxBoneRows * 16ull;
 /// words, the words of a vertex and where in it the position, the texture coordinates and the
 /// colour lie, the descriptor of the texture it samples (ScreenTextureMovie: the movie's target;
 /// ScreenTextureHeld: the frame the game captured),
-/// how that texture's sampler reads (ScreenSampler*), and a movie's luma plane.
+/// how that texture's sampler reads (ScreenSampler*), a movie's luma plane, and for
+/// ScreenVertex3DMap1ColorSkin the word of its skin (ScreenSkinWords a vertex: 4 bone indices as
+/// bytes, 4 weights) and its bones (ScreenBoneWords a bone: the 4 rows of its matrix), with the
+/// count of bones from bit ScreenBoneCountShift.
 struct ScreenDraw {
     u32 programs;
     u32 vertices;
@@ -198,14 +201,19 @@ struct ScreenDraw {
     u32 texture;
     u32 sampler;
     u32 texture2;
-    std::array<u32, 2> padding;
+    u32 skin;
+    u32 bones;
 };
 static_assert(sizeof(ScreenDraw) == 48);
+inline constexpr u32 ScreenSkinWords = 5;
+inline constexpr u32 ScreenBoneWords = 16;
+inline constexpr u32 ScreenBoneCountShift = 24;
 inline constexpr u32 ScreenVertexScreen = 0;
 inline constexpr u32 ScreenVertex2DColor = 1;
 inline constexpr u32 ScreenVertex3DMap1Color = 2;
 inline constexpr u32 ScreenVertex3D = 3;
 inline constexpr u32 ScreenVertexMovie = 4;
+inline constexpr u32 ScreenVertex3DMap1ColorSkin = 5;
 inline constexpr u32 ScreenPixelColour = 0;
 inline constexpr u32 ScreenPixelTexture = 1;
 inline constexpr u32 ScreenPixelTextureGamma = 2;
@@ -244,14 +252,20 @@ inline constexpr u32 ScreenTargetMovie = 2;
 /// The blends the 2D draws use (CB_BLEND0_CONTROL): none; One, 1 - SrcAlpha on the colour with
 /// the target's alpha kept (0x61000501) or on both (0x41000501); the target's colour times the
 /// source's, alpha kept (0x61000200); SrcAlpha, 1 - SrcAlpha on both (0x41000504) or on the colour,
-/// alpha kept (0x61000504).
+/// alpha kept (0x61000504); and the rest of the comic's (FUN_005af4d0), alpha kept: One, One
+/// (0x61000101); 1 - DstColor, Zero (0x61000009); 1 - DstColor, One (0x61000109); 1 - DstColor,
+/// 1 - SrcColor (0x61000309).
 inline constexpr u32 ScreenBlendNone = 0;
 inline constexpr u32 ScreenBlendPremultiplied = 1;
 inline constexpr u32 ScreenBlendPremultipliedAlpha = 2;
 inline constexpr u32 ScreenBlendMultiply = 3;
 inline constexpr u32 ScreenBlendAlpha = 4;
 inline constexpr u32 ScreenBlendAlphaKept = 5;
-inline constexpr u32 ScreenBlends = 6;
+inline constexpr u32 ScreenBlendAdd = 6;
+inline constexpr u32 ScreenBlendInvert = 7;
+inline constexpr u32 ScreenBlendInvertAdd = 8;
+inline constexpr u32 ScreenBlendExclusion = 9;
+inline constexpr u32 ScreenBlends = 10;
 /// The game's target size the 2D draws' viewports and pixel positions use, and its mask's.
 inline constexpr u32 ScreenWidth = 1920;
 inline constexpr u32 ScreenHeight = 1080;

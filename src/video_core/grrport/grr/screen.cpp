@@ -82,8 +82,9 @@ constexpr u32 TriangleList = 4;
 constexpr u32 TriangleStrip = 6;
 // CB_BLEND0_CONTROL's enable bit and the blends' values (Scene::ScreenBlend*).
 constexpr u32 BlendEnable = 1u << 30;
-constexpr std::array<u32, Scene::ScreenBlends> BlendControls{0,          0x61000501, 0x41000501,
-                                                             0x61000200, 0x41000504, 0x61000504};
+constexpr std::array<u32, Scene::ScreenBlends> BlendControls{
+    0,          0x61000501, 0x41000501, 0x61000200, 0x41000504,
+    0x61000504, 0x61000101, 0x61000009, 0x61000109, 0x61000309};
 // An S#'s CLAMP_X, 0 when it repeats, and its XY_MAG_FILTER, 0 for point sampling.
 constexpr u32 SamplerClampX = 7;
 constexpr u32 SamplerMagShift = 20;
@@ -110,13 +111,29 @@ struct VertexProgram {
     std::string_view name;
     std::array<u32, 3> slots;
 };
-constexpr std::array<VertexProgram, 5> VertexPrograms{{
+constexpr std::array<VertexProgram, 6> VertexPrograms{{
     {"Screen2DColor_vso", {0, 1, 2}},
     {"ComicDemo2DColor_vso", {0, NoSlot, 1}},
     {"ComicDemo3DMap1Color_vso", {0, 1, 2}},
     {"ComicDemo3D_vso", {0, NoSlot, NoSlot}},
     {"MovieTexture_vso", {0, 1, NoSlot}},
+    {"ComicDemo3DMap1ColorSkin_vso", {0, 1, 2}},
 }};
+// A skinned draw's second binding (FUN_004135a0 merges the bindings' V#s at the device's +0x2b8):
+// V# 3 its bone indices (8_8_8_8 uint), V# 4 their weights (32_32_32_32 float) 4 bytes on, a
+// vertex of 20 bytes; its bones in the vertex program's constant buffer 1 (FUN_00412ca0: the
+// device's +0x3b8 + 16 a slot, which +0x29c marks), float4 rows, 4 a bone.
+constexpr u64 DeviceVertexSharps = 0x2b8;
+constexpr u32 SkinSlot = 3;
+constexpr u32 WeightSlot = 4;
+constexpr u32 SkinBytes = Scene::ScreenSkinWords * 4;
+constexpr u64 DeviceVertexBuffers = 0x3b8;
+constexpr u64 DeviceVertexBufferMask = 0x29c;
+constexpr u32 BoneBuffer = 1;
+constexpr u32 Bytes4 = 10;
+constexpr u32 UintNumbers = 4;
+constexpr u32 BoneRows = 4;
+constexpr u32 MaxBones = 255;
 constexpr std::array<u32, 3> AttributeFormats{Float3, Float2, Float4};
 constexpr std::array<u32, 3> AttributeBytes{12, 8, 16};
 constexpr u32 NoAttribute = 0xff;
@@ -413,6 +430,28 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         return LostVertices;
     }
 
+    // A skinned draw's bone indices and weights, and its bones.
+    const bool skinned = vertex == Scene::ScreenVertex3DMap1ColorSkin;
+    u64 skin_data = 0;
+    u64 bone_data = 0;
+    u32 bones = 0;
+    if (skinned) {
+        const Stream skin = ReadStream(device + DeviceVertexSharps + 16ull * SkinSlot);
+        const Stream weight = ReadStream(device + DeviceVertexSharps + 16ull * WeightSlot);
+        const Stream bone = ReadStream(device + DeviceVertexBuffers + 16ull * BoneBuffer);
+        bones = bone.records / BoneRows;
+        if (skin.stride != SkinBytes || skin.data_format != Bytes4 ||
+            skin.number_format != UintNumbers || weight.base != skin.base + 4 ||
+            weight.stride != SkinBytes || weight.data_format != Float4 ||
+            weight.number_format != FloatNumbers ||
+            (indexed ? vertices : first + count) > skin.records ||
+            (Read<u32>(device + DeviceVertexBufferMask) & (1u << BoneBuffer)) == 0 ||
+            bone.stride != 16 || bone.data_format != Float4 || bones == 0 || bones > MaxBones) {
+            return LostVertices;
+        }
+        skin_data = indexed ? skin.base : skin.base + u64{first} * SkinBytes;
+        bone_data = bone.base;
+    }
     const Block vertex_block = ReadBlock(vertex_program);
     const Block pixel_block = ReadBlock(pixel_program);
     if (vertex_block.bytes > MaxBlockBytes || pixel_block.bytes > MaxBlockBytes ||
@@ -458,8 +497,11 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         }
     }
 
+    const u64 skin_bytes = skinned ? u64{vertices} * SkinBytes : 0;
+    const u64 bone_bytes = u64{bones} * BoneRows * 16;
     const u64 words = u64{Words(u64{count} * index_bytes)} + Words(u64{vertices} * stride) +
-                      Words(vertex_block.bytes) + Words(pixel_block.bytes);
+                      Words(vertex_block.bytes) + Words(pixel_block.bytes) + Words(skin_bytes) +
+                      Words(bone_bytes);
     if (header.screen_words + words > Scene::ScreenWords) {
         return LostRoom;
     }
@@ -467,6 +509,8 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     const u32 vertex_word = Append(vertex_data, u64{vertices} * stride);
     const u32 vertex_constants = Append(vertex_block.data, vertex_block.bytes);
     const u32 pixel_constants = Append(pixel_block.data, pixel_block.bytes);
+    const u32 skin_word = skinned ? Append(skin_data, skin_bytes) : 0;
+    const u32 bone_word = skinned ? Append(bone_data, bone_bytes) : 0;
 
     const Scene::ScreenDraw draw{
         .programs = vertex | (pixel << 8) | (strip ? Scene::ScreenStrip : 0u) |
@@ -481,6 +525,8 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .texture = texture,
         .sampler = sampler,
         .texture2 = texture2,
+        .skin = skin_word,
+        .bones = bone_word | (bones << Scene::ScreenBoneCountShift),
     };
     const auto viewport = Read<std::array<s32, 4>>(device + DeviceViewport);
     const Scene::ScreenCall call{
@@ -780,6 +826,26 @@ vk::PipelineColorBlendAttachmentState BlendState(u32 blend) {
     case Scene::ScreenBlendAlphaKept:
         state.srcColorBlendFactor = Factor::eSrcAlpha;
         state.dstColorBlendFactor = Factor::eOneMinusSrcAlpha;
+        keep_alpha();
+        break;
+    case Scene::ScreenBlendAdd:
+        state.srcColorBlendFactor = Factor::eOne;
+        state.dstColorBlendFactor = Factor::eOne;
+        keep_alpha();
+        break;
+    case Scene::ScreenBlendInvert:
+        state.srcColorBlendFactor = Factor::eOneMinusDstColor;
+        state.dstColorBlendFactor = Factor::eZero;
+        keep_alpha();
+        break;
+    case Scene::ScreenBlendInvertAdd:
+        state.srcColorBlendFactor = Factor::eOneMinusDstColor;
+        state.dstColorBlendFactor = Factor::eOne;
+        keep_alpha();
+        break;
+    case Scene::ScreenBlendExclusion:
+        state.srcColorBlendFactor = Factor::eOneMinusDstColor;
+        state.dstColorBlendFactor = Factor::eOneMinusSrcColor;
         keep_alpha();
         break;
     default:

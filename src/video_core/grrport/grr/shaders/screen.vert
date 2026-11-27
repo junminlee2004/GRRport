@@ -12,6 +12,8 @@
 // Screen2DColor_vso's colour is the vertex's times constants 0 to 3; ComicDemo3DMap1Color_vso's
 // times 16 to 19, its texture coordinates turned about the centre by (cos, sin) = constants 20 and
 // 21, offset by 22 and 23, v then scaled by 25 and offset by 24; ComicDemo3D_vso's colour is white.
+// ComicDemo3DMap1ColorSkin_vso is ComicDemo3DMap1Color_vso on the position through the matrix of
+// its 4 bones' rows (constant buffer 1) weighted by the vertex's weights, (x, y, z, 1) times it.
 
 #include "screen.glsl"
 
@@ -57,10 +59,26 @@ void main() {
     colour = vertex_colour;
     if (program == VertexScreen) {
         colour = vertex_colour * Constant4(c, 0u);
-    } else if (program == Vertex3DMap1Color || program == Vertex3D) {
-        clip = position.x * Constant4(c, 0u) + position.y * Constant4(c, 4u) +
-               position.z * Constant4(c, 8u) + Constant4(c, 12u);
-        if (program == Vertex3DMap1Color) {
+    } else if (program == Vertex3DMap1Color || program == Vertex3D || program == VertexSkin) {
+        vec4 p = vec4(position, 1.0);
+        if (program == VertexSkin) {
+            const uint at_skin = d.skin + v * 5u;
+            const uint indices = words[at_skin];
+            const uint bones = d.bones & 0xffffffu;
+            const uint last = max(d.bones >> 24, 1u) - 1u;
+            vec4 rows[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+            for (uint i = 0u; i < 4u; i++) {
+                const uint bone = min((indices >> (8u * i)) & 0xffu, last);
+                const float weight = Word(at_skin + 1u + i);
+                for (uint r = 0u; r < 4u; r++) {
+                    rows[r] += weight * Constant4(bones, bone * 16u + r * 4u);
+                }
+            }
+            p = position.x * rows[0] + position.y * rows[1] + position.z * rows[2] + rows[3];
+        }
+        clip = p.x * Constant4(c, 0u) + p.y * Constant4(c, 4u) + p.z * Constant4(c, 8u) +
+               p.w * Constant4(c, 12u);
+        if (program == Vertex3DMap1Color || program == VertexSkin) {
             const float turn_cos = Constant(c, 20u);
             const float turn_sin = Constant(c, 21u);
             const vec2 centred = texcoord - 0.5;
