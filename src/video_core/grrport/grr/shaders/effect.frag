@@ -4,6 +4,14 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 
+// Kat's veins (G_CH_Vein_fso, DrawVein; rows as Scene::VeinRows): where the scene's mask holds a
+// character, the stand-in for the game's stencil test for Kat, the texture's colour at the second
+// coordinates times the colour scale and the texture's alpha at the mesh's coordinates; alpha 1.
+// The smoke effect's (G_EF_Smoke_*_Blend0_fso, DrawSmoke; rows as Scene::SmokeRows): the texture
+// at the first coordinates, offset by the normal map's xy (2 n - 1) times its strength (Normal),
+// times the colour; its alpha faded as G_EF_Main's (Fresnel); where that alpha lies within a band
+// of the line's, the line's colour (Line); the alpha stepped at the reference (AS); the colour
+// times the colour scale and the alpha.
 // The game's effect material's pixel programs (G_EF_Main_*_Blend0_fso), blended over the scene by
 // the item's blend mode: the material's colour times the vertex's colour, times the texture at the
 // texture coordinates through the item's transform (Tex); its alpha faded in by how squarely the
@@ -18,6 +26,8 @@ layout(set = 0, binding = 1) uniform sampler linear_sampler;
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
 } pixel_rows;
+// The scene's mask: 1 where a character drew.
+layout(set = 1, binding = 4) uniform texture2D scene_mask;
 
 layout(location = 0) in vec3 mesh_position;
 layout(location = 1) in vec2 uv;
@@ -33,14 +43,87 @@ const uint Tex = 2u;
 const uint Fresnel = 4u;
 const uint AlphaStep = 8u;
 const uint Discard = 16u;
+// Scene::DrawSmoke and the smoke's bits.
+const uint Smoke = 1u << 21;
+const uint SmokeFresnel = 2u;
+const uint SmokeNormal = 4u;
+const uint SmokeAlphaStep = 8u;
+const uint SmokeLine = 16u;
+// Scene::DrawVein.
+const uint Vein = 1u << 20;
 
 // v scaled to length 1, or 0 for 0, as the game's v_rsq_clamp_f32 makes it.
 vec3 Unit(vec3 v) {
     return v * inversesqrt(max(dot(v, v), 1e-37));
 }
 
+float Fade(vec4 eye_row, float low, float high) {
+    const vec3 v = Unit(eye_row.yzw - mesh_position);
+    float t = (abs(dot(Unit(mesh_normal), v)) - low) / (high - low);
+    // Clamped as the game's clamp takes it, NaN to 0.
+    t = t > 0.0 ? min(t, 1.0) : 0.0;
+    return t * t * (3.0 - 2.0 * t);
+}
+
+void DrawSmoke(uint programs, uint first) {
+    const vec4 constants = pixel_rows.rows[first];
+    const vec4 lines = pixel_rows.rows[first + 1u];
+    const vec4 line_colour = pixel_rows.rows[first + 2u];
+    vec2 at = uv.x * pixel_rows.rows[first + 3u].xy + uv.y * pixel_rows.rows[first + 4u].xy +
+              pixel_rows.rows[first + 5u].xy;
+    const vec4 eye_row = pixel_rows.rows[first + 7u];
+    if ((programs & SmokeNormal) != 0u) {
+        const vec2 normal_at = uv.x * pixel_rows.rows[first + 8u].xy +
+                               uv.y * pixel_rows.rows[first + 9u].xy +
+                               pixel_rows.rows[first + 10u].xy;
+        const uint normal_map = floatBitsToUint(eye_row.x);
+        const vec2 n =
+            texture(sampler2D(textures[nonuniformEXT(normal_map)], linear_sampler), normal_at).xy;
+        at += constants.x * (n * 2.0 - 1.0);
+    }
+    const vec4 texel = texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at);
+    const vec4 c = pixel_rows.rows[first + 6u] * colour;
+    vec3 rgb = texel.rgb * c.rgb;
+    float alpha = texel.a * c.a;
+    if ((programs & SmokeFresnel) != 0u) {
+        alpha *= Fade(eye_row, constants.z, constants.w);
+    }
+    if ((programs & SmokeLine) != 0u &&
+        (abs(alpha - lines.x) < lines.y || abs(alpha - lines.z) < lines.w)) {
+        rgb = line_colour.rgb;
+    }
+    if ((programs & SmokeAlphaStep) != 0u) {
+        alpha = constants.y <= alpha ? 1.0 : 0.0;
+    }
+    target = vec4(rgb * line_colour.w * alpha, alpha);
+}
+
+// shortcut: any character's pixels stand in for the stencil's Kat (0x81), so veins show on another
+// character in front of her; keep the stencil's reference in the mask if one is seen.
+void DrawVein(uint first) {
+    if (texelFetch(sampler2D(scene_mask, linear_sampler), ivec2(gl_FragCoord.xy), 0).r <= 0.5) {
+        discard;
+    }
+    const vec4 u_row = pixel_rows.rows[first + 1u];
+    const vec4 v_row = pixel_rows.rows[first + 2u];
+    const vec2 at = vec2(dot(u_row.xyw, vec3(uv, 1.0)), dot(v_row.xyw, vec3(uv, 1.0)));
+    const vec3 rgb =
+        texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at).rgb;
+    const float alpha =
+        texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), uv).a;
+    target = vec4(rgb * pixel_rows.rows[first].rgb * alpha, 1.0);
+}
+
 void main() {
     const uint programs = material.x;
+    if ((programs & Vein) != 0u) {
+        DrawVein(material.z);
+        return;
+    }
+    if ((programs & Smoke) != 0u) {
+        DrawSmoke(programs, material.z);
+        return;
+    }
     // Scene::EffectRows: the alpha reference, the fresnel's borders and the colour scale; the
     // texture coordinates' transform, u's row, v's row and the offset; the colour; the eye.
     const uint first = material.z;
@@ -53,11 +136,7 @@ void main() {
     }
     float alpha = c.a;
     if ((programs & Fresnel) != 0u) {
-        const vec3 v = Unit(pixel_rows.rows[first + 5u].yzw - mesh_position);
-        float t = (abs(dot(Unit(mesh_normal), v)) - constants.y) / (constants.z - constants.y);
-        // Clamped as the game's clamp takes it, NaN to 0.
-        t = t > 0.0 ? min(t, 1.0) : 0.0;
-        alpha *= t * t * (3.0 - 2.0 * t);
+        alpha *= Fade(pixel_rows.rows[first + 5u], constants.y, constants.z);
     }
     if ((programs & AlphaStep) != 0u) {
         if ((programs & Discard) != 0u && !(alpha >= constants.x)) {

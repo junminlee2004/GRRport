@@ -231,20 +231,38 @@ constexpr u32 EffectTex = 2;
 constexpr u32 EffectDepthShift = 5;
 constexpr std::array<u32, 5> EffectVertexRows{4, 5, 7, 8, 9};
 constexpr u32 EffectVertexBytes = 10 * 16;
-// The smoke effect's class (G_EF_Smoke, FUN_01254a50; the fly-in's JAPAN Studio logo, category
-// 0x39, in the list after the composite): its blend mode and its programs (16 bits: the vertex
-// program's bits 0 to 2, the pixel program's 1 to 4, the depth mode from bit 8). Ported: its plain
-// programs (G_EF_Smoke_vso, G_EF_Smoke_Blend0_fso), G_EF_Main's textured ones but for the colour in
-// vertex constants row 13 and the colour scale in pixel constant 11.
+// The smoke effect's class (G_EF_Smoke, FUN_01254a50; the fly-in's JAPAN Studio logo and Kat's
+// attacks, category 0x39): its blend mode, its programs (16 bits: the vertex program's bits 0 to 2,
+// the pixel program's 1 to 4, Skin, Fresnel, Normal, AS and Line; the depth mode from bit 8), its
+// draw's variant (+0xa, 2 binds the normal map +0x80 to slot 2, 1 a second vertex binding) and its
+// normal map. A Normal program of a draw that binds none reads the map slot 2 kept, the last one a
+// smoke draw bound (no other effect binds slot 2). Its vertex constants as in Scene::SmokeRows,
+// its pixel constants 12 floats.
 constexpr u64 SmokeClass = 0x1ac7430;
 constexpr u64 SmokeBlend = 0x88;
 constexpr u64 SmokePrograms = 0x8a;
 constexpr u32 SmokeProgramBits = 0x1f;
+constexpr u32 SmokeNormal = 4;
 constexpr u32 SmokeDepthShift = 8;
-constexpr std::array<u32, 5> SmokeVertexRows{4, 5, 7, 13, 9};
+constexpr u64 SmokeVariant = 0xa;
+constexpr u32 SmokeSecondBinding = 1;
+constexpr u32 SmokeNormalMapBound = 2;
+constexpr u64 SmokeNormalMap = 0x80;
+constexpr std::array<u32, 8> SmokeVertexRows{4, 5, 7, 13, 12, 8, 9, 11};
+constexpr u32 SmokeEyeRow = 3 + 4;
 constexpr u32 SmokeVertexBytes = 14 * 16;
-constexpr u32 SmokeScale = 11;
 constexpr u32 SmokePixelBytes = 12 * 4;
+
+// Kat's veins (G_CH_Vein, category 0x18): the transparents pass draws them (FUN_012d6c00) by blend
+// mode 3, the depth untested, back faces culled, where the stencil holds Kat's (item +0x84, 0x81).
+// Their vertex constants: World * ViewProj, then the second texture coordinates' transform (rows
+// 4 and 5); their pixel constants one row.
+constexpr u32 VeinCategory = 0x18;
+constexpr u64 VeinClass = 0x1ac72e0;
+constexpr u32 VeinBlend = 3;
+constexpr u32 VeinDepthMode = 1;
+constexpr std::array<u32, 2> VeinVertexRows{4, 5};
+constexpr u32 VeinVertexBytes = 6 * 16;
 
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
@@ -1238,17 +1256,23 @@ void SortEffects(std::span<EffectEntry> entries) {
 }
 
 // A draw and a command for an effect material item of list l with its pixel rows
-// (Scene::EffectRows); false when its class is another, or its constants, mesh or room are
-// missing.
-bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 block, u64 overflow) {
+// (Scene::EffectRows), and the smoke's normal map in slot 2 after it (normal_map); false when its
+// class is another, or its constants, mesh, normal map or room are missing.
+bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 block, u64 overflow,
+                   u64& normal_map) {
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
     const bool smoke = item_class != nullptr && item_class->vtable == SmokeClass;
     const u32 smoke_programs = smoke ? Read<u16>(item + SmokePrograms) : 0;
+    const u16 variant = smoke ? Read<u16>(item + SmokeVariant) : 0;
+    if ((variant & SmokeNormalMapBound) != 0) {
+        normal_map = Read<u64>(item + SmokeNormalMap);
+    }
     const u64 vertex = Read<u64>(item + ItemConstants);
     const u64 pixel = Read<u64>(item + ItemPixelConstants);
     if (item_class == nullptr || (item_class->vtable != EffectClass && !smoke) ||
-        (smoke_programs & SmokeProgramBits) != 0 ||
+        (variant & SmokeSecondBinding) != 0 ||
+        ((smoke_programs & SmokeNormal) != 0 && normal_map == 0) ||
         (smoke_programs >> SmokeDepthShift) >= Scene::EffectDepthModes || vertex == 0 ||
         (vertex != block && vertex != overflow) ||
         Read<u32>(item + ItemConstants + 12) < (smoke ? SmokeVertexBytes : EffectVertexBytes) ||
@@ -1270,37 +1294,39 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     if (!FindMeshRange(item, header, range)) {
         return false;
     }
-    if (header.pixel_rows + Scene::EffectRows > Scene::MaxPixelRows) {
+    const u32 row_count = smoke ? Scene::SmokeRows : Scene::EffectRows;
+    if (header.pixel_rows + row_count > Scene::MaxPixelRows) {
         header.lost_pixel_constants++;
         return false;
     }
     const u32 first_row = header.pixel_rows;
     u8* const rows = out.pixel_rows + first_row * 16ull;
     const u64 pixel_address = Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8);
-    if (smoke) {
-        const std::array<float, 4> row{0.0f, 0.0f, 0.0f,
-                                       Read<float>(pixel_address + SmokeScale * 4ull)};
-        std::memcpy(rows, row.data(), sizeof(row));
-    } else {
-        std::memcpy(rows, reinterpret_cast<const void*>(pixel_address), 16);
-    }
-    const auto& vertex_rows = smoke ? SmokeVertexRows : EffectVertexRows;
+    const u32 pixel_rows = smoke ? SmokePixelBytes / 16 : 1;
+    std::memcpy(rows, reinterpret_cast<const void*>(pixel_address), pixel_rows * 16ull);
+    const std::span<const u32> vertex_rows =
+        smoke ? std::span<const u32>{SmokeVertexRows} : std::span<const u32>{EffectVertexRows};
     for (u32 r = 0; r < vertex_rows.size(); r++) {
-        std::memcpy(rows + (1 + r) * 16ull,
+        std::memcpy(rows + (pixel_rows + r) * 16ull,
                     reinterpret_cast<const void*>(address + vertex_rows[r] * 16ull), 16);
     }
-    header.pixel_rows += Scene::EffectRows;
-    const u8 programs = smoke ? EffectTex : Read<u8>(item + EffectPrograms);
+    if (smoke) {
+        const u32 descriptor = normal_map != 0 ? Textures::Find(normal_map) : 0;
+        std::memcpy(rows + SmokeEyeRow * 16ull, &descriptor, sizeof(descriptor));
+    }
+    header.pixel_rows += row_count;
+    const u32 programs = smoke ? (smoke_programs & SmokeProgramBits) | Scene::DrawSmoke
+                               : Read<u8>(item + EffectPrograms);
     const Bones bones = CaptureBones(out, item, range);
     header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{
         .world_view_proj = world_view_proj,
         .category = programs | Scene::DrawEffect,
-        .texture = (programs & EffectTex) != 0 ? FindTexture(item, *item_class) : 0,
+        .texture = smoke || (programs & EffectTex) != 0 ? FindTexture(item, *item_class) : 0,
         .bones = bones.first,
         .bone_count = bones.count,
         .pixel_constants = first_row,
-        .pixel_rows = Scene::EffectRows,
+        .pixel_rows = row_count,
     };
     const u32 first_draw = header.draws;
     std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
@@ -1309,15 +1335,101 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     return true;
 }
 
-// The effect lists' effect material items, a draw each, in the order the frame draws them, and
-// their states. FUN_006707e0 leaves the blend as it was for a mode past 6; each list's pass sets
-// mode 0 first.
-void CaptureEffects(Output& out, u64 packet, u64 items, const Inverse& inverse, u64 block,
-                    u64 overflow) {
+bool IsVein(u64 item) {
+    const MeshItemClass* const item_class = FindClass(item);
+    return item_class != nullptr && item_class->vtable == VeinClass;
+}
+
+// A draw and a command for a vein item, as an effect of the list after the transparents with its
+// pixel rows (Scene::VeinRows); false when its constants, mesh or room are missing.
+bool CaptureVein(Output& out, u64 item, const Inverse& inverse, u64 block, u64 overflow) {
+    Scene::Header& header = out.header;
+    const MeshItemClass* const item_class = FindClass(item);
+    const u64 vertex = Read<u64>(item + ItemConstants);
+    const u64 pixel = Read<u64>(item + ItemPixelConstants);
+    if (item_class == nullptr || vertex == 0 || (vertex != block && vertex != overflow) ||
+        Read<u32>(item + ItemConstants + 12) < VeinVertexBytes || pixel == 0 ||
+        (pixel != block && pixel != overflow) || Read<u32>(item + ItemPixelConstants + 12) < 16) {
+        return false;
+    }
+    const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
+    const Matrix world_view_proj = Read<Matrix>(address);
+    std::array<float, 3> position;
+    MeshRange range;
+    if (!IsWorldViewProj(world_view_proj, inverse, position) ||
+        !FindMeshRange(item, header, range)) {
+        return false;
+    }
+    if (header.draws == Scene::MaxDraws) {
+        header.overflow++;
+        return false;
+    }
+    if (header.pixel_rows + Scene::VeinRows > Scene::MaxPixelRows) {
+        header.lost_pixel_constants++;
+        return false;
+    }
+    const u32 first_row = header.pixel_rows;
+    u8* const rows = out.pixel_rows + first_row * 16ull;
+    std::memcpy(
+        rows,
+        reinterpret_cast<const void*>(Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8)),
+        16);
+    for (u32 r = 0; r < VeinVertexRows.size(); r++) {
+        std::memcpy(rows + (1 + r) * 16ull,
+                    reinterpret_cast<const void*>(address + VeinVertexRows[r] * 16ull), 16);
+    }
+    header.pixel_rows += Scene::VeinRows;
+    const Bones bones = CaptureBones(out, item, range);
+    header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
+    const Scene::Draw draw{
+        .world_view_proj = world_view_proj,
+        .category = Scene::DrawVein | Scene::DrawEffect,
+        .texture = FindTexture(item, *item_class),
+        .bones = bones.first,
+        .bone_count = bones.count,
+        .pixel_constants = first_row,
+        .pixel_rows = Scene::VeinRows,
+    };
+    const u32 first_draw = header.draws;
+    std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
+    Extend(header.effects[1], header.commands);
+    WriteCommand(out, range, first_draw);
+    return true;
+}
+
+// The vein items of the render queue's keys first to end, which the transparents draw before the
+// list after them, then the effect lists' effect material items, a draw each, in the order the
+// frame draws them, and their states. FUN_006707e0 leaves the blend as it was for a mode past 6;
+// each list's pass sets mode 0 first.
+void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_vein, u32 end_vein,
+                    const Inverse& inverse, u64 block, u64 overflow) {
     Scene::Header& header = out.header;
     header.queue_commands = header.commands;
     std::array<EffectEntry, std::ranges::max(EffectCapacities)> entries;
+    // The normal map slot 2 holds through the lists, none before the first smoke draw's.
+    u64 normal_map = 0;
+    const auto room = [&] {
+        if (header.commands - header.queue_commands < Scene::MaxEffects) {
+            return true;
+        }
+        header.lost_effects++;
+        return false;
+    };
     for (u32 l = 0; l < Scene::EffectLists; l++) {
+        for (u32 i = first_vein; l == 1 && i < end_vein; i++) {
+            const u64 key = Read<u64>(keys + i * 8ull);
+            const u64 item = items + ((key >> 32) << 4);
+            if (((key >> 24) & 0xff) != VeinCategory || !IsVein(item) || !room()) {
+                continue;
+            }
+            const u32 command = header.commands;
+            if (!CaptureVein(out, item, inverse, block, overflow)) {
+                header.lost_effects++;
+                continue;
+            }
+            header.effect_states[command - header.queue_commands] =
+                static_cast<u8>(VeinBlend * Scene::EffectDepthModes + VeinDepthMode);
+        }
         const u64 list = packet + EffectListOffsets[l];
         const u64 first = Read<u64>(list + 8);
         const u32 count =
@@ -1336,7 +1448,10 @@ void CaptureEffects(Output& out, u64 packet, u64 items, const Inverse& inverse, 
             const u32 mode = Read<u16>(item + (smoke ? SmokeBlend : EffectBlend));
             blend = mode < Scene::EffectBlendModes ? mode : blend;
             const u32 command = header.commands;
-            if (!CaptureEffect(out, item, l, inverse, block, overflow)) {
+            if (!room()) {
+                continue;
+            }
+            if (!CaptureEffect(out, item, l, inverse, block, overflow, normal_map)) {
                 header.lost_effects++;
                 continue;
             }
@@ -1408,6 +1523,8 @@ void Capture(u64 packet, u64 renderer) {
     g_not_drawn = {};
     CapturePointLights(out, packet, block, overflow, frame);
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
+    u32 first_vein = 0;
+    u32 end_vein = 0;
     for (u32 i = 0; i < header.keys; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
@@ -1423,6 +1540,12 @@ void Capture(u64 packet, u64 renderer) {
         }
         if (std::ranges::find(UndrawnCategories, category) != UndrawnCategories.end()) {
             header.undrawn++;
+            continue;
+        }
+        // The veins draw with the effects (CaptureEffects).
+        if (category == VeinCategory && IsVein(item)) {
+            first_vein = end_vein == 0 ? i : first_vein;
+            end_vein = i + 1;
             continue;
         }
         const u64 constants = Read<u64>(item + ItemConstants);
@@ -1501,7 +1624,7 @@ void Capture(u64 packet, u64 renderer) {
         const Scene::Marker marker{position[0], position[1], position[2], category};
         std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
-    CaptureEffects(out, packet, items, inverse, block, overflow);
+    CaptureEffects(out, packet, items, keys, first_vein, end_vein, inverse, block, overflow);
     for (u32 c = 0; c < header.cascades; c++) {
         frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;
     }

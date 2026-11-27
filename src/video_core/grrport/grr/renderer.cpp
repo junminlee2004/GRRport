@@ -1421,6 +1421,13 @@ bool Thread::CreateShadows() {
             .descriptorCount = 1,
             .stageFlags = vk::ShaderStageFlagBits::eFragment,
         },
+        // The scene's mask, which the veins read after the scene pass (CreateTargets).
+        vk::DescriptorSetLayoutBinding{
+            .binding = 4,
+            .descriptorType = vk::DescriptorType::eSampledImage,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
     };
     frame_set_layout =
         d.device
@@ -1432,6 +1439,7 @@ bool Thread::CreateShadows() {
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 1},
     };
     frame_pool = d.device
                      .createDescriptorPool({.maxSets = 1,
@@ -1703,6 +1711,17 @@ bool Thread::CreateTargets() {
         };
     }
     d.device.updateDescriptorSets(source_writes, {}, d.dispatch);
+    const vk::DescriptorImageInfo mask_info{
+        .imageView = scene_mask.view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    d.device.updateDescriptorSets(
+        vk::WriteDescriptorSet{.dstSet = frame_set,
+                               .dstBinding = 4,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eSampledImage,
+                               .pImageInfo = &mask_info},
+        {}, d.dispatch);
     const std::array views{scene_colour.view, scene_mask.view, depth.view};
     scene_framebuffer = d.device
                             .createFramebuffer(

@@ -54,7 +54,10 @@ static_assert(sizeof(Draw) == 128);
 /// Fresnel, AS and Discard). A glow whose pixel rows hold its texture coordinates' transform
 /// (GlowRows). A leaf (G_BG_Leaf_PT_*_fso). A leaf or character that takes the point lights (its PL
 /// program). A character with a reflection (G_CH_Main_2_ReflectionM / ReflectionA): its second
-/// texture mixed in, or added (ReflectionRows). A leaf the wind bends (G_BG_Leaf_*_Wind_vso):
+/// texture mixed in, or added (ReflectionRows). A smoke effect (G_EF_Smoke, with DrawEffect), whose
+/// 8 bits hold its programs' bits (bit 0 Skin, 1 Fresnel, 2 Normal, 3 AS, 4 Line) and whose pixel
+/// rows are SmokeRows. Kat's veins (G_CH_Vein, with DrawEffect), whose pixel rows are VeinRows. A
+/// leaf the wind bends (G_BG_Leaf_*_Wind_vso):
 /// contour_plane holds the wind's direction in the mesh's space and its strength, the contour's
 /// widths, cut and fixed_depth its record's first row.
 inline constexpr u32 CategoryBits = 0xff;
@@ -68,6 +71,8 @@ inline constexpr u32 DrawLights = 1u << 25;
 inline constexpr u32 DrawWind = 1u << 24;
 inline constexpr u32 DrawReflection = 1u << 23;
 inline constexpr u32 DrawReflectionAdd = 1u << 22;
+inline constexpr u32 DrawSmoke = 1u << 21;
+inline constexpr u32 DrawVein = 1u << 20;
 
 /// A character's reflection rows, after its pixel constants: its second texture's coordinates as
 /// its vertex program makes them from the mesh's (vertex constants words 28, 29, 32 and 33, then
@@ -82,14 +87,27 @@ inline constexpr u32 GlowRows = 4;
 /// (frame packet +0x4a30, FUN_006769c0), after the transparents (+0x4a00, FUN_00676120), after
 /// the distortion (+0x4a10, FUN_00676780) and after the composite and the anti-aliasing (+0x4a20,
 /// FUN_006768a0: over the screen, as the fly-in's JAPAN Studio logo). FUN_0066a710 makes room for
-/// 512, 512, 64 and 8 items in them.
+/// 512, 512, 64 and 8 items in them; the renderer for 64 vein items more (the render queue's
+/// G_CH_Vein, which the transparents draw before the list after them), effects past the room left
+/// out.
 inline constexpr u32 EffectLists = 4;
 inline constexpr u32 LateEffects = 3;
-inline constexpr u32 MaxEffects = 512 + 512 + 64 + 8;
+inline constexpr u32 MaxEffects = 512 + 512 + 64 + 8 + 64;
 /// An effect's pixel rows: its pixel constants (the alpha reference, the fresnel's two borders,
 /// the colour scale), then of its vertex constants the texture coordinates' transform (rows 4, 5
 /// and 7), the colour (row 8) and the eye in the mesh's space (row 9, y to w).
 inline constexpr u32 EffectRows = 6;
+/// A smoke effect's pixel rows: its pixel constants (the normal map's strength, the alpha
+/// reference, the fresnel's two borders; the line's two bands, each a centre and a half width; the
+/// line's colour and the colour scale), then of its vertex constants the texture coordinates'
+/// transform (rows 4, 5 and 7), the colour (row 13), the eye in the mesh's space (row 12, y to w;
+/// x holds the normal map's descriptor) and the normal map's coordinates' transform (rows 8, 9 and
+/// 11).
+inline constexpr u32 SmokeRows = 11;
+/// A vein item's pixel rows: its pixel constants (the colour's scale), then of its vertex constants
+/// the second texture coordinates' transform (rows 4 and 5: u's and v's factors of u, of v, and
+/// their offsets in w).
+inline constexpr u32 VeinRows = 3;
 /// An effect's state: its blend mode (FUN_006707e0, 0 to 6) times 8 plus its depth mode
 /// (FUN_01252a50, 0 to 7).
 inline constexpr u32 EffectBlendModes = 7;
