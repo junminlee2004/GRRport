@@ -241,8 +241,9 @@ bool SkinFormat(const Skin& skin) {
            skin.bones.stride >= 8;
 }
 
-// The bones and weights vertex v follows; the first bone alone past the skin's records. False when
-// it names a bone past 255.
+// The bones and weights vertex v follows; the first bone alone past the skin's records. A slot
+// without weight may name any bone, as unused slots often hold -1. False when a weighted slot
+// names a bone outside 0 to 255.
 bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones, std::array<u8, 4>& weights) {
     if (v >= skin.weights.records || v >= skin.bones.records) {
         bones = {};
@@ -253,8 +254,9 @@ bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones, std::arra
     const auto b = Read<std::array<s16, 4>>(skin.bones.base + u64{v} * skin.bones.stride);
     bool ok = true;
     for (u32 i = 0; i < 4; i++) {
-        ok &= b[i] >= 0 && b[i] <= 255;
-        bones[i] = static_cast<u8>(std::clamp<s32>(b[i], 0, 255));
+        const bool weighted = w[i] > 0.0f;
+        ok &= !weighted || (b[i] >= 0 && b[i] <= 255);
+        bones[i] = weighted ? static_cast<u8>(std::clamp<s32>(b[i], 0, 255)) : u8{0};
         weights[i] = static_cast<u8>(std::clamp(w[i], 0.0f, 1.0f) * 255.0f + 0.5f);
     }
     return ok;
