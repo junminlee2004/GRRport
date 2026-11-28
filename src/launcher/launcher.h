@@ -3,7 +3,9 @@
 
 #pragma once
 
-// The window the executable opens with once the game checks pass: the game's splash with Play,
+#include <filesystem>
+
+// The window the executable opens with once the game checks pass: the game's picture with Play,
 // Options and Quit, in the style of Nixxes' launcher for Rise of the Tomb Raider. -nolauncher
 // skips it.
 namespace GrrPort::Launcher {
@@ -12,7 +14,8 @@ namespace GrrPort::Launcher {
 /// Windows program has no console of its own. Redirected output stays as it is.
 void AttachTerminal();
 
-/// Shows the launcher until the player picks Play or Quit, and returns whether it was Play.
-bool Run();
+/// Shows the launcher for the game at game until the player picks Play or Quit, and returns
+/// whether it was Play.
+bool Run(const std::filesystem::path& game);
 
 } // namespace GrrPort::Launcher

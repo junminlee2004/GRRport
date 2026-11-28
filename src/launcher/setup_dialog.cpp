@@ -22,7 +22,6 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
 #include <commctrl.h>
-#include <commdlg.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <shellapi.h>
@@ -37,7 +36,6 @@
 #include "input/input_handler.h"
 #include "input/selected_pad.h"
 #include "launcher/art.h"
-#include "launcher/avatar.h"
 #include "launcher/key_bindings.h"
 #include "launcher/setup_dialog.h"
 #include "video_core/grrport/settings.h"
@@ -98,10 +96,6 @@ enum Control : int {
     IdOnlineId,
     IdPasswordLabel,
     IdPassword,
-    IdAvatarLabel,
-    IdAvatar,
-    IdAvatarChoose,
-    IdAvatarNote,
     IdTrophies,
     IdControllerGroup,
     IdMotion,
@@ -194,11 +188,14 @@ constexpr std::array<const wchar_t*, PageCount> PageNames{
     L"Display", L"Graphics", L"Controller", L"Mouse && Keyboard",
     L"DLC",     L"Online",   L"Trophies",   L"Cheats && Extras"};
 
+// The tabs shown, in order. The Graphics tab's passes and the DLC patch are Gravity Rush 2's, so
+// those pages stay hidden and keep their settings as saved.
+constexpr std::array ShownPages{DisplayPage, ControllerPage, MousePage,
+                                OnlinePage,  TrophiesPage,   ExtrasPage};
+
 constexpr RECT ExtrasList{18, 88, 577, 424};
 constexpr int OnlineIdTop = 121;
 constexpr int PasswordTop = 150;
-constexpr int AvatarTop = 192;
-constexpr RECT AvatarChooseButton{338, 252, 448, 274};
 
 // The Controller tab: GR2Launcher's controller settings in two columns of group boxes.
 constexpr RECT ControllerGroup{18, 88, 290, 280};
@@ -298,8 +295,9 @@ constexpr int PromptsTop = 226;
 // The Controller tab shows the same setting below the sticks.
 constexpr int PadPromptsTop = 402;
 constexpr int MouseNoteTop = 280;
-constexpr int TouchSwipeTop = 336;
-constexpr int TouchSwipeNoteTop = 356;
+// The switch shown at the top while the camera speeds above it are hidden.
+constexpr int TouchSwipeTop = 88;
+constexpr int TouchSwipeNoteTop = 108;
 constexpr RECT KeyBindingsButton{18, 396, 178, 419};
 
 // The button prompts setting's values, in the order of the combo box.
@@ -358,16 +356,16 @@ struct Row {
     int top;
 };
 
-// Rows 29 to 30 pixels apart, the original's spacing.
+// Rows 29 to 30 pixels apart, the original's spacing. FPS Cap is hidden, under Aspect Ratio.
 constexpr std::array Rows{
     Row{IdMonitorLabel, IdMonitor, L"Monitor", 182},
     Row{IdResolutionLabel, IdResolution, L"Monitor Resolution", 211},
     Row{IdRefreshLabel, IdRefresh, L"Refresh Rate", 241},
     Row{IdVSyncLabel, IdVSync, L"VSync", 270},
     Row{IdFrameRateLabel, IdFrameRate, L"FPS Cap", 299},
-    Row{IdAspectLabel, IdAspect, L"Aspect Ratio", 328},
-    Row{IdRenderSizeLabel, IdRenderSize, L"Render Resolution", 357},
-    Row{IdLanguageLabel, IdLanguage, L"Language", 386},
+    Row{IdAspectLabel, IdAspect, L"Aspect Ratio", 299},
+    Row{IdRenderSizeLabel, IdRenderSize, L"Render Resolution", 328},
+    Row{IdLanguageLabel, IdLanguage, L"Language", 357},
 };
 
 // In the order of Settings::VSync.
@@ -437,9 +435,6 @@ struct Dialog {
     std::vector<GamePatches::Extra> extras;
     // The user on controller port 1, who signs in to shadNet; null when there is none.
     User* player = nullptr;
-    // A picture chosen and not saved yet, and the preview on the page.
-    std::unique_ptr<Gdiplus::Bitmap> avatar;
-    HBITMAP avatar_preview = nullptr;
     // SDL's gamepads, started when the Controller tab is first shown, and those connected then.
     bool gamepads_started = false;
     std::vector<Pad> pads;
@@ -602,68 +597,25 @@ std::wstring Text(HWND control) {
     return text;
 }
 
-void ShowAvatar(Dialog& dialog, Gdiplus::Bitmap* picture) {
-    if (dialog.avatar_preview != nullptr) {
-        DeleteObject(dialog.avatar_preview);
-    }
-    dialog.avatar_preview = Avatar::Preview(picture, Scaled(dialog, Avatar::Side));
-    SendMessageW(Item(dialog, IdAvatar), STM_SETIMAGE, IMAGE_BITMAP,
-                 reinterpret_cast<LPARAM>(dialog.avatar_preview));
-}
-
-// The Online tab shows player 1's shadNet account and profile picture.
+// The Online tab shows player 1's shadNet account.
 void ShowOnline(Dialog& dialog) {
     UserManager& users = UserManagement;
     dialog.player = users.GetUserByPlayerIndex(1);
     if (dialog.player == nullptr && !users.GetUsers().user.empty()) {
         dialog.player = &users.GetUsers().user.front();
     }
-    for (const int id : {IdOnlineIdLabel, IdOnlineId, IdPasswordLabel, IdPassword, IdAvatarLabel,
-                         IdAvatar, IdAvatarChoose, IdAvatarNote}) {
+    for (const int id : {IdOnlineIdLabel, IdOnlineId, IdPasswordLabel, IdPassword}) {
         EnableWindow(Item(dialog, id), dialog.player != nullptr);
     }
     if (dialog.player == nullptr) {
-        ShowAvatar(dialog, nullptr);
         return;
     }
     SetWindowTextW(Item(dialog, IdOnlineId), Wide(dialog.player->shadnet_npid).c_str());
     SetWindowTextW(Item(dialog, IdPassword), Wide(dialog.player->shadnet_password).c_str());
-    const std::unique_ptr<Gdiplus::Bitmap> saved =
-        Avatar::Make(Avatar::Path(dialog.player->user_id));
-    ShowAvatar(dialog, saved.get());
 }
 
-void ChooseAvatar(HWND window, Dialog& dialog) {
-    std::wstring file(MAX_PATH, L'\0');
-    // The filter's name, then its pattern, each ending in a null.
-    std::wstring filter = Language::Text(L"Images") + L" (*.png;*.jpg;*.jpeg;*.bmp)";
-    filter.push_back(L'\0');
-    filter += L"*.png;*.jpg;*.jpeg;*.bmp";
-    filter.push_back(L'\0');
-    const std::wstring title = Language::Text(L"Select Profile Picture");
-    OPENFILENAMEW open{};
-    open.lStructSize = sizeof(open);
-    open.hwndOwner = window;
-    open.lpstrFilter = filter.c_str();
-    open.lpstrFile = file.data();
-    open.nMaxFile = static_cast<DWORD>(file.size());
-    open.lpstrTitle = title.c_str();
-    open.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!GetOpenFileNameW(&open)) {
-        return;
-    }
-    file.resize(std::wcslen(file.c_str()));
-    std::unique_ptr<Gdiplus::Bitmap> picture = Avatar::Make(file);
-    if (picture == nullptr) {
-        Tell(window, L"The image could not be loaded.", L"Profile Picture", MB_OK | MB_ICONWARNING);
-        return;
-    }
-    dialog.avatar = std::move(picture);
-    ShowAvatar(dialog, dialog.avatar.get());
-}
-
-// Writes player 1's account to users.json and a newly chosen picture to the user's folder.
-void SaveOnline(HWND window, const Dialog& dialog) {
+// Writes player 1's account to users.json.
+void SaveOnline(const Dialog& dialog) {
     if (dialog.player == nullptr) {
         return;
     }
@@ -672,11 +624,6 @@ void SaveOnline(HWND window, const Dialog& dialog) {
     dialog.player->shadnet_enabled =
         !dialog.player->shadnet_npid.empty() && !dialog.player->shadnet_password.empty();
     UserSettings.Save();
-    if (dialog.avatar != nullptr &&
-        !Avatar::Save(*dialog.avatar, Avatar::Path(dialog.player->user_id))) {
-        Tell(window, L"The profile picture could not be saved.", L"Profile Picture",
-             MB_OK | MB_ICONWARNING);
-    }
 }
 
 void Check(const Dialog& dialog, int id, bool on) {
@@ -1376,23 +1323,15 @@ Settings::Display Read(const Dialog& dialog) {
     return display;
 }
 
-// Kat's face from the splash, and the logo over the dark scarf beside her.
-HBITMAP ComposeBanner(const Art& art, int width, int height, float scale) {
+// A strip across the middle of the game's picture.
+HBITMAP ComposeBanner(const Art& art, int width, int height) {
     return Art::Render(width, height, [&](Gdiplus::Graphics& graphics) {
-        constexpr float Left = 860.0f;
-        constexpr float Middle = 243.0f;
         const float full_width = static_cast<float>(width);
         const float full_height = static_cast<float>(height);
-        const float part_width = art.SplashWidth() - Left;
-        const float part_height = part_width * full_height / full_width;
-        art.DrawSplash(graphics, {0.0f, 0.0f, full_width, full_height},
-                       {Left, Middle - part_height / 2.0f, part_width, part_height});
-        Art::Fade(graphics, {full_width * 0.62f, 0.0f, full_width * 0.38f, full_height}, 150);
-        const float logo_height = 42.0f * scale;
-        const float logo_width = logo_height * art.LogoAspect();
-        art.DrawLogo(graphics,
-                     {full_width - 10.0f * scale - logo_width,
-                      (full_height - logo_height) / 2.0f + scale, logo_width, logo_height});
+        const float part_height = art.SplashWidth() * full_height / full_width;
+        art.DrawSplash(
+            graphics, {0.0f, 0.0f, full_width, full_height},
+            {0.0f, (art.SplashHeight() - part_height) / 2.0f, art.SplashWidth(), part_height});
     });
 }
 
@@ -1438,8 +1377,8 @@ void Retranslate(const Dialog& dialog) {
         }
         Select(combo, selected);
     }
-    for (size_t i = 0; i < PageCount; ++i) {
-        std::wstring name = Language::Text(PageNames[i]);
+    for (size_t i = 0; i < ShownPages.size(); ++i) {
+        std::wstring name = Language::Text(PageNames[ShownPages[i]]);
         TCITEMW tab_item{};
         tab_item.mask = TCIF_TEXT;
         tab_item.pszText = name.data();
@@ -1482,8 +1421,7 @@ void Build(HWND window, Dialog& dialog) {
                  (owner.top + owner.bottom - height) / 2, width, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
     dialog.banner =
-        ComposeBanner(*dialog.art, Scaled(dialog, ClientWidth), Scaled(dialog, BannerHeight),
-                      static_cast<float>(dialog.dpi) / USER_DEFAULT_SCREEN_DPI);
+        ComposeBanner(*dialog.art, Scaled(dialog, ClientWidth), Scaled(dialog, BannerHeight));
 
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     const int tab_width = Scaled(dialog, TabArea.right - TabArea.left);
@@ -1495,8 +1433,8 @@ void Build(HWND window, Dialog& dialog) {
                         tab_height, window, nullptr, instance, nullptr);
     SendMessageW(tab, WM_SETFONT, reinterpret_cast<WPARAM>(dialog.font), FALSE);
     dialog.tab = tab;
-    for (size_t i = 0; i < PageCount; ++i) {
-        std::wstring name = Language::Text(PageNames[i]);
+    for (size_t i = 0; i < ShownPages.size(); ++i) {
+        std::wstring name = Language::Text(PageNames[ShownPages[i]]);
         TCITEMW tab_item{};
         tab_item.mask = TCIF_TEXT;
         tab_item.pszText = name.data();
@@ -1728,18 +1666,6 @@ void Build(HWND window, Dialog& dialog) {
         MakeControl(dialog, online_page, page_origin, WC_EDITW, L"",
                     WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD, IdPassword, ComboLeft,
                     PasswordTop, ComboWidth, ComboHeight),
-        MakeControl(dialog, online_page, page_origin, WC_STATICW, L"Profile Picture", SS_LEFT,
-                    IdAvatarLabel, LabelLeft, AvatarTop, LabelWidth, CheckHeight),
-        MakeControl(dialog, online_page, page_origin, WC_STATICW, L"", SS_BITMAP | SS_NOTIFY,
-                    IdAvatar, ComboLeft, AvatarTop, Avatar::Side, Avatar::Side),
-        MakeControl(dialog, online_page, page_origin, WC_BUTTONW, L"Choose Picture...",
-                    BS_PUSHBUTTON | WS_TABSTOP, IdAvatarChoose, AvatarChooseButton.left,
-                    AvatarChooseButton.top, AvatarChooseButton.right - AvatarChooseButton.left,
-                    AvatarChooseButton.bottom - AvatarChooseButton.top),
-        MakeControl(dialog, online_page, page_origin, WC_STATICW,
-                    L"Gravity Rush 2 sends it to its server the next time you sign in to shadNet.",
-                    SS_LEFT, IdAvatarNote, ComboLeft, AvatarTop + Avatar::Side + 10,
-                    ExtrasList.right - ComboLeft, CheckHeight),
     });
 
     const Phrase trophies{L"Sign in to <a href=\"{0}\">shadNet Trophies</a> to view your trophies.",
@@ -1794,6 +1720,15 @@ void Build(HWND window, Dialog& dialog) {
     // Each language is named in itself, whatever the language in use.
     for (const int language : Language::Listed()) {
         AddText(Item(dialog, IdLanguage), Phrase{L"{0}", {Language::WideName(language)}});
+    }
+    // FPS Cap, the mouse camera, Button Prompts and Key Bindings are Gravity Rush 2's: hidden, they
+    // keep their settings as saved. IdFootGroup to IdMouseNote are the camera speeds, the prompts
+    // and the mouse note.
+    for (int id = IdFootGroup; id <= IdMouseNote; ++id) {
+        ShowWindow(Item(dialog, id), SW_HIDE);
+    }
+    for (const int id : {IdFrameRateLabel, IdFrameRate, IdKeyBindings}) {
+        ShowWindow(Item(dialog, id), SW_HIDE);
     }
     ShowLanguage(dialog, Language::Current());
     Show(dialog, dialog.values.display);
@@ -1914,12 +1849,6 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             }
         }
         break;
-    case IdAvatar:
-    case IdAvatarChoose:
-        if (code == BN_CLICKED || code == STN_CLICKED) {
-            ChooseAvatar(window, dialog);
-        }
-        break;
     case IDOK:
         dialog.values.display = Read(dialog);
         dialog.values.game = ReadGame(dialog);
@@ -1928,7 +1857,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         Settings::Set(dialog.values);
         // The game starts in the language the launcher shows; SaveController saves it.
         EmulatorSettings.SetConsoleLanguage(Language::Current());
-        SaveOnline(window, dialog);
+        SaveOnline(dialog);
         SaveController(window, dialog);
         if (dialog.key_bindings && !SaveKeyBindings(dialog.input_config, *dialog.key_bindings)) {
             Tell(window, L"The key bindings could not be saved.", L"Key Bindings",
@@ -1985,7 +1914,8 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     case WM_NOTIFY: {
         const auto* header = reinterpret_cast<const NMHDR*>(lparam);
         if (header->hwndFrom == dialog->tab && header->code == TCN_SELCHANGE) {
-            const auto shown = static_cast<size_t>(SendMessageW(dialog->tab, TCM_GETCURSEL, 0, 0));
+            const size_t shown =
+                ShownPages[static_cast<size_t>(SendMessageW(dialog->tab, TCM_GETCURSEL, 0, 0))];
             if (shown == ControllerPage) {
                 ShowPads(*dialog);
             }
@@ -2063,9 +1993,6 @@ void ShowSetup(HWND owner, const Art& art) {
                             reinterpret_cast<LPARAM>(&dialog));
     DeleteObject(dialog.font);
     DeleteObject(dialog.banner);
-    if (dialog.avatar_preview != nullptr) {
-        DeleteObject(dialog.avatar_preview);
-    }
     // The game starts SDL's gamepads again, with its own hints.
     if (dialog.gamepads_started) {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);

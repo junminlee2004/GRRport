@@ -1,29 +1,33 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <optional>
+#include <string_view>
+#include <vector>
 #include <windows.h>
 // windows.h first
-#include <cmrc/cmrc.hpp>
 #include <shlwapi.h>
 
 #include "common/logging/log.h"
+#include "core/file_sys/ifile.h"
 #include "launcher/art.h"
-
-CMRC_DECLARE(launcher);
 
 namespace GrrPort::Launcher {
 
 namespace {
 
-// Decodes an embedded picture into memory of its own, since GDI+ reads a stream lazily.
-std::unique_ptr<Gdiplus::Bitmap> Decode(const char* name) {
-    const cmrc::embedded_filesystem files = cmrc::launcher::get_filesystem();
-    if (!files.exists(name)) {
+constexpr std::string_view PictureFile = "sce_sys/pic1.png";
+
+// Decodes the game's picture into memory of its own, since GDI+ reads a stream lazily.
+std::unique_ptr<Gdiplus::Bitmap> Decode(const std::filesystem::path& game) {
+    const std::unique_ptr<Core::FileSys::IBackend> files = Core::FileSys::OpenGameBackend(game);
+    const std::optional<std::vector<u8>> file =
+        files != nullptr ? files->ReadFile(PictureFile) : std::nullopt;
+    if (!file) {
+        LOG_ERROR(Frontend, "GRRport: the launcher finds no {} in the game", PictureFile);
         return nullptr;
     }
-    const cmrc::file file = files.open(name);
-    IStream* const stream = SHCreateMemStream(reinterpret_cast<const BYTE*>(file.begin()),
-                                              static_cast<UINT>(file.size()));
+    IStream* const stream = SHCreateMemStream(file->data(), static_cast<UINT>(file->size()));
     if (stream == nullptr) {
         return nullptr;
     }
@@ -40,7 +44,7 @@ std::unique_ptr<Gdiplus::Bitmap> Decode(const char* name) {
     decoded.reset();
     stream->Release();
     if (copy == nullptr || copy->GetLastStatus() != Gdiplus::Ok) {
-        LOG_ERROR(Frontend, "GRRport: the launcher cannot decode {}", name);
+        LOG_ERROR(Frontend, "GRRport: the launcher cannot decode {}", PictureFile);
         return nullptr;
     }
     return copy;
@@ -48,20 +52,18 @@ std::unique_ptr<Gdiplus::Bitmap> Decode(const char* name) {
 
 } // namespace
 
-Art::Art() {
+Art::Art(const std::filesystem::path& game) {
     const Gdiplus::GdiplusStartupInput input;
     if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) {
         LOG_ERROR(Frontend, "GRRport: GDI+ does not start");
         token = 0;
         return;
     }
-    splash = Decode("src/resources/launcher/splash.jpg");
-    logo = Decode("src/resources/launcher/logo.png");
+    splash = Decode(game);
 }
 
 Art::~Art() {
     splash.reset();
-    logo.reset();
     if (token != 0) {
         Gdiplus::GdiplusShutdown(token);
     }
@@ -84,21 +86,6 @@ void Art::DrawSplash(Gdiplus::Graphics& graphics, const Gdiplus::RectF& dest,
     attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
     graphics.DrawImage(splash.get(), dest, part.X, part.Y, part.Width, part.Height,
                        Gdiplus::UnitPixel, &attributes);
-}
-
-float Art::LogoAspect() const {
-    return logo ? static_cast<float>(logo->GetWidth()) / static_cast<float>(logo->GetHeight())
-                : 1.0f;
-}
-
-void Art::DrawLogo(Gdiplus::Graphics& graphics, const Gdiplus::RectF& dest) const {
-    if (logo == nullptr) {
-        return;
-    }
-    Gdiplus::ImageAttributes attributes;
-    attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
-    graphics.DrawImage(logo.get(), dest, 0.0f, 0.0f, static_cast<float>(logo->GetWidth()),
-                       static_cast<float>(logo->GetHeight()), Gdiplus::UnitPixel, &attributes);
 }
 
 void Art::Fade(Gdiplus::Graphics& graphics, const Gdiplus::RectF& rect, BYTE opacity) {

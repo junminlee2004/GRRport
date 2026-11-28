@@ -182,7 +182,7 @@ int main(int argc, char* argv[]) {
     PromptPacks::InstallBundled();
 
 #ifdef _WIN32
-    if (!noLauncher && !IPC::Instance().IsEnabled() && !GrrPort::Launcher::Run()) {
+    if (!noLauncher && !IPC::Instance().IsEnabled() && !GrrPort::Launcher::Run(game->root)) {
         return 0;
     }
 #endif

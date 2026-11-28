@@ -31,11 +31,9 @@ constexpr int Width = 790;
 constexpr int Height = 445;
 constexpr int MenuFontSize = 16;
 constexpr int MenuRight = 39;
-constexpr int VersionRight = 27;
+// At the bottom left: the game's picture has its logo at the bottom right.
+constexpr int VersionLeft = 16;
 constexpr int VersionBaseline = 14;
-constexpr int LogoLeft = 16;
-constexpr int LogoBottom = 12;
-constexpr int LogoWidth = 290;
 // Menu text is white with a black outline, and all black under the pointer.
 constexpr float MenuOutline = 2.5f;
 
@@ -89,8 +87,8 @@ std::wstring VersionText() {
     return text;
 }
 
-// The splash fills the window from its middle and darkens under the menu; the logo sits at the
-// bottom left, and a grey line edges the window.
+// The game's picture fills the window from its middle and darkens under the menu, and a grey line
+// edges the window.
 HBITMAP ComposeBackground(const Art& art, int width, int height, float scale) {
     return Art::Render(width, height, [&](Gdiplus::Graphics& graphics) {
         const float edge = std::max(1.0f, std::round(scale));
@@ -103,10 +101,6 @@ HBITMAP ComposeBackground(const Art& art, int width, int height, float scale) {
             {(art.SplashWidth() - part_width) / 2.0f, 0.0f, part_width, art.SplashHeight()});
         Art::Fade(graphics,
                   {inner.X + inner.Width * 0.58f, inner.Y, inner.Width * 0.42f, inner.Height}, 170);
-        const float logo_width = LogoWidth * scale;
-        const float logo_height = logo_width / art.LogoAspect();
-        art.DrawLogo(graphics, {LogoLeft * scale, full_height - LogoBottom * scale - logo_height,
-                                logo_width, logo_height});
         const Gdiplus::SolidBrush grey{Gdiplus::Color{255, 100, 100, 100}};
         graphics.FillRectangle(&grey, 0.0f, 0.0f, full_width, edge);
         graphics.FillRectangle(&grey, 0.0f, full_height - edge, full_width, edge);
@@ -242,10 +236,9 @@ void Paint(HWND window, const State& state) {
     }
     const HGDIOBJ old_font = SelectObject(frame, state.version_font);
     SetTextColor(frame, RGB(255, 255, 255));
-    SetTextAlign(frame, TA_RIGHT | TA_BASELINE);
-    TextOutW(frame, client.right - Scaled(state, VersionRight),
-             client.bottom - Scaled(state, VersionBaseline), state.version.c_str(),
-             static_cast<int>(state.version.size()));
+    SetTextAlign(frame, TA_LEFT | TA_BASELINE);
+    TextOutW(frame, Scaled(state, VersionLeft), client.bottom - Scaled(state, VersionBaseline),
+             state.version.c_str(), static_cast<int>(state.version.size()));
     SelectObject(frame, old_font);
 
     BitBlt(dc, 0, 0, client.right, client.bottom, frame, 0, 0, SRCCOPY);
@@ -403,11 +396,11 @@ void AttachTerminal() {
     }
 }
 
-bool Run() {
+bool Run(const std::filesystem::path& game) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     bool play = true;
     {
-        const Art art;
+        const Art art{game};
         State state;
         state.art = &art;
         state.version = VersionText();

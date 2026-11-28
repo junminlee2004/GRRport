@@ -4,6 +4,7 @@
 #pragma once
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <windows.h>
@@ -19,11 +20,12 @@ using std::min;
 
 namespace GrrPort::Launcher {
 
-// The launcher's pictures: the game's splash without its letterbox, and its logo with the glow.
+// The launcher's picture: the game's own background, sce_sys/pic1.png in the dump.
 class Art {
 public:
-    /// Starts GDI+ and decodes the pictures. A picture that does not decode draws nothing.
-    Art();
+    /// Starts GDI+ and decodes the picture of the game at game. A picture that does not decode
+    /// draws nothing.
+    explicit Art(const std::filesystem::path& game);
     ~Art();
 
     Art(const Art&) = delete;
@@ -37,11 +39,6 @@ public:
     void DrawSplash(Gdiplus::Graphics& graphics, const Gdiplus::RectF& dest,
                     const Gdiplus::RectF& part) const;
 
-    /// The logo's width over its height.
-    float LogoAspect() const;
-
-    void DrawLogo(Gdiplus::Graphics& graphics, const Gdiplus::RectF& dest) const;
-
     /// Darkens rect from clear at its left edge to opacity at its right edge.
     static void Fade(Gdiplus::Graphics& graphics, const Gdiplus::RectF& rect, BYTE opacity);
 
@@ -53,7 +50,6 @@ public:
 private:
     ULONG_PTR token{};
     std::unique_ptr<Gdiplus::Bitmap> splash;
-    std::unique_ptr<Gdiplus::Bitmap> logo;
 };
 
 } // namespace GrrPort::Launcher

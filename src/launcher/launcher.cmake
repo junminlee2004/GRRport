@@ -5,8 +5,6 @@ if (WIN32)
     target_sources(grrport PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/art.cpp
         ${CMAKE_CURRENT_LIST_DIR}/art.h
-        ${CMAKE_CURRENT_LIST_DIR}/avatar.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/avatar.h
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.cpp
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.h
         ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
@@ -14,12 +12,7 @@ if (WIN32)
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.cpp
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.h)
 
-    cmrc_add_resource_library(launcher-resources
-        ALIAS res::launcher
-        NAMESPACE launcher
-        src/resources/launcher/logo.png
-        src/resources/launcher/splash.jpg)
-    target_link_libraries(grrport PRIVATE res::launcher comctl32 gdiplus shlwapi)
+    target_link_libraries(grrport PRIVATE comctl32 gdiplus shlwapi)
 
     # The game's name, and a Windows program: the launcher is its first window, with no console.
     set_target_properties(grrport PROPERTIES OUTPUT_NAME "Gravity Rush Remastered™" WIN32_EXECUTABLE TRUE)
