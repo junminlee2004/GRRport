@@ -12,6 +12,13 @@
 // times the colour; its alpha faded as G_EF_Main's (Fresnel); where that alpha lies within a band
 // of the line's, the line's colour (Line); the alpha stepped at the reference (AS); the colour
 // times the colour scale and the alpha.
+// A distortion item's (G_EF_Distortion_fso, DrawDistortion; rows as Scene::DistortionRows): the
+// scene's half-size copy at the pixel, pushed once and twice by its distortion map's red and green
+// (1 - 2 n, times 16 / 9 and half its strength), the two means' colour times the item's; its
+// alpha the map's times the item's.
+// A refraction item's (G_EF_Refraction_fso, DrawRefraction; rows as Scene::RefractionRows): the
+// copy at the coordinates its vertex program made, times the item's colour, whose alpha is its
+// alpha.
 // The game's effect material's pixel programs (G_EF_Main_*_Blend0_fso), blended over the scene by
 // the item's blend mode: the material's colour times the vertex's colour, times the texture at the
 // texture coordinates through the item's transform (Tex); its alpha faded in by how squarely the
@@ -28,6 +35,8 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 } pixel_rows;
 // The scene's mask: 1 where a character drew.
 layout(set = 1, binding = 4) uniform texture2D scene_mask;
+// The scene's colour at half its size, as the frame's copy left it.
+layout(set = 1, binding = 5) uniform texture2D scene_copy;
 
 layout(location = 0) in vec3 mesh_position;
 layout(location = 1) in vec2 uv;
@@ -49,8 +58,11 @@ const uint SmokeFresnel = 2u;
 const uint SmokeNormal = 4u;
 const uint SmokeAlphaStep = 8u;
 const uint SmokeLine = 16u;
-// Scene::DrawVein.
+// Scene::DrawVein and Scene::DrawDistortion.
 const uint Vein = 1u << 20;
+const uint Distortion = 1u << 18;
+// Scene::DrawRefraction.
+const uint Refraction = 1u << 17;
 
 // v scaled to length 1, or 0 for 0, as the game's v_rsq_clamp_f32 makes it.
 vec3 Unit(vec3 v) {
@@ -114,8 +126,36 @@ void DrawVein(uint first) {
     target = vec4(rgb * pixel_rows.rows[first].rgb * alpha, 1.0);
 }
 
+// The scene's copy at a place on the screen, the edge's texels past it.
+vec3 Copy(vec2 at) {
+    const vec2 edge = 0.5 / vec2(textureSize(sampler2D(scene_copy, linear_sampler), 0));
+    return textureLod(sampler2D(scene_copy, linear_sampler), clamp(at, edge, 1.0 - edge), 0.0).rgb;
+}
+
+void DrawDistortion(uint first) {
+    const vec4 u_row = pixel_rows.rows[first + 1u];
+    const vec4 v_row = pixel_rows.rows[first + 2u];
+    const vec2 at = vec2(dot(u_row.xyw, vec3(uv, 1.0)), dot(v_row.xyw, vec3(uv, 1.0)));
+    const vec4 map = texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at);
+    const vec2 push = 0.5 * pixel_rows.rows[first].x * (16.0 / 9.0) * (1.0 - 2.0 * map.rg);
+    // The game divides by its 1920 by 1080 target: the mask is the scene's size.
+    const vec2 once = gl_FragCoord.xy /
+                      vec2(textureSize(sampler2D(scene_mask, linear_sampler), 0)) + push;
+    const vec4 c = pixel_rows.rows[first + 3u] * colour;
+    target = vec4(0.5 * (Copy(once) + Copy(once + push)) * c.rgb, map.a * c.a);
+}
+
 void main() {
     const uint programs = material.x;
+    if ((programs & Distortion) != 0u) {
+        DrawDistortion(material.z);
+        return;
+    }
+    if ((programs & Refraction) != 0u) {
+        const vec4 c = pixel_rows.rows[material.z + 4u] * colour;
+        target = vec4(Copy(uv) * c.rgb, c.a);
+        return;
+    }
     if ((programs & Vein) != 0u) {
         DrawVein(material.z);
         return;

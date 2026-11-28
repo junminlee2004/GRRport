@@ -10,7 +10,9 @@
 // colour's red and the material's scale; the map's red and green lean the normal. The map is read
 // at the mesh's texture coordinates through the item's transform. With GEOMETRY the geometry
 // program takes the vertex in the mesh's space (enemy.geom); without, this one ends the work as
-// the game's geometry program does for a triangle it does not split.
+// the game's geometry program does for a triangle it does not split. A contour shell's
+// (G_EN_Contour_Export_vso, Scene::DrawContour) moves by the map's blue alone, then back along its
+// normal by its height over the item's plane.
 
 layout(push_constant) uniform Constants {
     mat4 inverse_view_proj;
@@ -42,6 +44,9 @@ layout(location = 13) in vec4 vertex_colour;
 
 #include "skin.glsl"
 
+// Scene::DrawContour.
+const uint DrawContour = 0x80000000u;
+
 #ifdef GEOMETRY
 layout(location = 0) out vec3 model_position;
 layout(location = 1) out vec3 model_normal;
@@ -61,7 +66,8 @@ void main() {
     const vec4 down = pixel_rows.rows[row + 2u];
     const vec4 origin = pixel_rows.rows[row + 3u];
     // The eye in the mesh's space and the displacement's scale; the normal's lean, the split's
-    // curve and switch, and the displacement map's descriptor.
+    // curve and switch, and the displacement map's descriptor. A contour shell's: its plane; the
+    // displacement's scale in the lean's place.
     const vec4 eye = pixel_rows.rows[row + 4u];
     const vec4 terms = pixel_rows.rows[row + 5u];
     const vec2 at = origin.xy + down.xy * texcoord.y + across.xy * texcoord.x;
@@ -71,15 +77,20 @@ void main() {
                           at, 0.0)
                    .xyz -
          1.0) *
-        (vertex_colour.r * eye.w);
+        vertex_colour.r;
     vec3 posed = position;
     vec3 leaned = vertex_normal.xyz;
     // A draw of a mesh without skin has no bones (Scene::NoBones).
     if (draw.z != 0xffffffffu) {
         SkinWithNormal(posed, leaned, bone_index, bone_weight, draw.z, draw.w);
     }
-    posed += leaned * moved.z;
-    leaned.xy += terms.x * moved.xy;
+    if ((draw.x & DrawContour) != 0u) {
+        posed += leaned * (moved.z * terms.x);
+        posed -= leaned * (dot(eye.xyz, posed) + eye.w);
+    } else {
+        posed += leaned * (moved.z * eye.w);
+        leaned.xy += terms.x * eye.w * moved.xy;
+    }
     leaned *= inversesqrt(max(dot(leaned, leaned), 1e-37));
     const mat4 world_view_proj =
         mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);

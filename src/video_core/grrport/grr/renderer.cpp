@@ -140,6 +140,8 @@ constexpr std::array<EffectBlend, Scene::EffectBlendModes> EffectBlends{{
 // others draw untested. Each blend mode has a pipeline for each culling and test.
 constexpr u32 EffectTests = 3;
 constexpr u32 EffectPipelines = Scene::EffectBlendModes * 2 * EffectTests;
+// With the pipelines of the mesh items the lists hold (Scene::ListCharacterState on).
+constexpr u32 ListPipelines = EffectPipelines + Scene::ListStates;
 
 // The scene ring's uses: per-instance draws, indirect commands, the frame's constants, the bones,
 // materials, 2D and particle data.
@@ -149,6 +151,9 @@ constexpr vk::BufferUsageFlags RingUsage =
 
 // The pipeline of an effect's state (Scene::Header::effect_states).
 u32 EffectPipeline(u32 state) {
+    if (state >= Scene::ListCharacterState) {
+        return EffectPipelines + state - Scene::ListCharacterState;
+    }
     const u32 depth = state % Scene::EffectDepthModes;
     const u32 test = depth >= 6 ? 2 : (depth == 2 || depth == 3) ? 1 : 0;
     return (state / Scene::EffectDepthModes) * 2 * EffectTests + (depth & 1) * EffectTests + test;
@@ -229,13 +234,14 @@ private:
                        const Constants& constants);
     void DrawEffects(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                      Scene::CommandRange commands,
-                     const std::array<vk::Pipeline, EffectPipelines>& pipelines);
+                     const std::array<vk::Pipeline, ListPipelines>& pipelines);
     void RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                     const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordBlank(vk::CommandBuffer cmd, u32 slot_index);
-    void ClearHeldFrame(vk::CommandBuffer cmd);
+    void ClearToBlack(vk::CommandBuffer cmd, vk::Image image);
+    void CopyScene(vk::CommandBuffer cmd);
     void CopyHeldFrame(vk::CommandBuffer cmd);
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordAntiAliasing(vk::CommandBuffer cmd);
@@ -352,14 +358,25 @@ private:
     vk::Pipeline dummies;
     vk::Pipeline clouds;
     // The enemies' bodies (Scene::Header::enemies): with a geometry stage where the device has
-    // one, which splits their triangles as the game's does.
+    // one, which splits their triangles as the game's does. Their contour shells
+    // (Scene::Header::enemy_contours) with the same programs, the front faces culled.
     vk::Pipeline enemies;
+    vk::Pipeline enemy_contours;
     // The blended background items (Scene::Header::blended).
     vk::Pipeline blended;
+    // The distortion items (Scene::Header::distortions), by culling and depth test (EffectPipeline
+    // of their depth mode), and the half-size copy of the scene they read: black until a frame
+    // with such items copies the scene into it, then that frame's (scene_copy_valid) for the next
+    // frame's first items.
+    std::array<vk::Pipeline, 2 * EffectTests> distortions{};
+    vk::RenderPass overlay_resume_pass;
+    Image scene_copy;
+    bool scene_copy_cleared = false;
+    bool scene_copy_valid = false;
     // The effect lists' items, over the scene: by blend mode, culling and depth test
     // (EffectPipeline).
-    std::array<vk::Pipeline, EffectPipelines> effects{};
-    std::array<vk::Pipeline, EffectPipelines> late_effects{};
+    std::array<vk::Pipeline, ListPipelines> effects{};
+    std::array<vk::Pipeline, ListPipelines> late_effects{};
     vk::Pipeline shadows;
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
@@ -585,6 +602,11 @@ bool Thread::CreateRenderPass() {
     split = overlay_attachments;
     split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     overlay_second_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
+    // On after the scene's copy: the colour read by then, the depth as the pass left it.
+    split = overlay_attachments;
+    split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    overlay_resume_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
     // The screen's target as the anti-aliasing or the composite left it, and the scene's depth as
     // the pass over the scene left it.
     split = overlay_attachments;
@@ -680,7 +702,7 @@ bool Thread::CreateRenderPass() {
     return result == vk::Result::eSuccess && fog_result == vk::Result::eSuccess &&
            overlay_result == vk::Result::eSuccess && window_result == vk::Result::eSuccess &&
            post_result == vk::Result::eSuccess && overlay_first_pass && overlay_second_pass &&
-           late_pass;
+           overlay_resume_pass && late_pass;
 }
 
 // A pass that draws one target of the scene's format, cleared, kept from the frames before (load,
@@ -1086,16 +1108,35 @@ bool Thread::CreatePipelines() {
     };
     blended = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Over, &blended_states);
+    // The opaque pass culls the enemies' back faces (FUN_00673c90, the game's 0x19e8304 set).
+    const PipelineStates enemy_states{
+        .blend = {.colorWriteMask = blended_states.blend.colorWriteMask},
+        .cull = vk::CullModeFlagBits::eBack,
+        .depth_test = true,
+        .depth_write = true,
+    };
     enemies = d.geometry_shaders ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
                                                   vk::PrimitiveTopology::eTriangleList, Pass::Scene,
-                                                  nullptr, GRR_ENEMY_GEOM)
+                                                  &enemy_states, GRR_ENEMY_GEOM)
                                  : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
-                                                  vk::PrimitiveTopology::eTriangleList);
+                                                  vk::PrimitiveTopology::eTriangleList, Pass::Scene,
+                                                  &enemy_states);
+    PipelineStates enemy_contour_states = enemy_states;
+    enemy_contour_states.cull = vk::CullModeFlagBits::eFront;
+    enemy_contours = d.geometry_shaders
+                         ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                          vk::PrimitiveTopology::eTriangleList, Pass::Scene,
+                                          &enemy_contour_states, GRR_ENEMY_GEOM)
+                         : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                          vk::PrimitiveTopology::eTriangleList, Pass::Scene,
+                                          &enemy_contour_states);
     if (!d.geometry_shaders) {
-        LOG_INFO(Render_Vulkan, "GRRport: the GPU has no geometry shaders: the enemies' "
-                                "triangles are drawn as the meshes hold them, not split in four");
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: the GPU has no geometry shaders: the enemies' triangles are drawn as "
+                 "the meshes hold them, not split in four, and their contour shells keep the "
+                 "triangles the game's geometry program leaves out");
     }
-    if (!sky_meshes || !blended || !enemies) {
+    if (!sky_meshes || !blended || !enemies || !enemy_contours) {
         return false;
     }
     for (u32 i = 0; i < EffectPipelines; i++) {
@@ -1125,6 +1166,69 @@ bool Thread::CreatePipelines() {
         late_effects[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
                                          vk::PrimitiveTopology::eTriangleList, Pass::Late, &states);
         if (!effects[i] || !late_effects[i]) {
+            return false;
+        }
+    }
+    // The distortion items: over the scene by their alpha, the scene's alpha kept
+    // (FUN_00673a30's blend 4, 5, 0, 1).
+    for (u32 i = 0; i < distortions.size(); i++) {
+        const u32 test = i % EffectTests;
+        const PipelineStates states{
+            .blend =
+                {
+                    .blendEnable = VK_TRUE,
+                    .srcColorBlendFactor = vk::BlendFactor::eSrcAlpha,
+                    .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+                    .colorBlendOp = vk::BlendOp::eAdd,
+                    .srcAlphaBlendFactor = vk::BlendFactor::eZero,
+                    .dstAlphaBlendFactor = vk::BlendFactor::eOne,
+                    .alphaBlendOp = vk::BlendOp::eAdd,
+                    .colorWriteMask = blended_states.blend.colorWriteMask,
+                },
+            .cull =
+                i / EffectTests != 0 ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone,
+            .depth_test = test != 0,
+            .depth_write = test == 2,
+        };
+        distortions[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
+                                        vk::PrimitiveTopology::eTriangleList, Pass::Over, &states);
+        if (!distortions[i]) {
+            return false;
+        }
+    }
+    // The lists' mesh items: blend mode 0 and the depth written; the contour shells' front
+    // faces culled.
+    PipelineStates list_states = blended_states;
+    list_states.depth_write = true;
+    PipelineStates shell_states = list_states;
+    shell_states.cull = vk::CullModeFlagBits::eFront;
+    for (const Pass pass : {Pass::Over, Pass::Late}) {
+        auto& pipelines = pass == Pass::Over ? effects : late_effects;
+        const auto list = [&](u32 state) -> vk::Pipeline& {
+            return pipelines[EffectPipeline(state)];
+        };
+        list(Scene::ListCharacterState) =
+            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                           vk::PrimitiveTopology::eTriangleList, pass, &list_states);
+        list(Scene::ListContourState) =
+            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                           vk::PrimitiveTopology::eTriangleList, pass, &shell_states);
+        list(Scene::ListEnemyState) =
+            d.geometry_shaders
+                ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states,
+                                 GRR_ENEMY_GEOM)
+                : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states);
+        list(Scene::ListEnemyContourState) =
+            d.geometry_shaders
+                ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states,
+                                 GRR_ENEMY_GEOM)
+                : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states);
+        if (!list(Scene::ListCharacterState) || !list(Scene::ListContourState) ||
+            !list(Scene::ListEnemyState) || !list(Scene::ListEnemyContourState)) {
             return false;
         }
     }
@@ -1488,6 +1592,13 @@ bool Thread::CreateShadows() {
             .descriptorCount = 1,
             .stageFlags = vk::ShaderStageFlagBits::eFragment,
         },
+        // The scene's half-size copy, which the distortion items read.
+        vk::DescriptorSetLayoutBinding{
+            .binding = 5,
+            .descriptorType = vk::DescriptorType::eSampledImage,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
     };
     frame_set_layout =
         d.device
@@ -1499,7 +1610,7 @@ bool Thread::CreateShadows() {
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
-        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 1},
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 2},
     };
     frame_pool = d.device
                      .createDescriptorPool({.maxSets = 1,
@@ -1711,7 +1822,15 @@ bool Thread::CreateTargets() {
                                 vk::ImageAspectFlagBits::eDepth);
     const vk::ImageUsageFlags usage =
         vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
-    scene_colour = memory->CreateImage(SceneFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
+    scene_colour =
+        memory->CreateImage(SceneFormat, extent, usage | vk::ImageUsageFlagBits::eTransferSrc,
+                            vk::ImageAspectFlagBits::eColor);
+    scene_copy = memory->CreateImage(
+        SceneFormat, {std::max(extent.width / 2, 1u), std::max(extent.height / 2, 1u)},
+        vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+        vk::ImageAspectFlagBits::eColor);
+    scene_copy_cleared = false;
+    scene_copy_valid = false;
     scene_mask = memory->CreateImage(MaskFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
     sky_target = memory->CreateImage(SceneFormat, SkySize, usage, vk::ImageAspectFlagBits::eColor);
     if (!sky_target.image) {
@@ -1737,8 +1856,8 @@ bool Thread::CreateTargets() {
     bloom = memory->CreateImage(SceneFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
     bloom_blurred =
         memory->CreateImage(SceneFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
-    if (!depth.image || !scene_colour.image || !scene_mask.image || !bloom_across.image ||
-        !bloom.image || !bloom_blurred.image) {
+    if (!depth.image || !scene_colour.image || !scene_copy.image || !scene_mask.image ||
+        !bloom_across.image || !bloom.image || !bloom_blurred.image) {
         return false;
     }
     Exposure::SetSource(bloom.view);
@@ -1851,13 +1970,23 @@ bool Thread::CreateTargets() {
         .imageView = scene_mask.view,
         .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
     };
-    d.device.updateDescriptorSets(
+    const vk::DescriptorImageInfo copy_info{
+        .imageView = scene_copy.view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const std::array frame_writes{
         vk::WriteDescriptorSet{.dstSet = frame_set,
                                .dstBinding = 4,
                                .descriptorCount = 1,
                                .descriptorType = vk::DescriptorType::eSampledImage,
                                .pImageInfo = &mask_info},
-        {}, d.dispatch);
+        vk::WriteDescriptorSet{.dstSet = frame_set,
+                               .dstBinding = 5,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eSampledImage,
+                               .pImageInfo = &copy_info},
+    };
+    d.device.updateDescriptorSets(frame_writes, {}, d.dispatch);
     const std::array views{scene_colour.view, scene_mask.view, depth.view};
     scene_framebuffer = d.device
                             .createFramebuffer(
@@ -2212,6 +2341,7 @@ bool Thread::Recreate() {
     Dof::DestroyTargets();
     memory->Destroy(depth);
     memory->Destroy(scene_colour);
+    memory->Destroy(scene_copy);
     memory->Destroy(scene_mask);
     memory->Destroy(sky_target);
     memory->Destroy(bloom_across);
@@ -2373,6 +2503,16 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     }
     const bool effect_draws = header.commands > header.queue_commands || header.veins.count != 0 ||
                               header.blended.count != 0;
+    const auto distort = [&](u32 part) {
+        for (u32 mode = 0; mode < Scene::EffectDepthModes; mode++) {
+            const Scene::CommandRange range = Within(header, header.distortions[part][mode]);
+            if (range.count != 0) {
+                cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                                 distortions[EffectPipeline(mode)], dl);
+                DrawCommands(cmd, packet, range);
+            }
+        }
+    };
     if (effect_draws) {
         BindMeshes(cmd, packet, constants);
     }
@@ -2383,6 +2523,24 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             if (header.effects[l].count != 0) {
                 BindMeshes(cmd, packet, constants);
             }
+        }
+        // The distortion after the particles: the first items with the frame before's copy of
+        // the scene, when it made one; then the scene copied, the others with this frame's. A
+        // frame that needs none makes no copy.
+        if (l == 2) {
+            if (header.scene_copy != 0) {
+                BindMeshes(cmd, packet, constants);
+                for (u32 i = 0; scene_copy_valid && i < header.first_distortion_draws; i++) {
+                    distort(0);
+                }
+                cmd.endRenderPass(dl);
+                CopyScene(cmd);
+                begin(overlay_resume_pass, overlay_framebuffer);
+                BindMeshes(cmd, packet, constants);
+                distort(1);
+                distort(2);
+            }
+            scene_copy_valid = header.scene_copy != 0;
         }
         // The depth of field after the effects drawn after the clouds (FUN_00428de0's order).
         if (l == 1 && dof) {
@@ -2413,7 +2571,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
 // An effect list's commands, each run of one state with its pipeline.
 void Thread::DrawEffects(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                          Scene::CommandRange commands,
-                         const std::array<vk::Pipeline, EffectPipelines>& pipelines) {
+                         const std::array<vk::Pipeline, ListPipelines>& pipelines) {
     const Scene::Header& header = *packet.header;
     const auto pipeline = [&](u32 command) {
         return EffectPipeline(header.effect_states[command - header.queue_commands]);
@@ -2477,7 +2635,12 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     Meshes::Upload(cmd, slot_index, frame, completed);
     Textures::Upload(cmd, slot_index, frame, completed);
     if (!held_frame_valid) {
-        ClearHeldFrame(cmd);
+        ClearToBlack(cmd, held_frame.image);
+        held_frame_valid = true;
+    }
+    if (!scene_copy_cleared) {
+        ClearToBlack(cmd, scene_copy.image);
+        scene_copy_cleared = true;
     }
     if (header.screen_only == 0) {
         RecordScene(cmd, slot_index, packet);
@@ -2544,13 +2707,14 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             Scene::CommandRange range;
             vk::Pipeline pipeline;
         };
-        std::array<Apart, 6> apart{{
+        std::array<Apart, 7> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
             {Within(header, header.blended), {}},
             {Within(header, header.veins), {}},
             {Within(header, header.enemies), enemies},
+            {Within(header, header.enemy_contours), enemy_contours},
         }};
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
         u32 next = 0;
@@ -2593,20 +2757,20 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     }
 }
 
-// Clears the held frame to black, from the undefined layout to the shader-read one.
-void Thread::ClearHeldFrame(vk::CommandBuffer cmd) {
+// Clears a colour image to black, from the undefined layout to the shader-read one.
+void Thread::ClearToBlack(vk::CommandBuffer cmd, vk::Image image) {
     const auto& dl = d.dispatch;
     const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
     const vk::ImageMemoryBarrier to_clear{
         .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
         .oldLayout = vk::ImageLayout::eUndefined,
         .newLayout = vk::ImageLayout::eTransferDstOptimal,
-        .image = held_frame.image,
+        .image = image,
         .subresourceRange = range,
     };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer,
                         {}, {}, {}, to_clear, dl);
-    cmd.clearColorImage(held_frame.image, vk::ImageLayout::eTransferDstOptimal,
+    cmd.clearColorImage(image, vk::ImageLayout::eTransferDstOptimal,
                         vk::ClearColorValue{std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}}, range,
                         dl);
     const vk::ImageMemoryBarrier to_read{
@@ -2614,12 +2778,83 @@ void Thread::ClearHeldFrame(vk::CommandBuffer cmd) {
         .dstAccessMask = vk::AccessFlagBits::eShaderRead,
         .oldLayout = vk::ImageLayout::eTransferDstOptimal,
         .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-        .image = held_frame.image,
+        .image = image,
         .subresourceRange = range,
     };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
                         vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, to_read, dl);
-    held_frame_valid = true;
+}
+
+// The scene's colour into its half-size copy, each of the copy's texels the mean of the four
+// under it, as the game draws the scene into its half-size target (FUN_00428de0, its +0xfcf8).
+// Both are in the shader-read layout before and after.
+void Thread::CopyScene(vk::CommandBuffer cmd) {
+    const auto& dl = d.dispatch;
+    const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+    const auto read_only = vk::ImageLayout::eShaderReadOnlyOptimal;
+    // After the pass that wrote the scene's colour, and the draws that read the copy.
+    const std::array before{
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = read_only,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .image = scene_colour.image,
+            .subresourceRange = range,
+        },
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eShaderRead,
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .oldLayout = read_only,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .image = scene_copy.image,
+            .subresourceRange = range,
+        },
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+                        vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, before, dl);
+    const vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    const vk::Extent2D extent = swapchain->Extent();
+    const auto corner = [](u32 width, u32 height) {
+        return vk::Offset3D{static_cast<s32>(width), static_cast<s32>(height), 1};
+    };
+    cmd.blitImage(
+        scene_colour.image, vk::ImageLayout::eTransferSrcOptimal, scene_copy.image,
+        vk::ImageLayout::eTransferDstOptimal,
+        vk::ImageBlit{
+            .srcSubresource = layers,
+            .srcOffsets = std::array{vk::Offset3D{}, corner(extent.width, extent.height)},
+            .dstSubresource = layers,
+            .dstOffsets = std::array{vk::Offset3D{}, corner(std::max(extent.width / 2, 1u),
+                                                            std::max(extent.height / 2, 1u))},
+        },
+        vk::Filter::eLinear, dl);
+    // Before the pass goes on over the scene's colour, and its draws read the copy.
+    const std::array after{
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eTransferRead,
+            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
+                             vk::AccessFlagBits::eColorAttachmentWrite |
+                             vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .newLayout = read_only,
+            .image = scene_colour.image,
+            .subresourceRange = range,
+        },
+        vk::ImageMemoryBarrier{
+            .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+            .newLayout = read_only,
+            .image = scene_copy.image,
+            .subresourceRange = range,
+        },
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+                        {}, {}, {}, after, dl);
 }
 
 // Copies the screen's target, as the captured frame left it, into the held frame. Both are in the

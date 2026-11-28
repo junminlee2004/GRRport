@@ -7,7 +7,9 @@
 // triangles of each, the new corners on the edges' middles pushed out by the corners' normals
 // (each edge leaves a corner in the plane across that corner's normal, by half the item's curve),
 // their normals the corners' means; without it the triangle goes through. Each corner gets its
-// place under the item's World * ViewProj, and the way from it to the eye.
+// place under the item's World * ViewProj, and the way from it to the eye. A contour shell's
+// (G_EN_Contour_gso, Scene::DrawContour) leaves out a triangle that faces away from its first
+// corner's normal.
 
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 8) out;
@@ -25,6 +27,9 @@ layout(location = 3) flat in mat4 vertex_world_view_proj[];
 layout(location = 0) out vec3 to_eye;
 layout(location = 1) out vec3 normal;
 layout(location = 2) flat out uvec3 material;
+
+// Scene::DrawContour.
+const uint DrawContour = 0x80000000u;
 
 void Emit(vec3 at, vec3 its_normal, vec3 eye) {
     to_eye = eye - at;
@@ -55,6 +60,9 @@ void main() {
     const vec3 an = model_normal[0];
     const vec3 bn = model_normal[1];
     const vec3 cn = model_normal[2];
+    if ((vertex_material[0].x & DrawContour) != 0u && dot(cross(b - a, c - a), an) < 0.0) {
+        return;
+    }
     if (terms.z == 0.0) {
         Emit(a, an, eye);
         Emit(b, bn, eye);

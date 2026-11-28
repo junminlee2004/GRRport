@@ -8,7 +8,10 @@
 // its mesh by its World * ViewProj, skinned first for a skinned draw. On to the pixel program: the
 // vertex's colour, its texture coordinates as the mesh holds them, and its position and normal in
 // the mesh's space, which the game's programs turn and take from the eye per vertex and the pixel
-// program does per pixel, the same affine terms.
+// program does per pixel, the same affine terms. A refraction item's (G_EF_Refraction_vso,
+// Scene::DrawRefraction; rows as Scene::RefractionRows) takes for its texture coordinates the
+// vertex's place on the screen, pushed by its normal's x and y in the view times the item's
+// strength, 16 / 9 of it down, and scaled as the game scales it.
 
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec4 world_view_proj0;
@@ -26,6 +29,14 @@ layout(location = 12) in uvec4 draw_pixel;
 layout(location = 13) in vec4 vertex_colour;
 
 #include "skin.glsl"
+
+// The pixel constants of the frame's items (Scene::PixelOffset).
+layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
+    vec4 rows[];
+} pixel_rows;
+
+// Scene::DrawRefraction.
+const uint Refraction = 1u << 17;
 
 layout(location = 0) out vec3 mesh_position;
 layout(location = 1) out vec2 uv;
@@ -47,6 +58,15 @@ void main() {
     mesh_position = posed;
     mesh_normal = normal;
     uv = texcoord;
+    if ((draw.x & Refraction) != 0u) {
+        const uint row = draw_pixel.x;
+        const vec2 turned = normal.x * pixel_rows.rows[row + 1u].xy +
+                            normal.y * pixel_rows.rows[row + 2u].xy +
+                            normal.z * pixel_rows.rows[row + 3u].xy;
+        uv = (vec2(0.5, -0.5) * (clip.xy / clip.w) + 0.5 +
+              pixel_rows.rows[row].x * vec2(turned.x, -(16.0 / 9.0) * turned.y)) *
+             0.999;
+    }
     colour = vertex_colour;
     material = uvec3(draw.xy, draw_pixel.x);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.

@@ -219,6 +219,23 @@ constexpr u32 MaxItemPixelRows = 64 * 1024 / 16;
 // by the item's +0xa bits: the point lights (PL) and the reflection, whose second texture is the
 // item's +0x88, mixed in (ReflectionM) or, when +0x90 is set, added (ReflectionA).
 constexpr std::array<u64, 2> CharacterClasses{0x1ac7190, 0x1ac7220};
+// The mesh classes the effect lists hold, drawn among the effects by their own draws: the blended
+// characters (category 0x3a, FUN_01252220: G_CH_Main_2's programs without lights or reflection,
+// the pixel one its Blend, which takes the item's alpha from the constants at +0x98), their
+// contour shells (0x3c, FUN_0124e720) and the blended enemies (0x3b, FUN_012572c0). Each sets
+// blend mode 0, which the list keeps after it.
+struct ListClass {
+    u64 vtable;
+    u8 state;
+};
+constexpr u64 BlendedCharacterClass = 0x1ac7250;
+constexpr std::array<ListClass, 4> ListClasses{{
+    {0x1ac7130, Scene::ListContourState},
+    {BlendedCharacterClass, Scene::ListCharacterState},
+    {0x1ac7550, Scene::ListEnemyContourState},
+    {0x1ac7610, Scene::ListEnemyState},
+}};
+constexpr u64 BlendedAlpha = 0x98;
 constexpr u32 CharacterLights = 0x10;
 constexpr u32 CharacterReflection = 4;
 constexpr u64 ReflectionTexture = 0x88;
@@ -293,14 +310,29 @@ constexpr u32 BlendCategory = 0x34;
 // 40 and 41: 0.6 times 0x19e82e8, and 1 while 0x19e82e4 is set, FUN_0045f600). Its pixel
 // constants: the ramp's scale and the alpha. The ramp is its texture (+0x78), the displacement
 // map the vertex stage's texture (+0x80).
+// Their contour shells (G_EN_Contour; the opaque pass walks 0x3f, FUN_012cffa0; 0x40's are items
+// of the effect lists): World * ViewProj in rows 4 to 7, the map's transform (rows 8, 9 and 11),
+// the plane the vertex is pushed back to (row 12), the displacement's scale (word 0x35), the
+// split's curve and switch (words 0x38 and 0x39). Their pixel constants: the colour. The
+// displacement map is the vertex stage's texture (+0x78).
 constexpr std::array<u32, 2> EnemyCategories{0x24, 0x26};
-constexpr std::array<u64, 2> EnemyClasses{0x1ac75b0, 0x1ac75e0};
-constexpr u64 EnemyDisplacement = 0x80;
-constexpr std::array<u32, 4> EnemyVertexRows{4, 5, 7, 8};
-constexpr u32 EnemyLeanWord = 37;
-constexpr u32 EnemyCurveWord = 40;
-constexpr u32 EnemySplitWord = 41;
-constexpr u32 EnemyVertexBytes = (EnemySplitWord + 1) * 4;
+constexpr u32 EnemyContourCategory = 0x3f;
+struct EnemyLayout {
+    u64 vtable;
+    u32 world_view_proj;
+    std::array<u32, 4> rows;
+    std::array<u32, 3> words;
+    u64 displacement;
+    u32 pixel_bytes;
+    u32 flags;
+};
+constexpr std::array<EnemyLayout, 5> EnemyLayouts{{
+    {0x1ac7520, 4, {8, 9, 11, 12}, {0x35, 0x38, 0x39}, 0x78, 16, Scene::DrawContour},
+    {0x1ac7550, 4, {8, 9, 11, 12}, {0x35, 0x38, 0x39}, 0x78, 16, Scene::DrawContour},
+    {0x1ac75b0, 0, {4, 5, 7, 8}, {37, 40, 41}, 0x80, 8, 0},
+    {0x1ac75e0, 0, {4, 5, 7, 8}, {37, 40, 41}, 0x80, 8, 0},
+    {0x1ac7610, 0, {4, 5, 7, 8}, {37, 40, 41}, 0x80, 8, Scene::DrawBlend},
+}};
 // The enemies' shadow casters (G_EN_Main_Shadow_vso, class 0x1ac74f0, category 0x25: the shadow
 // pass draws them into every cascade, FUN_012d6750): World at their constants' start.
 constexpr u32 EnemyCasters = 0x25;
@@ -320,6 +352,28 @@ constexpr u64 VblendSecond = 0x80;
 constexpr u64 VblendSpecularMap = 0x88;
 constexpr u64 VblendSubSpecularMap = 0x90;
 
+// The distortion items (G_EF_Distortion, FUN_01253630 and FUN_01253440): their pixel program
+// shifts the scene's half-size copy by their distortion map, their class's texture. The frame
+// draws category 0x21's before it copies the scene and 0x20's after (Scene::Header::distortions),
+// each with the depth mode its variant byte holds above its skin bit (FUN_00458840).
+// The refraction items (G_EF_Refraction, FUN_012544b0 and FUN_01254600): the scene's copy at the
+// vertex's place on the screen, pushed by its normal. The frame draws category 0x22's after
+// 0x20's (FUN_012cfaf0); 0x23's are items of the effect lists, their depth mode the byte at +0x78
+// above its skin bit. The frame copies the scene when it holds any of the categories from 0x20 to
+// 0x23, gravity stones (0x30) or distortion particles (their two lists' ends in the packet).
+constexpr std::array<u32, 3> DistortionCategories{0x21, 0x20, 0x22};
+constexpr u32 RefractionCategory = 0x23;
+constexpr std::array<u32, 5> SceneCopyCategories{0x20, 0x21, 0x22, 0x23, 0x30};
+constexpr std::array<u64, 2> DistortionParticles{0x49b8, 0x49d8};
+constexpr std::array<u64, 2> DistortionClasses{0x1ac7340, 0x1ac7370};
+constexpr std::array<u32, 3> DistortionVertexRows{4, 5, 6};
+constexpr u32 DistortionVertexBytes = 7 * 16;
+constexpr std::array<u64, 2> RefractionClasses{0x1ac73d0, 0x1ac7400};
+constexpr u64 RefractionListClass = 0x1ac7400;
+constexpr u64 RefractionMode = 0x78;
+constexpr std::array<u32, 4> RefractionVertexRows{4, 5, 6, 8};
+constexpr u32 RefractionStrength = 0x24;
+constexpr u32 RefractionVertexBytes = (RefractionStrength + 1) * 4;
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
 // The categories no pass of the frame (FUN_00428de0) draws: no pass tests their keys, and their
@@ -861,6 +915,34 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
     WriteCommand(out, range, first_draw);
 }
 
+// Whether the opaque pass (FUN_00673c90) culls the back faces of a category's item: G_BG_Main's
+// programs set the cull value 2 for a variant with bit 0x40 and 0 without (FUN_004479e0 and the
+// like), the stand-ins' for bit 4 (FUN_00443260); the pass sets 2 before the glow, Vblend, Mblend
+// and character categories and those of 0x05 and 0x06, and 0 before the leaves.
+bool CullsBack(u32 category, u32 variant) {
+    switch (category) {
+    case 0x13:
+    case 0x14:
+    case 0x15:
+        return (variant & 0x40) != 0;
+    case DummyCategory:
+        return (variant & 4) != 0;
+    case 0x05:
+    case 0x06:
+    case 0x16:
+    case 0x1a:
+    case 0x1c:
+    case 0x1d:
+    case 0x28:
+    case 0x2e:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void CaptureVariant(u64 item, u32 category, Extra& extra);
+
 // A draw per instance of an item whose records layout gives, with its material and bones
 // (G_BG_Glow_Skin_vso reads the same records), its instances sharing a command.
 void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, u32 instances,
@@ -900,6 +982,7 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
             Scene::DrawLeaf |
             ((Read<u8>(item + LeafPrograms) & LeafPointLit) != 0 ? Scene::DrawLights : 0u);
     }
+    extra.flags |= CullsBack(category, Read<u16>(item + ItemVariant)) ? Scene::DrawCull : 0u;
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
         const u64 at = layout.first + u64{n} * layout.stride + layout.world_view_proj;
@@ -968,8 +1051,10 @@ bool FindInstanceLayout(u64 address, u32 size, u32 instances, const Matrix& view
     return false;
 }
 
-// Draws each instance of an instanced mesh item with its own World * ViewProj.
-void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size, u32 instances) {
+// Draws each instance of an instanced mesh item with its own World * ViewProj, and the item's
+// material.
+void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size, u32 instances,
+                      u64 block, u64 overflow) {
     Scene::Header& header = out.header;
     header.instanced++;
     u32 stride = 0;
@@ -985,6 +1070,9 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
         return;
     }
     const u32 texture = FindItemTexture(item, category, *item_class);
+    Extra extra = FindExtra(item, *item_class, block, overflow);
+    CaptureVariant(item, category, extra);
+    const PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
         if (header.draws == out.room.draws) {
@@ -998,7 +1086,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
             header.bad_instances++;
             continue;
         }
-        AddDraw(out, world_view_proj, category, texture);
+        AddDraw(out, world_view_proj, category, texture, {}, extra, pixel);
     }
     if (header.draws != first_draw) {
         AddCommand(out, range, first_draw, category);
@@ -1457,10 +1545,11 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     return true;
 }
 
-// What a G_BG_Main or G_BG_Vblend draw adds for its programs' variant: the variant byte, and the
-// descriptors of the maps its programs read.
+// What a draw adds for its programs' variant: its culling, and for G_BG_Main or G_BG_Vblend the
+// variant byte and the descriptors of the maps its programs read.
 void CaptureVariant(u64 item, u32 category, Extra& extra) {
     const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
+    extra.flags |= CullsBack(category, variant) ? Scene::DrawCull : 0u;
     if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
         extra.flags |= variant << Scene::DrawVariantShift;
         if ((variant & MainSpecular) != 0) {
@@ -1484,8 +1573,8 @@ void CaptureVariant(u64 item, u32 category, Extra& extra) {
 // A draw and a command for a blended background item (Scene::Header::blended), its constants World
 // and World * ViewProj, or World * ViewProj alone; false when its constants, mesh or room are
 // missing.
-bool CaptureBlended(Output& out, u64 item, u32 category, const Inverse& inverse, u64 block,
-                    u64 overflow) {
+bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& commands,
+                    const Inverse& inverse, u64 block, u64 overflow) {
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
     const u64 constants = Read<u64>(item + ItemConstants);
@@ -1504,6 +1593,9 @@ bool CaptureBlended(Output& out, u64 item, u32 category, const Inverse& inverse,
         world_view_proj = second;
     } else if (IsWorldViewProj(first, inverse, position)) {
         world_view_proj = first;
+    } else if (size >= CharacterWorldViewProj + sizeof(Matrix) &&
+               IsWorldViewProj(Read<Matrix>(address + CharacterWorldViewProj), inverse, position)) {
+        world_view_proj = Read<Matrix>(address + CharacterWorldViewProj);
     } else {
         return false;
     }
@@ -1518,30 +1610,54 @@ bool CaptureBlended(Output& out, u64 item, u32 category, const Inverse& inverse,
     }
     Extra extra = FindExtra(item, *item_class, block, overflow);
     CaptureVariant(item, category, extra);
-    const PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
+    PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
+    if (item_class->vtable == BlendedCharacterClass) {
+        std::array<float, 4> alpha{};
+        if (pixel.count == 0 || !ReadPixelConstants(item, BlendedAlpha, block, overflow, alpha)) {
+            return false;
+        }
+        if (header.pixel_rows == out.room.pixel_rows) {
+            header.full |= Scene::FullPixels;
+            header.lost_pixel_constants++;
+            return false;
+        }
+        std::memcpy(out.pixel_rows + header.pixel_rows++ * 16ull, alpha.data(), sizeof(alpha));
+        pixel.count++;
+        extra.flags = Scene::DrawOpaque | Scene::DrawBlend;
+    }
     const u32 first_draw = header.draws;
     AddDraw(out, world_view_proj, category, FindItemTexture(item, category, *item_class),
             CaptureBones(out, item, range), extra, pixel);
-    Extend(header.blended, header.commands);
+    Extend(commands, header.commands);
     WriteCommand(out, range, first_draw);
     return true;
 }
 
-// A draw and a command for an enemy's body (Scene::Header::enemies) with its rows
-// (Scene::EnemyRows); false when its constants, mesh or room are missing.
-bool CaptureEnemy(Output& out, u64 item, u32 category, const Inverse& inverse, u64 block,
-                  u64 overflow) {
+const EnemyLayout* FindEnemyLayout(u64 item) {
+    const u64 vtable = Read<u64>(item) - g_module_base + ImageBase;
+    const auto found = std::ranges::find(EnemyLayouts, vtable, &EnemyLayout::vtable);
+    return found != EnemyLayouts.end() ? &*found : nullptr;
+}
+
+// A draw and a command in commands for an enemy's body or contour shell with its rows
+// (Scene::EnemyRows); false when its class is another, or its constants, mesh or room are
+// missing.
+bool CaptureEnemy(Output& out, u64 item, u32 category, Scene::CommandRange& commands,
+                  const Inverse& inverse, u64 block, u64 overflow) {
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
+    const EnemyLayout* const layout = FindEnemyLayout(item);
     const u64 vertex = Read<u64>(item + ItemConstants);
     const u64 pixel = Read<u64>(item + ItemPixelConstants);
-    if (item_class == nullptr || vertex == 0 || (vertex != block && vertex != overflow) ||
-        Read<u32>(item + ItemConstants + 12) < EnemyVertexBytes || pixel == 0 ||
-        (pixel != block && pixel != overflow) || Read<u32>(item + ItemPixelConstants + 12) < 8) {
+    if (item_class == nullptr || layout == nullptr || vertex == 0 ||
+        (vertex != block && vertex != overflow) ||
+        Read<u32>(item + ItemConstants + 12) < (layout->words.back() + 1) * 4 || pixel == 0 ||
+        (pixel != block && pixel != overflow) ||
+        Read<u32>(item + ItemPixelConstants + 12) < layout->pixel_bytes) {
         return false;
     }
     const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
-    const Matrix world_view_proj = Read<Matrix>(address);
+    const Matrix world_view_proj = Read<Matrix>(address + layout->world_view_proj * 16ull);
     std::array<float, 3> position;
     MeshRange range;
     if (!IsWorldViewProj(world_view_proj, inverse, position)) {
@@ -1566,23 +1682,23 @@ bool CaptureEnemy(Output& out, u64 item, u32 category, const Inverse& inverse, u
     std::memcpy(
         scale.data(),
         reinterpret_cast<const void*>(Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8)),
-        8);
+        layout->pixel_bytes);
     std::memcpy(rows, scale.data(), 16);
-    for (u32 r = 0; r < EnemyVertexRows.size(); r++) {
+    for (u32 r = 0; r < layout->rows.size(); r++) {
         std::memcpy(rows + (1 + r) * 16ull,
-                    reinterpret_cast<const void*>(address + EnemyVertexRows[r] * 16ull), 16);
+                    reinterpret_cast<const void*>(address + layout->rows[r] * 16ull), 16);
     }
-    const std::array<float, 4> terms{Read<float>(address + EnemyLeanWord * 4),
-                                     Read<float>(address + EnemyCurveWord * 4),
-                                     Read<float>(address + EnemySplitWord * 4),
-                                     std::bit_cast<float>(FindTextureAt(item, EnemyDisplacement))};
-    std::memcpy(rows + (1 + EnemyVertexRows.size()) * 16ull, terms.data(), 16);
+    const std::array<float, 4> terms{
+        Read<float>(address + layout->words[0] * 4), Read<float>(address + layout->words[1] * 4),
+        Read<float>(address + layout->words[2] * 4),
+        std::bit_cast<float>(FindTextureAt(item, layout->displacement))};
+    std::memcpy(rows + (1 + layout->rows.size()) * 16ull, terms.data(), 16);
     header.pixel_rows += Scene::EnemyRows;
     const Bones bones = CaptureBones(out, item, range);
     header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{
         .world_view_proj = world_view_proj,
-        .category = category,
+        .category = category | layout->flags,
         .texture = FindTexture(item, *item_class),
         .bones = bones.first,
         .bone_count = bones.count,
@@ -1592,15 +1708,95 @@ bool CaptureEnemy(Output& out, u64 item, u32 category, const Inverse& inverse, u
     const u32 first_draw = header.draws;
     std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
-    Extend(header.enemies, header.commands);
+    Extend(commands, header.commands);
     WriteCommand(out, range, first_draw);
     return true;
 }
 
-bool IsEnemy(u64 item) {
+// A draw and a command for a distortion item of a part of Scene::Header::distortions, with its
+// rows (Scene::DistortionRows); false when its class is another, or its constants, mesh or room
+// are missing.
+bool CaptureDistortion(Output& out, u64 item, u32 category, Scene::CommandRange& commands,
+                       const Inverse& inverse, u64 block, u64 overflow) {
+    Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
-    return item_class != nullptr &&
-           std::ranges::find(EnemyClasses, item_class->vtable) != EnemyClasses.end();
+    const u64 vertex = Read<u64>(item + ItemConstants);
+    const u64 pixel = Read<u64>(item + ItemPixelConstants);
+    if (item_class == nullptr || vertex == 0 || (vertex != block && vertex != overflow)) {
+        return false;
+    }
+    const bool refraction =
+        std::ranges::find(RefractionClasses, item_class->vtable) != RefractionClasses.end();
+    if (refraction
+            ? Read<u32>(item + ItemConstants + 12) < RefractionVertexBytes
+            : std::ranges::find(DistortionClasses, item_class->vtable) == DistortionClasses.end() ||
+                  Read<u32>(item + ItemConstants + 12) < DistortionVertexBytes || pixel == 0 ||
+                  (pixel != block && pixel != overflow) ||
+                  Read<u32>(item + ItemPixelConstants + 12) < 4) {
+        return false;
+    }
+    const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
+    const Matrix world_view_proj = Read<Matrix>(address);
+    std::array<float, 3> position;
+    MeshRange range;
+    if (!IsWorldViewProj(world_view_proj, inverse, position)) {
+        return false;
+    }
+    if (header.draws == out.room.draws) {
+        header.full |= Scene::FullDraws;
+        header.overflow++;
+        return false;
+    }
+    if (!FindMeshRange(item, header, range)) {
+        return false;
+    }
+    const std::span<const u32> vertex_rows = refraction
+                                                 ? std::span<const u32>{RefractionVertexRows}
+                                                 : std::span<const u32>{DistortionVertexRows};
+    const u32 row_count = 1 + static_cast<u32>(vertex_rows.size());
+    if (header.pixel_rows + row_count > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
+        header.lost_pixel_constants++;
+        return false;
+    }
+    const u32 first_row = header.pixel_rows;
+    u8* const rows = out.pixel_rows + first_row * 16ull;
+    const std::array<float, 4> strength{
+        refraction ? Read<float>(address + RefractionStrength * 4)
+                   : Read<float>(Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8))};
+    std::memcpy(rows, strength.data(), 16);
+    for (u32 r = 0; r < vertex_rows.size(); r++) {
+        std::memcpy(rows + (1 + r) * 16ull,
+                    reinterpret_cast<const void*>(address + vertex_rows[r] * 16ull), 16);
+    }
+    header.pixel_rows += row_count;
+    const Bones bones = CaptureBones(out, item, range);
+    header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
+    const Scene::Draw draw{
+        .world_view_proj = world_view_proj,
+        .category = category | Scene::DrawEffect |
+                    (refraction ? Scene::DrawRefraction : Scene::DrawDistortion),
+        .texture = refraction ? 0 : FindTexture(item, *item_class),
+        .bones = bones.first,
+        .bone_count = bones.count,
+        .pixel_constants = first_row,
+        .pixel_rows = row_count,
+    };
+    const u32 first_draw = header.draws;
+    std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
+    g_drawn[std::min<size_t>(category, Categories - 1)]++;
+    if (!Extend(commands, header.commands)) {
+        header.scattered_commands++;
+    }
+    WriteCommand(out, range, first_draw);
+    return true;
+}
+
+// The depth mode a pass draws a distortion or refraction item with, from its variant byte.
+// shortcut: a mode past the game's eight draws as the last; the game's switch keeps the state
+// before it. None was seen.
+u32 DistortionMode(u32 variant) {
+    return std::min((variant & 0xffu) >> 1, Scene::EffectDepthModes - 1);
 }
 
 bool IsVein(u64 item) {
@@ -1679,7 +1875,7 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
         if (((key >> 24) & 0xff) == BlendCategory &&
-            !CaptureBlended(out, item, BlendCategory, inverse, block, overflow)) {
+            !CaptureBlended(out, item, BlendCategory, header.blended, inverse, block, overflow)) {
             header.lost_effects++;
         }
     }
@@ -1710,10 +1906,38 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
         u32 blend = 0;
         for (const EffectEntry& entry : sorted) {
             const u64 item = items + entry.item;
-            const bool smoke = Read<u64>(item) - g_module_base + ImageBase == SmokeClass;
+            const u64 vtable = Read<u64>(item) - g_module_base + ImageBase;
+            const u32 command = header.commands;
+            if (const auto mesh = std::ranges::find(ListClasses, vtable, &ListClass::vtable);
+                mesh != ListClasses.end()) {
+                blend = 0;
+                const u32 category = Read<u16>(item + ItemVariant) >> 8;
+                if (FindEnemyLayout(item) != nullptr
+                        ? CaptureEnemy(out, item, category, header.effects[l], inverse, block,
+                                       overflow)
+                        : CaptureBlended(out, item, category, header.effects[l], inverse, block,
+                                         overflow)) {
+                    header.effect_states[command - header.queue_commands] = mesh->state;
+                } else {
+                    header.lost_effects++;
+                }
+                continue;
+            }
+            // A refraction item: an effect with the blend mode the list is in.
+            if (vtable == RefractionListClass) {
+                if (CaptureDistortion(out, item, RefractionCategory, header.effects[l], inverse,
+                                      block, overflow)) {
+                    header.effect_states[command - header.queue_commands] =
+                        static_cast<u8>(blend * Scene::EffectDepthModes +
+                                        DistortionMode(Read<u8>(item + RefractionMode)));
+                } else {
+                    header.lost_effects++;
+                }
+                continue;
+            }
+            const bool smoke = vtable == SmokeClass;
             const u32 mode = Read<u16>(item + (smoke ? SmokeBlend : EffectBlend));
             blend = mode < Scene::EffectBlendModes ? mode : blend;
-            const u32 command = header.commands;
             if (!CaptureEffect(out, item, l, inverse, block, overflow, normal_map)) {
                 header.lost_effects++;
                 continue;
@@ -1791,6 +2015,14 @@ void Capture(u64 packet, u64 renderer) {
         g_most_keys[c] = std::max(g_most_keys[c], Read<u32>(packet + CategoryCounts + c * 4));
     }
     CapturePointLights(out, packet, block, overflow, frame);
+    header.first_distortion_draws =
+        Read<u32>(packet + CategoryCounts + RefractionCategory * 4) != 0 ? 2 : 1;
+    for (const u32 category : SceneCopyCategories) {
+        header.scene_copy |= Read<u32>(packet + CategoryCounts + category * 4);
+    }
+    for (const u64 particles : DistortionParticles) {
+        header.scene_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
+    }
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
     u32 first_vein = 0;
     u32 end_vein = 0;
@@ -1813,10 +2045,22 @@ void Capture(u64 packet, u64 renderer) {
             header.undrawn++;
             continue;
         }
-        // The enemies' bodies, with their own rows.
-        if (std::ranges::find(EnemyCategories, category) != EnemyCategories.end() &&
-            IsEnemy(item)) {
-            if (!CaptureEnemy(out, item, category, inverse, block, overflow)) {
+        if (const auto part = std::ranges::find(DistortionCategories, category);
+            part != DistortionCategories.end()) {
+            if (!CaptureDistortion(
+                    out, item, category,
+                    header.distortions[part - DistortionCategories.begin()]
+                                      [DistortionMode(Read<u16>(item + ItemVariant))],
+                    inverse, block, overflow)) {
+                g_not_drawn[std::min<size_t>(category, Categories - 1)]++;
+            }
+            continue;
+        }
+        // The enemies' bodies and contour shells, with their own rows.
+        const bool enemy = std::ranges::find(EnemyCategories, category) != EnemyCategories.end();
+        if (enemy || category == EnemyContourCategory) {
+            if (!CaptureEnemy(out, item, category, enemy ? header.enemies : header.enemy_contours,
+                              inverse, block, overflow)) {
                 g_not_drawn[std::min<size_t>(category, Categories - 1)]++;
             }
             continue;
@@ -1852,7 +2096,7 @@ void Capture(u64 packet, u64 renderer) {
             continue;
         }
         if (instances > 1) {
-            CaptureInstances(out, item, category, address, size, instances);
+            CaptureInstances(out, item, category, address, size, instances, block, overflow);
             continue;
         }
         if (size < sizeof(Matrix)) {

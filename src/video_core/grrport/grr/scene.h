@@ -73,12 +73,30 @@ inline constexpr u32 DrawReflection = 1u << 23;
 inline constexpr u32 DrawReflectionAdd = 1u << 22;
 inline constexpr u32 DrawSmoke = 1u << 21;
 inline constexpr u32 DrawVein = 1u << 20;
-/// An enemy's draw whose program is the Blend one (G_EN_Main_Blend_fso).
+/// A draw whose pixel program is its material's Blend one: an enemy's (G_EN_Main_Blend_fso), or
+/// a character's (G_CH_Main_2_Blend_fso), whose last pixel row holds its item's alpha.
 inline constexpr u32 DrawBlend = 1u << 19;
+/// A distortion item's draw (G_EF_Distortion), an effect's with these rows: its pixel constants
+/// (the push's strength), then of its vertex constants the distortion map's coordinates'
+/// transform (rows 4 and 5: u's and v's factors of u, of v, and their offsets in w) and the
+/// colour (row 6).
+inline constexpr u32 DrawDistortion = 1u << 18;
+inline constexpr u32 DistortionRows = 4;
+/// A draw whose back faces the opaque pass culls (the game's cull value 2): its pixel program
+/// leaves them out.
+inline constexpr u32 DrawCull = 1u << 16;
+/// A refraction item's draw (G_EF_Refraction), an effect's with these rows: the push's strength
+/// (its vertex constants' word 0x24), the normal's turn into the view (rows 4, 5 and 6: x and y)
+/// and the colour (row 8).
+inline constexpr u32 DrawRefraction = 1u << 17;
+inline constexpr u32 RefractionRows = 5;
 /// An enemy's rows (G_EN_Main): its pixel constants (the ramp's scale, the alpha); its
 /// displacement map's coordinates' transform (vertex rows 4, 5 and 7); the eye in the mesh's
 /// space with the displacement's scale (row 8); then the normal's lean, the split's curve and
-/// switch (vertex constants words 37, 40 and 41) and the displacement map's descriptor.
+/// switch (vertex constants words 37, 40 and 41) and the displacement map's descriptor. Its
+/// contour shell's (G_EN_Contour, DrawContour): its colour; the map's transform (rows 8, 9 and
+/// 11); the plane it is pushed back to (row 12); then the displacement's scale, the split's curve
+/// and switch (words 0x35, 0x38 and 0x39) and the map's descriptor.
 inline constexpr u32 EnemyRows = 6;
 /// A G_BG_Main draw (categories 0x13, 0x14, 0x15 and 0x34) keeps its item's variant byte above
 /// the category: 2 the Normal programs (contour_colour's second word holds the normal map's
@@ -127,6 +145,16 @@ inline constexpr u32 EffectDepthModes = 8;
 /// Kat's veins' state (G_CH_Vein, drawn by FUN_012d6c00): blend mode 3, the depth untested, back
 /// faces culled.
 inline constexpr u32 VeinEffectState = 3 * EffectDepthModes + 1;
+/// The states past the effects', of the mesh items the lists hold: a blended character
+/// (FUN_01252220), its contour shell (FUN_0124e720) and a blended enemy (FUN_012572c0). Each draws
+/// with blend mode 0, the depth tested and written; the shell's front faces culled, the others'
+/// back faces.
+inline constexpr u32 ListCharacterState = EffectBlendModes * EffectDepthModes;
+inline constexpr u32 ListContourState = ListCharacterState + 1;
+inline constexpr u32 ListEnemyState = ListCharacterState + 2;
+/// A blended enemy's contour shell (FUN_01256e10): as the character's.
+inline constexpr u32 ListEnemyContourState = ListCharacterState + 3;
+inline constexpr u32 ListStates = 4;
 
 /// VkDrawIndexedIndirectCommand.
 struct DrawCommand {
@@ -494,6 +522,21 @@ struct Header {
     /// The enemies' bodies (G_EN_Main, categories 0x24 and 0x26), which the opaque pass draws
     /// with their own programs.
     CommandRange enemies;
+    /// The enemies' contour shells (G_EN_Contour, category 0x3f), which the opaque pass draws
+    /// after the bodies of category 0x24, their front faces culled.
+    CommandRange enemy_contours;
+    /// The distortion items (G_EF_Distortion), drawn after the particles: category 0x21's with
+    /// the half-size copy of the scene the frame before made (FUN_00673a30), then, the scene
+    /// copied, category 0x20's and the refraction items of category 0x22 with this frame's
+    /// (FUN_00672ea0). Each by its depth mode (FUN_01252a50), which the queue's order keeps
+    /// together.
+    std::array<std::array<CommandRange, EffectDepthModes>, 3> distortions{};
+    /// The frame copies the scene (FUN_00428de0): it holds distortion or refraction items, gravity
+    /// stones or distortion particles.
+    u32 scene_copy = 0;
+    /// How often the frame draws category 0x21's: twice when it holds refraction items (category
+    /// 0x23), for which FUN_00673a30 calls the same walk again.
+    u32 first_distortion_draws = 1;
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;

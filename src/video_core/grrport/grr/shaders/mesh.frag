@@ -80,6 +80,8 @@ const uint DrawLeaf = 0x04000000u;
 const uint DrawLights = 0x02000000u;
 const uint DrawReflection = 0x00800000u;
 const uint DrawReflectionAdd = 0x00400000u;
+const uint DrawBlend = 0x00080000u;
+const uint DrawCull = 0x00010000u;
 
 bool HasPixelRow(uint row) {
     return pixel.x != 0xffffffffu && row < pixel.y;
@@ -238,6 +240,10 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
 
 void main() {
     const uint flags = material.x;
+    // The back faces the game's pass culls (Scene::DrawCull).
+    if ((flags & DrawCull) != 0u && !gl_FrontFacing) {
+        discard;
+    }
     const uint texture_index = material.y;
     const uint category = flags & CategoryBits;
     // A glow's texture coordinates through its transform (Scene::GlowRows).
@@ -344,6 +350,12 @@ void main() {
     // A character with its material's constants (9 rows or more).
     if (opaque && HasPixelRow(8u)) {
         colour = vec4(Toon(vec4(surface, base.a), normal, facing, world_position, flags), 0.0);
+        // The Blend program (G_CH_Main_2_Blend_fso): the colour times the item's alpha, the last
+        // of the draw's rows, which is the alpha.
+        if ((flags & DrawBlend) != 0u) {
+            const float alpha = pixel_rows.rows[pixel.x + pixel.y - 1u].x;
+            colour = vec4(colour.rgb * alpha, alpha);
+        }
         character = 1.0;
         return;
     }
