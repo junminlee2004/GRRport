@@ -98,6 +98,10 @@ inline constexpr u32 RefractionRows = 5;
 /// 11); the plane it is pushed back to (row 12); then the displacement's scale, the split's curve
 /// and switch (words 0x35, 0x38 and 0x39) and the map's descriptor.
 inline constexpr u32 EnemyRows = 6;
+/// A gravity stone's draw (G_BG_GStone, category 0x30): its pixel constants, then the rows its
+/// vertex program turns the world normal into the view with (vertex constants rows 3, 4 and 5);
+/// contour_colour's second word holds its normal map's descriptor.
+inline constexpr u32 GStoneViewRows = 3;
 /// A G_BG_Main draw (categories 0x13, 0x14, 0x15 and 0x34) keeps its item's variant byte above
 /// the category: 2 the Normal programs (contour_colour's second word holds the normal map's
 /// descriptor), 4 Specular (its first the specular map's), 8 by the category (0x13 FixedShadow,

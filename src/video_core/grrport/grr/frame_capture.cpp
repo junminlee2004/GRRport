@@ -374,6 +374,15 @@ constexpr u64 RefractionMode = 0x78;
 constexpr std::array<u32, 4> RefractionVertexRows{4, 5, 6, 8};
 constexpr u32 RefractionStrength = 0x24;
 constexpr u32 RefractionVertexBytes = (RefractionStrength + 1) * 4;
+// The gravity stones (G_BG_GStone, category 0x30, class 0x1ac6e50; FUN_006747f0 draws them after
+// the opaque pass, with the scene's half-size copy the frame before made): their vertex constants
+// hold World (rows 0 to 2, about the eye), the view's turn (rows 3 to 5) and World * ViewProj (rows
+// 6 to 9); their textures the ramp (+0x78, slot 1) and the normal map (+0x80, slot 2).
+constexpr u32 GStoneCategory = 0x30;
+constexpr u64 GStoneClass = 0x1ac6e50;
+constexpr u32 GStoneViewRow = 3;
+constexpr u32 GStoneWorldViewProjRow = 6;
+constexpr u64 GStoneNormalMap = 0x80;
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
 // The categories no pass of the frame (FUN_00428de0) draws: no pass tests their keys, and their
@@ -1792,6 +1801,52 @@ bool CaptureDistortion(Output& out, u64 item, u32 category, Scene::CommandRange&
     return true;
 }
 
+// A draw and a command for a gravity stone with its rows (Scene::GStoneViewRows after its pixel
+// constants); false when its class is another, or its constants, mesh or room are missing.
+bool CaptureGStone(Output& out, u64 item, u32 category, const Inverse& inverse, u64 block,
+                   u64 overflow) {
+    Scene::Header& header = out.header;
+    const MeshItemClass* const item_class = FindClass(item);
+    const u64 vertex = Read<u64>(item + ItemConstants);
+    if (item_class == nullptr || item_class->vtable != GStoneClass || vertex == 0 ||
+        (vertex != block && vertex != overflow) ||
+        Read<u32>(item + ItemConstants + 12) < (GStoneWorldViewProjRow + 4) * 16) {
+        return false;
+    }
+    const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
+    const Matrix world_view_proj = Read<Matrix>(address + GStoneWorldViewProjRow * 16ull);
+    std::array<float, 3> position;
+    MeshRange range;
+    if (!IsWorldViewProj(world_view_proj, inverse, position)) {
+        return false;
+    }
+    if (header.draws == out.room.draws) {
+        header.full |= Scene::FullDraws;
+        header.overflow++;
+        return false;
+    }
+    if (!FindMeshRange(item, header, range)) {
+        return false;
+    }
+    PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
+    if (pixel.count == 0 || header.pixel_rows + Scene::GStoneViewRows > out.room.pixel_rows) {
+        header.full |= pixel.count != 0 ? Scene::FullPixels : 0u;
+        return false;
+    }
+    std::memcpy(out.pixel_rows + header.pixel_rows * 16ull,
+                reinterpret_cast<const void*>(address + GStoneViewRow * 16ull),
+                Scene::GStoneViewRows * 16ull);
+    header.pixel_rows += Scene::GStoneViewRows;
+    pixel.count += Scene::GStoneViewRows;
+    Extra extra;
+    extra.contour_colour[1] = FindTextureAt(item, GStoneNormalMap);
+    const u32 first_draw = header.draws;
+    AddDraw(out, world_view_proj, category, FindTexture(item, *item_class),
+            CaptureBones(out, item, range), extra, pixel);
+    AddCommand(out, range, first_draw, category);
+    return true;
+}
+
 // The depth mode a pass draws a distortion or refraction item with, from its variant byte.
 // shortcut: a mode past the game's eight draws as the last; the game's switch keeps the state
 // before it. None was seen.
@@ -2043,6 +2098,12 @@ void Capture(u64 packet, u64 renderer) {
         }
         if (std::ranges::find(UndrawnCategories, category) != UndrawnCategories.end()) {
             header.undrawn++;
+            continue;
+        }
+        if (category == GStoneCategory) {
+            if (!CaptureGStone(out, item, category, inverse, block, overflow)) {
+                g_not_drawn[std::min<size_t>(category, Categories - 1)]++;
+            }
             continue;
         }
         if (const auto part = std::ranges::find(DistortionCategories, category);

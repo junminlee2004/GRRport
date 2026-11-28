@@ -19,6 +19,10 @@
 // G_BG_Sky_fso), drawn into its own target, is the texture's colour times the material's; alpha 0.
 // A draw without a texture samples descriptor 0, white, and shows the tint of its queue category.
 // A contour shell draws its back faces in its colour where its texture's alpha reaches its cut.
+// A gravity stone (0x30, G_BG_GStone_fso) is cut as the Dither programs cut; its normal map leans
+// the normal; then its ramp along the first row, further in the less squarely it faces the eye,
+// faded in by how squarely it faces, plus the scene's half-size copy at the pixel pushed by the
+// leaned view normal, faded in by how little it faces, plus the sun's highlight; alpha that facing.
 
 layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
@@ -31,6 +35,8 @@ layout(set = 1, binding = 1) uniform sampler2DArrayShadow shadow_map;
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
 } pixel_rows;
+// The scene's colour at half its size as the frame before copied it (renderer.cpp, CopyScene).
+layout(set = 1, binding = 5) uniform texture2D scene_copy;
 
 layout(location = 0) in vec3 world_position;
 layout(location = 1) in vec2 uv;
@@ -73,6 +79,7 @@ const uint VblendLights = 8u;
 const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
 const uint CloudCategory = 0x44u;
+const uint GStoneCategory = 0x30u;
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 const uint DrawTransform = 0x08000000u;
@@ -238,6 +245,66 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     return m4.w * result;
 }
 
+float GStoneFacing = 0.0;
+
+// x clamped to 0 to 1 as the game's clamp takes it, then eased in and out.
+float Ease(float x) {
+    x = clamp(x, 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
+}
+
+// G_BG_GStone_fso: rows 0 to 3 its material (m0: the normal map's strength, the highlight's
+// strength and power, the ramp's reach; m1: where the ramp fades in, its scale, the copy's push,
+// where the copy fades in; m2.x the copy's scale; m3 the dither cut), then the view's turn
+// (Scene::GStoneViewRows). The ramp is the draw's texture, the normal map contour colour's second
+// word. shortcut: the game draws no stone in a frame after one without a copy of the scene; this
+// draws them with the copy it holds (black before the first), one frame at most.
+vec3 GStone() {
+    const vec4 m0 = PixelRow(0u, vec4(0.0));
+    const vec4 m1 = PixelRow(1u, vec4(0.0));
+    const vec4 m2 = PixelRow(2u, vec4(0.0));
+    const vec4 m3 = PixelRow(3u, vec4(1.0));
+    if (m3.x < 1.0) {
+        const float pattern =
+            texture(sampler2D(textures[nonuniformEXT(frame.dither.x)], linear_sampler),
+                    gl_FragCoord.xy * frame.light[8].xy)
+                .r;
+        if ((m3.x < pattern ? m3.y : m3.z) <= 0.0) {
+            discard;
+        }
+    }
+    const vec2 lean =
+        2.0 * texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), uv).xy -
+        1.0;
+    const vec3 normal = normalize(world_normal + m0.x * (lean.x * world_tangent +
+                                                         lean.y * world_binormal));
+    const vec3 view = normalize(world_position - frame.eye.xyz);
+    const float facing = max(-dot(normal, view), 0.0);
+    GStoneFacing = facing;
+    const uint row = pixel.y - 3u;
+    const vec3 turned = world_normal.x * PixelRow(row, vec4(0.0)).xyz +
+                        world_normal.y * PixelRow(row + 1u, vec4(0.0)).xyz +
+                        world_normal.z * PixelRow(row + 2u, vec4(0.0)).xyz;
+    // The ramp's first row, clamped as the enemies' is (enemy.frag).
+    const ivec2 size =
+        textureSize(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), 0);
+    const float edge = 0.5 / float(size.x);
+    const vec3 ramp = texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler),
+                              vec2(clamp(min(1.0, m0.w * (1.0 - facing)), edge, 1.0 - edge),
+                                   0.5 / float(size.y)))
+                          .rgb;
+    // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
+    const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, linear_sampler), 0));
+    const vec2 at = gl_FragCoord.xy / scene_size + m1.z * (turned.xy + m0.x * lean);
+    const vec3 copy = min(textureLod(sampler2D(scene_copy, linear_sampler), at, 0.0).rgb, 10.0);
+    const vec3 from_sun = frame.light[5].xyz;
+    const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
+    const float towards = max(dot(mirrored, view), 0.0);
+    return ramp * Ease((facing - m1.x) / (1.0 - m1.x)) * m1.y +
+           copy * Ease((1.0 - facing - m1.w) / (1.0 - m1.w)) * m2.x +
+           frame.light[4].rgb * m0.y * (towards > 0.0 ? pow(towards, m0.z) : 0.0);
+}
+
 void main() {
     const uint flags = material.x;
     // The back faces the game's pass culls (Scene::DrawCull).
@@ -283,6 +350,12 @@ void main() {
     }
     if (category == CloudCategory) {
         colour = base * PixelRow(0u, vec4(1.0));
+        character = 0.0;
+        return;
+    }
+    if (category == GStoneCategory) {
+        colour = vec4(GStone(), 0.0);
+        colour.a = GStoneFacing;
         character = 0.0;
         return;
     }
