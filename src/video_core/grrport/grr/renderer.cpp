@@ -362,8 +362,10 @@ private:
     // (Scene::Header::enemy_contours) with the same programs, the front faces culled.
     vk::Pipeline enemies;
     vk::Pipeline enemy_contours;
-    // The blended background items (Scene::Header::blended).
+    // The blended background items (Scene::Header::blended), and the characters' glasses added
+    // over the scene (Scene::Header::glasses).
     vk::Pipeline blended;
+    vk::Pipeline glasses;
     // The distortion items (Scene::Header::distortions), by culling and depth test (EffectPipeline
     // of their depth mode), and the half-size copy of the scene they read: black until a frame
     // with such items copies the scene into it, then that frame's (scene_copy_valid) for the next
@@ -1079,13 +1081,11 @@ bool Thread::CreatePipelines() {
                              vk::PrimitiveTopology::eTriangleList, Pass::SceneAlpha);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
-    // The casters read World where the meshes read World * ViewProj. The shadow pass sets cull
-    // value 2 (FUN_00674b30, with the game's HiRes shadows, 0x19e82c1, on unless it starts with
-    // -lowresshadows). Through the light's matrices the faces it removes are the ones this winding
-    // calls front faces: measured against GR2fork, culling them takes away a shadow arch on the
-    // fly-in's rock that the game does not draw, and the route's frames move closer to the game's.
+    // The casters read World where the meshes read World * ViewProj. The shadow pass culls their
+    // back faces (FUN_00674b30: cull value 2 with the game's HiRes shadows, 0x19e82c1, on unless
+    // it starts with -lowresshadows), as the scene pass's cull value 2 does.
     const PipelineStates caster_states{
-        .cull = vk::CullModeFlagBits::eFront,
+        .cull = vk::CullModeFlagBits::eBack,
         .depth_test = true,
         .depth_write = true,
     };
@@ -1117,6 +1117,17 @@ bool Thread::CreatePipelines() {
     };
     blended = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Over, &blended_states);
+    // Blend mode 3, nothing culled (FUN_00676120 leaves the cull value 0 from the item before).
+    PipelineStates glasses_states = blended_states;
+    glasses_states.blend.srcColorBlendFactor = EffectBlends[3].colour_source;
+    glasses_states.blend.dstColorBlendFactor = EffectBlends[3].colour_target;
+    glasses_states.blend.colorBlendOp = EffectBlends[3].colour;
+    glasses_states.blend.srcAlphaBlendFactor = EffectBlends[3].alpha_source;
+    glasses_states.blend.dstAlphaBlendFactor = EffectBlends[3].alpha_target;
+    glasses_states.blend.alphaBlendOp = EffectBlends[3].alpha;
+    glasses_states.cull = vk::CullModeFlagBits::eNone;
+    glasses = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                             vk::PrimitiveTopology::eTriangleList, Pass::Over, &glasses_states);
     // The opaque pass culls the enemies' back faces (FUN_00673c90, the game's 0x19e8304 set).
     const PipelineStates enemy_states{
         .blend = {.colorWriteMask = blended_states.blend.colorWriteMask},
@@ -1145,7 +1156,7 @@ bool Thread::CreatePipelines() {
                  "the meshes hold them, not split in four, and their contour shells keep the "
                  "triangles the game's geometry program leaves out");
     }
-    if (!sky_meshes || !blended || !enemies || !enemy_contours) {
+    if (!sky_meshes || !blended || !glasses || !enemies || !enemy_contours) {
         return false;
     }
     for (u32 i = 0; i < EffectPipelines; i++) {
@@ -2511,7 +2522,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         DrawCommands(cmd, packet, cloud_commands);
     }
     const bool effect_draws = header.commands > header.queue_commands || header.veins.count != 0 ||
-                              header.blended.count != 0;
+                              header.blended.count != 0 || header.glasses.count != 0;
     const auto distort = [&](u32 part) {
         for (u32 mode = 0; mode < Scene::EffectDepthModes; mode++) {
             const Scene::CommandRange range = Within(header, header.distortions[part][mode]);
@@ -2565,6 +2576,10 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         if (l == 1 && header.blended.count != 0) {
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, blended, dl);
             DrawCommands(cmd, packet, Within(header, header.blended));
+        }
+        if (l == 1 && header.glasses.count != 0) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, glasses, dl);
+            DrawCommands(cmd, packet, Within(header, header.glasses));
         }
         // Kat's veins, which the transparents draw before the list after them.
         if (l == 1 && header.veins.count != 0) {
@@ -2716,11 +2731,12 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             Scene::CommandRange range;
             vk::Pipeline pipeline;
         };
-        std::array<Apart, 7> apart{{
+        std::array<Apart, 8> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
             {Within(header, header.blended), {}},
+            {Within(header, header.glasses), {}},
             {Within(header, header.veins), {}},
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},

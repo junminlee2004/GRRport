@@ -379,6 +379,13 @@ constexpr u32 RefractionVertexBytes = (RefractionStrength + 1) * 4;
 // hold World (rows 0 to 2, about the eye), the view's turn (rows 3 to 5) and World * ViewProj (rows
 // 6 to 9); their textures the ramp (+0x78, slot 1) and the normal map (+0x80, slot 2).
 constexpr u32 GStoneCategory = 0x30;
+// The enemies' cores (G_EN_Core, category 0x35, class 0x1ac7460, FUN_012553d0): World and World *
+// ViewProj as the background's, the texture (+0x78, slot 1) mixed over the ramp (+0x80, slot 2).
+constexpr u32 EnemyCoreCategory = 0x35;
+// The characters' glasses (G_CH_Glasses, category 0x33, class 0x1ac7070): World and World *
+// ViewProj or World * ViewProj alone, their texture +0x78 (FUN_0124ce40).
+constexpr u32 GlassesCategory = 0x33;
+constexpr u64 EnemyCoreRamp = 0x80;
 constexpr u64 GStoneClass = 0x1ac6e50;
 constexpr u32 GStoneViewRow = 3;
 constexpr u32 GStoneWorldViewProjRow = 6;
@@ -926,8 +933,8 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
 
 // Whether the opaque pass (FUN_00673c90) culls the back faces of a category's item: G_BG_Main's
 // programs set the cull value 2 for a variant with bit 0x40 and 0 without (FUN_004479e0 and the
-// like), the stand-ins' for bit 4 (FUN_00443260); the pass sets 2 before the glow, Vblend, Mblend
-// and character categories and those of 0x05 and 0x06, and 0 before the leaves.
+// like), the stand-ins' for bit 4 (FUN_00443260); the pass sets 2 before the glow, Vblend, Mblend,
+// character and enemy core categories and those of 0x05 and 0x06, and 0 before the leaves.
 bool CullsBack(u32 category, u32 variant) {
     switch (category) {
     case 0x13:
@@ -944,6 +951,7 @@ bool CullsBack(u32 category, u32 variant) {
     case 0x1d:
     case 0x28:
     case 0x2e:
+    case EnemyCoreCategory:
         return true;
     default:
         return false;
@@ -1559,6 +1567,9 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
 void CaptureVariant(u64 item, u32 category, Extra& extra) {
     const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
     extra.flags |= CullsBack(category, variant) ? Scene::DrawCull : 0u;
+    if (category == EnemyCoreCategory) {
+        extra.contour_colour[0] = FindTextureAt(item, EnemyCoreRamp);
+    }
     if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
         extra.flags |= variant << Scene::DrawVariantShift;
         if ((variant & MainSpecular) != 0) {
@@ -2098,6 +2109,12 @@ void Capture(u64 packet, u64 renderer) {
         }
         if (std::ranges::find(UndrawnCategories, category) != UndrawnCategories.end()) {
             header.undrawn++;
+            continue;
+        }
+        if (category == GlassesCategory) {
+            if (!CaptureBlended(out, item, category, header.glasses, inverse, block, overflow)) {
+                g_not_drawn[std::min<size_t>(category, Categories - 1)]++;
+            }
             continue;
         }
         if (category == GStoneCategory) {

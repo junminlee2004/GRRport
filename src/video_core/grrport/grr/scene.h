@@ -98,6 +98,8 @@ inline constexpr u32 RefractionRows = 5;
 /// 11); the plane it is pushed back to (row 12); then the displacement's scale, the split's curve
 /// and switch (words 0x35, 0x38 and 0x39) and the map's descriptor.
 inline constexpr u32 EnemyRows = 6;
+/// An enemy core's draw (G_EN_Core, category 0x35) keeps its ramp's descriptor in contour_colour's
+/// first word.
 /// A gravity stone's draw (G_BG_GStone, category 0x30): its pixel constants, then the rows its
 /// vertex program turns the world normal into the view with (vertex constants rows 3, 4 and 5);
 /// contour_colour's second word holds its normal map's descriptor.
@@ -523,6 +525,9 @@ struct Header {
     /// transparents draw first (FUN_012d7650): over the scene by their own alpha, the depth
     /// tested, back faces culled.
     CommandRange blended;
+    /// The characters' glasses (G_CH_Glasses, category 0x33), which the transparents draw after
+    /// the blended items with blend mode 3 (FUN_012d73c0), the depth tested, not written.
+    CommandRange glasses;
     /// The enemies' bodies (G_EN_Main, categories 0x24 and 0x26), which the opaque pass draws
     /// with their own programs.
     CommandRange enemies;

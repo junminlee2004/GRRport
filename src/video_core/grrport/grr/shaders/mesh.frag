@@ -19,6 +19,15 @@
 // G_BG_Sky_fso), drawn into its own target, is the texture's colour times the material's; alpha 0.
 // A draw without a texture samples descriptor 0, white, and shows the tint of its queue category.
 // A contour shell draws its back faces in its colour where its texture's alpha reaches its cut.
+// A character's glasses (0x33, G_CH_Glasses_fso), added over the scene: the texture times the
+// material's colour, darkened in the shadow down to the material's second row's x, times its z
+// and the texture's alpha, which is the alpha.
+// The plain Lambert material (0x05, 0x06; GfxMaterialLambert_fso): the texture at the coordinates
+// times the material's fourth value, times its colour, under the ambient light, the fill light as
+// the surface faces the eye and the sun by Lambert's law in the shadow; alpha that facing.
+// An enemy's core (0x35, G_EN_Core_fso): its ramp along the first row, further in the more the
+// surface turns from the eye, times the material's scale, mixed toward its texture by the
+// texture's alpha, plus the sun's highlight in the shadow; alpha 0.
 // A gravity stone (0x30, G_BG_GStone_fso) is cut as the Dither programs cut; its normal map leans
 // the normal; then its ramp along the first row, further in the less squarely it faces the eye,
 // faded in by how squarely it faces, plus the scene's half-size copy at the pixel pushed by the
@@ -80,6 +89,10 @@ const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
 const uint CloudCategory = 0x44u;
 const uint GStoneCategory = 0x30u;
+const uint EnemyCoreCategory = 0x35u;
+const uint LambertCategory = 0x05u;
+const uint GlassesCategory = 0x33u;
+const uint LambertSkinCategory = 0x06u;
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 const uint DrawTransform = 0x08000000u;
@@ -245,6 +258,30 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     return m4.w * result;
 }
 
+// G_EN_Core_fso: row 0 of the material: the ramp's reach, its scale, the highlight's strength and
+// power. The ramp is contour colour's first word; the texture the draw's. The game looks the
+// shadow up with one tap per cascade; this takes the shared lookup.
+vec3 EnemyCore(vec4 texel) {
+    const vec4 m0 = PixelRow(0u, vec4(0.0));
+    const vec3 normal = normalize(world_normal);
+    const vec3 view = normalize(frame.eye.xyz - world_position);
+    const uint ramp_index = material.z;
+    const ivec2 size =
+        textureSize(sampler2D(textures[nonuniformEXT(ramp_index)], linear_sampler), 0);
+    const float edge = 0.5 / float(size.x);
+    const vec3 ramp = texture(sampler2D(textures[nonuniformEXT(ramp_index)], linear_sampler),
+                              vec2(clamp(min(1.0, m0.x * (1.0 - dot(normal, view))), edge,
+                                         1.0 - edge),
+                                   0.5 / float(size.y)))
+                          .rgb;
+    const vec3 mixed = mix(m0.y * ramp, texel.rgb, texel.a);
+    const vec3 from_sun = frame.light[5].xyz;
+    const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
+    const float towards = max(dot(mirrored, view), 0.0);
+    const float highlight = m0.z * (towards > 0.0 ? pow(towards, m0.w) : 0.0);
+    return mixed + frame.light[4].rgb * (highlight * Shadow(world_position));
+}
+
 float GStoneFacing = 0.0;
 
 // x clamped to 0 to 1 as the game's clamp takes it, then eased in and out.
@@ -350,6 +387,38 @@ void main() {
     }
     if (category == CloudCategory) {
         colour = base * PixelRow(0u, vec4(1.0));
+        character = 0.0;
+        return;
+    }
+    // shortcut: the Reflection variants (the item's +0xa bit 1) draw as the plain one; their
+    // program is not decoded. Decode G_CH_Glasses_Reflection_fso when a scene shows one.
+    if (category == GlassesCategory) {
+        const vec4 m0 = PixelRow(0u, vec4(1.0));
+        const vec4 m1 = PixelRow(1u, vec4(0.0, 0.0, 1.0, 0.0));
+        const float shade = m1.x + Shadow(world_position) * (1.0 - m1.x);
+        colour = vec4(base.rgb * m0.rgb * (shade * m1.z * base.a), base.a);
+        character = 0.0;
+        return;
+    }
+    if (category == LambertCategory || category == LambertSkinCategory) {
+        const vec4 m0 = PixelRow(0u, vec4(1.0));
+        const vec3 texel =
+            texture(sampler2D(textures[nonuniformEXT(texture_index)], linear_sampler), uv * m0.w)
+                .rgb;
+        const vec3 normal = normalize(world_normal);
+        const vec3 view = normalize(world_position - frame.eye.xyz);
+        const float facing = max(-dot(normal, view), 0.0);
+        const float toward = max(-dot(normal, frame.light[5].xyz), 0.0);
+        const float lit = toward > 0.0 ? Shadow(world_position) : 1.0;
+        colour = vec4(texel * m0.rgb *
+                          (frame.light[3].rgb + frame.light[2].rgb * facing +
+                           frame.light[4].rgb * (toward * lit)),
+                      facing);
+        character = 0.0;
+        return;
+    }
+    if (category == EnemyCoreCategory) {
+        colour = vec4(EnemyCore(base), 0.0);
         character = 0.0;
         return;
     }
