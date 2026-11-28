@@ -15,10 +15,9 @@ namespace GrrPort::GamePatches {
 
 namespace {
 
-// The frame rate patches of every version, which the frame rate setting alone turns on.
+// The frame rate patch, which the frame rate setting alone turns on.
 bool IsFrameRatePatch(std::string_view name) {
-    return name.find("fps v5.0") != std::string_view::npos ||
-           name.find("fps v6.0") != std::string_view::npos;
+    return name == HighFrameRatePatch;
 }
 
 bool IsResolutionPatch(std::string_view category) {
@@ -132,9 +131,8 @@ bool IsEnabled(std::string_view name, std::string_view category, bool listed_on)
 
 void ApplySettings() {
     const u32 fps = Settings::Get().game.frame_rate;
-    // The game's own 30 frames run with the PS4's 60 Hz vblank, as does a rate the patch file has
-    // no patch for.
-    EmulatorSettings.SetVblankFrequency(HasPatch(FrameRatePatch(fps)) ? fps : 60, true);
+    // A rate the patch file has no patch for runs at the game's own, with the PS4's 60 Hz vblank.
+    EmulatorSettings.SetVblankFrequency(HasPatch(FrameRatePatch(fps)) ? fps : OwnFrameRate, true);
     const int dmem = ResolutionDmem();
     if (dmem > EmulatorSettings.GetExtraDmemInMBytes()) {
         EmulatorSettings.SetExtraDmemInMBytes(dmem, true);

@@ -22,6 +22,17 @@
             <Line Type="bytes" Address="0x004968f0" Value="488b83e8000000c5f96f00c5fa100d311b5501c5f2590d49000000c5f25d0d45000000c4e37904d0aac5ea59dac5ea59d1c5ea59cac5e25cd9c4e37904c8ffc5f259c9c5f258cbc5f251c9c5e8c6d100c5f8c6c284c5e057dbc5f8c6cb0ee9c5d9ffffcc0000704200004040cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"/>
         </PatchList>
     </Metadata>
+    <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="High frame rate fixes (READ NOTES)" Category="Essentials" Note="Keeps the game at its 60 fps speed at other frame rates: script and event waits, the polygon cutscene clock, the loading icon delay, the animation clock (no lost fraction of a tick each frame) and the gravity kick camera leveling. GRRport sets the vblank to the chosen rate and adds the Lua half to the game&apos;s own scripts. Not yet covered: comic cutscene steps, hair and cloth sway." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
+        <PatchList>
+            <Line Type="bytes" Address="0x00494308" Value="e9e32500009090909090909090909090"/>
+            <Line Type="bytes" Address="0x004968f0" Value="488b83e8000000c5f96f00c5fa100d311b5501c5f2590d49000000c5f25d0d45000000c4e37904d0aac5ea59dac5ea59d1c5ea59cac5e25cd9c4e37904c8ffc5f259c9c5f258cbc5f251c9c5e8c6d100c5f8c6c284c5e057dbc5f8c6cb0ee9c5d9ffffcc0000704200004040cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"/>
+            <Line Type="bytes" Address="0x0049bce0" Value="c5fa110550c75401c5fa100dac77fa00c5f25ec8c5fa110d38c75401c5fa10159c77fa00c5ea5ed0c5ea5815f0c13102c5fa2cc2890522c75401c5e22ad8c5ea5cd3c5fa1115d6c13102c5f2591556000000c5ea5815cec13102c5fa2cc28905c0c13102c5e22ad8c5ea5cd3c5fa1115b4c13102c3833da8c13102000f8402000000ffc8898364020000e9225f0c002b058fc131020f890200000031c0894310e9cb8ade00cccccc00007042cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"/>
+            <Line Type="bytes" Address="0x0049bde0" Value="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"/>
+            <Line Type="bytes" Address="0x00561dc8" Value="c5fa2a056c664801c5fa598384020000c5fa2cc0660f1f840000000000660f1f84000000000090"/>
+            <Line Type="bytes" Address="0x005eb2e0" Value="e9fb09ebff"/>
+            <Line Type="bytes" Address="0x0128482b" Value="e93f7521ff9090"/>
+        </PatchList>
+    </Metadata>
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Resolution 424x240 (240p, 16:9)" Category="Resolution/No upscaling/16:9" Note="424x240, 16:9." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
         <PatchList>
             <Line Type="bytes" Address="0x00414d54" Value="a801000041b9f0000000"/>

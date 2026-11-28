@@ -10,28 +10,39 @@
 
 #include "common/types.h"
 
-// Which of the built-in Gravity Rush 2 patches apply. The launcher's settings decide for every
-// patch, whatever the patch file's isEnabled flags say.
+// Which of the built-in Gravity Rush Remastered patches apply. The launcher's settings decide for
+// every patch, whatever the patch file's isEnabled flags say.
 namespace GrrPort::GamePatches {
+
+/// Keeps the game at its 60 fps speed at any other frame rate; FrameRateLua adds its Lua half.
+inline constexpr std::string_view HighFrameRatePatch = "High frame rate fixes (READ NOTES)";
 
 struct FrameRate {
     u32 fps;
-    /// The patch for this rate, empty for the game's own 30.
+    /// The patch for this rate, empty for the game's own 60.
     std::string_view patch;
 };
 
-/// Each rate's patch runs with the vblank at that rate.
+/// Each rate's patch runs with the vblank at that rate: the game draws a frame per vblank.
 inline constexpr std::array FrameRates{
-    FrameRate{30, ""},
-    FrameRate{40, "40fps v6.0 test (READ NOTES)"},
-    FrameRate{60, "60fps v6.0 test (READ NOTES)"},
-    FrameRate{90, "90fps v6.0 test (READ NOTES)"},
-    FrameRate{120, "120fps v6.0 test (READ NOTES)"},
-    FrameRate{144, "144fps v6.0 test (READ NOTES)"},
-    FrameRate{165, "165fps v6.0 test (READ NOTES)"},
-    FrameRate{240, "240fps v6.0 test (READ NOTES)"},
-    FrameRate{360, "360fps v6.0 test (READ NOTES)"},
+    FrameRate{30, HighFrameRatePatch},
+    FrameRate{40, HighFrameRatePatch},
+    FrameRate{60, ""},
+    FrameRate{90, HighFrameRatePatch},
+    FrameRate{120, HighFrameRatePatch},
+    FrameRate{144, HighFrameRatePatch},
+    FrameRate{165, HighFrameRatePatch},
+    FrameRate{180, HighFrameRatePatch},
+    FrameRate{240, HighFrameRatePatch},
+    FrameRate{360, HighFrameRatePatch},
+    FrameRate{480, HighFrameRatePatch},
+    FrameRate{500, HighFrameRatePatch},
+    FrameRate{720, HighFrameRatePatch},
+    FrameRate{1000, HighFrameRatePatch},
 };
+
+/// The game's own rate, which the launcher starts on.
+inline constexpr u32 OwnFrameRate = 60;
 
 struct Aspect {
     std::string_view name;

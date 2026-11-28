@@ -356,16 +356,16 @@ struct Row {
     int top;
 };
 
-// Rows 29 to 30 pixels apart, the original's spacing. FPS Cap is hidden, under Aspect Ratio.
+// Rows 29 to 30 pixels apart, the original's spacing.
 constexpr std::array Rows{
     Row{IdMonitorLabel, IdMonitor, L"Monitor", 182},
     Row{IdResolutionLabel, IdResolution, L"Monitor Resolution", 211},
     Row{IdRefreshLabel, IdRefresh, L"Refresh Rate", 241},
     Row{IdVSyncLabel, IdVSync, L"VSync", 270},
     Row{IdFrameRateLabel, IdFrameRate, L"FPS Cap", 299},
-    Row{IdAspectLabel, IdAspect, L"Aspect Ratio", 299},
-    Row{IdRenderSizeLabel, IdRenderSize, L"Render Resolution", 328},
-    Row{IdLanguageLabel, IdLanguage, L"Language", 357},
+    Row{IdAspectLabel, IdAspect, L"Aspect Ratio", 328},
+    Row{IdRenderSizeLabel, IdRenderSize, L"Render Resolution", 357},
+    Row{IdLanguageLabel, IdLanguage, L"Language", 386},
 };
 
 // In the order of Settings::VSync.
@@ -1046,12 +1046,15 @@ void UpdateEnabled(const Dialog& dialog) {
     EnableWindow(Item(dialog, IdRefresh), exclusive);
 }
 
+// A frame rate the list does not hold shows as the game's own, which it runs at.
 void ShowGame(const Dialog& dialog, const Settings::Game& game) {
-    const auto rate =
+    auto rate =
         std::ranges::find(GamePatches::FrameRates, game.frame_rate, &GamePatches::FrameRate::fps);
-    Select(Item(dialog, IdFrameRate), rate != GamePatches::FrameRates.end()
-                                          ? static_cast<int>(rate - GamePatches::FrameRates.begin())
-                                          : 0);
+    if (rate == GamePatches::FrameRates.end()) {
+        rate = std::ranges::find(GamePatches::FrameRates, GamePatches::OwnFrameRate,
+                                 &GamePatches::FrameRate::fps);
+    }
+    Select(Item(dialog, IdFrameRate), static_cast<int>(rate - GamePatches::FrameRates.begin()));
     const auto aspect = std::ranges::find(GamePatches::Aspects, std::string_view{game.aspect},
                                           &GamePatches::Aspect::name);
     Select(Item(dialog, IdAspect), aspect != GamePatches::Aspects.end()
@@ -1721,15 +1724,13 @@ void Build(HWND window, Dialog& dialog) {
     for (const int language : Language::Listed()) {
         AddText(Item(dialog, IdLanguage), Phrase{L"{0}", {Language::WideName(language)}});
     }
-    // FPS Cap, the mouse camera, Button Prompts and Key Bindings are Gravity Rush 2's: hidden, they
-    // keep their settings as saved. IdFootGroup to IdMouseNote are the camera speeds, the prompts
-    // and the mouse note.
+    // The mouse camera, Button Prompts and Key Bindings are Gravity Rush 2's: hidden, they keep
+    // their settings as saved. IdFootGroup to IdMouseNote are the camera speeds, the prompts and
+    // the mouse note.
     for (int id = IdFootGroup; id <= IdMouseNote; ++id) {
         ShowWindow(Item(dialog, id), SW_HIDE);
     }
-    for (const int id : {IdFrameRateLabel, IdFrameRate, IdKeyBindings}) {
-        ShowWindow(Item(dialog, id), SW_HIDE);
-    }
+    ShowWindow(Item(dialog, IdKeyBindings), SW_HIDE);
     ShowLanguage(dialog, Language::Current());
     Show(dialog, dialog.values.display);
     ShowGame(dialog, dialog.values.game);

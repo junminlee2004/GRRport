@@ -14,6 +14,7 @@
 #include "common/path_util.h"
 #include "core/emulator_state.h"
 #include "core/file_format/psf.h"
+#include "core/game_check/frame_rate_lua.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
 #include "memory_patcher.h"
@@ -234,6 +235,7 @@ void OnGameLoaded() {
         // The Gravity Rush Remastered patches are built into the executable; no patch folder is
         // read.
         ApplyPatchesFromXML({}, GrrPort::GameCheck::PatchXml());
+        GrrPort::FrameRateLua::Apply();
     }
     ApplyPendingPatches();
 }
