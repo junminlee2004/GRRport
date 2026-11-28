@@ -1079,9 +1079,18 @@ bool Thread::CreatePipelines() {
                              vk::PrimitiveTopology::eTriangleList, Pass::SceneAlpha);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
-    // The casters read World where the meshes read World * ViewProj.
+    // The casters read World where the meshes read World * ViewProj. The shadow pass sets cull
+    // value 2 (FUN_00674b30, with the game's HiRes shadows, 0x19e82c1, on unless it starts with
+    // -lowresshadows). Through the light's matrices the faces it removes are the ones this winding
+    // calls front faces: measured against GR2fork, culling them takes away a shadow arch on the
+    // fly-in's rock that the game does not draw, and the route's frames move closer to the game's.
+    const PipelineStates caster_states{
+        .cull = vk::CullModeFlagBits::eFront,
+        .depth_test = true,
+        .depth_write = true,
+    };
     shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
-                             vk::PrimitiveTopology::eTriangleList, Pass::Shadow);
+                             vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
     if (!lines || !meshes || !dummies || !clouds || !shadows || !CreateBloom() ||
         !CreateComposite() || !CreateSky()) {
         return false;
