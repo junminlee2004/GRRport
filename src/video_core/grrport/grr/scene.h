@@ -73,6 +73,13 @@ inline constexpr u32 DrawReflection = 1u << 23;
 inline constexpr u32 DrawReflectionAdd = 1u << 22;
 inline constexpr u32 DrawSmoke = 1u << 21;
 inline constexpr u32 DrawVein = 1u << 20;
+/// An enemy's draw whose program is the Blend one (G_EN_Main_Blend_fso).
+inline constexpr u32 DrawBlend = 1u << 19;
+/// An enemy's rows (G_EN_Main): its pixel constants (the ramp's scale, the alpha); its
+/// displacement map's coordinates' transform (vertex rows 4, 5 and 7); the eye in the mesh's
+/// space with the displacement's scale (row 8); then the normal's lean, the split's curve and
+/// switch (vertex constants words 37, 40 and 41) and the displacement map's descriptor.
+inline constexpr u32 EnemyRows = 6;
 /// A G_BG_Main draw (categories 0x13, 0x14, 0x15 and 0x34) keeps its item's variant byte above
 /// the category: 2 the Normal programs (contour_colour's second word holds the normal map's
 /// descriptor), 4 Specular (its first the specular map's), 8 by the category (0x13 FixedShadow,
@@ -484,6 +491,9 @@ struct Header {
     /// transparents draw first (FUN_012d7650): over the scene by their own alpha, the depth
     /// tested, back faces culled.
     CommandRange blended;
+    /// The enemies' bodies (G_EN_Main, categories 0x24 and 0x26), which the opaque pass draws
+    /// with their own programs.
+    CommandRange enemies;
     u32 scattered_commands = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;

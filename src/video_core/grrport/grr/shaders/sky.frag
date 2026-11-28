@@ -43,7 +43,8 @@ void main() {
     const float through = clamp(lengths.y * z - starts.y * lengths.y, 0.0, 1.0);
     const vec3 colour =
         mix(frame.sky_constants[2].rgb, sky_values.x * texture(sky, uv).rgb, through);
-    const float character = texelFetch(character_mask, pixel, 0).r;
+    // The mask holds less for an enemy (Scene::EnemyMask).
+    const float character = step(0.5, texelFetch(character_mask, pixel, 0).r);
     target = vec4(colour * (1.0 - character * (1.0 - sky_values.y)),
                   sky_values.w * fog / (fog + sky_values.z));
 #else

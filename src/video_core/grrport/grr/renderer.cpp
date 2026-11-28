@@ -32,6 +32,10 @@
 #include "video_core/grrport/grr/shaders/grr_delay_comp.h"
 #include "video_core/grrport/grr/shaders/grr_effect_frag.h"
 #include "video_core/grrport/grr/shaders/grr_effect_vert.h"
+#include "video_core/grrport/grr/shaders/grr_enemy_frag.h"
+#include "video_core/grrport/grr/shaders/grr_enemy_geom.h"
+#include "video_core/grrport/grr/shaders/grr_enemy_split_vert.h"
+#include "video_core/grrport/grr/shaders/grr_enemy_vert.h"
 #include "video_core/grrport/grr/shaders/grr_fxaa_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
@@ -204,7 +208,8 @@ private:
                                 std::span<const u32> fragment_code,
                                 const vk::PipelineVertexInputStateCreateInfo& vertex_input,
                                 vk::PrimitiveTopology topology, Pass target = Pass::Scene,
-                                const PipelineStates* states = nullptr);
+                                const PipelineStates* states = nullptr,
+                                std::span<const u32> geometry_code = {});
     bool CreateShadows();
     void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     bool CreatePipelines();
@@ -346,6 +351,9 @@ private:
     // (Scene::Header).
     vk::Pipeline dummies;
     vk::Pipeline clouds;
+    // The enemies' bodies (Scene::Header::enemies): with a geometry stage where the device has
+    // one, which splits their triangles as the game's does.
+    vk::Pipeline enemies;
     // The blended background items (Scene::Header::blended).
     vk::Pipeline blended;
     // The effect lists' items, over the scene: by blend mode, culling and depth test
@@ -740,11 +748,15 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                     std::span<const u32> fragment_code,
                                     const vk::PipelineVertexInputStateCreateInfo& vertex_input,
                                     vk::PrimitiveTopology topology, Pass target,
-                                    const PipelineStates* states) {
+                                    const PipelineStates* states,
+                                    std::span<const u32> geometry_code) {
     const auto& dl = d.dispatch;
     const vk::ShaderModule vertex = CreateModule(d, vertex_code);
     const vk::ShaderModule fragment = CreateModule(d, fragment_code);
-    const BuildNote note{vertex, fragment};
+    const vk::ShaderModule geometry =
+        geometry_code.empty() ? vk::ShaderModule{} : CreateModule(d, geometry_code);
+    const BuildNote note{vertex, fragment, geometry};
+    // The geometry stage last: without one the pipeline takes the first two.
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eVertex,
@@ -754,6 +766,11 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eFragment,
             .module = fragment,
+            .pName = "main",
+        },
+        vk::PipelineShaderStageCreateInfo{
+            .stage = vk::ShaderStageFlagBits::eGeometry,
+            .module = geometry,
             .pName = "main",
         },
     };
@@ -838,7 +855,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .pDynamicStates = dynamic.data(),
     };
     const vk::GraphicsPipelineCreateInfo info{
-        .stageCount = static_cast<u32>(stages.size()),
+        .stageCount = geometry ? 3u : 2u,
         .pStages = stages.data(),
         .pVertexInputState = &vertex_input,
         .pInputAssemblyState = &assembly,
@@ -866,6 +883,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const auto [result, pipeline] = d.device.createGraphicsPipeline({}, info, nullptr, dl);
     d.device.destroyShaderModule(vertex, nullptr, dl);
     d.device.destroyShaderModule(fragment, nullptr, dl);
+    if (geometry) {
+        d.device.destroyShaderModule(geometry, nullptr, dl);
+    }
     if (result != vk::Result::eSuccess) {
         LogNoPipeline(result);
         return {};
@@ -1066,7 +1086,16 @@ bool Thread::CreatePipelines() {
     };
     blended = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Over, &blended_states);
-    if (!sky_meshes || !blended) {
+    enemies = d.geometry_shaders ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                                  vk::PrimitiveTopology::eTriangleList, Pass::Scene,
+                                                  nullptr, GRR_ENEMY_GEOM)
+                                 : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
+                                                  vk::PrimitiveTopology::eTriangleList);
+    if (!d.geometry_shaders) {
+        LOG_INFO(Render_Vulkan, "GRRport: the GPU has no geometry shaders: the enemies' "
+                                "triangles are drawn as the meshes hold them, not split in four");
+    }
+    if (!sky_meshes || !blended || !enemies) {
         return false;
     }
     for (u32 i = 0; i < EffectPipelines; i++) {
@@ -1443,11 +1472,14 @@ bool Thread::CreateShadows() {
             .descriptorCount = 1,
             .stageFlags = vk::ShaderStageFlagBits::eVertex,
         },
+        // The enemies' vertex and geometry programs read their rows too.
         vk::DescriptorSetLayoutBinding{
             .binding = 3,
             .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
             .descriptorCount = 1,
-            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex |
+                          (d.geometry_shaders ? vk::ShaderStageFlagBits::eGeometry
+                                              : vk::ShaderStageFlagBits{}),
         },
         // The scene's mask, which the veins read after the scene pass (CreateTargets).
         vk::DescriptorSetLayoutBinding{
@@ -2512,12 +2544,13 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             Scene::CommandRange range;
             vk::Pipeline pipeline;
         };
-        std::array<Apart, 5> apart{{
+        std::array<Apart, 6> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
             {Within(header, header.blended), {}},
             {Within(header, header.veins), {}},
+            {Within(header, header.enemies), enemies},
         }};
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
         u32 next = 0;

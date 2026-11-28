@@ -263,6 +263,10 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     Enable(features.features, Needs10);
     Enable(features11, Needs11);
     Enable(features12, Needs12);
+    // Geometry shaders where the GPU has them: the enemies' triangles are split by one, as the
+    // game splits them; without, they are drawn as the meshes hold them.
+    d.geometry_shaders = d.gpu.getFeatures(d.dispatch).geometryShader != VK_FALSE;
+    features.features.geometryShader = d.geometry_shaders;
 
     const float priority = 1.0f;
     const vk::DeviceQueueCreateInfo queue_info{

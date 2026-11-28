@@ -725,17 +725,18 @@ bool CreateSet(const Device& d) {
         g_max_descriptors = most;
     }
     const std::array bindings{
+        // The enemies' vertex program samples their displacement map.
         vk::DescriptorSetLayoutBinding{
             .binding = 1,
             .descriptorType = vk::DescriptorType::eSampler,
             .descriptorCount = 1,
-            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex,
         },
         vk::DescriptorSetLayoutBinding{
             .binding = 2,
             .descriptorType = vk::DescriptorType::eSampledImage,
             .descriptorCount = most,
-            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex,
         },
     };
     const std::array<vk::DescriptorBindingFlags, 2> binding_flags{

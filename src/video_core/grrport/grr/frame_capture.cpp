@@ -286,6 +286,24 @@ constexpr u32 VeinVertexBytes = 6 * 16;
 // in slot 4 (+0x88), as their input slots name them.
 constexpr std::array<u32, 4> MainCategories{0x13, 0x14, 0x15, 0x34};
 constexpr u32 BlendCategory = 0x34;
+// The enemies' bodies (G_EN_Main; the opaque pass walks 0x24 and 0x26, FUN_012cfe10 and
+// FUN_012d02c0, with the same programs). An item's vertex constants: World * ViewProj, the
+// displacement map's coordinates' transform (rows 4, 5 and 7), the eye in the mesh's space and the
+// displacement's scale (row 8), the normal's lean (word 37), the split's curve and switch (words
+// 40 and 41: 0.6 times 0x19e82e8, and 1 while 0x19e82e4 is set, FUN_0045f600). Its pixel
+// constants: the ramp's scale and the alpha. The ramp is its texture (+0x78), the displacement
+// map the vertex stage's texture (+0x80).
+constexpr std::array<u32, 2> EnemyCategories{0x24, 0x26};
+constexpr std::array<u64, 2> EnemyClasses{0x1ac75b0, 0x1ac75e0};
+constexpr u64 EnemyDisplacement = 0x80;
+constexpr std::array<u32, 4> EnemyVertexRows{4, 5, 7, 8};
+constexpr u32 EnemyLeanWord = 37;
+constexpr u32 EnemyCurveWord = 40;
+constexpr u32 EnemySplitWord = 41;
+constexpr u32 EnemyVertexBytes = (EnemySplitWord + 1) * 4;
+// The enemies' shadow casters (G_EN_Main_Shadow_vso, class 0x1ac74f0, category 0x25: the shadow
+// pass draws them into every cascade, FUN_012d6750): World at their constants' start.
+constexpr u32 EnemyCasters = 0x25;
 // The pattern the Dither programs sample by the pixel (slot 6, FUN_00448a80 and the like).
 constexpr u64 DitherPattern = 0x2ce8;
 constexpr u32 MainNormal = 2;
@@ -996,8 +1014,11 @@ bool IsAffine(const Matrix& m) {
 void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
     Scene::Header& header = out.header;
     const bool vegetation = category == VegetationCasters;
-    const u32 mask = Read<u32>(item + (vegetation ? VegetationMask : CasterMask)) &
-                     ((1u << header.cascades) - 1);
+    // An enemy's caster goes into every cascade, and without its body's displacement here.
+    const u32 mask =
+        (category == EnemyCasters ? ~0u
+                                  : Read<u32>(item + (vegetation ? VegetationMask : CasterMask))) &
+        ((1u << header.cascades) - 1);
     const u32 instances = vegetation ? std::max<u32>(Read<u16>(item + ItemInstances), 1) : 1;
     const u64 first = vegetation ? VegetationHeader + VegetationWorld : 0;
     const u64 stride = vegetation ? VegetationRecord : 0;
@@ -1267,7 +1288,8 @@ void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header)
 
 bool IsCasterCategory(u32 category) {
     return category == StaticCasters || category == SkinnedCasters || category == TexturedCasters ||
-           category == TexturedSkinnedCasters || category == VegetationCasters;
+           category == TexturedSkinnedCasters || category == VegetationCasters ||
+           category == EnemyCasters;
 }
 
 // The frame's point lights, copied into its pixel rows: none when they are not in the frame's
@@ -1505,6 +1527,82 @@ bool CaptureBlended(Output& out, u64 item, u32 category, const Inverse& inverse,
     return true;
 }
 
+// A draw and a command for an enemy's body (Scene::Header::enemies) with its rows
+// (Scene::EnemyRows); false when its constants, mesh or room are missing.
+bool CaptureEnemy(Output& out, u64 item, u32 category, const Inverse& inverse, u64 block,
+                  u64 overflow) {
+    Scene::Header& header = out.header;
+    const MeshItemClass* const item_class = FindClass(item);
+    const u64 vertex = Read<u64>(item + ItemConstants);
+    const u64 pixel = Read<u64>(item + ItemPixelConstants);
+    if (item_class == nullptr || vertex == 0 || (vertex != block && vertex != overflow) ||
+        Read<u32>(item + ItemConstants + 12) < EnemyVertexBytes || pixel == 0 ||
+        (pixel != block && pixel != overflow) || Read<u32>(item + ItemPixelConstants + 12) < 8) {
+        return false;
+    }
+    const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
+    const Matrix world_view_proj = Read<Matrix>(address);
+    std::array<float, 3> position;
+    MeshRange range;
+    if (!IsWorldViewProj(world_view_proj, inverse, position)) {
+        return false;
+    }
+    if (header.draws == out.room.draws) {
+        header.full |= Scene::FullDraws;
+        header.overflow++;
+        return false;
+    }
+    if (!FindMeshRange(item, header, range)) {
+        return false;
+    }
+    if (header.pixel_rows + Scene::EnemyRows > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
+        header.lost_pixel_constants++;
+        return false;
+    }
+    const u32 first_row = header.pixel_rows;
+    u8* const rows = out.pixel_rows + first_row * 16ull;
+    std::array<float, 4> scale{};
+    std::memcpy(
+        scale.data(),
+        reinterpret_cast<const void*>(Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8)),
+        8);
+    std::memcpy(rows, scale.data(), 16);
+    for (u32 r = 0; r < EnemyVertexRows.size(); r++) {
+        std::memcpy(rows + (1 + r) * 16ull,
+                    reinterpret_cast<const void*>(address + EnemyVertexRows[r] * 16ull), 16);
+    }
+    const std::array<float, 4> terms{Read<float>(address + EnemyLeanWord * 4),
+                                     Read<float>(address + EnemyCurveWord * 4),
+                                     Read<float>(address + EnemySplitWord * 4),
+                                     std::bit_cast<float>(FindTextureAt(item, EnemyDisplacement))};
+    std::memcpy(rows + (1 + EnemyVertexRows.size()) * 16ull, terms.data(), 16);
+    header.pixel_rows += Scene::EnemyRows;
+    const Bones bones = CaptureBones(out, item, range);
+    header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
+    const Scene::Draw draw{
+        .world_view_proj = world_view_proj,
+        .category = category,
+        .texture = FindTexture(item, *item_class),
+        .bones = bones.first,
+        .bone_count = bones.count,
+        .pixel_constants = first_row,
+        .pixel_rows = Scene::EnemyRows,
+    };
+    const u32 first_draw = header.draws;
+    std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
+    g_drawn[std::min<size_t>(category, Categories - 1)]++;
+    Extend(header.enemies, header.commands);
+    WriteCommand(out, range, first_draw);
+    return true;
+}
+
+bool IsEnemy(u64 item) {
+    const MeshItemClass* const item_class = FindClass(item);
+    return item_class != nullptr &&
+           std::ranges::find(EnemyClasses, item_class->vtable) != EnemyClasses.end();
+}
+
 bool IsVein(u64 item) {
     const MeshItemClass* const item_class = FindClass(item);
     return item_class != nullptr && item_class->vtable == VeinClass;
@@ -1713,6 +1811,14 @@ void Capture(u64 packet, u64 renderer) {
         }
         if (std::ranges::find(UndrawnCategories, category) != UndrawnCategories.end()) {
             header.undrawn++;
+            continue;
+        }
+        // The enemies' bodies, with their own rows.
+        if (std::ranges::find(EnemyCategories, category) != EnemyCategories.end() &&
+            IsEnemy(item)) {
+            if (!CaptureEnemy(out, item, category, inverse, block, overflow)) {
+                g_not_drawn[std::min<size_t>(category, Categories - 1)]++;
+            }
             continue;
         }
         // The blended background items draw with the effects, before the veins (CaptureEffects).
