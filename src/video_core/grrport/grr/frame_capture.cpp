@@ -1462,20 +1462,159 @@ struct EffectEntry {
     u16 depth;
 };
 
-// The order FUN_006765e0 draws a list in: by group, then order, then depth, far first
-// (FUN_00678080); each group's depths made to fall; then by depth, far first, the order kept among
-// equal depths (FUN_00676bc0). The game's first sort keeps fully equal entries in their order in
-// lists of up to 32 items (an insertion sort), as this does in all.
+// FUN_00678080's order: by group, then order, then depth, far first.
+bool EffectBefore(const EffectEntry& a, const EffectEntry& b) {
+    if (a.group != b.group) {
+        return a.group < b.group;
+    }
+    if (a.order != b.order) {
+        return a.order < b.order;
+    }
+    return a.depth > b.depth;
+}
+
+bool EffectTied(const EffectEntry& a, const EffectEntry& b) {
+    return !EffectBefore(a, b) && !EffectBefore(b, a);
+}
+
+// Sorts the median of a, b and c to b.
+void EffectMedian(EffectEntry* a, EffectEntry* b, EffectEntry* c) {
+    if (EffectBefore(*b, *a)) {
+        std::swap(*a, *b);
+    }
+    if (EffectBefore(*c, *b)) {
+        std::swap(*b, *c);
+        if (EffectBefore(*b, *a)) {
+            std::swap(*a, *b);
+        }
+    }
+}
+
+// Moves the hole at `hole` of a heap of `bottom` entries to its bottom, then `value` up to where
+// it belongs.
+void EffectHeapHole(EffectEntry* first, ptrdiff_t hole, ptrdiff_t bottom, EffectEntry value) {
+    const ptrdiff_t top = hole;
+    ptrdiff_t child = 2 * hole + 2;
+    for (; child < bottom; child = 2 * child + 2) {
+        if (EffectBefore(first[child], first[child - 1])) {
+            child--;
+        }
+        first[hole] = first[child];
+        hole = child;
+    }
+    if (child == bottom) {
+        first[hole] = first[bottom - 1];
+        hole = bottom - 1;
+    }
+    for (ptrdiff_t parent = (hole - 1) / 2; top < hole && EffectBefore(first[parent], value);
+         parent = (hole - 1) / 2) {
+        first[hole] = first[parent];
+        hole = parent;
+    }
+    first[hole] = value;
+}
+
+// Splits [first, last) around a median guess: the entries tied with it gathered in the returned
+// span, those before it below and those after it above.
+std::pair<EffectEntry*, EffectEntry*> EffectPartition(EffectEntry* first, EffectEntry* last) {
+    EffectEntry* const mid = first + (last - first) / 2;
+    const ptrdiff_t span = last - 1 - first;
+    if (span > 40) {
+        const ptrdiff_t step = (span + 1) / 8;
+        EffectMedian(first, first + step, first + 2 * step);
+        EffectMedian(mid - step, mid, mid + step);
+        EffectMedian(last - 1 - 2 * step, last - 1 - step, last - 1);
+        EffectMedian(first + step, mid, last - 1 - step);
+    } else {
+        EffectMedian(first, mid, last - 1);
+    }
+    EffectEntry* pfirst = mid;
+    EffectEntry* plast = pfirst + 1;
+    while (first < pfirst && EffectTied(pfirst[-1], *pfirst)) {
+        pfirst--;
+    }
+    while (plast < last && EffectTied(*plast, *pfirst)) {
+        plast++;
+    }
+    EffectEntry* gfirst = plast;
+    EffectEntry* glast = pfirst;
+    for (;;) {
+        for (; gfirst < last; gfirst++) {
+            if (EffectBefore(*pfirst, *gfirst)) {
+                continue;
+            }
+            if (EffectBefore(*gfirst, *pfirst)) {
+                break;
+            }
+            std::swap(*plast++, *gfirst);
+        }
+        for (; first < glast; glast--) {
+            if (EffectBefore(glast[-1], *pfirst)) {
+                continue;
+            }
+            if (EffectBefore(*pfirst, glast[-1])) {
+                break;
+            }
+            std::swap(*--pfirst, glast[-1]);
+        }
+        if (glast == first && gfirst == last) {
+            return {pfirst, plast};
+        }
+        if (glast == first) {
+            if (plast != gfirst) {
+                std::swap(*pfirst, *plast);
+            }
+            plast++;
+            std::swap(*pfirst++, *gfirst++);
+        } else if (gfirst == last) {
+            std::swap(*--glast, *--pfirst);
+            std::swap(*pfirst, *--plast);
+        } else {
+            std::swap(*gfirst++, *--glast);
+        }
+    }
+}
+
+// FUN_00678080 step for step: it does not keep tied entries in their order past 32 entries, and
+// which way it turns them decides how effects that blend over each other stack (the gravity
+// storm's pale core).
+void EffectSortFirst(EffectEntry* first, EffectEntry* last, ptrdiff_t ideal) {
+    for (;;) {
+        if (last - first <= 32) {
+            // The game's insertion sort, which keeps tied entries in their order.
+            std::stable_sort(first, last, EffectBefore);
+            return;
+        }
+        if (ideal <= 0) {
+            const ptrdiff_t count = last - first;
+            for (ptrdiff_t hole = count / 2; hole > 0;) {
+                hole--;
+                EffectHeapHole(first, hole, count, first[hole]);
+            }
+            for (; last - first >= 2; last--) {
+                const EffectEntry value = last[-1];
+                last[-1] = first[0];
+                EffectHeapHole(first, 0, last - 1 - first, value);
+            }
+            return;
+        }
+        const auto [tied_first, tied_last] = EffectPartition(first, last);
+        ideal = ideal / 2 + ideal / 4;
+        if (tied_first - first < last - tied_last) {
+            EffectSortFirst(first, tied_first, ideal);
+            first = tied_last;
+        } else {
+            EffectSortFirst(tied_last, last, ideal);
+            last = tied_first;
+        }
+    }
+}
+
+// The order FUN_006765e0 draws a list in: FUN_00678080's order; each group's depths made to fall;
+// then by depth, far first, the order kept among equal depths (FUN_00676bc0).
 void SortEffects(std::span<EffectEntry> entries) {
-    std::ranges::stable_sort(entries, [](const EffectEntry& a, const EffectEntry& b) {
-        if (a.group != b.group) {
-            return a.group < b.group;
-        }
-        if (a.order != b.order) {
-            return a.order < b.order;
-        }
-        return a.depth > b.depth;
-    });
+    EffectSortFirst(entries.data(), entries.data() + entries.size(),
+                    static_cast<ptrdiff_t>(entries.size()));
     for (size_t i = 1; i < entries.size(); i++) {
         if (entries[i].group == entries[i - 1].group) {
             entries[i].depth = std::min(entries[i].depth, entries[i - 1].depth);
