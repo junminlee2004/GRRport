@@ -295,6 +295,16 @@ float Ease(float x) {
     return x * x * (3.0 - 2.0 * x);
 }
 
+// The Dither programs' cut: a material fading out (fade.x under 1) keeps the pixels the frame's
+// pattern, repeated over the screen by the light's ninth row, lets through.
+bool DitheredOut(vec4 fade) {
+    const float pattern =
+        texture(sampler2D(textures[nonuniformEXT(frame.dither.x)], linear_sampler),
+                gl_FragCoord.xy * frame.light[8].xy)
+            .r;
+    return fade.x < 1.0 && (fade.x < pattern ? fade.y : fade.z) <= 0.0;
+}
+
 // G_BG_GStone_fso: rows 0 to 3 its material (m0: the normal map's strength, the highlight's
 // strength and power, the ramp's reach; m1: where the ramp fades in, its scale, the copy's push,
 // where the copy fades in; m2.x the copy's scale; m3 the dither cut), then the view's turn
@@ -305,15 +315,8 @@ vec3 GStone() {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec4 m1 = PixelRow(1u, vec4(0.0));
     const vec4 m2 = PixelRow(2u, vec4(0.0));
-    const vec4 m3 = PixelRow(3u, vec4(1.0));
-    if (m3.x < 1.0) {
-        const float pattern =
-            texture(sampler2D(textures[nonuniformEXT(frame.dither.x)], linear_sampler),
-                    gl_FragCoord.xy * frame.light[8].xy)
-                .r;
-        if ((m3.x < pattern ? m3.y : m3.z) <= 0.0) {
-            discard;
-        }
+    if (DitheredOut(PixelRow(3u, vec4(1.0)))) {
+        discard;
     }
     const vec2 lean =
         2.0 * texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), uv).xy -
@@ -374,10 +377,12 @@ void main() {
     // A leaf (G_BG_Leaf_PT_fso, G_BG_Leaf_PT_PL_fso): cut where its texture's sum of colours is
     // under the material's first alpha, then the texture times the material's colour under the
     // material's own light, the point lights whatever their angle, and the sun in its shadow; alpha
-    // 1.
+    // 1. Its Dither programs (G_BG_Leaf_PT_Dither_fso and the PL one) fade by the third row.
     if ((flags & DrawLeaf) != 0u) {
         const vec4 m0 = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
-        if (m0.w > base.r + base.g + base.b) {
+        if (m0.w > base.r + base.g + base.b ||
+            (((flags >> DrawVariantShift) & VariantDither) != 0u &&
+             DitheredOut(PixelRow(2u, vec4(1.0))))) {
             discard;
         }
         vec3 light = PixelRow(1u, vec4(1.0)).rgb;
@@ -456,17 +461,9 @@ void main() {
                       : !vblend && base.a < 0.5 && !opaque) {
         discard;
     }
-    // The Dither programs: a material fading out (its fourth row's x under 1) keeps the pixels
-    // the frame's pattern, repeated over the screen by the light's ninth row, lets through.
-    if ((variant & VariantDither) != 0u) {
-        const vec4 fade = PixelRow(3u, vec4(1.0));
-        const float pattern =
-            texture(sampler2D(textures[nonuniformEXT(frame.dither.x)], linear_sampler),
-                    gl_FragCoord.xy * frame.light[8].xy)
-                .r;
-        if (fade.x < 1.0 && (fade.x < pattern ? fade.y : fade.z) <= 0.0) {
-            discard;
-        }
+    // The Dither programs fade by the fourth row.
+    if ((variant & VariantDither) != 0u && DitheredOut(PixelRow(3u, vec4(1.0)))) {
+        discard;
     }
     // The side of the surface the camera sees: the face's normal turned to the eye, and the
     // vertex's normal turned with it, as the game turns the normal of a back face.

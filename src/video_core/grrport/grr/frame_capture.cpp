@@ -455,6 +455,9 @@ constexpr u64 LeafClass = 0x1ac6ee0;
 constexpr u64 LeafPrograms = 0x80;
 constexpr u32 LeafPointLit = 1;
 constexpr u32 LeafWind = 4;
+constexpr u32 LeafDither = 8;
+// G_BG_Main's variant bit for its Dither programs, which a leaf's draw sets for its own.
+constexpr u32 VariantDither = 16;
 // A leaf record's rows the wind variants read: its first two (the bend's terms, then the wind's
 // direction in the world and its strength) and World's three rotation rows.
 constexpr u64 LeafWindRow = 0x10;
@@ -1021,9 +1024,10 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     Extra extra{.flags =
                     pixel.count == Scene::GlowRows && layout.transform ? Scene::DrawTransform : 0u};
     if (layout.vtable == LeafClass) {
+        const u8 programs = Read<u8>(item + LeafPrograms);
         extra.flags |=
-            Scene::DrawLeaf |
-            ((Read<u8>(item + LeafPrograms) & LeafPointLit) != 0 ? Scene::DrawLights : 0u);
+            Scene::DrawLeaf | ((programs & LeafPointLit) != 0 ? Scene::DrawLights : 0u) |
+            ((programs & LeafDither) != 0 ? VariantDither << Scene::DrawVariantShift : 0u);
     }
     extra.flags |= CullsBack(category, Read<u16>(item + ItemVariant)) ? Scene::DrawCull : 0u;
     const u32 first_draw = header.draws;
