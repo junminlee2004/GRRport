@@ -2007,6 +2007,7 @@ bool Thread::CreateTargets() {
                                .pImageInfo = &copy_info},
     };
     d.device.updateDescriptorSets(frame_writes, {}, d.dispatch);
+    Particles::BindCopy(scene_copy.view);
     const std::array views{scene_colour.view, scene_mask.view, depth.view};
     scene_framebuffer = d.device
                             .createFramebuffer(
@@ -2539,19 +2540,24 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     for (u32 l = 0; l < Scene::LateEffects; l++) {
         // The particles after the effects drawn after the transparents (FUN_00428de0's order).
         if (l == 2 && header.particle_draws != 0) {
-            Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset);
+            Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset,
+                              Scene::ParticlePlain);
             if (header.effects[l].count != 0) {
                 BindMeshes(cmd, packet, constants);
             }
         }
-        // The distortion after the particles: the first items with the frame before's copy of
-        // the scene, when it made one; then the scene copied, the others with this frame's. A
-        // frame that needs none makes no copy.
+        // The distortion after the particles: the first items and particles with the frame
+        // before's copy of the scene, when it made one; then the scene copied, the others with
+        // this frame's. A frame that needs none makes no copy.
         if (l == 2) {
             if (header.scene_copy != 0) {
                 BindMeshes(cmd, packet, constants);
                 for (u32 i = 0; scene_copy_valid && i < header.first_distortion_draws; i++) {
                     distort(0);
+                }
+                if (scene_copy_valid) {
+                    Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset,
+                                      Scene::ParticleDistortionBefore);
                 }
                 cmd.endRenderPass(dl);
                 CopyScene(cmd);
@@ -2559,6 +2565,9 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 BindMeshes(cmd, packet, constants);
                 distort(1);
                 distort(2);
+                Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset,
+                                  Scene::ParticleDistortion);
+                BindMeshes(cmd, packet, constants);
             }
             scene_copy_valid = header.scene_copy != 0;
         }

@@ -9,7 +9,7 @@ struct Draw {
     uint constants;
     uint texture;
     uint sampler_bits;
-    uint alpha_step;
+    uint program;
     uint blend;
     float scale;
 };

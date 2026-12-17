@@ -339,19 +339,26 @@ inline constexpr u32 MaskHeight = 544;
 /// the particle data (ParticleVertexWords each: the position and the z offset as 4 floats, the
 /// colour as 4 snorm 16-bit values, the texture coordinates as 2 floats), the word of its
 /// vertex constants (u_mvp, u_param0 and u_zoffset: ParticleConstantWords floats), its texture's
-/// descriptor and sampler bits (ScreenSampler*), whether its pixel program steps the alpha
-/// (JfParticle_AS_fso), its blend (ParticleBlend*) and the pixel programs' colour scale.
+/// descriptor and sampler bits (ScreenSampler*), its pixel program (Particle*), its blend
+/// (ParticleBlend*) and the pixel programs' colour scale.
 struct ParticleDraw {
     u32 quads;
     u32 vertices;
     u32 constants;
     u32 texture;
     u32 sampler;
-    u32 alpha_step;
+    u32 program;
     u32 blend;
     float scale;
 };
 static_assert(sizeof(ParticleDraw) == 32);
+/// The particles' pixel programs: JfParticle_fso, JfParticle_AS_fso (the alpha stepped), and
+/// JfParticle_Distortion_fso from the particle system's lists at +0xa0 (FUN_00672ea0, after the
+/// scene's copy) and +0x80 (FUN_00673a30, with the frame before's copy).
+inline constexpr u32 ParticlePlain = 0;
+inline constexpr u32 ParticleAlphaStep = 1;
+inline constexpr u32 ParticleDistortion = 2;
+inline constexpr u32 ParticleDistortionBefore = 3;
 inline constexpr u32 ParticleVertexWords = 8;
 inline constexpr u32 ParticleConstantWords = 24;
 /// The particles' blends (FUN_006a63c0 by the emitter's mode, its tables at 0x13c66a0 and

@@ -27,6 +27,6 @@ void main() {
     const vec4 texel =
         texture(sampler2D(textures[nonuniformEXT(d.texture)], samplers[d.sampler_bits & 3u]), uv);
     const float alpha =
-        d.alpha_step != 0u ? (texel.a >= colour.a ? 1.0 : 0.0) : texel.a * colour.a;
+        d.program == 1u ? (texel.a >= colour.a ? 1.0 : 0.0) : texel.a * colour.a;
     target = vec4((texel.rgb * colour.rgb + added) * d.scale, alpha);
 }

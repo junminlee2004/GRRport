@@ -10,6 +10,7 @@
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/particles.h"
+#include "video_core/grrport/grr/shaders/grr_particle_distortion_frag.h"
 #include "video_core/grrport/grr/shaders/grr_particle_frag.h"
 #include "video_core/grrport/grr/shaders/grr_particle_vert.h"
 #include "video_core/grrport/grr/textures.h"
@@ -23,16 +24,22 @@ namespace {
 // device wrapper's indexed draw, FUN_004142c0(device, primitive, first index, count, instances),
 // which draws nothing while +0xb98 is set.
 constexpr Hooks::Entry Pass{0x6a6570, 6, Hooks::FramePrologue};
+// The distortion particles' draw, FUN_006a6830(system, packet, list): the list at the system's
+// +0xa0 after the scene's copy (FUN_006a6a20), +0x80 with the frame before's (FUN_006a6820).
+constexpr Hooks::Entry DistortionPass{0x6a6830, 6, Hooks::FramePrologue};
+constexpr u64 DistortionList = 0xa0;
+constexpr u64 DistortionListBefore = 0x80;
 constexpr Hooks::Entry DrawIndexed{0x4142c0, 6, Hooks::FramePrologue};
 constexpr u64 ImageBase = 0x400000;
 // The device's state as Screen reads it: CB_BLEND0_CONTROL, the index buffer object, the vertex
-// binding and its V#s, slot 0's texture object and S#, the programs.
+// binding and its V#s, the texture objects and S#s by slot, the programs.
 constexpr u64 DeviceBlend = 0x180;
 constexpr u64 DeviceIndexBuffer = 0x250;
 constexpr u64 DeviceVertexBinding = 0x258;
 constexpr u64 BindingSharps = 0x18;
 constexpr u64 DeviceTextures = 0x4f8;
 constexpr u64 DeviceSamplers = 0xa84;
+constexpr u64 SamplerBytes = 16;
 constexpr u64 DeviceVertexProgram = 0xb88;
 constexpr u64 DevicePixelProgram = 0xb90;
 constexpr u64 DeviceNoDraw = 0xb98;
@@ -102,9 +109,11 @@ u64 g_module_base = 0;
 u8* g_slot = nullptr;
 Scene::Header* g_header = nullptr;
 bool g_active = false;
-// The two pixel programs met, and whether each steps the alpha (JfParticle_AS_fso).
-std::array<u64, 2> g_pixel_programs{};
-std::array<bool, 2> g_alpha_step{};
+// The distortion pass's list (Scene::ParticleDistortion*), while it draws.
+u32 g_distortion = 0;
+// The three pixel programs met, and each one's Scene::Particle*.
+std::array<u64, 3> g_pixel_programs{};
+std::array<u32, 3> g_program_kinds{};
 // Since the last report.
 u32 g_frames = 0;
 std::array<u32, LostReasons> g_lost{};
@@ -125,23 +134,28 @@ std::string_view Name(u64 program) {
     return {text, strnlen(text, MaxNameBytes)};
 }
 
-// Whether the pixel program is one of JfParticle's two drawn here, and whether it steps the alpha.
-bool PixelProgram(u64 program, bool& alpha_step) {
+// Whether the pixel program is one of JfParticle's three drawn here, and its Scene::Particle*.
+bool PixelProgram(u64 program, u32& kind) {
     for (u32 i = 0; i < g_pixel_programs.size(); i++) {
         if (g_pixel_programs[i] == program) {
-            alpha_step = g_alpha_step[i];
+            kind = g_program_kinds[i];
             return true;
         }
     }
     const std::string_view name = Name(program);
-    if (name != "JfParticle_fso" && name != "JfParticle_AS_fso") {
+    if (name == "JfParticle_fso") {
+        kind = Scene::ParticlePlain;
+    } else if (name == "JfParticle_AS_fso") {
+        kind = Scene::ParticleAlphaStep;
+    } else if (name == "JfParticle_Distortion_fso") {
+        kind = Scene::ParticleDistortion;
+    } else {
         return false;
     }
-    alpha_step = name == "JfParticle_AS_fso";
     for (u32 i = 0; i < g_pixel_programs.size(); i++) {
         if (g_pixel_programs[i] == 0) {
             g_pixel_programs[i] = program;
-            g_alpha_step[i] = alpha_step;
+            g_program_kinds[i] = kind;
             break;
         }
     }
@@ -180,11 +194,15 @@ u32 Append(u64 address, u64 bytes) {
 Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
     Scene::Header& header = *g_header;
     const u64 vertex_program = Read<u64>(device + DeviceVertexProgram);
-    bool alpha_step = false;
+    u32 program = 0;
     if (vertex_program != Global(VertexProgram) ||
-        !PixelProgram(Read<u64>(device + DevicePixelProgram), alpha_step)) {
+        !PixelProgram(Read<u64>(device + DevicePixelProgram), program) ||
+        (program == Scene::ParticleDistortion) != (g_distortion != 0)) {
         return LostProgram;
     }
+    // The distortion's map is in slot 1, the scene's copy in slot 0 (FUN_006a6830).
+    const u64 slot = program == Scene::ParticleDistortion ? 1 : 0;
+    program = program == Scene::ParticleDistortion ? g_distortion : program;
     if ((primitive & 0x3f) != TriangleList || count == 0 || first % QuadIndexCount != 0 ||
         count % QuadIndexCount != 0 ||
         Read<u64>(device + DeviceIndexBuffer) != Global(QuadIndices)) {
@@ -213,11 +231,14 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
         Read<u64>(vertex_program + ProgramBlockData) == 0) {
         return LostConstants;
     }
-    const u32 texture = Textures::Find(Read<u64>(device + DeviceTextures));
+    const u32 texture = Textures::Find(Read<u64>(device + DeviceTextures + slot * 8));
     if (texture == 0) {
         return LostTexture;
     }
-    const auto found = std::ranges::find(BlendControls, Read<u32>(device + DeviceBlend));
+    // The distortion blends as FUN_00672ea0 and FUN_00673a30 set it (its pipeline in Create).
+    const auto found = g_distortion != 0
+                           ? BlendControls.begin()
+                           : std::ranges::find(BlendControls, Read<u32>(device + DeviceBlend));
     if (found == BlendControls.end()) {
         return LostBlend;
     }
@@ -227,7 +248,7 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
             Scene::ParticleWords) {
         return LostRoom;
     }
-    const auto words = Read<std::array<u32, 3>>(device + DeviceSamplers);
+    const auto words = Read<std::array<u32, 3>>(device + DeviceSamplers + slot * SamplerBytes);
     const Scene::ParticleDraw draw{
         .quads = quads,
         .vertices = Append(position.base + u64{first_vertex} * VertexBytes, vertex_words * 4ull),
@@ -238,7 +259,7 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
             ((words[0] & SamplerClampX) != 0 ? Scene::ScreenSamplerClamp : 0u) |
             (((words[2] >> SamplerMagShift) & SamplerFilterMask) == 0 ? Scene::ScreenSamplerPoint
                                                                       : 0u),
-        .alpha_step = alpha_step ? 1u : 0u,
+        .program = program,
         .blend = static_cast<u32>(found - BlendControls.begin()),
         .scale = Read<float>(Global(ColourScale)),
     };
@@ -252,6 +273,19 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
 void PS4_SYSV_ABI OnPass(u32, const Hooks::Registers*, u64) {
     g_active = g_slot != nullptr;
     g_quads = 0;
+}
+
+void PS4_SYSV_ABI OnDistortionPass(u32, const Hooks::Registers* registers, u64) {
+    const u64 list = registers->rdx - registers->rdi;
+    g_distortion = list == DistortionList         ? Scene::ParticleDistortion
+                   : list == DistortionListBefore ? Scene::ParticleDistortionBefore
+                                                  : 0;
+    g_active = g_slot != nullptr && g_distortion != 0;
+}
+
+void PS4_SYSV_ABI OnDistortionPassEnd(u32, const Hooks::Arguments*, u64) {
+    g_active = false;
+    g_distortion = 0;
 }
 
 void Report() {
@@ -304,6 +338,7 @@ vk::DescriptorSet g_set;
 vk::PipelineLayout g_layout;
 std::array<vk::Sampler, 4> g_samplers{};
 std::array<vk::Pipeline, Scene::ParticleBlends> g_pipelines{};
+vk::Pipeline g_distortion_pipeline;
 
 // The game's blend factors and functions (CB_BLEND0_CONTROL's) as Vulkan's.
 vk::BlendFactor Factor(u32 factor) {
@@ -322,7 +357,23 @@ vk::BlendOp Operation(u32 function) {
     return operations[function];
 }
 
-vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, u32 control,
+// A blend as CB_BLEND0_CONTROL holds it.
+vk::PipelineColorBlendAttachmentState Attachment(u32 control) {
+    return {
+        .blendEnable = VK_TRUE,
+        .srcColorBlendFactor = Factor(control & 0x1f),
+        .dstColorBlendFactor = Factor((control >> 8) & 0x1f),
+        .colorBlendOp = Operation((control >> 5) & 7),
+        .srcAlphaBlendFactor = Factor((control >> 16) & 0x1f),
+        .dstAlphaBlendFactor = Factor((control >> 24) & 0x1f),
+        .alphaBlendOp = Operation((control >> 21) & 7),
+        .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+    };
+}
+
+vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
+                            const vk::PipelineColorBlendAttachmentState& attachment,
                             vk::RenderPass pass) {
     const auto& dl = g_device->dispatch;
     const std::array stages{
@@ -347,17 +398,6 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
         .depthTestEnable = VK_TRUE,
         .depthWriteEnable = VK_FALSE,
         .depthCompareOp = vk::CompareOp::eLessOrEqual,
-    };
-    const vk::PipelineColorBlendAttachmentState attachment{
-        .blendEnable = VK_TRUE,
-        .srcColorBlendFactor = Factor(control & 0x1f),
-        .dstColorBlendFactor = Factor((control >> 8) & 0x1f),
-        .colorBlendOp = Operation((control >> 5) & 7),
-        .srcAlphaBlendFactor = Factor((control >> 16) & 0x1f),
-        .dstAlphaBlendFactor = Factor((control >> 24) & 0x1f),
-        .alphaBlendOp = Operation((control >> 21) & 7),
-        .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
     };
     const vk::PipelineColorBlendStateCreateInfo blend_state{.attachmentCount = 1,
                                                             .pAttachments = &attachment};
@@ -389,8 +429,8 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
     return pipeline;
 }
 
-// The set the programs read: the draws and the data (both at the packet's offset), and the
-// samplers by ScreenSampler bits.
+// The set the programs read: the draws and the data (both at the packet's offset), the samplers
+// by ScreenSampler bits and the scene's copy (BindCopy).
 bool CreateSet() {
     const auto& d = *g_device;
     const auto& dl = d.dispatch;
@@ -400,6 +440,8 @@ bool CreateSet() {
         vk::DescriptorSetLayoutBinding{1, vk::DescriptorType::eStorageBufferDynamic, 1,
                                        vk::ShaderStageFlagBits::eVertex},
         vk::DescriptorSetLayoutBinding{2, vk::DescriptorType::eSampler, 4,
+                                       vk::ShaderStageFlagBits::eFragment},
+        vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eSampledImage, 1,
                                        vk::ShaderStageFlagBits::eFragment},
     };
     g_set_layout =
@@ -411,6 +453,7 @@ bool CreateSet() {
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
         vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 4},
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 1},
     };
     g_pool = d.device
                  .createDescriptorPool({.maxSets = 1,
@@ -449,7 +492,10 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     };
     if (!ok(Hooks::ObserveEntry(module_base, Pass, c, capacity, &OnPass, 0)) ||
         !ok(Hooks::ObserveReturn(module_base, Pass, c, capacity, &OnPassEnd, 0)) ||
-        !ok(Hooks::ObserveEntry(module_base, DrawIndexed, c, capacity, &OnDraw, 0))) {
+        !ok(Hooks::ObserveEntry(module_base, DrawIndexed, c, capacity, &OnDraw, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, DistortionPass, c, capacity, &OnDistortionPass, 0)) ||
+        !ok(Hooks::ObserveReturn(module_base, DistortionPass, c, capacity, &OnDistortionPassEnd,
+                                 0))) {
         LOG_ERROR(Render_Vulkan, "GRRport: the particle pass is not the expected code");
         return false;
     }
@@ -479,6 +525,19 @@ void Rebind(vk::Buffer ring) {
                                .pBufferInfo = &data},
     };
     g_device->device.updateDescriptorSets(writes, {}, g_device->dispatch);
+}
+
+void BindCopy(vk::ImageView copy) {
+    const vk::DescriptorImageInfo info{
+        .imageView = copy,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const vk::WriteDescriptorSet write{.dstSet = g_set,
+                                       .dstBinding = 3,
+                                       .descriptorCount = 1,
+                                       .descriptorType = vk::DescriptorType::eSampledImage,
+                                       .pImageInfo = &info};
+    g_device->device.updateDescriptorSets(write, {}, g_device->dispatch);
 }
 
 bool Create(const Device& device, vk::RenderPass overlay_pass) {
@@ -522,20 +581,42 @@ bool Create(const Device& device, vk::RenderPass overlay_pass) {
     }
     const vk::ShaderModule vertex = CreateModule(*g_device, GRR_PARTICLE_VERT);
     const vk::ShaderModule fragment = CreateModule(*g_device, GRR_PARTICLE_FRAG);
-    bool built = vertex && fragment;
+    const vk::ShaderModule distortion = CreateModule(*g_device, GRR_PARTICLE_DISTORTION_FRAG);
+    bool built = vertex && fragment && distortion;
     for (u32 blend = 0; built && blend < Scene::ParticleBlends; blend++) {
-        g_pipelines[blend] = CreatePipeline(vertex, fragment, BlendControls[blend], overlay_pass);
+        g_pipelines[blend] =
+            CreatePipeline(vertex, fragment, Attachment(BlendControls[blend]), overlay_pass);
         built = static_cast<bool>(g_pipelines[blend]);
+    }
+    // Over the scene by the alpha, the scene's alpha kept (FUN_00672ea0's blend 4, 5, 0, 1).
+    if (built) {
+        g_distortion_pipeline = CreatePipeline(
+            vertex, distortion,
+            {
+                .blendEnable = VK_TRUE,
+                .srcColorBlendFactor = vk::BlendFactor::eSrcAlpha,
+                .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+                .colorBlendOp = vk::BlendOp::eAdd,
+                .srcAlphaBlendFactor = vk::BlendFactor::eZero,
+                .dstAlphaBlendFactor = vk::BlendFactor::eOne,
+                .alphaBlendOp = vk::BlendOp::eAdd,
+                .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                                  vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+            },
+            overlay_pass);
+        built = static_cast<bool>(g_distortion_pipeline);
     }
     device.device.destroyShaderModule(vertex, nullptr, dl);
     device.device.destroyShaderModule(fragment, nullptr, dl);
+    device.device.destroyShaderModule(distortion, nullptr, dl);
     if (!built) {
         LOG_ERROR(Render_Vulkan, "GRRport: no pipelines for the particles");
     }
     return built;
 }
 
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset) {
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
+            u32 program) {
     if (header.particle_draws == 0 || header.particle_draws > Scene::MaxParticleDraws) {
         return;
     }
@@ -547,13 +628,18 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
     std::array<Scene::ParticleDraw, Scene::MaxParticleDraws> draws;
     std::memcpy(draws.data(), slot + header.layout.particle_draws,
                 header.particle_draws * sizeof(Scene::ParticleDraw));
+    const bool distortion = program != Scene::ParticlePlain;
+    if (distortion) {
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_distortion_pipeline, dl);
+    }
     u32 bound = Scene::ParticleBlends;
     for (u32 i = 0; i < header.particle_draws; i++) {
         const Scene::ParticleDraw& draw = draws[i];
-        if (draw.blend >= Scene::ParticleBlends) {
+        if (draw.blend >= Scene::ParticleBlends ||
+            (distortion ? draw.program != program : draw.program > Scene::ParticleAlphaStep)) {
             continue;
         }
-        if (draw.blend != bound) {
+        if (!distortion && draw.blend != bound) {
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_pipelines[draw.blend], dl);
             bound = draw.blend;
         }

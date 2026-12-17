@@ -31,8 +31,13 @@ bool Create(const Device& device, vk::RenderPass overlay_pass);
 /// Render thread: points the particles' set at ring.
 void Rebind(vk::Buffer ring);
 
-/// Render thread, inside the pass over the scene with its viewport set: the packet's particles,
-/// at offset in the ring. Leaves its own pipeline and sets bound.
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset);
+/// Render thread: points the distortion particles at the scene's half-size copy.
+void BindCopy(vk::ImageView copy);
+
+/// Render thread, inside the pass over the scene with its viewport set: the packet's particles
+/// of program (Scene::ParticlePlain for both of JfParticle's plain programs, or a distortion
+/// list), at offset in the ring. Leaves its own pipeline and sets bound.
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
+            u32 program);
 
 } // namespace GrrPort::Grr::Particles
