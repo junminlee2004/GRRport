@@ -425,6 +425,10 @@ constexpr std::array<u64, 2> GStoneClasses{0x1ac6e50, 0x1ac6e80};
 constexpr u32 GStoneViewRow = 3;
 constexpr u32 GStoneWorldViewProjRow = 6;
 constexpr u64 GStoneNormalMap = 0x80;
+// The Lambert items (categories 0x05 and 0x06, GfxMaterialLambert_vso and its Skin): their
+// setter (FUN_00461860) writes only their World * ViewProj, the second matrix, which is all their
+// vertex programs read for the position.
+constexpr std::array<u32, 2> LambertCategories{0x05, 0x06};
 // The Z prepass category, whose items repeat opaque items of other categories (FUN_006537f0).
 constexpr u32 PrepassCategory = 0x42;
 // The categories no pass of the frame (FUN_00428de0) draws: no pass tests their keys, and their
@@ -2463,6 +2467,13 @@ void Capture(u64 packet, u64 renderer) {
         } else if (character && IsWorldViewProj(character_wvp, inverse, position)) {
             header.character_layout++;
             world_view_proj = character_wvp;
+        } else if (two &&
+                   std::ranges::find(LambertCategories, category) != LambertCategories.end()) {
+            header.wvp_only++;
+            world_view_proj = second;
+            if (!IsWorldViewProj(second, inverse, position)) {
+                position = {};
+            }
         } else if (category == SkyCategory || category == CloudCategory) {
             // The sky's and the clouds' programs read their World * ViewProj and nothing of the
             // frame's: while the camera moves, theirs is not the frame's view-projection's, and
