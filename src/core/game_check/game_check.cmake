@@ -15,6 +15,7 @@ cmrc_add_resource_library(grrport-patches
     ALIAS res::grrport_patches
     NAMESPACE grrport_patches
     src/resources/patches/GravityRushRemastered-Orbis.xml
+    src/resources/patches/frame_rate/pacing_comic.lua
     src/resources/patches/frame_rate/pacing_data.lua
     src/resources/patches/frame_rate/pacing_wait.lua)
 target_link_libraries(grrport PRIVATE res::grrport_patches)

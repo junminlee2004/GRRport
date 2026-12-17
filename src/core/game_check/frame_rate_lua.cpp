@@ -29,7 +29,8 @@ struct File {
     std::string_view name;
     u64 address;
     size_t size;
-    /// FNV-1a 64 of version 01.00's text, and of the rewritten text the patch generator made.
+    /// FNV-1a 64 of version 01.00's text, and of the rewritten text the patch generator's minify
+    /// and this code make.
     u64 stock_hash;
     u64 patched_hash;
     /// GRRport's code, added after the game's.
@@ -41,6 +42,8 @@ struct File {
 constexpr std::array Files{
     File{"/Common/Layout.lua", 0x19e8600, 2235, 0x2c1525fcff48420d, 0x77d66de2c8fe2f9d,
          "src/resources/patches/frame_rate/pacing_data.lua", false},
+    File{"/Common/Math.lua", 0x19e8ec0, 3844, 0xfd9bc36ea2edc8cc, 0xa13a0ff3cf6d3dd7,
+         "src/resources/patches/frame_rate/pacing_comic.lua", false},
     File{"/Sandbox/Init.lua", 0x19ea470, 4245, 0xf0912809eea1cd34, 0xdf8667ab18dd5233,
          "src/resources/patches/frame_rate/pacing_wait.lua", true},
 };
