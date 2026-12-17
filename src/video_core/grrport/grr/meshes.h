@@ -28,9 +28,11 @@ inline constexpr u64 IndexBytes = 64_MB;
 /// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
 /// and their weights in 255ths (zeros for other meshes), the first texture coordinates and the
 /// second (the first again for a mesh without them), the normal in 127ths (zeros for a mesh
-/// without normals), the colour in 255ths (white for a mesh without colours, or with colours in a
-/// format other than 8_8_8_8 UNORM), and the tangent and binormal in 127ths (zeros for a mesh
-/// without them). Indices are 32 bits each.
+/// without normals) and the position's fourth value (1 where its format has three; the
+/// characters' contour shells split a triangle's edge only where it is above 0), the colour in
+/// 255ths (white for a mesh without colours, or with colours in a format other than 8_8_8_8 UNORM),
+/// and the tangent and binormal in 127ths (zeros for a mesh without them). Indices are 32 bits
+/// each.
 struct Vertex {
     std::array<float, 3> position;
     std::array<u8, 4> bones;

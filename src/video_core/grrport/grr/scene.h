@@ -24,7 +24,8 @@ static_assert(sizeof(Marker) == 16);
 /// clip space with depth from -w to w), its queue category and flags, the descriptor of its
 /// texture, for a skinned mesh the first row of its bones in the frame's bone rows and their count
 /// (NoBones for others), for a contour shell the plane and the two widths of its push and the alpha
-/// of its texture under which it is cut, the depth k of a sky or cloud draw (DrawFixedDepth), the
+/// of its texture under which it is cut and in fixed_depth the curve of its geometry program's
+/// split (0 for none), the depth k of a sky or cloud draw (DrawFixedDepth), the
 /// first row of its item's pixel constants in the frame's pixel rows and their count (NoConstants
 /// without), and a contour shell's colour in four half floats, read as instance attributes.
 struct Draw {
@@ -541,6 +542,9 @@ struct Header {
     /// The enemies' contour shells (G_EN_Contour, category 0x3f), which the opaque pass draws
     /// after the bodies of category 0x24, their front faces culled.
     CommandRange enemy_contours;
+    /// The characters' contour shells (G_CH_Contour, category 0x1e), drawn with their geometry
+    /// program where the GPU has geometry shaders.
+    CommandRange contours;
     /// The distortion items (G_EF_Distortion), drawn after the particles: category 0x21's with
     /// the half-size copy of the scene the frame before made (FUN_00673a30), then, the scene
     /// copied, category 0x20's and the refraction items of category 0x22 with this frame's

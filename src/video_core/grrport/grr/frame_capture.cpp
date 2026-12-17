@@ -204,7 +204,8 @@ static_assert(std::ranges::is_sorted(MeshItemClasses, {}, &MeshItemClass::vtable
 // scale times the plane at +0x90, and times the widths at +0x7c and +0x80. Its pixel shader draws
 // the colour of its pixel constants (+0x60) times their alpha; the first class's
 // (G_CH_Contour_PT_fso) only where its texture's alpha reaches the first value of its second pixel
-// constants (+0xb8).
+// constants (+0xb8). Their geometry programs (G_CH_Contour_gso, G_CH_Contour_PT_gso) split each
+// triangle in four when vertex constant 25 is not 0, by the curve in constant 24 (Scene::Draw).
 constexpr std::array<u64, 3> ContourClasses{0x1ac70a0, 0x1ac7100, 0x1ac7130};
 constexpr u64 CutContourClass = 0x1ac70a0;
 constexpr u64 ContourScale = 0x78;
@@ -212,6 +213,8 @@ constexpr u64 ContourWidths = 0x7c;
 constexpr u64 ContourPlane = 0x90;
 constexpr u64 ItemPixelConstants = 0x60;
 constexpr u64 ContourCutConstants = 0xb8;
+constexpr u64 ContourSplit = 24 * sizeof(float);
+constexpr u32 ContourCategory = 0x1e;
 // The pixel constants a frame copies for one item, at most: a constant buffer's 64 KB.
 constexpr u32 MaxItemPixelRows = 64 * 1024 / 16;
 // The character classes (categories 0x1c and 0x1d, G_CH_Main_2): their pixel shaders take their
@@ -708,8 +711,10 @@ bool ReadPixelConstants(u64 item, u64 offset, u64 block, u64 overflow,
     return true;
 }
 
-// The flags of an item's draw and, for a contour shell, its push, colour and cut.
-Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overflow) {
+// The flags of an item's draw and, for a contour shell, its push, colour, cut and split; the
+// item's vertex constants are size bytes at address.
+Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overflow, u64 address,
+                u32 size) {
     Extra extra;
     if (std::ranges::find(CharacterClasses, item_class.vtable) != CharacterClasses.end()) {
         extra.flags = Scene::DrawOpaque;
@@ -740,6 +745,10 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
     if (item_class.vtable == CutContourClass &&
         ReadPixelConstants(item, ContourCutConstants, block, overflow, cut)) {
         extra.contour_cut = cut[0];
+    }
+    if (size >= ContourSplit + 2 * sizeof(float) &&
+        Read<float>(address + ContourSplit + sizeof(float)) != 0.0f) {
+        extra.fixed_depth = Read<float>(address + ContourSplit);
     }
     return extra;
 }
@@ -926,7 +935,8 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
     Scene::Header& header = out.header;
     if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
         (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
-        (category == CloudCategory && !Extend(header.clouds, header.commands))) {
+        (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
+        (category == ContourCategory && !Extend(header.contours, header.commands))) {
         header.scattered_commands++;
     }
     WriteCommand(out, range, first_draw);
@@ -1088,7 +1098,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
         return;
     }
     const u32 texture = FindItemTexture(item, category, *item_class);
-    Extra extra = FindExtra(item, *item_class, block, overflow);
+    Extra extra = FindExtra(item, *item_class, block, overflow, 0, 0);
     CaptureVariant(item, category, extra);
     const PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
     const u32 first_draw = header.draws;
@@ -1771,7 +1781,7 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
     if (!FindMeshRange(item, header, range)) {
         return false;
     }
-    Extra extra = FindExtra(item, *item_class, block, overflow);
+    Extra extra = FindExtra(item, *item_class, block, overflow, address, size);
     CaptureVariant(item, category, extra);
     PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
     if (item_class->vtable == BlendedCharacterClass) {
@@ -2362,7 +2372,7 @@ void Capture(u64 packet, u64 renderer) {
             } else if (FindMeshRange(item, header, range)) {
                 const u32 first_draw = header.draws;
                 const u32 texture = FindItemTexture(item, category, *item_class);
-                Extra extra = FindExtra(item, *item_class, block, overflow);
+                Extra extra = FindExtra(item, *item_class, block, overflow, address, size);
                 CaptureVariant(item, category, extra);
                 PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
                 if ((extra.flags & Scene::DrawOpaque) != 0) {

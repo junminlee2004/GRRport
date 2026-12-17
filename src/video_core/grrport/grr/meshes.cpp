@@ -166,6 +166,19 @@ std::array<float, 3> ReadPosition(const Sharp& position, u32 v) {
     return Read<std::array<float, 3>>(address);
 }
 
+// The fourth value of vertex v's position as the vertex programs read it: 1 where the format has
+// three.
+float ReadPositionW(const Sharp& position, u32 v) {
+    const u64 address = position.base + u64{v} * position.stride;
+    if (position.data_format == Data16x4) {
+        return HalfToFloat(Read<u16>(address + 6));
+    }
+    if (position.data_format == Data32x4 && position.stride >= 16) {
+        return Read<float>(address + 12);
+    }
+    return 1.0f;
+}
+
 // Whether a position or normal is in a format the renderer reads; bytes is the size of one.
 bool VectorFormat(const Sharp& sharp, u32& bytes) {
     bytes = sharp.data_format == Data16x4 ? 8 : 12;
@@ -490,6 +503,8 @@ void Register(u64 mesh) {
             .binormal = has_tangents ? ReadNormal(binormal, v) : std::array<s8, 4>{},
         };
         vertex.texcoord1 = has_texcoord1 ? ReadTexcoord(texcoord1, v, scale1) : vertex.texcoord;
+        vertex.normal[3] = static_cast<s8>(
+            std::lround(std::clamp(ReadPositionW(position, v), -1.0f, 1.0f) * 127.0f));
         if (skinned && !ReadVertexSkin(skin, v, vertex.bones, vertex.weights)) {
             no_skin[v] = 1;
             vertex.bones = {};

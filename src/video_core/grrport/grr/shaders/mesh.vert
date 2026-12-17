@@ -9,7 +9,8 @@
 // pushed out along its normals as the game's contour vertex shaders do (G_CH_Contour_Export_vso,
 // G_CH_Contour_Export_Skin_vso). A sky or cloud draw goes at its fixed depth k, as the game's
 // G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it. A leaf may bend
-// in the wind (G_BG_Leaf_Wind_vso).
+// in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a contour shell's geometry program
+// (contour.geom) also takes the vertex in the mesh's space.
 
 layout(push_constant) uniform Constants {
     // The inverse of the game's view-projection in its order: rows load as columns, as the
@@ -73,6 +74,12 @@ layout(location = 5) out vec2 uv1;
 layout(location = 6) out vec3 world_tangent;
 layout(location = 7) out vec3 world_binormal;
 layout(location = 8) out vec4 colour;
+#ifdef GEOMETRY
+// The vertex pushed out, its position's fourth value as w; its normal, the draw's curve as w.
+layout(location = 9) out vec4 model_position;
+layout(location = 10) out vec4 model_normal;
+layout(location = 11) flat out mat4 vertex_world_view_proj;
+#endif
 
 void main() {
     const mat4 world_view_proj =
@@ -94,6 +101,11 @@ void main() {
         posed += normal * (depth - clamp(depth - uintBitsToFloat(contour.x), 0.0,
                                          uintBitsToFloat(contour.y)));
     }
+#ifdef GEOMETRY
+    model_position = vec4(posed, vertex_normal.w);
+    model_normal = vec4(normal, uintBitsToFloat(contour.w));
+    vertex_world_view_proj = world_view_proj;
+#endif
     vec4 clip = world_view_proj * vec4(posed, 1.0);
     const vec4 world = pc.inverse_view_proj * clip;
     world_position = world.xyz / world.w;

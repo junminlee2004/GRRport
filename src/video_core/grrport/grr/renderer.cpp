@@ -27,6 +27,7 @@
 #include "video_core/grrport/grr/shaders/grr_composite_frag.h"
 #include "video_core/grrport/grr/shaders/grr_composite_post_frag.h"
 #include "video_core/grrport/grr/shaders/grr_composite_vert.h"
+#include "video_core/grrport/grr/shaders/grr_contour_geom.h"
 #include "video_core/grrport/grr/shaders/grr_debug_frag.h"
 #include "video_core/grrport/grr/shaders/grr_debug_vert.h"
 #include "video_core/grrport/grr/shaders/grr_delay_comp.h"
@@ -38,6 +39,7 @@
 #include "video_core/grrport/grr/shaders/grr_enemy_vert.h"
 #include "video_core/grrport/grr/shaders/grr_fxaa_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
+#include "video_core/grrport/grr/shaders/grr_mesh_split_vert.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
 #include "video_core/grrport/grr/shaders/grr_present_frag.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_frag.h"
@@ -353,6 +355,9 @@ private:
     vk::PipelineLayout layout;
     vk::Pipeline lines;
     vk::Pipeline meshes;
+    // The characters' contour shells (Scene::Header::contours): with a geometry stage where the
+    // device has one, which leaves out and splits their triangles as the game's does.
+    vk::Pipeline contours;
     // The background's stand-ins, into alpha and depth; the clouds, blended over after the sky
     // (Scene::Header).
     vk::Pipeline dummies;
@@ -1077,6 +1082,10 @@ bool Thread::CreatePipelines() {
     };
     meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList);
+    contours = d.geometry_shaders ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+                                                   vk::PrimitiveTopology::eTriangleList,
+                                                   Pass::Scene, nullptr, GRR_CONTOUR_GEOM)
+                                  : meshes;
     dummies = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::SceneAlpha);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -1091,7 +1100,7 @@ bool Thread::CreatePipelines() {
     };
     shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
-    if (!lines || !meshes || !dummies || !clouds || !shadows || !CreateBloom() ||
+    if (!lines || !meshes || !contours || !dummies || !clouds || !shadows || !CreateBloom() ||
         !CreateComposite() || !CreateSky()) {
         return false;
     }
@@ -1153,8 +1162,8 @@ bool Thread::CreatePipelines() {
     if (!d.geometry_shaders) {
         LOG_INFO(Render_Vulkan,
                  "GRRport: the GPU has no geometry shaders: the enemies' triangles are drawn as "
-                 "the meshes hold them, not split in four, and their contour shells keep the "
-                 "triangles the game's geometry program leaves out");
+                 "the meshes hold them, not split in four, and their contour shells and the "
+                 "characters' keep the triangles the game's geometry programs leave out");
     }
     if (!sky_meshes || !blended || !glasses || !enemies || !enemy_contours) {
         return false;
@@ -1231,8 +1240,12 @@ bool Thread::CreatePipelines() {
             CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                            vk::PrimitiveTopology::eTriangleList, pass, &list_states);
         list(Scene::ListContourState) =
-            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                           vk::PrimitiveTopology::eTriangleList, pass, &shell_states);
+            d.geometry_shaders
+                ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states,
+                                 GRR_CONTOUR_GEOM)
+                : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states);
         list(Scene::ListEnemyState) =
             d.geometry_shaders
                 ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
@@ -2741,7 +2754,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        std::array<Apart, 8 + Distortions * Scene::EffectDepthModes> apart{{
+        std::array<Apart, 9 + Distortions * Scene::EffectDepthModes> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
@@ -2750,8 +2763,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.veins), {}},
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
+            {Within(header, header.contours), contours},
         }};
-        size_t next_apart = 8;
+        size_t next_apart = 9;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};
