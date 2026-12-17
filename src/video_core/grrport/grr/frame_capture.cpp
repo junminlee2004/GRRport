@@ -324,6 +324,13 @@ constexpr u32 SmokePixelBytes = 12 * 4;
 // their pixel constants one row.
 constexpr u32 VeinCategory = 0x18;
 constexpr u64 VeinClass = 0x1ac72e0;
+// The enemies' veins (category 0x38, class 0x1ac7640): FUN_012d6d90 draws them after Kat's when
+// the frame packet's +0x4c38 is set, with G_EN_Vein's programs (byte for byte G_CH_Vein's), where
+// the stencil holds 2 (the enemies enemy.frag marks with EnemyMask). Their draws carry their
+// category in the flags' low bits, which a vein's programs leave free.
+constexpr u32 EnemyVeinCategory = 0x38;
+constexpr u64 EnemyVeinClass = 0x1ac7640;
+constexpr u64 EnemyVeinsOn = 0x4c38;
 constexpr std::array<u32, 2> VeinVertexRows{4, 5};
 constexpr u32 VeinVertexBytes = 6 * 16;
 
@@ -2124,14 +2131,15 @@ u32 DistortionMode(u32 variant) {
     return std::min((variant & 0xffu) >> 1, Scene::EffectDepthModes - 1);
 }
 
-bool IsVein(u64 item) {
+bool IsVein(u64 item, u64 vein_class) {
     const MeshItemClass* const item_class = FindClass(item);
-    return item_class != nullptr && item_class->vtable == VeinClass;
+    return item_class != nullptr && item_class->vtable == vein_class;
 }
 
 // A draw and a command for a vein item, as an effect of the list after the transparents with its
 // pixel rows (Scene::VeinRows); false when its constants, mesh or room are missing.
-bool CaptureVein(Output& out, u64 item, const Inverse& inverse, u64 block, u64 overflow) {
+bool CaptureVein(Output& out, u64 item, u32 category, Scene::CommandRange& commands,
+                 const Inverse& inverse, u64 block, u64 overflow) {
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
     const u64 vertex = Read<u64>(item + ItemConstants);
@@ -2174,7 +2182,7 @@ bool CaptureVein(Output& out, u64 item, const Inverse& inverse, u64 block, u64 o
     header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{
         .world_view_proj = world_view_proj,
-        .category = Scene::DrawVein | Scene::DrawEffect,
+        .category = category | Scene::DrawVein | Scene::DrawEffect,
         .texture = FindTexture(item, *item_class),
         .bones = bones.first,
         .bone_count = bones.count,
@@ -2183,7 +2191,7 @@ bool CaptureVein(Output& out, u64 item, const Inverse& inverse, u64 block, u64 o
     };
     const u32 first_draw = header.draws;
     std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
-    Extend(header.veins, header.commands);
+    Extend(commands, header.commands);
     WriteCommand(out, range, first_draw);
     return true;
 }
@@ -2217,8 +2225,17 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
     for (u32 i = first_vein; i < end_vein; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
-        if (((key >> 24) & 0xff) == VeinCategory && IsVein(item) &&
-            !CaptureVein(out, item, inverse, block, overflow)) {
+        if (((key >> 24) & 0xff) == VeinCategory && IsVein(item, VeinClass) &&
+            !CaptureVein(out, item, VeinCategory, header.veins, inverse, block, overflow)) {
+            header.lost_effects++;
+        }
+    }
+    for (u32 i = first_vein; i < end_vein && Read<u32>(packet + EnemyVeinsOn) != 0; i++) {
+        const u64 key = Read<u64>(keys + i * 8ull);
+        const u64 item = items + ((key >> 32) << 4);
+        if (((key >> 24) & 0xff) == EnemyVeinCategory && IsVein(item, EnemyVeinClass) &&
+            !CaptureVein(out, item, EnemyVeinCategory, header.enemy_veins, inverse, block,
+                         overflow)) {
             header.lost_effects++;
         }
     }
@@ -2427,8 +2444,9 @@ void Capture(u64 packet, u64 renderer) {
             end_blended = i + 1;
             continue;
         }
-        // The veins draw with the effects (CaptureEffects).
-        if (category == VeinCategory && IsVein(item)) {
+        // The veins draw with the effects (CaptureEffects), Kat's and the enemies' from one span.
+        if ((category == VeinCategory && IsVein(item, VeinClass)) ||
+            (category == EnemyVeinCategory && IsVein(item, EnemyVeinClass))) {
             first_vein = end_vein == 0 ? i : first_vein;
             end_vein = i + 1;
             continue;

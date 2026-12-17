@@ -112,8 +112,12 @@ void DrawSmoke(uint programs, uint first) {
 
 // shortcut: any character's pixels stand in for the stencil's Kat (0x81), so veins show on another
 // character in front of her; keep the stencil's reference in the mask if one is seen.
-void DrawVein(uint first) {
-    if (texelFetch(sampler2D(scene_mask, linear_sampler), ivec2(gl_FragCoord.xy), 0).r <= 0.5) {
+// An enemy's veins (category 0x38 in the flags' low bits) show where the mask marks an enemy
+// (enemy.frag's EnemyMask, 0.25, the game's stencil 2).
+void DrawVein(uint first, bool enemy) {
+    const float mask =
+        texelFetch(sampler2D(scene_mask, linear_sampler), ivec2(gl_FragCoord.xy), 0).r;
+    if (enemy ? abs(mask - 0.25) > 0.125 : mask <= 0.5) {
         discard;
     }
     const vec4 u_row = pixel_rows.rows[first + 1u];
@@ -157,7 +161,7 @@ void main() {
         return;
     }
     if ((programs & Vein) != 0u) {
-        DrawVein(material.z);
+        DrawVein(material.z, (programs & 0xffu) == 0x38u);
         return;
     }
     if ((programs & Smoke) != 0u) {

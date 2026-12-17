@@ -163,6 +163,9 @@ inline constexpr u32 EffectDepthModes = 8;
 /// Kat's veins' state (G_CH_Vein, drawn by FUN_012d6c00): blend mode 3, the depth untested, back
 /// faces culled.
 inline constexpr u32 VeinEffectState = 3 * EffectDepthModes + 1;
+/// The enemies' veins' state when Kat's drew none before them (FUN_012d6d90 sets no culling): as
+/// hers, no faces culled.
+inline constexpr u32 EnemyVeinEffectState = 3 * EffectDepthModes;
 /// The states past the effects', of the mesh items the lists hold: a blended character
 /// (FUN_01252220), its contour shell (FUN_0124e720) and a blended enemy (FUN_012572c0). Each draws
 /// with blend mode 0, the depth tested and written; the shell's front faces culled, the others'
@@ -540,6 +543,9 @@ struct Header {
     /// Kat's veins (G_CH_Vein, category 0x18), drawn as effects of VeinEffectState after the
     /// depth of field, before the effect list after the transparents.
     CommandRange veins;
+    /// The enemies' veins (G_EN_Vein, category 0x38), drawn after Kat's: of VeinEffectState when
+    /// hers drew, else of EnemyVeinEffectState.
+    CommandRange enemy_veins;
     /// The blended background items (G_BG_Main's Blend programs, category 0x34), which the
     /// transparents draw first (FUN_012d7650): over the scene by their own alpha, the depth
     /// tested, back faces culled.

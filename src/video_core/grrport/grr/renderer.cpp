@@ -2536,7 +2536,8 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         DrawCommands(cmd, packet, cloud_commands);
     }
     const bool effect_draws = header.commands > header.queue_commands || header.veins.count != 0 ||
-                              header.blended.count != 0 || header.glasses.count != 0;
+                              header.enemy_veins.count != 0 || header.blended.count != 0 ||
+                              header.glasses.count != 0;
     const auto distort = [&](u32 part) {
         for (u32 mode = 0; mode < Scene::EffectDepthModes; mode++) {
             const Scene::CommandRange range = Within(header, header.distortions[part][mode]);
@@ -2608,6 +2609,15 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
                              effects[EffectPipeline(Scene::VeinEffectState)], dl);
             DrawCommands(cmd, packet, Within(header, header.veins));
+        }
+        // The enemies' veins after hers, culled as hers when hers drew (FUN_00456540's culling).
+        if (l == 1 && header.enemy_veins.count != 0) {
+            cmd.bindPipeline(
+                vk::PipelineBindPoint::eGraphics,
+                effects[EffectPipeline(header.veins.count != 0 ? Scene::VeinEffectState
+                                                               : Scene::EnemyVeinEffectState)],
+                dl);
+            DrawCommands(cmd, packet, Within(header, header.enemy_veins));
         }
         DrawEffects(cmd, packet, Within(header, header.effects[l]), effects);
     }
@@ -2754,18 +2764,19 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        std::array<Apart, 9 + Distortions * Scene::EffectDepthModes> apart{{
+        std::array<Apart, 10 + Distortions * Scene::EffectDepthModes> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
             {Within(header, header.blended), {}},
             {Within(header, header.glasses), {}},
             {Within(header, header.veins), {}},
+            {Within(header, header.enemy_veins), {}},
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
             {Within(header, header.contours), contours},
         }};
-        size_t next_apart = 9;
+        size_t next_apart = 10;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};
