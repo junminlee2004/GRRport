@@ -476,6 +476,8 @@ void Register(u64 mesh) {
     Skin skin{};
     const bool has_skin = ReadSkin(mesh, skin);
     bool skinned = has_skin && SkinFormat(skin);
+    // Vertices whose skin names no bone; the mesh keeps its skin unless a drawn index names one.
+    std::vector<u8> no_skin(skinned ? position.records : 0, 0);
     u8* out = job.data.data();
     for (u32 v = 0; v < position.records; v++) {
         Vertex vertex{
@@ -488,8 +490,10 @@ void Register(u64 mesh) {
             .binormal = has_tangents ? ReadNormal(binormal, v) : std::array<s8, 4>{},
         };
         vertex.texcoord1 = has_texcoord1 ? ReadTexcoord(texcoord1, v, scale1) : vertex.texcoord;
-        if (skinned) {
-            skinned = ReadVertexSkin(skin, v, vertex.bones, vertex.weights);
+        if (skinned && !ReadVertexSkin(skin, v, vertex.bones, vertex.weights)) {
+            no_skin[v] = 1;
+            vertex.bones = {};
+            vertex.weights = {255, 0, 0, 0};
         }
         std::memcpy(out, &vertex, sizeof(vertex));
         out += sizeof(vertex);
@@ -504,6 +508,8 @@ void Register(u64 mesh) {
             padding += 1 - drawn[i];
             index = 0;
         }
+        // A buffer's last records may be padding that no draw reads, its skin anything.
+        skinned &= no_skin.empty() || drawn[i] == 0 || no_skin[index] == 0;
         std::memcpy(out, &index, 4);
         out += 4;
     }
