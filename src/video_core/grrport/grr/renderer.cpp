@@ -2734,13 +2734,14 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     if (header.commands != 0) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
         BindMeshes(cmd, packet, constants);
-        // The commands in order but the sky's and the clouds', which passes of their own draw;
-        // the background's stand-ins into alpha and depth alone.
+        // The commands in order but the sky's, the clouds' and the distortion items', which passes
+        // of their own draw; the background's stand-ins into alpha and depth alone.
         struct Apart {
             Scene::CommandRange range;
             vk::Pipeline pipeline;
         };
-        std::array<Apart, 8> apart{{
+        constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
+        std::array<Apart, 8 + Distortions * Scene::EffectDepthModes> apart{{
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
@@ -2750,6 +2751,12 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
         }};
+        size_t next_apart = 8;
+        for (const auto& part : header.distortions) {
+            for (const Scene::CommandRange range : part) {
+                apart[next_apart++] = {Within(header, range), {}};
+            }
+        }
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
         u32 next = 0;
         for (const Apart& a : apart) {
