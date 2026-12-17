@@ -126,7 +126,8 @@ vec3 CategoryColour(uint category) {
 // A cascade's four taps of the shadow at its coordinates s (Shadow): its
 // texture coordinates by its scale and offset, the depth s.z on its layer; around them four
 // texels apart by half and one and a half texels, a pattern that moves with each pixel's parity.
-float CascadeTaps(uint c, vec4 s) {
+float CascadeTaps(float layer, vec4 s) {
+    const uint c = uint(layer);
     if (((frame.cascades_with_casters >> c) & 1u) == 0u) {
         return 1.0;
     }
@@ -141,7 +142,7 @@ float CascadeTaps(uint c, vec4 s) {
     float lit = 0.0;
     for (int i = 0; i < 4; i++) {
         const vec2 offset = vec2(x[i & 1], y[i >> 1]) * texel;
-        lit += texture(shadow_map, vec4(at + offset, float(c), s.z));
+        lit += texture(shadow_map, vec4(at + offset, layer, s.z));
     }
     return 0.25 * lit;
 }
@@ -168,12 +169,13 @@ float Shadow(vec3 position) {
     const vec4 split = frame.shadow_split;
     const float near = clamp((s.w + split.x) * split.y, 0.0, 1.0);
     const float f = min(split.z * log2(near * split.w + 1.0), 3.5);
-    const uint c = uint(f);
-    float lit = CascadeTaps(c, s);
+    // The layer stays a float: NVIDIA's driver folds float(uint(f)) to f, rounding past .5 up.
+    const float layer = floor(f);
+    float lit = CascadeTaps(layer, s);
     const float past = fract(f);
     if (past > 0.9) {
         const float t = clamp((past - 0.9) * 9.9999, 0.0, 1.0);
-        lit += t * t * (3.0 - 2.0 * t) * (CascadeTaps(c + 1u, s) - lit);
+        lit += t * t * (3.0 - 2.0 * t) * (CascadeTaps(layer + 1.0, s) - lit);
     }
     return lit;
 }
