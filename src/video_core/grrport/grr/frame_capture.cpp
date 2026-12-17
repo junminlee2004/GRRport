@@ -473,7 +473,9 @@ constexpr u64 CascadeStride = 0x3a0;
 // (the vertex programs at 0x22d0e50, 0x22d1538, 0x22d1c20, 0x22d2308), and vegetation
 // (0x2c, FUN_01259150) with the mask at +0x84 and 0x60-byte instance records after a 0x40-byte
 // header its draw (FUN_01259370) writes, World at +0x20 in a record; with +0x80 set its vertex
-// program (FUN_004466c0) is G_BG_LeafShadow_Wind_vso, which bends it as the leaves' does.
+// program (FUN_004466c0) is G_BG_LeafShadow_Wind_vso, which bends it as the leaves' does. Its
+// pixel program is always G_BG_LeafShadow_PT_fso (FUN_004466a0): cut where three times the
+// texture's red falls under the first of its pixel constants.
 constexpr u32 StaticCasters = 1;
 constexpr u32 SkinnedCasters = 2;
 constexpr u32 TexturedCasters = 3;
@@ -1197,7 +1199,8 @@ bool IsAffine(const Matrix& m) {
 }
 
 // Draws a shadow caster item into the cascades its mask names, each instance with its World.
-void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
+void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u64 block,
+                   u64 overflow) {
     Scene::Header& header = out.header;
     const bool vegetation = category == VegetationCasters;
     // An enemy's caster goes into every cascade, and without its body's displacement here.
@@ -1220,6 +1223,9 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
         return;
     }
     const u32 texture = FindTexture(item, *item_class);
+    std::array<float, 4> cut{};
+    const bool leaf =
+        vegetation && ReadPixelConstants(item, ItemPixelConstants, block, overflow, cut);
     const Bones bones = vegetation ? Bones{} : CaptureBones(out, item, range);
     header.skinned_casters += bones.first != Scene::NoBones ? 1 : 0;
     const u32 first_caster = header.casters;
@@ -1234,10 +1240,11 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
         }
         Scene::Draw draw{
             .world_view_proj = world,
-            .category = category,
+            .category = category | (leaf ? Scene::DrawLeaf : 0u),
             .texture = texture,
             .bones = bones.first,
             .bone_count = bones.count,
+            .contour_colour = {std::bit_cast<u32>(cut[0]), 0},
         };
         if (vegetation && Read<u8>(item + VegetationWind) != 0) {
             const u64 record = address + VegetationHeader + n * stride;
@@ -2434,7 +2441,7 @@ void Capture(u64 packet, u64 renderer) {
         const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
         const u32 size = Read<u32>(item + ItemConstants + 12);
         if (caster) {
-            CaptureCaster(out, item, category, address, size);
+            CaptureCaster(out, item, category, address, size, block, overflow);
             continue;
         }
         const u16 instances = Read<u16>(item + ItemInstances);

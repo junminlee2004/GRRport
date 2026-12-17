@@ -29,12 +29,18 @@ layout(location = 8) in vec4 bone_weight;
 layout(location = 9) in vec4 wind;
 layout(location = 10) in uvec4 terms;
 layout(location = 11) in vec4 vertex_normal;
+layout(location = 12) in uvec4 pixel;
 
 #include "skin.glsl"
 #include "wind.glsl"
 
 layout(location = 0) out vec2 uv;
 layout(location = 1) flat out uint texture_index;
+layout(location = 2) flat out uint leaf;
+layout(location = 3) flat out float cut;
+
+// Scene::DrawLeaf: a vegetation caster, its cut in the contour colour's first word.
+const uint DrawLeaf = 0x04000000u;
 
 void main() {
     const mat4 world = mat4(world0, world1, world2, world3);
@@ -47,6 +53,8 @@ void main() {
     vec4 clip = pc.cascade_view_proj * (world * vec4(posed, 1.0));
     uv = texcoord;
     texture_index = draw.y;
+    leaf = draw.x & DrawLeaf;
+    cut = uintBitsToFloat(pixel.z);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
     gl_Position = clip;
