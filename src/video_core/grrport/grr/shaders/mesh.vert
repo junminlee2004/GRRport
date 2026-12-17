@@ -42,8 +42,9 @@ layout(location = 13) in vec4 vertex_colour;
 layout(location = 14) in vec4 vertex_tangent;
 layout(location = 15) in vec4 vertex_binormal;
 
-// Scene::DrawContour and Scene::DrawFixedDepth.
+// Scene::DrawContour, Scene::DrawOpaque and Scene::DrawFixedDepth.
 const uint DrawContour = 0x80000000u;
+const uint DrawOpaque = 0x40000000u;
 const uint DrawFixedDepth = 0x20000000u;
 
 #include "skin.glsl"
@@ -101,6 +102,18 @@ void main() {
     uv = texcoord.xy;
     uv1 = texcoord.zw;
     colour = vertex_colour;
+    // A character's shadow lookup point, as its geometry program (G_CH_Main_2_gso) makes it: slid
+    // along its row 12 to the first face of the box at row 13 it reaches, so the character does
+    // not shadow itself. Out through colour, which a character's pixel program does not take.
+    if ((draw.x & DrawOpaque) != 0u) {
+        const vec3 toward = contour_plane.xyz;
+        const vec3 t =
+            (vec3(contour_plane.w, uintBitsToFloat(contour.xy)) - world_position) / toward;
+        colour = vec4(all(notEqual(toward, vec3(0.0)))
+                          ? world_position + toward * min(min(t.x, t.y), t.z)
+                          : world_position,
+                      1.0);
+    }
     world_tangent = (pc.inverse_view_proj * (world_view_proj * vec4(tangent, 0.0))).xyz;
     world_binormal = (pc.inverse_view_proj * (world_view_proj * vec4(binormal, 0.0))).xyz;
     material = uvec4(draw.xy, draw_pixel.zw);

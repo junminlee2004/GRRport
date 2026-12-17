@@ -223,6 +223,9 @@ constexpr u32 MaxItemPixelRows = 64 * 1024 / 16;
 // item's +0x88, mixed in (ReflectionM) or, when +0x90 is set, added (ReflectionA); Normal, whose
 // normal map is the item's +0x80; Gradation, which reads the texture's alpha.
 constexpr std::array<u64, 2> CharacterClasses{0x1ac7190, 0x1ac7220};
+// A character's vertex constants rows 12 and 13: the direction its geometry program
+// (G_CH_Main_2_gso) slides the shadow's lookup point along, and the corner of the box it stops at.
+constexpr u32 ShadowBoxRow = 12;
 // The mesh classes the effect lists hold, drawn among the effects by their own draws: the blended
 // characters (category 0x3a, FUN_01252220: G_CH_Main_2's programs without lights or reflection,
 // the pixel one its Blend, which takes the item's alpha from the constants at +0x98), their
@@ -737,6 +740,19 @@ bool ReadPixelConstants(u64 item, u64 offset, u64 block, u64 overflow,
     return true;
 }
 
+// A character's shadow box (ShadowBoxRow) in the contour fields, which a character leaves unused:
+// the direction and the corner's x in the plane, its y and z in the widths.
+void CaptureShadowBox(u64 address, u32 size, Extra& extra) {
+    if (size < (ShadowBoxRow + 2) * 16) {
+        return;
+    }
+    const auto toward = Read<std::array<float, 4>>(address + ShadowBoxRow * 16ull);
+    const auto corner = Read<std::array<float, 4>>(address + (ShadowBoxRow + 1) * 16ull);
+    extra.contour_plane = {toward[0], toward[1], toward[2], corner[0]};
+    extra.contour_width = corner[1];
+    extra.contour_range = corner[2];
+}
+
 // The flags of an item's draw and, for a contour shell, its push, colour, cut and split; the
 // item's vertex constants are size bytes at address.
 Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overflow, u64 address,
@@ -744,6 +760,7 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
     Extra extra;
     if (std::ranges::find(CharacterClasses, item_class.vtable) != CharacterClasses.end()) {
         extra.flags = Scene::DrawOpaque;
+        CaptureShadowBox(address, size, extra);
         return extra;
     }
     if (std::ranges::find(ContourClasses, item_class.vtable) == ContourClasses.end()) {
@@ -1853,6 +1870,7 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
         std::memcpy(out.pixel_rows + header.pixel_rows++ * 16ull, alpha.data(), sizeof(alpha));
         pixel.count++;
         extra.flags = Scene::DrawOpaque | Scene::DrawBlend;
+        CaptureShadowBox(address, size, extra);
         if ((Read<u16>(item + ItemVariant) & CharacterNormal) != 0) {
             extra.flags |= CharacterNormal << Scene::DrawVariantShift;
             extra.contour_colour[1] = FindTextureAt(item, CharacterNormalMap);

@@ -505,7 +505,7 @@ void main() {
                              : base.rgb;
     // A character with its material's constants (9 rows or more).
     if (opaque && HasPixelRow(8u)) {
-        colour = vec4(Toon(vec4(surface, base.a), normal, facing, world_position, flags), 0.0);
+        colour = vec4(Toon(vec4(surface, base.a), normal, facing, vertex_colour.xyz, flags), 0.0);
         // The Blend program (G_CH_Main_2_Blend_fso): the colour times the item's alpha, the last
         // of the draw's rows, which is the alpha.
         if ((flags & DrawBlend) != 0u) {
