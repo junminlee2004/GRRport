@@ -217,12 +217,17 @@ constexpr u64 ContourSplit = 24 * sizeof(float);
 constexpr u32 ContourCategory = 0x1e;
 // The pixel constants a frame copies for one item, at most: a constant buffer's 64 KB.
 constexpr u32 MaxItemPixelRows = 64 * 1024 / 16;
-// The character classes (categories 0x1c and 0x1d, G_CH_Main_2): their pixel shaders take their
-// texture's colour without its alpha. Their draws (FUN_0124e790, FUN_012505b0) pick the programs
-// by the item's +0xa bits: the point lights (PL); the reflection, whose second texture is the
-// item's +0x88, mixed in (ReflectionM) or, when +0x90 is set, added (ReflectionA); Normal, whose
-// normal map is the item's +0x80; Gradation, which reads the texture's alpha.
-constexpr std::array<u64, 2> CharacterClasses{0x1ac7190, 0x1ac7220};
+// The character classes (categories 0x1c, 0x2e and 0x1d, G_CH_Main_2): their pixel shaders take
+// their texture's colour without its alpha. Their draws (FUN_0124e790, FUN_01250180,
+// FUN_012505b0) pick the programs by the item's +0xa bits: the point lights (PL); the reflection,
+// whose second texture is the item's +0x88, mixed in (ReflectionM) or, when +0x90 is set, added
+// (ReflectionA); Normal, whose normal map is the item's +0x80; Gradation, which reads the
+// texture's alpha.
+constexpr std::array<u64, 3> CharacterClasses{0x1ac7190, 0x1ac71c0, 0x1ac7220};
+// The PT characters' class (category 0x2e, the G_CH_Main_2_*PT programs): cut where the texture's
+// alpha times the fifth row's w falls under the first value of the second pixel constants (+0x98).
+constexpr u64 CutCharacterClass = 0x1ac71c0;
+constexpr u64 CharacterCutConstants = 0x98;
 // A character's vertex constants rows 12 and 13: the direction its geometry program
 // (G_CH_Main_2_gso) slides the shadow's lookup point along, and the corner of the box it stops at.
 constexpr u32 ShadowBoxRow = 12;
@@ -761,6 +766,11 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
     if (std::ranges::find(CharacterClasses, item_class.vtable) != CharacterClasses.end()) {
         extra.flags = Scene::DrawOpaque;
         CaptureShadowBox(address, size, extra);
+        std::array<float, 4> cut;
+        if (item_class.vtable == CutCharacterClass &&
+            ReadPixelConstants(item, CharacterCutConstants, block, overflow, cut)) {
+            extra.contour_cut = cut[0];
+        }
         return extra;
     }
     if (std::ranges::find(ContourClasses, item_class.vtable) == ContourClasses.end()) {

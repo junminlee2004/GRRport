@@ -467,8 +467,11 @@ void main() {
     const bool vblend = category == VblendCategory;
     const uint variant =
         main_material || vblend || opaque ? (flags >> DrawVariantShift) & 0xffu : 0u;
+    // A PT character's programs (G_CH_Main_2_*PT_fso) cut under its cut (Scene::Draw), by the
+    // texture's alpha times row 5's w; the other characters' cut is 0.
     if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w
-                      : !vblend && base.a < 0.5 && !opaque) {
+        : opaque      ? base.a * PixelRow(5u, vec4(1.0)).w < uintBitsToFloat(pixel.z)
+                      : !vblend && base.a < 0.5) {
         discard;
     }
     // The Dither programs fade by the fourth row.

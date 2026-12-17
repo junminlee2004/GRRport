@@ -26,9 +26,10 @@ static_assert(sizeof(Marker) == 16);
 /// (NoBones for others), for a contour shell the plane and the two widths of its push and the alpha
 /// of its texture under which it is cut and in fixed_depth the curve of its geometry program's
 /// split (0 for none), for a character (DrawOpaque) in the plane and widths its shadow box (the
-/// direction, then the corner), the depth k of a sky or cloud draw (DrawFixedDepth), the
-/// first row of its item's pixel constants in the frame's pixel rows and their count (NoConstants
-/// without), and a contour shell's colour in four half floats, read as instance attributes.
+/// direction, then the corner) and in the cut a PT character's, the depth k of a sky or cloud draw
+/// (DrawFixedDepth), the first row of its item's pixel constants in the frame's pixel rows and
+/// their count (NoConstants without), and a contour shell's colour in four half floats, read as
+/// instance attributes.
 struct Draw {
     std::array<float, 16> world_view_proj;
     u32 category;
