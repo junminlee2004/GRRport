@@ -269,6 +269,11 @@ constexpr u64 EffectBlend = 0x80;
 constexpr u64 EffectPrograms = 0x82;
 constexpr u32 EffectTex = 2;
 constexpr u32 EffectDepthShift = 5;
+// The nevi's eye ring (gp_sy_cor01_eff to 13), an effect the game draws untested (depth mode 1)
+// and so through walls; GRRport tests its depth (mode 3) instead. Known by its texture, whose name
+// hash (gp_m_rig07) leads the texture's entry, 8 bytes before the pointer at the item's +0x78.
+constexpr u64 EffectTexture = 0x78;
+constexpr u32 EyeRingTexture = 0xefb6ec22;
 constexpr std::array<u32, 5> EffectVertexRows{4, 5, 7, 8, 9};
 constexpr u32 EffectVertexBytes = 10 * 16;
 // The deform effect's class (G_EF_Deform, FUN_01252c00, category 0x37; Scene::DrawDeform): its
@@ -2223,8 +2228,11 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
                               : deform ? (Read<u8>(item + DeformPrograms) >> DeformDepthShift) %
                                              Scene::EffectDepthModes
                                        : Read<u8>(item + EffectPrograms) >> EffectDepthShift;
+            const u64 texture = smoke || deform ? 0 : Read<u64>(item + EffectTexture);
+            const bool eye_ring =
+                depth == 1 && texture != 0 && Read<u32>(texture - 8) == EyeRingTexture;
             header.effect_states[command - header.queue_commands] =
-                static_cast<u8>(blend * Scene::EffectDepthModes + depth);
+                static_cast<u8>(blend * Scene::EffectDepthModes + (eye_ring ? 3 : depth));
         }
     }
 }
