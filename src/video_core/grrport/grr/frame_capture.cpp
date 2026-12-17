@@ -219,8 +219,9 @@ constexpr u32 ContourCategory = 0x1e;
 constexpr u32 MaxItemPixelRows = 64 * 1024 / 16;
 // The character classes (categories 0x1c and 0x1d, G_CH_Main_2): their pixel shaders take their
 // texture's colour without its alpha. Their draws (FUN_0124e790, FUN_012505b0) pick the programs
-// by the item's +0xa bits: the point lights (PL) and the reflection, whose second texture is the
-// item's +0x88, mixed in (ReflectionM) or, when +0x90 is set, added (ReflectionA).
+// by the item's +0xa bits: the point lights (PL); the reflection, whose second texture is the
+// item's +0x88, mixed in (ReflectionM) or, when +0x90 is set, added (ReflectionA); Normal, whose
+// normal map is the item's +0x80; Gradation, which reads the texture's alpha.
 constexpr std::array<u64, 2> CharacterClasses{0x1ac7190, 0x1ac7220};
 // The mesh classes the effect lists hold, drawn among the effects by their own draws: the blended
 // characters (category 0x3a, FUN_01252220: G_CH_Main_2's programs without lights or reflection,
@@ -241,6 +242,9 @@ constexpr std::array<ListClass, 4> ListClasses{{
 constexpr u64 BlendedAlpha = 0x98;
 constexpr u32 CharacterLights = 0x10;
 constexpr u32 CharacterReflection = 4;
+constexpr u32 CharacterNormal = 2;
+constexpr u32 CharacterGradation = 8;
+constexpr u64 CharacterNormalMap = 0x80;
 constexpr u64 ReflectionTexture = 0x88;
 constexpr u64 ReflectionAdds = 0x90;
 constexpr std::array<u32, 8> ReflectionWords{28, 29, 32, 33, 40, 41, 45, 46};
@@ -1464,6 +1468,10 @@ void CaptureCharacter(Output& out, u64 item, u64 address, u32 size, Extra& extra
     Scene::Header& header = out.header;
     const u32 variant = Read<u16>(item + ItemVariant) & CharacterVariantBits;
     extra.flags |= (variant & CharacterLights) != 0 ? Scene::DrawLights : 0u;
+    extra.flags |= (variant & (CharacterNormal | CharacterGradation)) << Scene::DrawVariantShift;
+    if ((variant & CharacterNormal) != 0) {
+        extra.contour_colour[1] = FindTextureAt(item, CharacterNormalMap);
+    }
     if ((variant & CharacterReflection) == 0 || pixel.count == 0 ||
         size < (ReflectionWords.back() + 1) * 4 || pixel.first + pixel.count != header.pixel_rows) {
         return;
@@ -1818,6 +1826,10 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
         std::memcpy(out.pixel_rows + header.pixel_rows++ * 16ull, alpha.data(), sizeof(alpha));
         pixel.count++;
         extra.flags = Scene::DrawOpaque | Scene::DrawBlend;
+        if ((Read<u16>(item + ItemVariant) & CharacterNormal) != 0) {
+            extra.flags |= CharacterNormal << Scene::DrawVariantShift;
+            extra.contour_colour[1] = FindTextureAt(item, CharacterNormalMap);
+        }
     }
     const u32 first_draw = header.draws;
     AddDraw(out, world_view_proj, category, FindItemTexture(item, category, *item_class),

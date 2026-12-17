@@ -80,6 +80,8 @@ const uint VariantNormal = 2u;
 const uint VariantSpecular = 4u;
 const uint VariantByCategory = 8u;
 const uint VariantDither = 16u;
+// A character's (DrawOpaque) variant bits: VariantNormal, and Gradation.
+const uint VariantGradation = 8u;
 // G_BG_Vblend's category and its variant's bits.
 const uint VblendCategory = 0x16u;
 const uint VblendSpecular = 2u;
@@ -240,7 +242,14 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     const vec3 first = lights ? 0.5 * (m0.rgb + point.rgb) : m0.rgb * weights.x;
     vec3 ramp = mix(m1.rgb * weights.y, first, bright);
     ramp = mix(ramp, m2.rgb * weights.z, dark);
-    vec3 result = texel.rgb * m5.rgb * ramp;
+    // Gradation (G_CH_Main_2_Gradation_*): the texture's alpha, times rows 5's and 7's w, takes
+    // the colour to row 7's.
+    vec3 tinted = texel.rgb * m5.rgb;
+    if (((flags >> DrawVariantShift) & VariantGradation) != 0u) {
+        const vec4 m7 = PixelRow(7u, vec4(0.0));
+        tinted = mix(tinted, m7.rgb, texel.a * m5.w * m7.w);
+    }
+    vec3 result = tinted * ramp;
     const float deep = min(1.0, 0.25 * (m1.w + m2.w + m0.w * (sun_weight + point.a)));
     result = mix(result, m2.rgb * weights.z, dark * deep);
     if ((flags & DrawReflection) != 0u) {
@@ -456,7 +465,8 @@ void main() {
     const bool main_material = category == MainCategory || category == PointLitCategory ||
                                category == CutCategory || category == BlendCategory;
     const bool vblend = category == VblendCategory;
-    const uint variant = main_material || vblend ? (flags >> DrawVariantShift) & 0xffu : 0u;
+    const uint variant =
+        main_material || vblend || opaque ? (flags >> DrawVariantShift) & 0xffu : 0u;
     if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w
                       : !vblend && base.a < 0.5 && !opaque) {
         discard;
@@ -479,13 +489,14 @@ void main() {
             normal = -normal;
         }
     }
-    // The Normal programs of G_BG_Main: the normal map's two channels, from -1 to 1 times the
-    // material's scale, lean the normal along the binormal and the tangent.
-    if (main_material && (variant & VariantNormal) != 0u && material.w != 0u) {
+    // The Normal programs of G_BG_Main and of the characters (G_CH_Main_2_Normal_*): the normal
+    // map's two channels, from -1 to 1 times the material's scale (G_BG_Main's row 1 z, a
+    // character's row 4 x), lean the normal along the binormal and the tangent.
+    if ((main_material || opaque) && (variant & VariantNormal) != 0u && material.w != 0u) {
         const vec2 lean =
             (2.0 * texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), at).xy -
              1.0) *
-            PixelRow(1u, vec4(0.0)).z;
+            (opaque ? PixelRow(4u, vec4(0.0)).x : PixelRow(1u, vec4(0.0)).z);
         normal = normalize(normal + lean.x * world_binormal + lean.y * world_tangent);
     }
     const float facing = max(dot(normal, normalize(to_eye)), 0.0);
