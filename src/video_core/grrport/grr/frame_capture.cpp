@@ -271,6 +271,18 @@ constexpr u32 EffectTex = 2;
 constexpr u32 EffectDepthShift = 5;
 constexpr std::array<u32, 5> EffectVertexRows{4, 5, 7, 8, 9};
 constexpr u32 EffectVertexBytes = 10 * 16;
+// The deform effect's class (G_EF_Deform, FUN_01252c00, category 0x37; Scene::DrawDeform): its
+// pixel program is G_EF_Main_AS_Tex_Fresnel_Blend0_fso's code. Its blend mode, its programs' byte
+// (bit 0 Skin, the depth mode from bit 1), its deform map (the vertex program's texture) and its
+// vertex constants, 15 rows.
+constexpr u64 DeformClass = 0x1ac7310;
+constexpr u64 DeformBlend = 0x88;
+constexpr u64 DeformPrograms = 0x8a;
+constexpr u32 DeformDepthShift = 1;
+constexpr u64 DeformMap = 0x80;
+constexpr u32 DeformPixelPrograms = EffectTex | 4 | 8;
+constexpr std::array<u32, 9> DeformVertexRows{4, 5, 7, 12, 13, 8, 9, 11, 14};
+constexpr u32 DeformVertexBytes = 15 * 16;
 // The smoke effect's class (G_EF_Smoke, FUN_01254a50; the fly-in's JAPAN Studio logo and Kat's
 // attacks, category 0x39): its blend mode, its programs (16 bits: the vertex program's bits 0 to 2,
 // the pixel program's 1 to 4, Skin, Fresnel, Normal, AS and Line; the depth mode from bit 8), its
@@ -1663,13 +1675,15 @@ void SortEffects(std::span<EffectEntry> entries) {
 }
 
 // A draw and a command for an effect material item of list l with its pixel rows
-// (Scene::EffectRows), and the smoke's normal map in slot 2 after it (normal_map); false when its
-// class is another, or its constants, mesh, normal map or room are missing.
+// (Scene::EffectRows, SmokeRows or DeformRows), and the smoke's normal map in slot 2 after it
+// (normal_map); false when its class is another, or its constants, mesh, normal map or room are
+// missing.
 bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 block, u64 overflow,
                    u64& normal_map) {
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
     const bool smoke = item_class != nullptr && item_class->vtable == SmokeClass;
+    const bool deform = item_class != nullptr && item_class->vtable == DeformClass;
     const u32 smoke_programs = smoke ? Read<u16>(item + SmokePrograms) : 0;
     const u16 variant = smoke ? Read<u16>(item + SmokeVariant) : 0;
     if ((variant & SmokeNormalMapBound) != 0) {
@@ -1677,12 +1691,14 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     }
     const u64 vertex = Read<u64>(item + ItemConstants);
     const u64 pixel = Read<u64>(item + ItemPixelConstants);
-    if (item_class == nullptr || (item_class->vtable != EffectClass && !smoke) ||
+    if (item_class == nullptr || (item_class->vtable != EffectClass && !smoke && !deform) ||
         (variant & SmokeSecondBinding) != 0 ||
         ((smoke_programs & SmokeNormal) != 0 && normal_map == 0) ||
         (smoke_programs >> SmokeDepthShift) >= Scene::EffectDepthModes || vertex == 0 ||
         (vertex != block && vertex != overflow) ||
-        Read<u32>(item + ItemConstants + 12) < (smoke ? SmokeVertexBytes : EffectVertexBytes) ||
+        Read<u32>(item + ItemConstants + 12) < (smoke    ? SmokeVertexBytes
+                                                : deform ? DeformVertexBytes
+                                                         : EffectVertexBytes) ||
         pixel == 0 || (pixel != block && pixel != overflow) ||
         Read<u32>(item + ItemPixelConstants + 12) < (smoke ? SmokePixelBytes : 16)) {
         return false;
@@ -1702,7 +1718,7 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     if (!FindMeshRange(item, header, range)) {
         return false;
     }
-    const u32 row_count = smoke ? Scene::SmokeRows : Scene::EffectRows;
+    const u32 row_count = smoke ? Scene::SmokeRows : deform ? Scene::DeformRows : Scene::EffectRows;
     if (header.pixel_rows + row_count > out.room.pixel_rows) {
         header.full |= Scene::FullPixels;
         header.lost_pixel_constants++;
@@ -1713,8 +1729,9 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     const u64 pixel_address = Read<u64>(pixel) + Read<s32>(item + ItemPixelConstants + 8);
     const u32 pixel_rows = smoke ? SmokePixelBytes / 16 : 1;
     std::memcpy(rows, reinterpret_cast<const void*>(pixel_address), pixel_rows * 16ull);
-    const std::span<const u32> vertex_rows =
-        smoke ? std::span<const u32>{SmokeVertexRows} : std::span<const u32>{EffectVertexRows};
+    const std::span<const u32> vertex_rows = smoke    ? std::span<const u32>{SmokeVertexRows}
+                                             : deform ? std::span<const u32>{DeformVertexRows}
+                                                      : std::span<const u32>{EffectVertexRows};
     for (u32 r = 0; r < vertex_rows.size(); r++) {
         std::memcpy(rows + (pixel_rows + r) * 16ull,
                     reinterpret_cast<const void*>(address + vertex_rows[r] * 16ull), 16);
@@ -1723,9 +1740,14 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
         const u32 descriptor = normal_map != 0 ? Textures::Find(normal_map) : 0;
         std::memcpy(rows + SmokeEyeRow * 16ull, &descriptor, sizeof(descriptor));
     }
+    if (deform) {
+        const u32 descriptor = FindTextureAt(item, DeformMap);
+        std::memcpy(rows + (Scene::DeformRows - 1) * 16ull + 4, &descriptor, sizeof(descriptor));
+    }
     header.pixel_rows += row_count;
-    const u32 programs = smoke ? (smoke_programs & SmokeProgramBits) | Scene::DrawSmoke
-                               : Read<u8>(item + EffectPrograms);
+    const u32 programs = smoke    ? (smoke_programs & SmokeProgramBits) | Scene::DrawSmoke
+                         : deform ? DeformPixelPrograms | Scene::DrawDeform
+                                  : Read<u8>(item + EffectPrograms);
     const Bones bones = CaptureBones(out, item, range);
     header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{
@@ -2188,14 +2210,19 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
                 continue;
             }
             const bool smoke = vtable == SmokeClass;
-            const u32 mode = Read<u16>(item + (smoke ? SmokeBlend : EffectBlend));
+            const bool deform = vtable == DeformClass;
+            const u32 mode = Read<u16>(item + (smoke    ? SmokeBlend
+                                               : deform ? DeformBlend
+                                                        : EffectBlend));
             blend = mode < Scene::EffectBlendModes ? mode : blend;
             if (!CaptureEffect(out, item, l, inverse, block, overflow, normal_map)) {
                 header.lost_effects++;
                 continue;
             }
-            const u32 depth = smoke ? Read<u16>(item + SmokePrograms) >> SmokeDepthShift
-                                    : Read<u8>(item + EffectPrograms) >> EffectDepthShift;
+            const u32 depth = smoke    ? Read<u16>(item + SmokePrograms) >> SmokeDepthShift
+                              : deform ? (Read<u8>(item + DeformPrograms) >> DeformDepthShift) %
+                                             Scene::EffectDepthModes
+                                       : Read<u8>(item + EffectPrograms) >> EffectDepthShift;
             header.effect_states[command - header.queue_commands] =
                 static_cast<u8>(blend * Scene::EffectDepthModes + depth);
         }

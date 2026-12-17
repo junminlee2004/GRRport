@@ -142,6 +142,14 @@ inline constexpr u32 EffectRows = 6;
 /// x holds the normal map's descriptor) and the normal map's coordinates' transform (rows 8, 9 and
 /// 11).
 inline constexpr u32 SmokeRows = 11;
+/// A deform effect's draw (G_EF_Deform: the nevi's deaths and vanishings, category 0x37), an
+/// effect's (its programs Tex, Fresnel and AS) whose vertex program first pushes each vertex along
+/// its normal by its deform map's red at the second coordinates (2 r - 1) times the scale and the
+/// vertex colour's red, and whose colour takes only the vertex colour's alpha. Its pixel rows:
+/// EffectRows (the colour vertex row 12, the eye row 13), then the deform map's coordinates'
+/// transform (rows 8, 9 and 11) and row 14: x the scale, y the map's descriptor.
+inline constexpr u32 DrawDeform = 1u << DrawVariantShift;
+inline constexpr u32 DeformRows = 10;
 /// A vein item's pixel rows: its pixel constants (the colour's scale), then of its vertex constants
 /// the second texture coordinates' transform (rows 4 and 5: u's and v's factors of u, of v, and
 /// their offsets in w).
