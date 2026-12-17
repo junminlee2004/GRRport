@@ -46,14 +46,15 @@ void main() {
         return;
     }
     const float facing = dot(Unit(to_eye), Unit(normal));
-    // The ramp's first row between its end texels' centres, as a sampler that clamps reads it.
+    // The ramp's first row between its end texels' centres at mip 0, as a sampler that clamps reads
+    // it (the shared sampler repeats: a wider footprint would wrap to the ramp's other end).
     const ivec2 size =
         textureSize(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), 0);
     const float edge = 0.5 / float(size.x);
     const vec2 at = vec2(clamp(min(scale.x * (1.0 - facing), 1.0), edge, 1.0 - edge),
                          0.5 / float(size.y));
     const vec3 ramp =
-        texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at).rgb;
+        textureLod(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at, 0.0).rgb;
     colour = (material.x & DrawBlend) != 0u ? vec4(ramp * scale.y, scale.y) : vec4(ramp, facing);
     mask = (material.x & 0xffu) == MarkedCategory ? EnemyMask : 0.0;
 }

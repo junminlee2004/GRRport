@@ -271,10 +271,13 @@ vec3 EnemyCore(vec4 texel) {
     const ivec2 size =
         textureSize(sampler2D(textures[nonuniformEXT(ramp_index)], linear_sampler), 0);
     const float edge = 0.5 / float(size.x);
-    const vec3 ramp = texture(sampler2D(textures[nonuniformEXT(ramp_index)], linear_sampler),
-                              vec2(clamp(min(1.0, m0.x * (1.0 - dot(normal, view))), edge,
-                                         1.0 - edge),
-                                   0.5 / float(size.y)))
+    // Mip 0: the shared sampler repeats, so a filter footprint where u clamps at 1 would wrap to
+    // the ramp's bright start (dotted rings on the nevi heads).
+    const vec3 ramp = textureLod(sampler2D(textures[nonuniformEXT(ramp_index)], linear_sampler),
+                                 vec2(clamp(min(1.0, m0.x * (1.0 - dot(normal, view))), edge,
+                                            1.0 - edge),
+                                      0.5 / float(size.y)),
+                                 0.0)
                           .rgb;
     const vec3 mixed = mix(m0.y * ramp, texel.rgb, texel.a);
     const vec3 from_sun = frame.light[5].xyz;
@@ -328,9 +331,10 @@ vec3 GStone() {
     const ivec2 size =
         textureSize(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), 0);
     const float edge = 0.5 / float(size.x);
-    const vec3 ramp = texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler),
-                              vec2(clamp(min(1.0, m0.w * (1.0 - facing)), edge, 1.0 - edge),
-                                   0.5 / float(size.y)))
+    const vec3 ramp = textureLod(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler),
+                                 vec2(clamp(min(1.0, m0.w * (1.0 - facing)), edge, 1.0 - edge),
+                                      0.5 / float(size.y)),
+                                 0.0)
                           .rgb;
     // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
     const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, linear_sampler), 0));
