@@ -409,8 +409,11 @@ constexpr u32 RefractionVertexBytes = (RefractionStrength + 1) * 4;
 // The gravity stones (G_BG_GStone, category 0x30, class 0x1ac6e50; FUN_006747f0 draws them after
 // the opaque pass, with the scene's half-size copy the frame before made): their vertex constants
 // hold World (rows 0 to 2, about the eye), the view's turn (rows 3 to 5) and World * ViewProj (rows
-// 6 to 9); their textures the ramp (+0x78, slot 1) and the normal map (+0x80, slot 2).
+// 6 to 9); their textures the ramp (+0x78, slot 1) and the normal map (+0x80, slot 2). The blended
+// stones (category 0x31, class 0x1ac6e80) have the same items; the transparents pass draws them
+// after the blended background items (FUN_012d68e0), in the same blend.
 constexpr u32 GStoneCategory = 0x30;
+constexpr u32 GStoneBlendCategory = 0x31;
 // The enemies' cores (G_EN_Core, category 0x35, class 0x1ac7460, FUN_012553d0): World and World *
 // ViewProj as the background's, the texture (+0x78, slot 1) mixed over the ramp (+0x80, slot 2).
 constexpr u32 EnemyCoreCategory = 0x35;
@@ -418,7 +421,7 @@ constexpr u32 EnemyCoreCategory = 0x35;
 // ViewProj or World * ViewProj alone, their texture +0x78 (FUN_0124ce40).
 constexpr u32 GlassesCategory = 0x33;
 constexpr u64 EnemyCoreRamp = 0x80;
-constexpr u64 GStoneClass = 0x1ac6e50;
+constexpr std::array<u64, 2> GStoneClasses{0x1ac6e50, 0x1ac6e80};
 constexpr u32 GStoneViewRow = 3;
 constexpr u32 GStoneWorldViewProjRow = 6;
 constexpr u64 GStoneNormalMap = 0x80;
@@ -2060,8 +2063,9 @@ bool CaptureGStone(Output& out, u64 item, u32 category, const Inverse& inverse, 
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
     const u64 vertex = Read<u64>(item + ItemConstants);
-    if (item_class == nullptr || item_class->vtable != GStoneClass || vertex == 0 ||
-        (vertex != block && vertex != overflow) ||
+    if (item_class == nullptr ||
+        std::ranges::find(GStoneClasses, item_class->vtable) == GStoneClasses.end() ||
+        vertex == 0 || (vertex != block && vertex != overflow) ||
         Read<u32>(item + ItemConstants + 12) < (GStoneWorldViewProjRow + 4) * 16) {
         return false;
     }
@@ -2183,6 +2187,16 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
         const u64 item = items + ((key >> 32) << 4);
         if (((key >> 24) & 0xff) == BlendCategory &&
             !CaptureBlended(out, item, BlendCategory, header.blended, inverse, block, overflow)) {
+            header.lost_effects++;
+        }
+    }
+    for (u32 i = first_blended; i < end_blended; i++) {
+        const u64 key = Read<u64>(keys + i * 8ull);
+        const u32 command = header.commands;
+        if (((key >> 24) & 0xff) == GStoneBlendCategory &&
+            (!CaptureGStone(out, items + ((key >> 32) << 4), GStoneBlendCategory, inverse, block,
+                            overflow) ||
+             !Extend(header.blended, command))) {
             header.lost_effects++;
         }
     }
@@ -2392,8 +2406,9 @@ void Capture(u64 packet, u64 renderer) {
             }
             continue;
         }
-        // The blended background items draw with the effects, before the veins (CaptureEffects).
-        if (category == BlendCategory) {
+        // The blended background items and stones draw with the effects, before the veins
+        // (CaptureEffects).
+        if (category == BlendCategory || category == GStoneBlendCategory) {
             first_blended = end_blended == 0 ? i : first_blended;
             end_blended = i + 1;
             continue;

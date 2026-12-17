@@ -91,6 +91,7 @@ const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
 const uint CloudCategory = 0x44u;
 const uint GStoneCategory = 0x30u;
+const uint GStoneBlendCategory = 0x31u;
 const uint EnemyCoreCategory = 0x35u;
 const uint LambertCategory = 0x05u;
 const uint GlassesCategory = 0x33u;
@@ -296,8 +297,6 @@ vec3 EnemyCore(vec4 texel) {
     return mixed + frame.light[4].rgb * (highlight * Shadow(world_position));
 }
 
-float GStoneFacing = 0.0;
-
 // x clamped to 0 to 1 as the game's clamp takes it, then eased in and out.
 float Ease(float x) {
     x = clamp(x, 0.0, 1.0);
@@ -319,8 +318,10 @@ bool DitheredOut(vec4 fade) {
 // where the copy fades in; m2.x the copy's scale; m3 the dither cut), then the view's turn
 // (Scene::GStoneViewRows). The ramp is the draw's texture, the normal map contour colour's second
 // word. shortcut: the game draws no stone in a frame after one without a copy of the scene; this
-// draws them with the copy it holds (black before the first), one frame at most.
-vec3 GStone() {
+// draws them with the copy it holds (black before the first), one frame at most. Alpha is the
+// facing. The blended stones (0x31, G_BG_GStone_Blend_fso) draw the ramp's term alone, times m2.y,
+// which is their alpha.
+vec4 GStone(bool blended) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec4 m1 = PixelRow(1u, vec4(0.0));
     const vec4 m2 = PixelRow(2u, vec4(0.0));
@@ -334,7 +335,6 @@ vec3 GStone() {
                                                          lean.y * world_binormal));
     const vec3 view = normalize(world_position - frame.eye.xyz);
     const float facing = max(-dot(normal, view), 0.0);
-    GStoneFacing = facing;
     const uint row = pixel.y - 3u;
     const vec3 turned = world_normal.x * PixelRow(row, vec4(0.0)).xyz +
                         world_normal.y * PixelRow(row + 1u, vec4(0.0)).xyz +
@@ -348,6 +348,10 @@ vec3 GStone() {
                                       0.5 / float(size.y)),
                                  0.0)
                           .rgb;
+    const vec3 lit = ramp * Ease((facing - m1.x) / (1.0 - m1.x)) * m1.y;
+    if (blended) {
+        return vec4(lit * m2.y, m2.y);
+    }
     // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
     const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, linear_sampler), 0));
     const vec2 at = gl_FragCoord.xy / scene_size + m1.z * (turned.xy + m0.x * lean);
@@ -355,9 +359,9 @@ vec3 GStone() {
     const vec3 from_sun = frame.light[5].xyz;
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
-    return ramp * Ease((facing - m1.x) / (1.0 - m1.x)) * m1.y +
-           copy * Ease((1.0 - facing - m1.w) / (1.0 - m1.w)) * m2.x +
-           frame.light[4].rgb * m0.y * (towards > 0.0 ? pow(towards, m0.z) : 0.0);
+    return vec4(lit + copy * Ease((1.0 - facing - m1.w) / (1.0 - m1.w)) * m2.x +
+                    frame.light[4].rgb * m0.y * (towards > 0.0 ? pow(towards, m0.z) : 0.0),
+                facing);
 }
 
 void main() {
@@ -442,9 +446,8 @@ void main() {
         character = 0.0;
         return;
     }
-    if (category == GStoneCategory) {
-        colour = vec4(GStone(), 0.0);
-        colour.a = GStoneFacing;
+    if (category == GStoneCategory || category == GStoneBlendCategory) {
+        colour = GStone(category == GStoneBlendCategory);
         character = 0.0;
         return;
     }
