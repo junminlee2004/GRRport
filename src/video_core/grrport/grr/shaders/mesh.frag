@@ -89,6 +89,7 @@ const uint VblendSubSpecular = 4u;
 const uint VblendLights = 8u;
 const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
+const uint CutLeafCategory = 0x2au;
 const uint CloudCategory = 0x44u;
 const uint GStoneCategory = 0x30u;
 const uint GStoneBlendCategory = 0x31u;
@@ -388,12 +389,13 @@ void main() {
         return;
     }
     // A leaf (G_BG_Leaf_PT_fso, G_BG_Leaf_PT_PL_fso): cut where its texture's sum of colours is
-    // under the material's first alpha, then the texture times the material's colour under the
+    // under the material's first alpha (the PT ones, category 0x2a, alone; G_BG_Leaf_fso, 0x29, is
+    // the same without the cut), then the texture times the material's colour under the
     // material's own light, the point lights whatever their angle, and the sun in its shadow; alpha
     // 1. Its Dither programs (G_BG_Leaf_PT_Dither_fso and the PL one) fade by the third row.
     if ((flags & DrawLeaf) != 0u) {
         const vec4 m0 = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
-        if (m0.w > base.r + base.g + base.b ||
+        if ((category == CutLeafCategory && m0.w > base.r + base.g + base.b) ||
             (((flags >> DrawVariantShift) & VariantDither) != 0u &&
              DitheredOut(PixelRow(2u, vec4(1.0))))) {
             discard;

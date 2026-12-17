@@ -485,9 +485,10 @@ constexpr u64 VegetationHeader = 0x40;
 constexpr u64 VegetationRecord = 0x60;
 constexpr u64 VegetationWorld = 0x20;
 constexpr u64 VegetationWind = 0x80;
-// The leaf class's programs' byte (FUN_01246f50's draws): bits 0 to 2 the vertex program (PL,
-// ShadowCast, Wind), bits 0 and 3 the punch-through pixel program (PL, Dither).
-constexpr u64 LeafClass = 0x1ac6ee0;
+// The leaf classes' programs' byte (the draws of FUN_01246560, category 0x29, and FUN_01246f50,
+// 0x2a): bits 0 to 2 the vertex program (PL, ShadowCast, Wind), bits 0 and 3 the pixel program
+// (PL, Dither); G_BG_Leaf_fso's for 0x29, the punch-through G_BG_Leaf_PT_fso's for 0x2a.
+constexpr std::array<u64, 2> LeafClasses{0x1ac6eb0, 0x1ac6ee0};
 constexpr u64 LeafPrograms = 0x80;
 constexpr u32 LeafPointLit = 1;
 constexpr u32 LeafWind = 4;
@@ -502,7 +503,7 @@ constexpr u64 LeafWorld = 0x40;
 // The classes whose vertex programs read World * ViewProj from a record per instance of their
 // constants: G_BG_Glow_vso (the glow class), after a header whose rows 0, 1 and 3 transform the
 // texture coordinates (u's row, v's row, the offset), 64-byte records of World * ViewProj alone;
-// G_BG_Leaf_vso and its variants (the leaf class), 192-byte records holding World at +0x40 and
+// G_BG_Leaf_vso and its variants (the leaf classes), 192-byte records holding World at +0x40 and
 // World * ViewProj at +0x80. The glow's pixel rows are its pixel constants' first row (its colour,
 // G_BG_Glow_fso) and the transform's three (Scene::GlowRows).
 struct RecordLayout {
@@ -512,8 +513,9 @@ struct RecordLayout {
     u32 world_view_proj;
     bool transform;
 };
-constexpr std::array<RecordLayout, 2> RecordLayouts{{
+constexpr std::array<RecordLayout, 3> RecordLayouts{{
     {0x1ac6e20, 0x40, 0x40, 0, true},
+    {0x1ac6eb0, 0, 0xc0, 0x80, false},
     {0x1ac6ee0, 0, 0xc0, 0x80, false},
 }};
 constexpr std::array<u32, 3> GlowTransformRows{0, 1, 3};
@@ -1078,7 +1080,7 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     const Bones bones = CaptureBones(out, item, range);
     Extra extra{.flags =
                     pixel.count == Scene::GlowRows && layout.transform ? Scene::DrawTransform : 0u};
-    if (layout.vtable == LeafClass) {
+    if (std::ranges::find(LeafClasses, layout.vtable) != LeafClasses.end()) {
         const u8 programs = Read<u8>(item + LeafPrograms);
         extra.flags |=
             Scene::DrawLeaf | ((programs & LeafPointLit) != 0 ? Scene::DrawLights : 0u) |
@@ -1104,7 +1106,8 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
             continue;
         }
         Extra instance = extra;
-        if (layout.vtable == LeafClass && (Read<u8>(item + LeafPrograms) & LeafWind) != 0) {
+        if (std::ranges::find(LeafClasses, layout.vtable) != LeafClasses.end() &&
+            (Read<u8>(item + LeafPrograms) & LeafWind) != 0) {
             const u64 record = address + layout.first + u64{n} * layout.stride;
             instance.flags |= Scene::DrawWind;
             const auto bend = ReadWind(record, record + LeafWorld, instance.contour_plane);
