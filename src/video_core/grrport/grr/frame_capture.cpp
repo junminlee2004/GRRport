@@ -429,8 +429,9 @@ constexpr u64 ShadowMode = 0x430;
 constexpr u64 LightViewProj = 0x500;
 constexpr u64 CascadeCrop = 0x8b0;
 constexpr u64 CascadeStride = 0x3a0;
-// The categories the shadow pass draws into the cascades their item's mask names: World at the
-// constants' start and the mask at +0x78 (1, 3 with a texture), skinned (2, 4), and vegetation
+// The categories the shadow pass draws into the cascades their item's mask names: a World per
+// instance from the constants' start and the mask at +0x78 (1, 3 with a texture), skinned (2, 4)
+// (the vertex programs at 0x22d0e50, 0x22d1538, 0x22d1c20, 0x22d2308), and vegetation
 // (0x2c, FUN_01259150) with the mask at +0x84 and 0x60-byte instance records after a 0x40-byte
 // header its draw (FUN_01259370) writes, World at +0x20 in a record.
 constexpr u32 StaticCasters = 1;
@@ -1124,9 +1125,12 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
         (category == EnemyCasters ? ~0u
                                   : Read<u32>(item + (vegetation ? VegetationMask : CasterMask))) &
         ((1u << header.cascades) - 1);
-    const u32 instances = vegetation ? std::max<u32>(Read<u16>(item + ItemInstances), 1) : 1;
+    // Categories 1 to 4 draw the item's instances (FUN_00670750), their vertex programs reading
+    // each instance's World from the constants, as vegetation's records do; an enemy's is one.
+    const u32 instances =
+        category == EnemyCasters ? 1 : std::max<u32>(Read<u16>(item + ItemInstances), 1);
     const u64 first = vegetation ? VegetationHeader + VegetationWorld : 0;
-    const u64 stride = vegetation ? VegetationRecord : 0;
+    const u64 stride = vegetation ? VegetationRecord : sizeof(Matrix);
     const MeshItemClass* const item_class = FindClass(item);
     MeshRange range;
     if (item_class == nullptr || mask == 0 ||
