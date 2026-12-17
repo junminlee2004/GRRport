@@ -453,8 +453,8 @@ bool Start(const Device& device, Memory& memory, vk::Format depth_format) {
         sizeof(AntialiasConstants), vk::BufferUsageFlagBits::eStorageBuffer, Placement::Upload);
     return g_sky.pipeline && g_luminance.pipeline && g_exposure.pipeline && g_extract.pipeline &&
            g_blur.pipeline && g_tonemap.pipeline && g_antialias.pipeline &&
-           g_antialias_off.pipeline &&
-           g_glow_depth_copy.pipeline && g_glow.pipeline && g_antialias_constants.mapped != nullptr;
+           g_antialias_off.pipeline && g_glow_depth_copy.pipeline && g_glow.pipeline &&
+           g_antialias_constants.mapped != nullptr;
 }
 
 bool Resize(vk::Extent2D extent, vk::Format picture_format, vk::ImageView depth) {
@@ -881,8 +881,8 @@ void RecordAntialias(vk::CommandBuffer cmd, u64 packet_address) {
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, pipeline.layout, 0,
                            g_antialias_sets[g_antialiased_image], {}, dl);
     if (g_antialias_enabled) {
-        cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eCompute, 0,
-                          sizeof(constants), &constants, dl);
+        cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants),
+                          &constants, dl);
     }
     cmd.dispatch((g_extent.width + AntialiasGroupPixels - 1) / AntialiasGroupPixels,
                  (g_extent.height + AntialiasGroupPixels - 1) / AntialiasGroupPixels, 1, dl);
