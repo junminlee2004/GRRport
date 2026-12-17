@@ -436,7 +436,8 @@ constexpr u64 CascadeStride = 0x3a0;
 // instance from the constants' start and the mask at +0x78 (1, 3 with a texture), skinned (2, 4)
 // (the vertex programs at 0x22d0e50, 0x22d1538, 0x22d1c20, 0x22d2308), and vegetation
 // (0x2c, FUN_01259150) with the mask at +0x84 and 0x60-byte instance records after a 0x40-byte
-// header its draw (FUN_01259370) writes, World at +0x20 in a record.
+// header its draw (FUN_01259370) writes, World at +0x20 in a record; with +0x80 set its vertex
+// program (FUN_004466c0) is G_BG_LeafShadow_Wind_vso, which bends it as the leaves' does.
 constexpr u32 StaticCasters = 1;
 constexpr u32 SkinnedCasters = 2;
 constexpr u32 TexturedCasters = 3;
@@ -447,6 +448,7 @@ constexpr u64 VegetationMask = 0x84;
 constexpr u64 VegetationHeader = 0x40;
 constexpr u64 VegetationRecord = 0x60;
 constexpr u64 VegetationWorld = 0x20;
+constexpr u64 VegetationWind = 0x80;
 // The leaf class's programs' byte (FUN_01246f50's draws): bits 0 to 2 the vertex program (PL,
 // ShadowCast, Wind), bits 0 and 3 the punch-through pixel program (PL, Dither).
 constexpr u64 LeafClass = 0x1ac6ee0;
@@ -971,6 +973,19 @@ bool CullsBack(u32 category, u32 variant) {
 
 void CaptureVariant(u64 item, u32 category, Extra& extra);
 
+// The wind a leaf's record (G_BG_Leaf_Wind_vso) or a vegetation caster's
+// (G_BG_LeafShadow_Wind_vso) bends it by: into plane the second row's direction, turned into the
+// mesh's space by the rotation rows of the World at world, and its strength; the first row's terms.
+std::array<float, 4> ReadWind(u64 record, u64 world, std::array<float, 4>& plane) {
+    const auto wind = Read<std::array<float, 4>>(record + LeafWindRow);
+    for (u32 r = 0; r < 3; r++) {
+        const auto row = Read<std::array<float, 3>>(world + r * 16ull);
+        plane[r] = row[0] * wind[0] + row[1] * wind[1] + row[2] * wind[2];
+    }
+    plane[3] = wind[3];
+    return Read<std::array<float, 4>>(record);
+}
+
 // A draw per instance of an item whose records layout gives, with its material and bones
 // (G_BG_Glow_Skin_vso reads the same records), its instances sharing a command.
 void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, u32 instances,
@@ -1031,16 +1046,9 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
         }
         Extra instance = extra;
         if (layout.vtable == LeafClass && (Read<u8>(item + LeafPrograms) & LeafWind) != 0) {
-            // G_BG_Leaf_Wind_vso turns the wind into the mesh's space by World's rotation rows.
             const u64 record = address + layout.first + u64{n} * layout.stride;
-            const auto wind = Read<std::array<float, 4>>(record + LeafWindRow);
             instance.flags |= Scene::DrawWind;
-            for (u32 r = 0; r < 3; r++) {
-                const auto row = Read<std::array<float, 3>>(record + LeafWorld + r * 16ull);
-                instance.contour_plane[r] = row[0] * wind[0] + row[1] * wind[1] + row[2] * wind[2];
-            }
-            instance.contour_plane[3] = wind[3];
-            const auto bend = Read<std::array<float, 4>>(record);
+            const auto bend = ReadWind(record, record + LeafWorld, instance.contour_plane);
             instance.contour_width = bend[0];
             instance.contour_range = bend[1];
             instance.contour_cut = bend[2];
@@ -1162,13 +1170,22 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size) {
         if (!IsAffine(world)) {
             continue;
         }
-        const Scene::Draw draw{
+        Scene::Draw draw{
             .world_view_proj = world,
             .category = category,
             .texture = texture,
             .bones = bones.first,
             .bone_count = bones.count,
         };
+        if (vegetation && Read<u8>(item + VegetationWind) != 0) {
+            const u64 record = address + VegetationHeader + n * stride;
+            draw.category |= Scene::DrawWind;
+            const auto bend = ReadWind(record, record + VegetationWorld, draw.contour_plane);
+            draw.contour_width = bend[0];
+            draw.contour_range = bend[1];
+            draw.contour_cut = bend[2];
+            draw.fixed_depth = bend[3];
+        }
         std::memcpy(&out.casters[header.casters++], &draw, sizeof(draw));
     }
     if (header.casters == first_caster) {

@@ -42,24 +42,13 @@ layout(location = 13) in vec4 vertex_colour;
 layout(location = 14) in vec4 vertex_tangent;
 layout(location = 15) in vec4 vertex_binormal;
 
-// Scene::DrawContour, Scene::DrawFixedDepth and Scene::DrawWind.
+// Scene::DrawContour and Scene::DrawFixedDepth.
 const uint DrawContour = 0x80000000u;
 const uint DrawFixedDepth = 0x20000000u;
-const uint DrawWind = 0x01000000u;
 
 #include "skin.glsl"
 
-// A leaf the wind bends, as G_BG_Leaf_Wind_vso does: by the wind's direction in the mesh's space
-// across the vertex's normal, and by terms of its height and the record's first row; then put back
-// at its distance from the mesh's origin.
-vec3 Wind(vec3 p, vec3 normal, vec4 wind, vec4 terms) {
-    const float across = dot(wind.xyz, normal);
-    const float height = p.y * terms.x;
-    const float sway = terms.y * height;
-    const float bend = height * wind.w * across * (terms.z + terms.w * height);
-    const vec3 bent = p + normal * bend + vec3(normal.x, 0.0, normal.z) * sway;
-    return bent * (length(p) * inversesqrt(max(dot(bent, bent), 1e-37)));
-}
+#include "wind.glsl"
 
 layout(location = 0) out vec3 world_position;
 layout(location = 1) out vec2 uv;
