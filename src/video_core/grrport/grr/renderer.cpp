@@ -85,6 +85,9 @@ constexpr vk::Format MaskFormat = vk::Format::eR8Unorm;
 // The anti-aliasing's source, as the game's (format 2 of `0x22a9c90`, 8_8_8_8 sRGB,
 // `FUN_00650a40`): the composite's colour, stored in sRGB, read in linear light, and its luma.
 constexpr vk::Format PostFormat = vk::Format::eR8G8B8A8Srgb;
+// The bloom's and the sky's targets, as the game's (format 5 of `0x22a9c90`, 2_10_10_10 unorm,
+// FUN_006709b0): they hold 0 to 1, so a scene brighter than white blooms no further.
+constexpr vk::Format BloomFormat = vk::Format::eA2B10G10R10UnormPack32;
 // The sky's own target, of the game's size and the bloom's format (FUN_006709b0).
 constexpr vk::Extent2D SkySize{256, 128};
 // The bloom's targets, of the game's size (a quarter of its 1920 x 1080) whatever the scene's, so
@@ -717,12 +720,12 @@ bool Thread::CreateRenderPass() {
            overlay_resume_pass && late_pass;
 }
 
-// A pass that draws one target of the scene's format, cleared, kept from the frames before (load,
+// A pass that draws one target of the bloom's format, cleared, kept from the frames before (load,
 // read by the shaders since) or drawn whole, once its source's writes are done and the previous
 // frame's reads and writes of it; it is read once written.
 vk::RenderPass Thread::CreateTargetPass(vk::AttachmentLoadOp load) {
     const vk::AttachmentDescription attachment{
-        .format = SceneFormat,
+        .format = BloomFormat,
         .samples = vk::SampleCountFlagBits::e1,
         .loadOp = load,
         .storeOp = vk::AttachmentStoreOp::eStore,
@@ -1870,7 +1873,7 @@ bool Thread::CreateTargets() {
     scene_copy_cleared = false;
     scene_copy_valid = false;
     scene_mask = memory->CreateImage(MaskFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
-    sky_target = memory->CreateImage(SceneFormat, SkySize, usage, vk::ImageAspectFlagBits::eColor);
+    sky_target = memory->CreateImage(BloomFormat, SkySize, usage, vk::ImageAspectFlagBits::eColor);
     if (!sky_target.image) {
         return false;
     }
@@ -1889,10 +1892,10 @@ bool Thread::CreateTargets() {
                           .value;
     // The bloom's targets: the game's width, then its width and height.
     const vk::Extent2D across{BloomSize.width, extent.height};
-    bloom_across = memory->CreateImage(SceneFormat, across, usage, vk::ImageAspectFlagBits::eColor);
-    bloom = memory->CreateImage(SceneFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
+    bloom_across = memory->CreateImage(BloomFormat, across, usage, vk::ImageAspectFlagBits::eColor);
+    bloom = memory->CreateImage(BloomFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
     bloom_blurred =
-        memory->CreateImage(SceneFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
+        memory->CreateImage(BloomFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
     if (!depth.image || !scene_colour.image || !scene_copy.image || !scene_mask.image ||
         !bloom_across.image || !bloom.image || !bloom_blurred.image) {
         return false;
