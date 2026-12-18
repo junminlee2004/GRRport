@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
 #include <limits>
+#include <thread>
 
 #include <xbyak/xbyak.h>
 
@@ -64,6 +66,27 @@ void PS4_SYSV_ABI OnNextContext(u32, const Hooks::Registers*, u64) {
     Capture::OnFrameEnd();
 }
 
+// GRR's Fios read FUN_00405510(file, buffer, size, flags, offset, callback, context, priority).
+constexpr Hooks::Entry GrrFiosRead{0x405510, 6, Hooks::FramePrologue};
+
+using GrrFiosReadFunction = s32 PS4_SYSV_ABI (*)(s32, void*, s32, u8, s32, void*, void*, u8);
+GrrFiosReadFunction g_grr_fios_read = nullptr;
+
+// Fios returns op 0 while its 512 ops are in use, and the loaders then parse unfilled buffers.
+// Only FIOS2Driver::UserCallback frees ops, so a stall of that thread fills the pool in a scene
+// load; the read waits for an op. Each op-0 try leaks the game's 32-byte callback object.
+s32 PS4_SYSV_ABI OnGrrFiosRead(s32 file, void* buffer, s32 size, u8 flags, s32 offset,
+                               void* callback, void* context, u8 priority) {
+    for (;;) {
+        const s32 op =
+            g_grr_fios_read(file, buffer, size, flags, offset, callback, context, priority);
+        if (op != 0) {
+            return op;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+}
+
 } // namespace
 
 void Install(VAddr module_base) {
@@ -84,6 +107,14 @@ void Install(VAddr module_base) {
     }
     Xbyak::CodeGenerator c(StubAreaSize, area);
     if (grr) {
+        const void* original = nullptr;
+        if (Hooks::Replace(module_base, GrrFiosRead, c, StubAreaSize,
+                           reinterpret_cast<const void*>(&OnGrrFiosRead),
+                           &original) == Hooks::Result::Hooked) {
+            g_grr_fios_read = reinterpret_cast<GrrFiosReadFunction>(const_cast<void*>(original));
+        } else {
+            LOG_ERROR(Render_Vulkan, "GRRport: the Fios read is not the expected code");
+        }
         Grr::FrameCapture::Install(module_base, c, StubAreaSize);
         Grr::Sway::Install(module_base, c, StubAreaSize);
         return;
