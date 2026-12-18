@@ -32,6 +32,7 @@
 // the normal; then its ramp along the first row, further in the less squarely it faces the eye,
 // faded in by how squarely it faces, plus the scene's half-size copy at the pixel pushed by the
 // leaned view normal, faded in by how little it faces, plus the sun's highlight; alpha that facing.
+// G_BG_Mblend (0x1a) is lit as G_BG_Main, its texture mixed to a second by a mask, uncut.
 
 layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 0, binding = 1) uniform sampler linear_sampler;
@@ -87,6 +88,10 @@ const uint VblendCategory = 0x16u;
 const uint VblendSpecular = 2u;
 const uint VblendSubSpecular = 4u;
 const uint VblendLights = 8u;
+// G_BG_Mblend's category and its variant's bits.
+const uint MblendCategory = 0x1au;
+const uint MblendSpecular = 4u;
+const uint MblendLights = 8u;
 const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
 const uint CutLeafCategory = 0x2au;
@@ -494,13 +499,14 @@ void main() {
     const bool main_material = category == MainCategory || category == PointLitCategory ||
                                category == CutCategory || category == BlendCategory;
     const bool vblend = category == VblendCategory;
+    const bool mblend = category == MblendCategory;
     const uint variant =
-        main_material || vblend || opaque ? (flags >> DrawVariantShift) & 0xffu : 0u;
+        main_material || vblend || mblend || opaque ? (flags >> DrawVariantShift) & 0xffu : 0u;
     // A PT character's programs (G_CH_Main_2_*PT_fso) cut under its cut (Scene::Draw), by the
     // texture's alpha times row 5's w; the other characters' cut is 0.
     if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w
         : opaque      ? base.a * PixelRow(5u, vec4(1.0)).w < uintBitsToFloat(pixel.z)
-                      : !vblend && base.a < 0.5) {
+                      : !vblend && !mblend && base.a < 0.5) {
         discard;
     }
     // The Dither programs fade by the fourth row.
@@ -556,7 +562,7 @@ void main() {
     vec3 light = frame.light[3].rgb + frame.light[2].rgb * facing;
     if (category == PointLitCategory ||
         (by_category && (category == CutCategory || category == BlendCategory)) ||
-        (vblend && (variant & VblendLights) != 0u)) {
+        (vblend && (variant & VblendLights) != 0u) || (mblend && (variant & MblendLights) != 0u)) {
         light += PointLights(normal, 4u, true).rgb;
     }
     // G_BG_Vblend: the second texture, at the second coordinates, times the material's second
@@ -570,6 +576,17 @@ void main() {
             texture(sampler2D(textures[nonuniformEXT(material.z)], linear_sampler), uv1).rgb;
         tinted = mix(second * PixelRow(1u, vec4(1.0)).rgb,
                      base.rgb * PixelRow(0u, vec4(1.0)).rgb, mixed);
+    }
+    // G_BG_Mblend: the second texture times the material's second colour, mixed in by the green
+    // of the mask at the second coordinates.
+    const float mask =
+        mblend ? texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), uv1).g
+               : 0.0;
+    if (mblend) {
+        const vec3 second =
+            texture(sampler2D(textures[nonuniformEXT(material.z)], linear_sampler), at).rgb;
+        tinted = mix(base.rgb * PixelRow(0u, vec4(1.0)).rgb, second * PixelRow(1u, vec4(1.0)).rgb,
+                     mask);
     }
     vec3 highlight = vec3(0.0);
     if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
@@ -601,6 +618,19 @@ void main() {
                 towards > 0.0 ? vec2(pow(towards, m2.x), pow(towards, m2.y)) : vec2(0.0);
             highlight =
                 sun * mix(second_strength * powers.y, first_strength * powers.x, mixed);
+        } else if (mblend && (variant & MblendSpecular) != 0u) {
+            // Each texture's highlight: its power (the material's fourth row's x, y), its strength
+            // (z, w) times its specular map's green; the maps' descriptors are the last row.
+            const vec4 m3 = PixelRow(3u, vec4(0.0));
+            const uvec2 maps = floatBitsToUint(PixelRow(pixel.y - 1u, vec4(0.0)).xy);
+            const float first_strength =
+                m3.z * texture(sampler2D(textures[nonuniformEXT(maps.x)], linear_sampler), at).g;
+            const float second_strength =
+                m3.w * texture(sampler2D(textures[nonuniformEXT(maps.y)], linear_sampler), at).g;
+            const vec2 powers =
+                towards > 0.0 ? vec2(pow(towards, m3.x), pow(towards, m3.y)) : vec2(0.0);
+            highlight =
+                sun * mix(first_strength * powers.x, second_strength * powers.y, mask);
         } else if ((variant & VariantSpecular) != 0u) {
             const vec4 m1 = PixelRow(1u, vec4(0.0));
             const float gloss =

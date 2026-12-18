@@ -396,6 +396,17 @@ constexpr u32 VblendSubSpecular = 4;
 constexpr u64 VblendSecond = 0x80;
 constexpr u64 VblendSpecularMap = 0x88;
 constexpr u64 VblendSubSpecularMap = 0x90;
+// G_BG_Mblend (category 0x1a, FUN_0044c550's programs): the base texture mixed to a second (slot
+// 5, item +0x80) by the green of a mask (slot 0, +0xa8) at the second texture coordinates. Its
+// variant: 1 Skin, 2 Normal, 4 Specular (the maps in slots 4 and 7, +0x98 and +0xa0), 8 PL. The
+// Normal programs are not ported: the game's 14 Mblend materials have no normal maps.
+constexpr u32 MblendCategory = 0x1a;
+constexpr u32 MblendVariantBits = 0xf;
+constexpr u32 MblendSpecular = 4;
+constexpr u64 MblendSecond = 0x80;
+constexpr u64 MblendMask = 0xa8;
+constexpr u64 MblendSpecularMap = 0x98;
+constexpr u64 MblendSecondSpecularMap = 0xa0;
 
 // The distortion items (G_EF_Distortion, FUN_01253630 and FUN_01253440): their pixel program
 // shifts the scene's half-size copy by their distortion map, their class's texture. The frame
@@ -1897,7 +1908,31 @@ void CaptureVariant(u64 item, u32 category, Extra& extra) {
         if ((variant & VblendSubSpecular) != 0) {
             extra.contour_cut = std::bit_cast<float>(FindTextureAt(item, VblendSubSpecularMap));
         }
+    } else if (category == MblendCategory) {
+        // Specular comes with its maps' row (CaptureMblendMaps).
+        extra.flags |= (variant & MblendVariantBits & ~MblendSpecular) << Scene::DrawVariantShift;
+        extra.contour_colour[0] = FindTextureAt(item, MblendSecond);
+        extra.contour_colour[1] = FindTextureAt(item, MblendMask);
     }
+}
+
+// A G_BG_Mblend Specular draw's specular maps: their descriptors in a row after its pixel
+// constants, and the Specular bit; without the row the draw goes without the highlight.
+void CaptureMblendMaps(Output& out, u64 item, Extra& extra, PixelConstants& pixel) {
+    Scene::Header& header = out.header;
+    if ((Read<u16>(item + ItemVariant) & MblendSpecular) == 0 || pixel.count == 0 ||
+        pixel.first + pixel.count != header.pixel_rows) {
+        return;
+    }
+    if (header.pixel_rows == out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
+        return;
+    }
+    const std::array<u32, 4> row{FindTextureAt(item, MblendSpecularMap),
+                                 FindTextureAt(item, MblendSecondSpecularMap), 0, 0};
+    std::memcpy(out.pixel_rows + header.pixel_rows++ * 16ull, row.data(), sizeof(row));
+    pixel.count++;
+    extra.flags |= MblendSpecular << Scene::DrawVariantShift;
 }
 
 // A draw and a command for a blended background item (Scene::Header::blended), its constants World
@@ -2598,6 +2633,9 @@ void Capture(u64 packet, u64 renderer) {
                 PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
                 if ((extra.flags & Scene::DrawOpaque) != 0) {
                     CaptureCharacter(out, item, address, size, extra, pixel);
+                }
+                if (category == MblendCategory) {
+                    CaptureMblendMaps(out, item, extra, pixel);
                 }
                 if ((category == SkyCategory || category == CloudCategory) &&
                     size >= FixedDepthConstant + sizeof(float)) {

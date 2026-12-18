@@ -112,8 +112,10 @@ inline constexpr u32 GStoneViewRows = 3;
 /// descriptor), 4 Specular (its first the specular map's), 8 by the category (0x13 FixedShadow,
 /// the others PL), 16 Dither. A G_BG_Vblend draw (category 0x16) too: 2 Specular, 4 SubSpecular, 8
 /// PL, 16 Dither; contour_colour holds its second texture's descriptor and its specular map's,
-/// contour_cut's bits its second specular map's. A character's draw (DrawOpaque): 2 the Normal
-/// programs (contour_colour's second word holds the normal map's descriptor), 8 Gradation.
+/// contour_cut's bits its second specular map's. A G_BG_Mblend draw (category 0x1a): 4 Specular
+/// (its two specular maps' descriptors in a row after its pixel constants), 8 PL; contour_colour
+/// holds its second texture's descriptor and its mask's. A character's draw (DrawOpaque): 2 the
+/// Normal programs (contour_colour's second word holds the normal map's descriptor), 8 Gradation.
 inline constexpr u32 DrawVariantShift = 8;
 
 /// A character's reflection rows, after its pixel constants: its second texture's coordinates as
