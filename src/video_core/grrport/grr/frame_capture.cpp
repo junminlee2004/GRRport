@@ -378,7 +378,8 @@ constexpr std::array<EnemyLayout, 5> EnemyLayouts{{
     {0x1ac7610, 0, {4, 5, 7, 8}, {37, 40, 41}, 0x80, 8, Scene::DrawBlend},
 }};
 // The enemies' shadow casters (G_EN_Main_Shadow_vso, class 0x1ac74f0, category 0x25: the shadow
-// pass draws them into every cascade, FUN_012d6750): World at their constants' start.
+// pass draws them into every cascade, FUN_012d6750): World x the light's view-projection
+// (LightViewProj) at their constants' start (FUN_012564c0), the cascade's crop then applied.
 constexpr u32 EnemyCasters = 0x25;
 // The pattern the Dither programs sample by the pixel (slot 6, FUN_00448a80 and the like).
 constexpr u64 DitherPattern = 0x2ce8;
@@ -1217,9 +1218,13 @@ bool IsAffine(const Matrix& m) {
            std::abs(m[15] - 1.0f) < 1e-4f;
 }
 
-// Draws a shadow caster item into the cascades its mask names, each instance with its World.
+Matrix Multiply(const Matrix& a, const Inverse& b);
+
+// Draws a shadow caster item into the cascades its mask names, each instance with its World; an
+// enemy's World from its matrix and light, the inverse of the light's view-projection, and none
+// without it.
 void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u64 block,
-                   u64 overflow) {
+                   u64 overflow, const Inverse* light) {
     Scene::Header& header = out.header;
     const bool vegetation = category == VegetationCasters;
     // An enemy's caster goes into every cascade, and without its body's displacement here.
@@ -1253,7 +1258,13 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
             header.full |= Scene::FullCasters;
             break;
         }
-        const Matrix world = Read<Matrix>(address + first + n * stride);
+        Matrix world = Read<Matrix>(address + first + n * stride);
+        if (category == EnemyCasters) {
+            if (light == nullptr) {
+                continue;
+            }
+            world = Multiply(world, *light);
+        }
         if (!IsAffine(world)) {
             continue;
         }
@@ -1302,6 +1313,20 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
 }
 
 // a * b, with element (r, c) at r * 4 + c.
+Matrix Multiply(const Matrix& a, const Inverse& b) {
+    Matrix product{};
+    for (u32 r = 0; r < 4; r++) {
+        for (u32 c = 0; c < 4; c++) {
+            double sum = 0.0;
+            for (u32 k = 0; k < 4; k++) {
+                sum += a[r * 4 + k] * b[k * 4 + c];
+            }
+            product[r * 4 + c] = static_cast<float>(sum);
+        }
+    }
+    return product;
+}
+
 Matrix Multiply(const Matrix& a, const Matrix& b) {
     Matrix product{};
     for (u32 r = 0; r < 4; r++) {
@@ -2424,6 +2449,8 @@ void Capture(u64 packet, u64 renderer) {
         header.scene_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
     }
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
+    Inverse light;
+    const bool light_known = Invert(Read<Matrix>(packet + LightViewProj), light);
     u32 first_vein = 0;
     u32 end_vein = 0;
     u32 first_blended = 0;
@@ -2500,7 +2527,8 @@ void Capture(u64 packet, u64 renderer) {
         const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
         const u32 size = Read<u32>(item + ItemConstants + 12);
         if (caster) {
-            CaptureCaster(out, item, category, address, size, block, overflow);
+            CaptureCaster(out, item, category, address, size, block, overflow,
+                          light_known ? &light : nullptr);
             continue;
         }
         const u16 instances = Read<u16>(item + ItemInstances);
