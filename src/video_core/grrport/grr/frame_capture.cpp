@@ -429,6 +429,12 @@ constexpr u32 GStoneBlendCategory = 0x31;
 // The enemies' cores (G_EN_Core, category 0x35, class 0x1ac7460, FUN_012553d0): World and World *
 // ViewProj as the background's, the texture (+0x78, slot 1) mixed over the ramp (+0x80, slot 2).
 constexpr u32 EnemyCoreCategory = 0x35;
+// The cores with alpha under 1 (G_EN_Core_Blend, category 0x36, class 0x1ac7490): the cores'
+// inputs and their alpha (pixel constants slot 2, +0x90); the transparents pass draws them after
+// the blended stones when the frame packet's +0x4c30 is set (FUN_012d6a70).
+constexpr u32 EnemyCoreBlendCategory = 0x36;
+constexpr u64 EnemyCoreAlpha = 0x90;
+constexpr u64 EnemyCoresOn = 0x4c30;
 // The characters' glasses (G_CH_Glasses, category 0x33, class 0x1ac7070): World and World *
 // ViewProj or World * ViewProj alone, their texture +0x78 (FUN_0124ce40).
 constexpr u32 GlassesCategory = 0x33;
@@ -1039,6 +1045,7 @@ bool CullsBack(u32 category, u32 variant) {
     case 0x28:
     case 0x2e:
     case EnemyCoreCategory:
+    case EnemyCoreBlendCategory:
         return true;
     default:
         return false;
@@ -1843,7 +1850,7 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
 void CaptureVariant(u64 item, u32 category, Extra& extra) {
     const u32 variant = Read<u16>(item + ItemVariant) & 0xff;
     extra.flags |= CullsBack(category, variant) ? Scene::DrawCull : 0u;
-    if (category == EnemyCoreCategory) {
+    if (category == EnemyCoreCategory || category == EnemyCoreBlendCategory) {
         extra.contour_colour[0] = FindTextureAt(item, EnemyCoreRamp);
     }
     if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
@@ -1911,9 +1918,12 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
         CaptureReflection(out, address, size, Read<u64>(item + GlassesReflectionTexture),
                           GlassesReflectionShift, Scene::DrawReflection, extra, pixel);
     }
-    if (item_class->vtable == BlendedCharacterClass) {
+    const bool core = category == EnemyCoreBlendCategory;
+    if (item_class->vtable == BlendedCharacterClass || core) {
+        // The alpha, the first word of a row after the draw's.
         std::array<float, 4> alpha{};
-        if (pixel.count == 0 || !ReadPixelConstants(item, BlendedAlpha, block, overflow, alpha)) {
+        if (pixel.count == 0 || !ReadPixelConstants(item, core ? EnemyCoreAlpha : BlendedAlpha,
+                                                    block, overflow, alpha)) {
             return false;
         }
         if (header.pixel_rows == out.room.pixel_rows) {
@@ -1923,6 +1933,8 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
         }
         std::memcpy(out.pixel_rows + header.pixel_rows++ * 16ull, alpha.data(), sizeof(alpha));
         pixel.count++;
+    }
+    if (item_class->vtable == BlendedCharacterClass) {
         extra.flags = Scene::DrawOpaque | Scene::DrawBlend;
         CaptureShadowBox(address, size, extra);
         if ((Read<u16>(item + ItemVariant) & CharacterNormal) != 0) {
@@ -2242,6 +2254,14 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
             header.lost_effects++;
         }
     }
+    for (u32 i = first_blended; i < end_blended && Read<u32>(packet + EnemyCoresOn) != 0; i++) {
+        const u64 key = Read<u64>(keys + i * 8ull);
+        if (((key >> 24) & 0xff) == EnemyCoreBlendCategory &&
+            !CaptureBlended(out, items + ((key >> 32) << 4), EnemyCoreBlendCategory, header.blended,
+                            inverse, block, overflow)) {
+            header.lost_effects++;
+        }
+    }
     for (u32 i = first_vein; i < end_vein; i++) {
         const u64 key = Read<u64>(keys + i * 8ull);
         const u64 item = items + ((key >> 32) << 4);
@@ -2457,9 +2477,10 @@ void Capture(u64 packet, u64 renderer) {
             }
             continue;
         }
-        // The blended background items and stones draw with the effects, before the veins
-        // (CaptureEffects).
-        if (category == BlendCategory || category == GStoneBlendCategory) {
+        // The blended background items, stones and enemy cores draw with the effects, before the
+        // veins (CaptureEffects).
+        if (category == BlendCategory || category == GStoneBlendCategory ||
+            category == EnemyCoreBlendCategory) {
             first_blended = end_blended == 0 ? i : first_blended;
             end_blended = i + 1;
             continue;

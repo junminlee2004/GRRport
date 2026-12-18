@@ -94,6 +94,7 @@ const uint CloudCategory = 0x44u;
 const uint GStoneCategory = 0x30u;
 const uint GStoneBlendCategory = 0x31u;
 const uint EnemyCoreCategory = 0x35u;
+const uint EnemyCoreBlendCategory = 0x36u;
 const uint LambertCategory = 0x05u;
 const uint GlassesCategory = 0x33u;
 const uint LambertSkinCategory = 0x06u;
@@ -275,9 +276,10 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
 }
 
 // G_EN_Core_fso: row 0 of the material: the ramp's reach, its scale, the highlight's strength and
-// power. The ramp is contour colour's first word; the texture the draw's. The game looks the
-// shadow up with one tap per cascade; this takes the shared lookup.
-vec3 EnemyCore(vec4 texel) {
+// power. The ramp is contour colour's first word; the texture the draw's, mixed over the ramp by
+// its alpha (all G_EN_Core_Blend_fso adds before its alpha). The game looks the shadow up with
+// one tap per cascade; this takes the shared lookup.
+vec3 EnemyCore(vec4 texel, bool highlighted) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec3 normal = normalize(world_normal);
     const vec3 view = normalize(frame.eye.xyz - world_position);
@@ -294,6 +296,9 @@ vec3 EnemyCore(vec4 texel) {
                                  0.0)
                           .rgb;
     const vec3 mixed = mix(m0.y * ramp, texel.rgb, texel.a);
+    if (!highlighted) {
+        return mixed;
+    }
     const vec3 from_sun = frame.light[5].xyz;
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
@@ -456,7 +461,14 @@ void main() {
         return;
     }
     if (category == EnemyCoreCategory) {
-        colour = vec4(EnemyCore(base), 0.0);
+        colour = vec4(EnemyCore(base, true), 0.0);
+        character = 0.0;
+        return;
+    }
+    // G_EN_Core_Blend_fso: premultiplied by the alpha, the row after the draw's.
+    if (category == EnemyCoreBlendCategory) {
+        const float alpha = pixel_rows.rows[pixel.x + pixel.y - 1u].x;
+        colour = vec4(EnemyCore(base, false) * alpha, alpha);
         character = 0.0;
         return;
     }
