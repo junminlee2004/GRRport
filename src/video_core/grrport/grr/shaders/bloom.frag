@@ -4,7 +4,8 @@
 #version 450
 
 // The game's bloom passes (FUN_00670e20). BLUR 0: a down-sample (GfxRenderPassBloomNew_DownHz_fso,
-// _DownVt_fso), the average of four texels along step, times scale. BLUR 1: a blur
+// _DownVt_fso), the average of the texels under the pixel along step (four at the game's 1920 x
+// 1080, span at ours), each by the share the pixel covers, times scale. BLUR 1: a blur
 // (GfxRenderPassBloomNew_Blur_fso) of seven texels along step, weighted 0.2 at the middle and
 // 0.15, 0.13 and 0.12 out on both sides. Texels outside the source read as 0, as the game's loads
 // do.
@@ -14,6 +15,7 @@ layout(set = 0, binding = 0) uniform sampler2D source;
 layout(push_constant) uniform Constants {
     vec4 scale;
     ivec2 step;
+    float span;
 } pc;
 
 layout(location = 0) out vec4 target;
@@ -33,11 +35,15 @@ void main() {
              0.13 * (Load(pixel + 2 * step) + Load(pixel - 2 * step)) +
              0.12 * (Load(pixel + 3 * step) + Load(pixel - 3 * step));
 #else
-    const ivec2 first = pixel * (ivec2(1) + 3 * pc.step);
+    const int along = pixel.x * pc.step.x + pixel.y * pc.step.y;
+    const ivec2 line = pixel - along * pc.step;
+    const float start = float(along) * pc.span;
+    const float end = start + pc.span;
     vec4 sum = vec4(0.0);
-    for (int i = 0; i < 4; i++) {
-        sum += Load(first + i * pc.step);
+    // 128 texels pass the largest image side over the bloom's 270 lines.
+    for (int t = int(start); t < min(int(ceil(end)), int(start) + 128); t++) {
+        sum += (min(float(t + 1), end) - max(float(t), start)) * Load(line + t * pc.step);
     }
-    target = 0.25 * pc.scale * sum;
+    target = pc.scale * sum / pc.span;
 #endif
 }

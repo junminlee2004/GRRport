@@ -87,6 +87,9 @@ constexpr vk::Format MaskFormat = vk::Format::eR8Unorm;
 constexpr vk::Format PostFormat = vk::Format::eR8G8B8A8Srgb;
 // The sky's own target, of the game's size and the bloom's format (FUN_006709b0).
 constexpr vk::Extent2D SkySize{256, 128};
+// The bloom's targets, of the game's size (a quarter of its 1920 x 1080) whatever the scene's, so
+// its blurs spread as far across the screen as the game's.
+constexpr vk::Extent2D BloomSize{480, 270};
 
 // Where a pipeline draws: the scene with its mask and depth, the scene's alpha and depth alone, a
 // shadow cascade, a bloom target, the window, or the sky's target without depth; then over the
@@ -169,10 +172,12 @@ struct PipelineStates {
     bool depth_write;
 };
 
-// The push constants of bloom.frag: the down-sample's scale, and the step between its texels.
+// The push constants of bloom.frag: the down-sample's scale, the step between its texels, and the
+// source's texels each of its pixels covers.
 struct BloomConstants {
     std::array<float, 4> scale;
     std::array<s32, 2> step;
+    float span;
 };
 
 using Ms = std::chrono::duration<double, std::milli>;
@@ -1882,13 +1887,12 @@ bool Thread::CreateTargets() {
                               },
                               nullptr, d.dispatch)
                           .value;
-    // The bloom's targets: a quarter of the width, then of both sides.
-    const vk::Extent2D across{std::max(extent.width / 4, 1u), extent.height};
-    const vk::Extent2D quarter{across.width, std::max(extent.height / 4, 1u)};
+    // The bloom's targets: the game's width, then its width and height.
+    const vk::Extent2D across{BloomSize.width, extent.height};
     bloom_across = memory->CreateImage(SceneFormat, across, usage, vk::ImageAspectFlagBits::eColor);
-    bloom = memory->CreateImage(SceneFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
+    bloom = memory->CreateImage(SceneFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
     bloom_blurred =
-        memory->CreateImage(SceneFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
+        memory->CreateImage(SceneFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
     if (!depth.image || !scene_colour.image || !scene_copy.image || !scene_mask.image ||
         !bloom_across.image || !bloom.image || !bloom_blurred.image) {
         return false;
@@ -3065,8 +3069,13 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     };
     const float exposure = header.exposure[1];
     pass(0, bloom_across, bloom_down, 0,
-         {.scale = {exposure, exposure, exposure, exposure}, .step = {1, 0}});
-    pass(1, bloom, bloom_down, 1, {.scale = {1.0f, 1.0f, 1.0f, 1.0f}, .step = {0, 1}});
+         {.scale = {exposure, exposure, exposure, exposure},
+          .step = {1, 0},
+          .span = static_cast<float>(scene_colour.extent.width) / BloomSize.width});
+    pass(1, bloom, bloom_down, 1,
+         {.scale = {1.0f, 1.0f, 1.0f, 1.0f},
+          .step = {0, 1},
+          .span = static_cast<float>(scene_colour.extent.height) / BloomSize.height});
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
     Exposure::Record(cmd, slot_index, header.exposure_result);
     for (u32 i = 0; i < header.bloom_blurs; i++) {

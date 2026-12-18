@@ -12,7 +12,7 @@
 
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D character_mask;
-// The bloom at a sixteenth of the scene's size, filtered.
+// The bloom at the game's 480 x 270, filtered.
 layout(set = 0, binding = 3) uniform sampler2D bloom;
 
 #define FRAME_SET 0
