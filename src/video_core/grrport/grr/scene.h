@@ -116,7 +116,13 @@ inline constexpr u32 GStoneViewRows = 3;
 /// (its two specular maps' descriptors in a row after its pixel constants), 8 PL; contour_colour
 /// holds its second texture's descriptor and its mask's. A character's draw (DrawOpaque): 2 the
 /// Normal programs (contour_colour's second word holds the normal map's descriptor), 8 Gradation.
+/// A leaf's (DrawLeaf): 16 Dither, LeafSlide when its vertex program is a ShadowCast one.
 inline constexpr u32 DrawVariantShift = 8;
+/// A ShadowCast leaf (G_BG_Leaf_ShadowCast_*_vso) slides its shadow lookup point as a character
+/// does, along its record's third row to the first face of the box at its fourth, so the plant does
+/// not shadow itself: those LeafSlideRows rows are pixel rows from contour_colour's first word.
+inline constexpr u32 LeafSlide = 32;
+inline constexpr u32 LeafSlideRows = 2;
 
 /// A character's reflection rows, after its pixel constants: its second texture's coordinates as
 /// its vertex program makes them from the mesh's (vertex constants words 28, 29, 32 and 33, then

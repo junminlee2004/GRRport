@@ -523,13 +523,16 @@ constexpr u64 VegetationWind = 0x80;
 constexpr std::array<u64, 2> LeafClasses{0x1ac6eb0, 0x1ac6ee0};
 constexpr u64 LeafPrograms = 0x80;
 constexpr u32 LeafPointLit = 1;
+constexpr u32 LeafShadowCast = 2;
 constexpr u32 LeafWind = 4;
 constexpr u32 LeafDither = 8;
 // G_BG_Main's variant bit for its Dither programs, which a leaf's draw sets for its own.
 constexpr u32 VariantDither = 16;
 // A leaf record's rows the wind variants read: its first two (the bend's terms, then the wind's
-// direction in the world and its strength) and World's three rotation rows.
+// direction in the world and its strength) and World's three rotation rows. The ShadowCast ones
+// read the next two (Scene::LeafSlide).
 constexpr u64 LeafWindRow = 0x10;
+constexpr u64 LeafSlideRow = 0x20;
 constexpr u64 LeafWorld = 0x40;
 
 // The classes whose vertex programs read World * ViewProj from a record per instance of their
@@ -1115,8 +1118,9 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     const Bones bones = CaptureBones(out, item, range);
     Extra extra{.flags =
                     pixel.count == Scene::GlowRows && layout.transform ? Scene::DrawTransform : 0u};
-    if (std::ranges::find(LeafClasses, layout.vtable) != LeafClasses.end()) {
-        const u8 programs = Read<u8>(item + LeafPrograms);
+    const bool leaf = std::ranges::find(LeafClasses, layout.vtable) != LeafClasses.end();
+    const u8 programs = leaf ? Read<u8>(item + LeafPrograms) : u8{0};
+    if (leaf) {
         extra.flags |=
             Scene::DrawLeaf | ((programs & LeafPointLit) != 0 ? Scene::DrawLights : 0u) |
             ((programs & LeafDither) != 0 ? VariantDither << Scene::DrawVariantShift : 0u);
@@ -1141,9 +1145,21 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
             continue;
         }
         Extra instance = extra;
-        if (std::ranges::find(LeafClasses, layout.vtable) != LeafClasses.end() &&
-            (Read<u8>(item + LeafPrograms) & LeafWind) != 0) {
-            const u64 record = address + layout.first + u64{n} * layout.stride;
+        const u64 record = address + layout.first + u64{n} * layout.stride;
+        if ((programs & LeafShadowCast) != 0) {
+            if (header.pixel_rows + Scene::LeafSlideRows > out.room.pixel_rows) {
+                header.full |= Scene::FullPixels;
+                header.lost_pixel_constants++;
+            } else {
+                instance.flags |= Scene::LeafSlide << Scene::DrawVariantShift;
+                instance.contour_colour[0] = header.pixel_rows;
+                std::memcpy(out.pixel_rows + header.pixel_rows * 16ull,
+                            reinterpret_cast<const void*>(record + LeafSlideRow),
+                            Scene::LeafSlideRows * 16);
+                header.pixel_rows += Scene::LeafSlideRows;
+            }
+        }
+        if ((programs & LeafWind) != 0) {
             instance.flags |= Scene::DrawWind;
             const auto bend = ReadWind(record, record + LeafWorld, instance.contour_plane);
             instance.contour_width = bend[0];

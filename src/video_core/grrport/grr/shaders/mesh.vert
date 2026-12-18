@@ -42,10 +42,19 @@ layout(location = 13) in vec4 vertex_colour;
 layout(location = 14) in vec4 vertex_tangent;
 layout(location = 15) in vec4 vertex_binormal;
 
-// Scene::DrawContour, Scene::DrawOpaque and Scene::DrawFixedDepth.
+// Scene::DrawContour, Scene::DrawOpaque, Scene::DrawFixedDepth and Scene::DrawLeaf; a leaf's
+// variant bit Scene::LeafSlide.
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 const uint DrawFixedDepth = 0x20000000u;
+const uint DrawLeaf = 0x04000000u;
+const uint DrawVariantShift = 8u;
+const uint LeafSlide = 32u;
+
+// The pixel constants of the frame's items (Scene::PixelOffset), a ShadowCast leaf's slide too.
+layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
+    vec4 rows[];
+} pixel_rows;
 
 #include "skin.glsl"
 
@@ -112,6 +121,21 @@ void main() {
         colour = vec4(all(notEqual(toward, vec3(0.0)))
                           ? world_position + toward * min(min(t.x, t.y), t.z)
                           : world_position,
+                      1.0);
+    }
+    // A ShadowCast leaf's (G_BG_Leaf_ShadowCast_*_vso) the same way, along its record's third row
+    // to the box at its fourth (Scene::LeafSlide); an axis the row does not move along has no face.
+    if ((draw.x & DrawLeaf) != 0u && ((draw.x >> DrawVariantShift) & LeafSlide) != 0u) {
+        const vec3 toward = pixel_rows.rows[draw_pixel.z].xyz;
+        const vec3 corner = pixel_rows.rows[draw_pixel.z + 1u].xyz;
+        float t = 3.0e38;
+        for (int i = 0; i < 3; i++) {
+            if (toward[i] != 0.0) {
+                t = min(t, (corner[i] - world_position[i]) / toward[i]);
+            }
+        }
+        colour = vec4(any(notEqual(toward, vec3(0.0))) ? world_position + toward * t
+                                                       : world_position,
                       1.0);
     }
     world_tangent = (pc.inverse_view_proj * (world_view_proj * vec4(tangent, 0.0))).xyz;

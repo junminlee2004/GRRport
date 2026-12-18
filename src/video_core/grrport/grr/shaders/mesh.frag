@@ -81,6 +81,8 @@ const uint VariantNormal = 2u;
 const uint VariantSpecular = 4u;
 const uint VariantByCategory = 8u;
 const uint VariantDither = 16u;
+// A leaf's variant bit Scene::LeafSlide.
+const uint LeafSlide = 32u;
 // A character's (DrawOpaque) variant bits: VariantNormal, and Gradation.
 const uint VariantGradation = 8u;
 // G_BG_Vblend's category and its variant's bits.
@@ -418,7 +420,9 @@ void main() {
             light += PointLights(vec3(0.0), 3u, false).rgb;
         }
         if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
-            light += frame.light[4].rgb * Shadow(world_position);
+            // A ShadowCast leaf's at the point its vertex program slid out of its box.
+            const bool slid = ((flags >> DrawVariantShift) & LeafSlide) != 0u;
+            light += frame.light[4].rgb * Shadow(slid ? vertex_colour.xyz : world_position);
         }
         colour = vec4(base.rgb * m0.rgb * light, 1.0);
         character = 0.0;
