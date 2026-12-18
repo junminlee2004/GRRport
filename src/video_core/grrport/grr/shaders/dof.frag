@@ -7,6 +7,7 @@
 // confusion from the depth: clamp((-z - focus) / range), z through the pixels-to-view matrix's
 // third and fourth columns); 1 DownHz_fso (a quarter across: the mean of 4 texels of the scene's
 // colour times their CoC, and of the CoC); 2 DownVt_fso (a quarter down: the mean of 4 texels);
+// at our scene's size the mean of the span texels under the pixel, each by the share it covers;
 // 3 Blur_fso (taps 0, +-1, +-2, +-3 steps weighted 0.382, 0.242, 0.061, 0.006); 4 Apply_fso (with a
 // the CoC and b the blurred quarter target, filtered: rgb = b.rgb a^2 (b.a + 1 - a), alpha = 1 -
 // a (b.a + 1 - a)(1 - a + a^2), blended One, SrcAlpha into the scene). Loads past an image read 0,
@@ -16,12 +17,13 @@ layout(set = 0, binding = 0) uniform sampler2D first;
 layout(set = 0, binding = 1) uniform sampler2D second;
 
 // The matrix's third and fourth columns; the focus distance and 1 / the range; the blur's step
-// in pixels; 1 / the quarter target's size.
+// in pixels and 1 / the scene's size; the scene's texels a quarter pixel covers across and down.
 layout(push_constant) uniform Constants {
     vec4 z_column;
     vec4 w_column;
     vec4 focus;
     vec4 step_size;
+    vec4 span;
 } pc;
 
 layout(location = 0) out vec4 target;
@@ -41,19 +43,25 @@ void main() {
     const float z = dot(at, pc.z_column) / dot(at, pc.w_column);
     target = vec4(clamp((-z - pc.focus.x) * pc.focus.y, 0.0, 1.0));
 #elif PASS == 1
+    const float start = float(pixel.x) * pc.span.x;
+    const float end = start + pc.span.x;
     vec4 sum = vec4(0.0);
-    for (int i = 0; i < 4; i++) {
-        const ivec2 at = ivec2(pixel.x * 4 + i, pixel.y);
+    // 128 texels pass the largest image side over the quarter target's 270 lines.
+    for (int x = int(start); x < min(int(ceil(end)), int(start) + 128); x++) {
+        const ivec2 at = ivec2(x, pixel.y);
         const float coc = Load(second, at).r;
-        sum += vec4(Load(first, at).rgb * coc, coc);
+        sum += (min(float(x + 1), end) - max(float(x), start)) *
+               vec4(Load(first, at).rgb * coc, coc);
     }
-    target = sum * 0.25;
+    target = sum / pc.span.x;
 #elif PASS == 2
+    const float start = float(pixel.y) * pc.span.y;
+    const float end = start + pc.span.y;
     vec4 sum = vec4(0.0);
-    for (int i = 0; i < 4; i++) {
-        sum += Load(first, ivec2(pixel.x, pixel.y * 4 + i));
+    for (int y = int(start); y < min(int(ceil(end)), int(start) + 128); y++) {
+        sum += (min(float(y + 1), end) - max(float(y), start)) * Load(first, ivec2(pixel.x, y));
     }
-    target = sum * 0.25;
+    target = sum / pc.span.y;
 #elif PASS == 3
     const float weights[4] = float[4](0.382, 0.242, 0.061, 0.006);
     const ivec2 step = ivec2(pc.step_size.xy);

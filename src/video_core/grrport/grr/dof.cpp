@@ -18,11 +18,12 @@ namespace GrrPort::Grr::Dof {
 
 namespace {
 
-// The circle of confusion, and the colour weighted by it a quarter across, then a quarter across
-// and down, and the blur's other target.
+// The circle of confusion, and the colour weighted by it down to the game's width, then to its
+// width and height (a quarter of its 1920 x 1080, whatever the scene's size, so the blur spreads
+// as far across the screen as the game's), and the blur's other target.
 constexpr vk::Format CocFormat = vk::Format::eR16Sfloat;
 constexpr vk::Format ColourFormat = vk::Format::eR16G16B16A16Sfloat;
-constexpr u32 Quarter = 4;
+constexpr vk::Extent2D QuarterSize{480, 270};
 
 // dof.frag's push constants.
 struct Constants {
@@ -30,6 +31,7 @@ struct Constants {
     std::array<float, 4> w_column;
     std::array<float, 4> focus;
     std::array<float, 4> step_size;
+    std::array<float, 4> span;
 };
 static_assert(sizeof(Constants) <= 128);
 
@@ -226,15 +228,16 @@ vk::Framebuffer CreateFramebuffer(vk::RenderPass pass, const Image& image, vk::E
 }
 
 vk::Extent2D AcrossExtent() {
-    return {std::max(g_extent.width / Quarter, 1u), g_extent.height};
+    return {QuarterSize.width, g_extent.height};
 }
 
 vk::Extent2D QuarterExtent() {
-    return {std::max(g_extent.width / Quarter, 1u), std::max(g_extent.height / Quarter, 1u)};
+    return QuarterSize;
 }
 
 // The constants of the frame: the matrix as Ssao's (the game's pixels to NDC, then the inverse
-// projection), the focus distance and 1 / the range, and 1 / the target's size.
+// projection), the focus distance and 1 / the range, 1 / the target's size, and the scene's
+// texels each pixel of the quarter targets covers across and down.
 Constants FrameConstants(const Scene::Header& header) {
     const float w = static_cast<float>(g_extent.width);
     const float h = static_cast<float>(g_extent.height);
@@ -257,6 +260,7 @@ Constants FrameConstants(const Scene::Header& header) {
         .w_column = {m[0][3], m[1][3], m[2][3], m[3][3]},
         .focus = {header.dof_focus, header.dof_inverse_range, 0.0f, 0.0f},
         .step_size = {0.0f, 0.0f, 1.0f / w, 1.0f / h},
+        .span = {w / QuarterSize.width, h / QuarterSize.height, 0.0f, 0.0f},
     };
 }
 
