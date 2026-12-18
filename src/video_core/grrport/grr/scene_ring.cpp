@@ -63,15 +63,37 @@ u8* Begin(Scene::Layout& layout) {
     if (g_cpu == nullptr) {
         return nullptr;
     }
+    const auto start_writing = [&](u32 i) {
+        g_writing = i;
+        g_slots[i].ring = offered;
+        layout = g_layout;
+        return g_cpu + i * g_layout.bytes;
+    };
     for (u32 i = 0; i < Slots; i++) {
         u32 expected = Free;
         if (g_slots[i].state.compare_exchange_strong(expected, Writing,
                                                      std::memory_order_acquire)) {
-            g_writing = i;
-            g_slots[i].ring = offered;
-            layout = g_layout;
-            return g_cpu + i * g_layout.bytes;
+            return start_writing(i);
         }
+    }
+    // Above the GPU's frame rate the ready frames pile up. The render thread only draws the newest,
+    // so the oldest of two or more is overwritten.
+    u32 oldest = Slots;
+    u32 ready = 0;
+    for (u32 i = 0; i < Slots; i++) {
+        if (g_slots[i].state.load(std::memory_order_acquire) != Ready) {
+            continue;
+        }
+        ready++;
+        if (oldest == Slots || g_slots[i].frame.load(std::memory_order_relaxed) <
+                                   g_slots[oldest].frame.load(std::memory_order_relaxed)) {
+            oldest = i;
+        }
+    }
+    u32 expected = Ready;
+    if (ready >= 2 && g_slots[oldest].state.compare_exchange_strong(expected, Writing,
+                                                                    std::memory_order_acquire)) {
+        return start_writing(oldest);
     }
     g_skipped.fetch_add(1, std::memory_order_relaxed);
     return nullptr;
@@ -91,42 +113,49 @@ void Publish(u64 frame, const Scene::Header& header) {
 bool Take(u64 seen, Packet& packet) {
     g_published.wait(seen, std::memory_order_acquire);
     const u32 ring = g_offered.load(std::memory_order_relaxed);
-    u32 newest = Slots;
-    u64 newest_frame = 0;
-    for (u32 i = 0; i < Slots; i++) {
-        if (g_slots[i].state.load(std::memory_order_acquire) != Ready) {
-            continue;
+    // The draw thread may overwrite the slot picked here before it is taken: pick again then.
+    for (;;) {
+        u32 newest = Slots;
+        u64 newest_frame = 0;
+        for (u32 i = 0; i < Slots; i++) {
+            if (g_slots[i].state.load(std::memory_order_acquire) != Ready) {
+                continue;
+            }
+            // Written in an earlier ring.
+            if (g_slots[i].ring != ring) {
+                u32 expected = Ready;
+                g_slots[i].state.compare_exchange_strong(expected, Free, std::memory_order_acq_rel);
+                continue;
+            }
+            const u64 frame = g_slots[i].frame.load(std::memory_order_relaxed);
+            if (newest == Slots || frame > newest_frame) {
+                newest = i;
+                newest_frame = frame;
+            }
         }
-        // Written in an earlier ring.
-        if (g_slots[i].ring != ring) {
-            u32 expected = Ready;
-            g_slots[i].state.compare_exchange_strong(expected, Free, std::memory_order_acq_rel);
-            continue;
-        }
-        const u64 frame = g_slots[i].frame.load(std::memory_order_relaxed);
-        if (newest == Slots || frame > newest_frame) {
-            newest = i;
-            newest_frame = frame;
-        }
-    }
-    if (newest == Slots) {
-        return false;
-    }
-    for (u32 i = 0; i < Slots; i++) {
-        if (i != newest && g_slots[i].frame.load(std::memory_order_relaxed) > newest_frame) {
-            continue;
+        if (newest == Slots) {
+            return false;
         }
         u32 expected = Ready;
-        g_slots[i].state.compare_exchange_strong(expected, i == newest ? InUse : Free,
-                                                 std::memory_order_acq_rel);
+        if (!g_slots[newest].state.compare_exchange_strong(expected, InUse,
+                                                           std::memory_order_acq_rel)) {
+            continue;
+        }
+        for (u32 i = 0; i < Slots; i++) {
+            if (i == newest || g_slots[i].frame.load(std::memory_order_relaxed) > newest_frame) {
+                continue;
+            }
+            expected = Ready;
+            g_slots[i].state.compare_exchange_strong(expected, Free, std::memory_order_acq_rel);
+        }
+        packet = {
+            .slot = newest,
+            .frame = newest_frame,
+            .offset = newest * g_offered_layout.bytes,
+            .header = &g_slots[newest].header,
+        };
+        return true;
     }
-    packet = {
-        .slot = newest,
-        .frame = newest_frame,
-        .offset = newest * g_offered_layout.bytes,
-        .header = &g_slots[newest].header,
-    };
-    return true;
 }
 
 void Release(u32 slot) {

@@ -557,6 +557,8 @@ u32 g_frames = 0;
 u64 g_frame = 0;
 // The renderer runs and takes one scene per 3D frame.
 bool g_render = false;
+// The render thread's frame has drawn its 3D frame, captured or not.
+bool g_drew_3d = false;
 // The mesh item classes' draws hold the expected code: checked at the first capture, once the
 // executable's data is relocated.
 bool g_checked = false;
@@ -2743,6 +2745,7 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
         return;
     }
     if (g_render) {
+        g_drew_3d = true;
         Capture(packet, registers->rsi);
     }
     if (++g_frames == ReportPeriod) {
@@ -2756,6 +2759,10 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
 // The 2D pass starts: its draws go into the frame's slot, or into one of their own when the
 // frame has no 3D scene.
 void PS4_SYSV_ABI OnScreenPassBegin(u32, const Hooks::Registers*, u64) {
+    // A 3D frame left out for want of a slot leaves the frame out, rather than show its 2D alone.
+    if (g_pending_slot == nullptr && g_drew_3d) {
+        return;
+    }
     if (g_pending_slot == nullptr) {
         Scene::Layout layout;
         u8* const slot = SceneRing::Begin(layout);
@@ -2775,6 +2782,7 @@ void PS4_SYSV_ABI OnScreenPass(u32, const Hooks::Arguments*, u64) {
 }
 
 void PS4_SYSV_ABI OnRenderFrameEnd(u32, const Hooks::Arguments*, u64) {
+    g_drew_3d = false;
     PublishPending();
 }
 
