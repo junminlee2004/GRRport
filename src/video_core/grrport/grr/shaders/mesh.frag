@@ -216,6 +216,17 @@ vec4 PointLights(vec3 normal, uint count_row, bool facing) {
     return sum;
 }
 
+// The reflection texture (Scene::ReflectionRows, the last of the draw's rows) at the mesh's
+// coordinates moved by those rows.
+vec4 Reflection() {
+    const uint row = pixel.y - 3u;
+    const vec4 r0 = PixelRow(row, vec4(0.0));
+    const vec4 r1 = PixelRow(row + 1u, vec4(0.0));
+    const uint descriptor = floatBitsToUint(PixelRow(row + 2u, vec4(0.0)).x);
+    const vec2 at = (uv.x + r1.z) * r0.xy + (uv.y + r1.w) * r0.zw + r1.xy;
+    return texture(sampler2D(textures[nonuniformEXT(descriptor)], linear_sampler), at);
+}
+
 // A character's colour (G_CH_Main_2_fso) from its texture's: a toon coordinate from the facing
 // and the sun's light picks between the material's three colours, each weighted by its shadow
 // weight brought to 1 by the sun. With the point lights (G_CH_Main_2_PL_fso) their colour sum
@@ -255,15 +266,7 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     const float deep = min(1.0, 0.25 * (m1.w + m2.w + m0.w * (sun_weight + point.a)));
     result = mix(result, m2.rgb * weights.z, dark * deep);
     if ((flags & DrawReflection) != 0u) {
-        // Scene::ReflectionRows, the last of the draw's rows.
-        const uint row = pixel.y - 3u;
-        const vec4 r0 = PixelRow(row, vec4(0.0));
-        const vec4 r1 = PixelRow(row + 1u, vec4(0.0));
-        const uint descriptor = floatBitsToUint(PixelRow(row + 2u, vec4(0.0)).x);
-        const vec2 at = (uv.x + r1.z) * r0.xy + (uv.y + r1.w) * r0.zw + r1.xy;
-        const vec3 reflection =
-            weights.w *
-            texture(sampler2D(textures[nonuniformEXT(descriptor)], linear_sampler), at).rgb;
+        const vec3 reflection = weights.w * Reflection().rgb;
         const float mask = m4.y * texel.a * m5.w;
         result = (flags & DrawReflectionAdd) != 0u ? result + mask * reflection
                                                    : mix(result, reflection, mask);
@@ -416,13 +419,22 @@ void main() {
         character = 0.0;
         return;
     }
-    // shortcut: the Reflection variants (the item's +0xa bit 1) draw as the plain one; their
-    // program is not decoded. Decode G_CH_Glasses_Reflection_fso when a scene shows one.
+    // G_CH_Glasses_fso: a = m0.a x the texture's alpha; m0.rgb x the texture x a, shaded to m1.x
+    // in shadow, x m1.z x a, added over the scene. _Reflection_fso, r = m1.y x the reflection:
+    // adds r.rgb x r.a to the colour and the length of r.rgb to the last a, at most 1.
     if (category == GlassesCategory) {
         const vec4 m0 = PixelRow(0u, vec4(1.0));
         const vec4 m1 = PixelRow(1u, vec4(0.0, 0.0, 1.0, 0.0));
         const float shade = m1.x + Shadow(world_position) * (1.0 - m1.x);
-        colour = vec4(base.rgb * m0.rgb * (shade * m1.z * base.a), base.a);
+        const float a = m0.a * base.a;
+        vec3 rgb = m0.rgb * base.rgb * a;
+        float cover = a;
+        if ((flags & DrawReflection) != 0u) {
+            const vec4 reflection = m1.y * Reflection();
+            rgb += reflection.rgb * reflection.a;
+            cover = min(length(reflection.rgb) + a, 1.0);
+        }
+        colour = vec4(rgb * (shade * m1.z * cover), cover);
         character = 0.0;
         return;
     }

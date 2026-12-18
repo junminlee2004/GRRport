@@ -256,6 +256,11 @@ constexpr u64 CharacterNormalMap = 0x80;
 constexpr u64 ReflectionTexture = 0x88;
 constexpr u64 ReflectionAdds = 0x90;
 constexpr std::array<u32, 8> ReflectionWords{28, 29, 32, 33, 40, 41, 45, 46};
+// The glasses' Reflection variant (G_CH_Glasses_Reflection_*, FUN_0124cfc0): texture slot 2 from
+// +0x80, its coordinates moved by the characters' words four dwords further on.
+constexpr u32 GlassesReflection = 2;
+constexpr u64 GlassesReflectionTexture = 0x80;
+constexpr u32 GlassesReflectionShift = 4;
 constexpr u64 VtableDraw = 0x10;
 // The executable's addresses above are its load address plus this.
 constexpr u64 ImageBase = 0x400000;
@@ -1529,36 +1534,47 @@ void CapturePointLights(Output& out, u64 packet, u64 block, u64 overflow,
     header.pixel_rows += rows;
 }
 
-// A character's program variant: the point lights, and the reflection's rows after its pixel
-// constants (Scene::ReflectionRows), without which it draws without the reflection.
-void CaptureCharacter(Output& out, u64 item, u64 address, u32 size, Extra& extra,
-                      PixelConstants& pixel) {
+// The reflection's rows after a draw's pixel constants (Scene::ReflectionRows): the words that
+// move its coordinates (ReflectionWords, shift dwords on) and its texture; without them the draw
+// goes without the reflection.
+void CaptureReflection(Output& out, u64 address, u32 size, u64 texture, u32 shift, u32 flags,
+                       Extra& extra, PixelConstants& pixel) {
     Scene::Header& header = out.header;
-    const u32 variant = Read<u16>(item + ItemVariant) & CharacterVariantBits;
-    extra.flags |= (variant & CharacterLights) != 0 ? Scene::DrawLights : 0u;
-    extra.flags |= (variant & (CharacterNormal | CharacterGradation)) << Scene::DrawVariantShift;
-    if ((variant & CharacterNormal) != 0) {
-        extra.contour_colour[1] = FindTextureAt(item, CharacterNormalMap);
-    }
-    if ((variant & CharacterReflection) == 0 || pixel.count == 0 ||
-        size < (ReflectionWords.back() + 1) * 4 || pixel.first + pixel.count != header.pixel_rows) {
+    if (pixel.count == 0 || size < (ReflectionWords.back() + shift + 1) * 4 ||
+        pixel.first + pixel.count != header.pixel_rows) {
         return;
     }
     if (header.pixel_rows + Scene::ReflectionRows > out.room.pixel_rows) {
         header.full |= Scene::FullPixels;
         return;
     }
-    const u64 texture = Read<u64>(item + ReflectionTexture);
     std::array<u32, 12> rows{};
     for (u32 i = 0; i < ReflectionWords.size(); i++) {
-        rows[i] = Read<u32>(address + ReflectionWords[i] * 4ull);
+        rows[i] = Read<u32>(address + (ReflectionWords[i] + shift) * 4ull);
     }
     rows[8] = texture != 0 ? Textures::Find(texture) : 0;
     std::memcpy(out.pixel_rows + header.pixel_rows * 16ull, rows.data(), sizeof(rows));
     header.pixel_rows += Scene::ReflectionRows;
     pixel.count += Scene::ReflectionRows;
-    extra.flags |= Scene::DrawReflection |
-                   (Read<u8>(item + ReflectionAdds) != 0 ? Scene::DrawReflectionAdd : 0u);
+    extra.flags |= flags;
+}
+
+// A character's program variant: the point lights, and the reflection.
+void CaptureCharacter(Output& out, u64 item, u64 address, u32 size, Extra& extra,
+                      PixelConstants& pixel) {
+    const u32 variant = Read<u16>(item + ItemVariant) & CharacterVariantBits;
+    extra.flags |= (variant & CharacterLights) != 0 ? Scene::DrawLights : 0u;
+    extra.flags |= (variant & (CharacterNormal | CharacterGradation)) << Scene::DrawVariantShift;
+    if ((variant & CharacterNormal) != 0) {
+        extra.contour_colour[1] = FindTextureAt(item, CharacterNormalMap);
+    }
+    if ((variant & CharacterReflection) != 0) {
+        CaptureReflection(
+            out, address, size, Read<u64>(item + ReflectionTexture), 0,
+            Scene::DrawReflection |
+                (Read<u8>(item + ReflectionAdds) != 0 ? Scene::DrawReflectionAdd : 0u),
+            extra, pixel);
+    }
 }
 
 // An entry of an effect list as FUN_006765e0 sorts it.
@@ -1891,6 +1907,10 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
     Extra extra = FindExtra(item, *item_class, block, overflow, address, size);
     CaptureVariant(item, category, extra);
     PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
+    if (category == GlassesCategory && (Read<u16>(item + ItemVariant) & GlassesReflection) != 0) {
+        CaptureReflection(out, address, size, Read<u64>(item + GlassesReflectionTexture),
+                          GlassesReflectionShift, Scene::DrawReflection, extra, pixel);
+    }
     if (item_class->vtable == BlendedCharacterClass) {
         std::array<float, 4> alpha{};
         if (pixel.count == 0 || !ReadPixelConstants(item, BlendedAlpha, block, overflow, alpha)) {
