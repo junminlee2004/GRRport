@@ -1,0 +1,305 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <xbyak/xbyak.h>
+
+#include "common/logging/log.h"
+#include "core/game_check/game_patches.h"
+#include "video_core/grrport/grr/sway.h"
+#include "video_core/grrport/hooks.h"
+
+namespace GrrPort::Grr::Sway {
+
+namespace {
+
+// Addresses are GoldHEN patch addresses: the executable's first segment at 0x400000.
+constexpr u64 CodeBase = 0x400000;
+
+// The frame rate patch's clock: the 60 Hz ticks that ended in the frame, then the share of a tick
+// that has passed since the last one.
+constexpr u64 Ticks = 0x27b7f04;
+constexpr u64 TickShare = 0x27b7f08;
+
+// FUN_006a28c0(root) runs a root's objects' steps, then keeps its world matrix as the stepped one.
+constexpr Hooks::Entry RootStep{0x6a28c0, 6, Hooks::FramePrologueR14};
+
+// Each class's (object, bones) write of its nodes into the skeleton: hair, scarf, cloth, cords.
+// It takes the world space nodes into the skeleton's space with the root's world matrix.
+constexpr std::array Applies{
+    Hooks::Entry{0x69df60, 6, Hooks::FramePrologue},
+    Hooks::Entry{0x6a1590, 11, {0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec, 0x10, 0x01, 0x00, 0x00}},
+    Hooks::Entry{0x764bd0, 6, Hooks::FramePrologue},
+    Hooks::Entry{0x766d40, 6, Hooks::FramePrologue},
+};
+
+// Where a class keeps its world space nodes: positions and speeds 16 bytes apart, a speed in units
+// per 1/30 s. The nodes are rows of the count at columns times per_column, one row without rows;
+// the first pinned of each row hang on the skeleton and have no speed. A step sets the flag's bit
+// 0 when it placed the nodes.
+struct Nodes {
+    u32 positions;
+    u32 speeds;
+    u32 columns;
+    u32 per_column;
+    u32 rows;
+    u32 pinned;
+    u32 flags;
+};
+constexpr std::array<Nodes, Applies.size()> Layouts{
+    Nodes{0x50, 0x58, 0x34, 1, 0, 1, 0x30},
+    Nodes{0xa0, 0xa8, 0x30, 2, 0, 2, 0x2c},
+    Nodes{0x60, 0x68, 0x34, 1, 0x38, 1, 0x30},
+    Nodes{0x50, 0x58, 0x34, 1, 0, 1, 0x30},
+};
+// The share of a speed that a tick moves a node by.
+constexpr float TickTime = 0.5f;
+
+// An object's root; the root's flags, the ticks left before it may reset, and its world matrix and
+// stepped matrix: x, y, z rows, then the origin.
+constexpr u32 ObjectRoot = 0x20;
+constexpr u32 RootFlags = 0x30;
+constexpr u32 RootResetDelay = 0x158;
+constexpr u32 RootWorld = 0x110;
+constexpr u32 RootSteppedWorld = 0x90;
+constexpr u32 RowStride = 16;
+
+// The steps' only reads of the frame's time: lea r64, [rip + disp32] of 0x19e8434, in the hair,
+// scarf, scarf wave, cloth and cord steps.
+struct TimeRead {
+    u64 address;
+    std::array<u8, 7> bytes;
+};
+constexpr std::array TimeReads{
+    TimeRead{0x69d234, {0x48, 0x8d, 0x15, 0xf9, 0xb1, 0x34, 0x01}},
+    TimeRead{0x6a0170, {0x48, 0x8d, 0x0d, 0xbd, 0x82, 0x34, 0x01}},
+    TimeRead{0x6a4c50, {0x48, 0x8d, 0x05, 0xdd, 0x37, 0x34, 0x01}},
+    TimeRead{0x762f8c, {0x48, 0x8d, 0x05, 0xa1, 0x54, 0x28, 0x01}},
+    TimeRead{0x765ea4, {0x48, 0x8d, 0x15, 0x89, 0x25, 0x28, 0x01}},
+};
+constexpr u32 DisplacementOffset = 3;
+
+using StepFunction = void PS4_SYSV_ABI (*)(u64 root);
+using ApplyFunction = void PS4_SYSV_ABI (*)(u64 object, u64 bones);
+using Vec = std::array<float, 3>;
+using Matrix = std::array<Vec, 4>;
+
+VAddr g_base = 0;
+StepFunction g_root_step = nullptr;
+std::array<ApplyFunction, Applies.size()> g_applies{};
+// The tick share when the steps last ran.
+std::atomic<float> g_stepped_share{0.0f};
+// Each root's stepped matrix before its last step: the world its nodes' last moves started in.
+std::mutex g_before_mutex;
+std::unordered_map<u64, Matrix> g_before;
+// Roots come and go: past this many, the table starts over, and each root misses one tick.
+constexpr size_t MaxRoots = 4096;
+
+u8* At(u64 address) {
+    return reinterpret_cast<u8*>(g_base + address - CodeBase);
+}
+
+template <typename T>
+T Read(u64 address) {
+    T value;
+    std::memcpy(&value, reinterpret_cast<const void*>(address), sizeof(T));
+    return value;
+}
+
+Matrix ReadMatrix(u64 address) {
+    Matrix matrix;
+    for (u32 row = 0; row < matrix.size(); row++) {
+        matrix[row] = Read<Vec>(address + row * RowStride);
+    }
+    return matrix;
+}
+
+Vec Cross(const Vec& a, const Vec& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+float Dot(const Vec& a, const Vec& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+// Takes world space points into a matrix's space: its rows' cofactors over its determinant.
+struct Inverse {
+    explicit Inverse(const Matrix& m)
+        : rows{Cross(m[1], m[2]), Cross(m[2], m[0]), Cross(m[0], m[1])}, origin{m[3]},
+          determinant{Dot(m[0], rows[0])} {}
+
+    bool Valid() const {
+        return std::abs(determinant) > 1e-12f;
+    }
+
+    Vec operator()(const Vec& point) const {
+        const Vec offset{point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]};
+        return {Dot(rows[0], offset) / determinant, Dot(rows[1], offset) / determinant,
+                Dot(rows[2], offset) / determinant};
+    }
+
+    std::array<Vec, 3> rows;
+    Vec origin;
+    float determinant;
+};
+
+Vec ToWorld(const Matrix& matrix, const Vec& local) {
+    Vec point = matrix[3];
+    for (u32 axis = 0; axis < local.size(); axis++) {
+        for (u32 k = 0; k < point.size(); k++) {
+            point[k] += local[axis] * matrix[axis][k];
+        }
+    }
+    return point;
+}
+
+void PS4_SYSV_ABI OnRootStep(u64 root) {
+    const u32 ticks = Read<u32>(g_base + Ticks - CodeBase);
+    if (ticks != 0) {
+        g_stepped_share.store(Read<float>(g_base + TickShare - CodeBase),
+                              std::memory_order_relaxed);
+    }
+    for (u32 tick = ticks; tick > 0; tick--) {
+        // A reset steps the nodes from rest in the frame's world.
+        const bool reset =
+            Read<s32>(root + RootResetDelay) < 2 && (Read<u32>(root + RootFlags) & 2) != 0;
+        const Matrix before = ReadMatrix(root + (reset ? RootWorld : RootSteppedWorld));
+        {
+            std::scoped_lock lock{g_before_mutex};
+            if (g_before.size() >= MaxRoots && !g_before.contains(root)) {
+                g_before.clear();
+            }
+            g_before.insert_or_assign(root, before);
+        }
+        g_root_step(root);
+    }
+}
+
+// The skeleton gets the nodes one tick late, between their last two steps by the share of a tick
+// since, in the root's space: they keep to the owner, who is drawn at the frame's time. A pinned
+// node has no speed and is where the last step put it.
+template <size_t Class>
+void PS4_SYSV_ABI OnApply(u64 object, u64 bones) {
+    const Nodes& nodes = Layouts[Class];
+    const u64 root = Read<u64>(object + ObjectRoot);
+    std::optional<Matrix> before;
+    {
+        std::scoped_lock lock{g_before_mutex};
+        if (const auto found = g_before.find(root); found != g_before.end()) {
+            before = found->second;
+        }
+    }
+    const Matrix stepped = ReadMatrix(root + RootSteppedWorld);
+    const Inverse from_stepped{stepped};
+    const Inverse from_before{before.value_or(stepped)};
+    if (!before || !from_stepped.Valid() || !from_before.Valid() ||
+        (Read<u8>(object + nodes.flags) & 1) == 0) {
+        g_applies[Class](object, bones);
+        return;
+    }
+    const Matrix world = ReadMatrix(root + RootWorld);
+    const float share = std::clamp(Read<float>(g_base + TickShare - CodeBase) -
+                                       g_stepped_share.load(std::memory_order_relaxed),
+                                   0.0f, 1.0f);
+    const u32 columns = Read<u32>(object + nodes.columns) * nodes.per_column;
+    const u32 count = columns * (nodes.rows != 0 ? Read<u32>(object + nodes.rows) : 1);
+    const u64 positions = Read<u64>(object + nodes.positions);
+    const u64 speeds = Read<u64>(object + nodes.speeds);
+    thread_local std::vector<Vec> kept;
+    kept.resize(count);
+    for (u32 i = 0; i < count; i++) {
+        kept[i] = Read<Vec>(positions + i * RowStride);
+        Vec local = from_stepped(kept[i]);
+        if (i % columns >= nodes.pinned) {
+            const Vec speed = Read<Vec>(speeds + i * RowStride);
+            const Vec last =
+                from_before({kept[i][0] - speed[0] * TickTime, kept[i][1] - speed[1] * TickTime,
+                             kept[i][2] - speed[2] * TickTime});
+            for (u32 k = 0; k < local.size(); k++) {
+                local[k] = last[k] + (local[k] - last[k]) * share;
+            }
+        }
+        const Vec place = ToWorld(world, local);
+        std::memcpy(reinterpret_cast<void*>(positions + i * RowStride), place.data(),
+                    sizeof(place));
+    }
+    g_applies[Class](object, bones);
+    for (u32 i = 0; i < count; i++) {
+        std::memcpy(reinterpret_cast<void*>(positions + i * RowStride), kept[i].data(),
+                    sizeof(kept[i]));
+    }
+}
+
+template <size_t... Classes>
+constexpr std::array<const void*, Applies.size()> ApplyTargets(std::index_sequence<Classes...>) {
+    return {reinterpret_cast<const void*>(&OnApply<Classes>)...};
+}
+
+} // namespace
+
+void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
+    if (!GamePatches::IsEnabled(GamePatches::HighFrameRatePatch, "", false)) {
+        return;
+    }
+    g_base = module_base;
+    const auto matches = [](u64 address, const u8* bytes, size_t size) {
+        return std::memcmp(At(address), bytes, size) == 0;
+    };
+    bool expected = matches(RootStep.address, RootStep.bytes.data(), RootStep.size);
+    for (const Hooks::Entry& apply : Applies) {
+        expected = expected && matches(apply.address, apply.bytes.data(), apply.size);
+    }
+    for (const TimeRead& read : TimeReads) {
+        expected = expected && matches(read.address, read.bytes.data(), read.bytes.size());
+    }
+    if (!expected) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the sway steps are not the expected code");
+        return;
+    }
+    // The steps' frame time, for the time reads; up to 3 bytes of padding come first.
+    if (capacity - c.getSize() < 2 * sizeof(float)) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no room for the sway hooks");
+        return;
+    }
+    c.align(4);
+    const u8* const frame_time = c.getCurr();
+    c.dd(std::bit_cast<u32>(1.0f / 60.0f));
+    // The apply hooks alone change nothing: until the step hook is in, the steps run in every
+    // frame and the share since them is 0.
+    const void* original = nullptr;
+    const auto targets = ApplyTargets(std::make_index_sequence<Applies.size()>{});
+    for (size_t i = 0; i < Applies.size(); i++) {
+        if (Hooks::Replace(module_base, Applies[i], c, capacity, targets[i], &original) !=
+            Hooks::Result::Hooked) {
+            LOG_ERROR(Render_Vulkan, "GRRport: no room for the sway hooks");
+            return;
+        }
+        g_applies[i] = reinterpret_cast<ApplyFunction>(const_cast<void*>(original));
+    }
+    if (Hooks::Replace(module_base, RootStep, c, capacity,
+                       reinterpret_cast<const void*>(&OnRootStep),
+                       &original) != Hooks::Result::Hooked) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no room for the sway hooks");
+        return;
+    }
+    g_root_step = reinterpret_cast<StepFunction>(const_cast<void*>(original));
+    for (const TimeRead& read : TimeReads) {
+        u8* const site = At(read.address);
+        const auto displacement = static_cast<s32>(frame_time - (site + read.bytes.size()));
+        std::memcpy(site + DisplacementOffset, &displacement, sizeof(displacement));
+    }
+    LOG_INFO(Render_Vulkan, "GRRport: sway steps at 60 Hz");
+}
+
+} // namespace GrrPort::Grr::Sway

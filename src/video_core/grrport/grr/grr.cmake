@@ -26,6 +26,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/screen.h
     ${CMAKE_CURRENT_LIST_DIR}/ssao.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ssao.h
+    ${CMAKE_CURRENT_LIST_DIR}/sway.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/sway.h
     ${CMAKE_CURRENT_LIST_DIR}/textures.cpp
     ${CMAKE_CURRENT_LIST_DIR}/textures.h)
 

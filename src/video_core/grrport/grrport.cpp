@@ -13,6 +13,7 @@
 #include "video_core/grrport/capture.h"
 #include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/frame_capture.h"
+#include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/grrport.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/meshes.h"
@@ -84,6 +85,7 @@ void Install(VAddr module_base) {
     Xbyak::CodeGenerator c(StubAreaSize, area);
     if (grr) {
         Grr::FrameCapture::Install(module_base, c, StubAreaSize);
+        Grr::Sway::Install(module_base, c, StubAreaSize);
         return;
     }
     const Hooks::Result frame =
