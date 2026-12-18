@@ -54,8 +54,8 @@ const uint AlphaStep = 8u;
 const uint Discard = 16u;
 // Scene::DrawSmoke and the smoke's bits.
 const uint Smoke = 1u << 21;
-const uint SmokeFresnel = 2u;
-const uint SmokeNormal = 4u;
+const uint SmokeNormal = 2u;
+const uint SmokeFresnel = 4u;
 const uint SmokeAlphaStep = 8u;
 const uint SmokeLine = 16u;
 // Scene::DrawVein and Scene::DrawDistortion.

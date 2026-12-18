@@ -303,16 +303,16 @@ constexpr std::array<u32, 9> DeformVertexRows{4, 5, 7, 12, 13, 8, 9, 11, 14};
 constexpr u32 DeformVertexBytes = 15 * 16;
 // The smoke effect's class (G_EF_Smoke, FUN_01254a50; the fly-in's JAPAN Studio logo and Kat's
 // attacks, category 0x39): its blend mode, its programs (16 bits: the vertex program's bits 0 to 2,
-// the pixel program's 1 to 4, Skin, Fresnel, Normal, AS and Line; the depth mode from bit 8), its
-// draw's variant (+0xa, 2 binds the normal map +0x80 to slot 2, 1 a second vertex binding) and its
-// normal map. A Normal program of a draw that binds none reads the map slot 2 kept, the last one a
-// smoke draw bound (no other effect binds slot 2). Its vertex constants as in Scene::SmokeRows,
-// its pixel constants 12 floats.
+// the pixel program's 1 to 4, Skin, Normal, Fresnel, AS and Line, as FUN_0045d830's program table
+// keys them; the depth mode from bit 8), its draw's variant (+0xa, 2 binds the normal map +0x80 to
+// slot 2, 1 a second vertex binding) and its normal map. A Normal program of a draw that binds none
+// reads the map slot 2 kept, the last one a smoke draw bound (no other effect binds slot 2). Its
+// vertex constants as in Scene::SmokeRows, its pixel constants 12 floats.
 constexpr u64 SmokeClass = 0x1ac7430;
 constexpr u64 SmokeBlend = 0x88;
 constexpr u64 SmokePrograms = 0x8a;
 constexpr u32 SmokeProgramBits = 0x1f;
-constexpr u32 SmokeNormal = 4;
+constexpr u32 SmokeNormal = 2;
 constexpr u32 SmokeDepthShift = 8;
 constexpr u64 SmokeVariant = 0xa;
 constexpr u32 SmokeSecondBinding = 1;
