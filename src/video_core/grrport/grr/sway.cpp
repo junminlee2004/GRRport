@@ -90,6 +90,25 @@ constexpr std::array TimeReads{
 };
 constexpr u32 DisplacementOffset = 3;
 
+// FUN_006d3560(posture) bends Kat's body with springs that two points on her body drive: a point's
+// speed is its step since the last frame over the frame's time. In flight her place jitters by a
+// fixed amount each frame, which a short frame turns into a speed large enough to shake the
+// springs. The hook hands the step the speed the points had over the last 60 Hz ticks instead.
+constexpr Hooks::Entry Posture{0x6d3560, 6, Hooks::FramePrologue};
+constexpr u64 FrameTime = 0x19e8434;
+// The posture's model; the model's scale, rotation (x, y, z, w) and place.
+constexpr u32 PostureModel = 0x218;
+constexpr u32 ModelScale = 0x120;
+constexpr u32 ModelRotation = 0x130;
+constexpr u32 ModelPlace = 0x140;
+// Each side's point in the model's space, then its world place in the last step.
+constexpr u32 PosturePoint = 0x3b0;
+constexpr u32 PostureLastPlace = 0x3c0;
+constexpr u32 PostureSideStride = 0x140;
+constexpr u32 PostureSides = 2;
+// A place the step stored within this of the hook's own is the step taking this frame's points.
+constexpr float PlaceTolerance = 1e-3f;
+
 using StepFunction = void PS4_SYSV_ABI (*)(u64 root);
 using ApplyFunction = void PS4_SYSV_ABI (*)(u64 object, u64 bones);
 using Vec = std::array<float, 3>;
@@ -98,6 +117,18 @@ using Matrix = std::array<Vec, 4>;
 VAddr g_base = 0;
 StepFunction g_root_step = nullptr;
 std::array<ApplyFunction, Applies.size()> g_applies{};
+using PostureFunction = void PS4_SYSV_ABI (*)(u64 posture);
+PostureFunction g_posture = nullptr;
+// A posture's points at the last tick and their speeds over the ticks before, in units a second.
+struct PostureClock {
+    std::array<Vec, PostureSides> at_tick{};
+    std::array<Vec, PostureSides> speed{};
+    float since_tick = 0.0f;
+    bool tracking = false;
+    bool has_speed = false;
+};
+std::mutex g_posture_mutex;
+std::unordered_map<u64, PostureClock> g_posture_clocks;
 // The tick share when the steps last ran.
 std::atomic<float> g_stepped_share{0.0f};
 // Each root's stepped matrix before its last step: the world its nodes' last moves started in.
@@ -246,6 +277,84 @@ constexpr std::array<const void*, Applies.size()> ApplyTargets(std::index_sequen
     return {reinterpret_cast<const void*>(&OnApply<Classes>)...};
 }
 
+// A point in the model's space, scaled, turned by the model's rotation and moved to its place.
+Vec ModelToWorld(u64 model, const Vec& point) {
+    const Vec scale = Read<Vec>(model + ModelScale);
+    const auto rotation = Read<std::array<float, 4>>(model + ModelRotation);
+    const Vec axis{rotation[0], rotation[1], rotation[2]};
+    const Vec scaled{point[0] * scale[0], point[1] * scale[1], point[2] * scale[2]};
+    Vec twice = Cross(axis, scaled);
+    for (float& k : twice) {
+        k *= 2.0f;
+    }
+    const Vec turn = Cross(axis, twice);
+    Vec place = Read<Vec>(model + ModelPlace);
+    for (u32 k = 0; k < place.size(); k++) {
+        place[k] += scaled[k] + rotation[3] * twice[k] + turn[k];
+    }
+    return place;
+}
+
+void PS4_SYSV_ABI OnPosture(u64 posture) {
+    const u64 model = Read<u64>(posture + PostureModel);
+    if (model == 0) {
+        g_posture(posture);
+        return;
+    }
+    std::array<Vec, PostureSides> now;
+    for (u32 side = 0; side < PostureSides; side++) {
+        now[side] =
+            ModelToWorld(model, Read<Vec>(posture + PosturePoint + side * PostureSideStride));
+    }
+    const float frame_time = Read<float>(g_base + FrameTime - CodeBase);
+    const u32 ticks = Read<u32>(g_base + Ticks - CodeBase);
+    std::scoped_lock lock{g_posture_mutex};
+    if (g_posture_clocks.size() >= MaxRoots && !g_posture_clocks.contains(posture)) {
+        g_posture_clocks.clear();
+    }
+    PostureClock& clock = g_posture_clocks[posture];
+    if (clock.tracking && frame_time > 0.0f) {
+        clock.since_tick += frame_time;
+        if (ticks != 0) {
+            for (u32 side = 0; side < PostureSides; side++) {
+                for (u32 k = 0; k < now[side].size(); k++) {
+                    clock.speed[side][k] =
+                        (now[side][k] - clock.at_tick[side][k]) / clock.since_tick;
+                }
+            }
+            clock.at_tick = now;
+            clock.since_tick = 0.0f;
+            clock.has_speed = true;
+        }
+        // The step takes the point's speed as (now - last place) / frame time.
+        if (clock.has_speed) {
+            for (u32 side = 0; side < PostureSides; side++) {
+                Vec last;
+                for (u32 k = 0; k < last.size(); k++) {
+                    last[k] = now[side][k] - clock.speed[side][k] * frame_time;
+                }
+                std::memcpy(
+                    reinterpret_cast<void*>(posture + PostureLastPlace + side * PostureSideStride),
+                    last.data(), sizeof(last));
+            }
+        }
+    }
+    g_posture(posture);
+    // A step that kept its old places did not take the points: start over from its next ones.
+    bool took = true;
+    for (u32 side = 0; side < PostureSides; side++) {
+        const Vec stored = Read<Vec>(posture + PostureLastPlace + side * PostureSideStride);
+        for (u32 k = 0; k < stored.size(); k++) {
+            took = took && std::abs(stored[k] - now[side][k]) <= PlaceTolerance;
+        }
+    }
+    if (took && !clock.tracking) {
+        clock.at_tick = now;
+        clock.since_tick = 0.0f;
+    }
+    clock.tracking = took;
+    clock.has_speed = took && clock.has_speed;
+}
 } // namespace
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
@@ -263,6 +372,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     for (const TimeRead& read : TimeReads) {
         expected = expected && matches(read.address, read.bytes.data(), read.bytes.size());
     }
+    expected = expected && matches(Posture.address, Posture.bytes.data(), Posture.size);
     if (!expected) {
         LOG_ERROR(Render_Vulkan, "GRRport: the sway steps are not the expected code");
         return;
@@ -294,6 +404,12 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return;
     }
     g_root_step = reinterpret_cast<StepFunction>(const_cast<void*>(original));
+    if (Hooks::Replace(module_base, Posture, c, capacity, reinterpret_cast<const void*>(&OnPosture),
+                       &original) != Hooks::Result::Hooked) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no room for the sway hooks");
+        return;
+    }
+    g_posture = reinterpret_cast<PostureFunction>(const_cast<void*>(original));
     for (const TimeRead& read : TimeReads) {
         u8* const site = At(read.address);
         const auto displacement = static_cast<s32>(frame_time - (site + read.bytes.size()));
