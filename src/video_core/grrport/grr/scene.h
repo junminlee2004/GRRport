@@ -168,13 +168,12 @@ inline constexpr u32 VeinRows = 3;
 /// (FUN_01252a50, 0 to 7).
 inline constexpr u32 EffectBlendModes = 7;
 inline constexpr u32 EffectDepthModes = 8;
-/// Kat's veins' state (G_CH_Vein, drawn by FUN_012d6c00): blend mode 3, back faces culled, the
-/// depth tested and not written. The game leaves the depth untested and keeps them to Kat's
-/// stencil; the mask standing in for that stencil lets them show through what is in front of her.
-inline constexpr u32 VeinEffectState = 3 * EffectDepthModes + 3;
+/// Kat's veins' state (G_CH_Vein, drawn by FUN_012d6c00): blend mode 3, the depth untested, back
+/// faces culled.
+inline constexpr u32 VeinEffectState = 3 * EffectDepthModes + 1;
 /// The enemies' veins' state when Kat's drew none before them (FUN_012d6d90 sets no culling): as
 /// hers, no faces culled.
-inline constexpr u32 EnemyVeinEffectState = 3 * EffectDepthModes + 2;
+inline constexpr u32 EnemyVeinEffectState = 3 * EffectDepthModes;
 /// The states past the effects', of the mesh items the lists hold: a blended character
 /// (FUN_01252220), its contour shell (FUN_0124e720) and a blended enemy (FUN_012572c0). Each draws
 /// with blend mode 0, the depth tested and written; the shell's front faces culled, the others'
