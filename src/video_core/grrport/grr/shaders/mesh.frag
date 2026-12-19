@@ -105,6 +105,8 @@ const uint GStoneCategory = 0x30u;
 const uint GStoneBlendCategory = 0x31u;
 const uint EnemyCoreCategory = 0x35u;
 const uint EnemyCoreBlendCategory = 0x36u;
+// G_BG_Occluder's category.
+const uint OccluderCategory = 0x3du;
 const uint LambertCategory = 0x05u;
 const uint GlassesCategory = 0x33u;
 const uint LambertSkinCategory = 0x06u;
@@ -391,6 +393,12 @@ void main() {
     }
     const uint texture_index = material.y;
     const uint category = flags & CategoryBits;
+    // An occluder (G_BG_Occluder_fso): a constant, which its pipeline keeps out of the colour.
+    if (category == OccluderCategory) {
+        colour = vec4(0.0, 1.0, 0.0, 0.3);
+        character = 0.0;
+        return;
+    }
     // A glow's texture coordinates through its transform (Scene::GlowRows).
     const vec2 at = (flags & DrawTransform) != 0u
                         ? uv.x * PixelRow(1u, vec4(0.0)).xy + uv.y * PixelRow(2u, vec4(0.0)).xy +

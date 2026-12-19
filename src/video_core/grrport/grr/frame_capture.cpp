@@ -481,6 +481,11 @@ constexpr std::array<u32, 15> UndrawnCategories{0x07, 0x17, 0x19, 0x1f, 0x23, 0x
 // (FUN_00670e20, its render target set +0x1030), which the sky pass lays behind the scene or
 // blends in with the fog (FUN_006759f0).
 constexpr u32 DummyCategory = 0x41;
+// The occluders (G_BG_Occluder): FUN_00673c90 draws them before the opaque categories, the colour
+// off (FUN_00413130(0)) and nothing culled, under the ZPrePass option (0x19e82c9, on in the
+// shipped game). Their setter (FUN_0044d1e0) binds the mesh and the World * ViewProj alone,
+// whatever the item's class. No FUN_0066a5c0 caller in GRR passes this category.
+constexpr u32 OccluderCategory = 0x3d;
 constexpr u32 CloudCategory = 0x44;
 constexpr u64 CloudsOn = 0x4c68;
 constexpr u32 SkyCategory = 0x27;
@@ -1044,6 +1049,7 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
     if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
         (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
+        (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
         (category == ContourCategory && !Extend(header.contours, header.commands))) {
         header.scattered_commands++;
     }
@@ -2591,6 +2597,20 @@ void Capture(u64 packet, u64 renderer) {
         if (caster) {
             CaptureCaster(out, item, category, address, size, block, overflow,
                           light_known ? &light : nullptr);
+            continue;
+        }
+        if (category == OccluderCategory) {
+            MeshRange range;
+            if (header.draws == out.room.draws) {
+                header.full |= Scene::FullDraws;
+                header.overflow++;
+            } else if (size >= sizeof(Matrix) && FindMeshRange(item, header, range)) {
+                const u32 first_draw = header.draws;
+                AddDraw(out, Read<Matrix>(address), category, 0);
+                AddCommand(out, range, first_draw, category);
+                continue;
+            }
+            g_not_drawn[category]++;
             continue;
         }
         const u16 instances = Read<u16>(item + ItemInstances);

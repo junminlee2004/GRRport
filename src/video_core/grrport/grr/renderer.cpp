@@ -370,6 +370,8 @@ private:
     // (Scene::Header).
     vk::Pipeline dummies;
     vk::Pipeline clouds;
+    // The occluders (Scene::Header::occluders), into depth alone.
+    vk::Pipeline occluders;
     // The enemies' bodies (Scene::Header::enemies): with a geometry stage where the device has
     // one, which splits their triangles as the game's does. Their contour shells
     // (Scene::Header::enemy_contours) with the same programs, the front faces culled.
@@ -873,14 +875,12 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     // Without the independentBlend feature both of the scene's targets take the same state: alpha
     // alone writes nothing to the mask, which has no alpha.
     const bool over = target == Pass::SkyFog || target == Pass::Over;
-    const std::array blends{states != nullptr            ? states->blend
-                            : target == Pass::SceneAlpha ? write_alpha
-                            : over                       ? blend_over
-                            : target == Pass::SkyContour ? fade_alpha
-                                                         : write_all,
-                            target == Pass::Scene        ? write_all
-                            : target == Pass::SceneAlpha ? write_alpha
-                                                         : write_none};
+    const vk::PipelineColorBlendAttachmentState first = states != nullptr            ? states->blend
+                                                        : target == Pass::SceneAlpha ? write_alpha
+                                                        : over                       ? blend_over
+                                                        : target == Pass::SkyContour ? fade_alpha
+                                                                                     : write_all;
+    const std::array blends{first, scene ? first : write_none};
     const vk::PipelineColorBlendStateCreateInfo blend_state{
         .attachmentCount = shadow ? 0u : (scene ? 2u : 1u),
         .pAttachments = blends.data(),
@@ -1098,6 +1098,10 @@ bool Thread::CreatePipelines() {
                              vk::PrimitiveTopology::eTriangleList, Pass::SceneAlpha);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
+    // FUN_00673c90 turns the colour off and culls nothing around the occluders.
+    const PipelineStates occluder_states{.depth_test = true, .depth_write = true};
+    occluders = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                               vk::PrimitiveTopology::eTriangleList, Pass::Scene, &occluder_states);
     // The casters read World where the meshes read World * ViewProj. The shadow pass culls their
     // back faces (FUN_00674b30: cull value 2 with the game's HiRes shadows, 0x19e82c1, on unless
     // it starts with -lowresshadows), as the scene pass's cull value 2 does.
@@ -1108,8 +1112,8 @@ bool Thread::CreatePipelines() {
     };
     shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
-    if (!lines || !meshes || !contours || !dummies || !clouds || !shadows || !CreateBloom() ||
-        !CreateComposite() || !CreateSky()) {
+    if (!lines || !meshes || !contours || !dummies || !clouds || !occluders || !shadows ||
+        !CreateBloom() || !CreateComposite() || !CreateSky()) {
         return false;
     }
     sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -2764,6 +2768,13 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     if (header.commands != 0) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
         BindMeshes(cmd, packet, constants);
+        // The occluders first (FUN_00673c90), into depth alone.
+        const Scene::CommandRange occluder_commands = Within(header, header.occluders);
+        if (occluder_commands.count != 0) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, occluders, dl);
+            DrawCommands(cmd, packet, occluder_commands);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
+        }
         // The commands in order but the sky's, the clouds' and the distortion items', which passes
         // of their own draw; the background's stand-ins into alpha and depth alone.
         struct Apart {
@@ -2771,7 +2782,8 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        std::array<Apart, 10 + Distortions * Scene::EffectDepthModes> apart{{
+        std::array<Apart, 11 + Distortions * Scene::EffectDepthModes> apart{{
+            {occluder_commands, {}},
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
@@ -2783,7 +2795,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemy_contours), enemy_contours},
             {Within(header, header.contours), contours},
         }};
-        size_t next_apart = 10;
+        size_t next_apart = 11;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};
