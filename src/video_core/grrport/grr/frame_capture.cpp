@@ -228,6 +228,11 @@ constexpr std::array<u64, 3> CharacterClasses{0x1ac7190, 0x1ac71c0, 0x1ac7220};
 // alpha times the fifth row's w falls under the first value of the second pixel constants (+0x98).
 constexpr u64 CutCharacterClass = 0x1ac71c0;
 constexpr u64 CharacterCutConstants = 0x98;
+// Class 0x1ac7220's draw (FUN_012505b0) sets the stencil reference to the item's +0x94; the other
+// characters keep the pass's 0x80 (FUN_00673c90).
+constexpr u64 OwnStencilClass = 0x1ac7220;
+constexpr u64 CharacterStencil = 0x94;
+constexpr u8 PassStencil = 0x80;
 // A character's vertex constants rows 12 and 13: the direction its geometry program
 // (G_CH_Main_2_gso) slides the shadow's lookup point along, and the corner of the box it stops at.
 constexpr u32 ShadowBoxRow = 12;
@@ -811,6 +816,10 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
     Extra extra;
     if (std::ranges::find(CharacterClasses, item_class.vtable) != CharacterClasses.end()) {
         extra.flags = Scene::DrawOpaque;
+        if (item_class.vtable == OwnStencilClass &&
+            Read<u8>(item + CharacterStencil) != PassStencil) {
+            extra.flags |= Scene::OwnStencil << Scene::DrawVariantShift;
+        }
         CaptureShadowBox(address, size, extra);
         std::array<float, 4> cut;
         if (item_class.vtable == CutCharacterClass &&

@@ -33,7 +33,7 @@ layout(set = 0, binding = 1) uniform sampler linear_sampler;
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
 } pixel_rows;
-// The scene's mask: 1 where a character drew.
+// The scene's mask: 1 where Kat drew, 0.75 another character, 0.25 an enemy (Scene::OwnStencil).
 layout(set = 1, binding = 4) uniform texture2D scene_mask;
 // The scene's colour at half its size, as the frame's copy left it.
 layout(set = 1, binding = 5) uniform texture2D scene_copy;
@@ -110,14 +110,13 @@ void DrawSmoke(uint programs, uint first) {
     target = vec4(rgb * line_colour.w * alpha, alpha);
 }
 
-// shortcut: any character's pixels stand in for the stencil's Kat (0x81), so veins show on another
-// character in front of her; keep the stencil's reference in the mask if one is seen.
-// An enemy's veins (category 0x38 in the flags' low bits) show where the mask marks an enemy
-// (enemy.frag's EnemyMask, 0.25, the game's stencil 2).
+// Kat's veins show where the mask marks her own stencil reference (the game's 0x81). An enemy's
+// veins (category 0x38 in the flags' low bits) show where the mask marks an enemy (enemy.frag's
+// EnemyMask, 0.25, the game's stencil 2).
 void DrawVein(uint first, bool enemy) {
     const float mask =
         texelFetch(sampler2D(scene_mask, linear_sampler), ivec2(gl_FragCoord.xy), 0).r;
-    if (enemy ? abs(mask - 0.25) > 0.125 : mask <= 0.5) {
+    if (enemy ? abs(mask - 0.25) > 0.125 : mask <= 0.875) {
         discard;
     }
     const vec4 u_row = pixel_rows.rows[first + 1u];

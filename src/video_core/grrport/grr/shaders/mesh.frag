@@ -83,8 +83,11 @@ const uint VariantByCategory = 8u;
 const uint VariantDither = 16u;
 // A leaf's variant bit Scene::LeafSlide.
 const uint LeafSlide = 32u;
-// A character's (DrawOpaque) variant bits: VariantNormal, and Gradation.
+// A character's (DrawOpaque) variant bits: VariantNormal, Gradation and Scene::OwnStencil, and
+// the mask it leaves: 1 with its own stencil reference (Kat), 0.75 without.
 const uint VariantGradation = 8u;
+const uint VariantOwnStencil = 32u;
+const float CharacterMask = 0.75;
 // G_BG_Vblend's category and its variant's bits.
 const uint VblendCategory = 0x16u;
 const uint VblendSpecular = 2u;
@@ -400,7 +403,7 @@ void main() {
             discard;
         }
         colour = vec4(unpackHalf2x16(material.z), unpackHalf2x16(material.w).x, 0.0);
-        character = 1.0;
+        character = CharacterMask;
         return;
     }
     // A leaf (G_BG_Leaf_PT_fso, G_BG_Leaf_PT_PL_fso): cut where its texture's sum of colours is
@@ -554,7 +557,7 @@ void main() {
             const float alpha = pixel_rows.rows[pixel.x + pixel.y - 1u].x;
             colour = vec4(colour.rgb * alpha, alpha);
         }
-        character = 1.0;
+        character = (variant & VariantOwnStencil) != 0u ? 1.0 : CharacterMask;
         return;
     }
     // Light rows: 0 the camera's forward axis, 1 the shadows' fade (near, far, scale, offset),
@@ -649,5 +652,5 @@ void main() {
         const float alpha = PixelRow(2u, vec4(1.0)).w;
         colour = vec4(colour.rgb * alpha, alpha);
     }
-    character = opaque ? 1.0 : 0.0;
+    character = !opaque ? 0.0 : (variant & VariantOwnStencil) != 0u ? 1.0 : CharacterMask;
 }

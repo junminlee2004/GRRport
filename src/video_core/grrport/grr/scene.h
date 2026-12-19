@@ -115,7 +115,8 @@ inline constexpr u32 GStoneViewRows = 3;
 /// contour_cut's bits its second specular map's. A G_BG_Mblend draw (category 0x1a): 4 Specular
 /// (its two specular maps' descriptors in a row after its pixel constants), 8 PL; contour_colour
 /// holds its second texture's descriptor and its mask's. A character's draw (DrawOpaque): 2 the
-/// Normal programs (contour_colour's second word holds the normal map's descriptor), 8 Gradation.
+/// Normal programs (contour_colour's second word holds the normal map's descriptor), 8 Gradation,
+/// OwnStencil when it draws with its own stencil reference.
 /// A leaf's (DrawLeaf): 16 Dither, LeafSlide when its vertex program is a ShadowCast one.
 inline constexpr u32 DrawVariantShift = 8;
 /// A ShadowCast leaf (G_BG_Leaf_ShadowCast_*_vso) slides its shadow lookup point as a character
@@ -123,6 +124,9 @@ inline constexpr u32 DrawVariantShift = 8;
 /// not shadow itself: those LeafSlideRows rows are pixel rows from contour_colour's first word.
 inline constexpr u32 LeafSlide = 32;
 inline constexpr u32 LeafSlideRows = 2;
+/// A character drawn with a stencil reference of its own, not the pass's 0x80: Kat's 0x81, which
+/// her veins test. Its pixels mark the scene's mask with 1, other characters' with 0.75.
+inline constexpr u32 OwnStencil = 32;
 
 /// A character's reflection rows, after its pixel constants: its second texture's coordinates as
 /// its vertex program makes them from the mesh's (vertex constants words 28, 29, 32 and 33, then
