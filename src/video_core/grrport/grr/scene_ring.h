@@ -9,7 +9,10 @@
 // The slots the game's draw thread writes each frame's scene into and the render thread draws
 // from. The GPU reads a slot in place. The draw thread never waits: when no slot is free, its
 // frame is skipped. The render thread offers a larger ring when a frame needs more room; the draw
-// thread takes it up at its next frame, and frames written in an earlier ring are not taken.
+// thread takes it up at its next frame, and frames written in an earlier ring are not taken. A
+// frame the game captures (Scene::Header::capture), which the comics show behind their panels, is
+// kept: it is not overwritten, it overwrites the only frame waiting when no slot is free, and it is
+// taken before newer frames.
 namespace GrrPort::Grr::SceneRing {
 
 // The renderer's frames in flight (at most 3) each hold one; one more is written, one waits.
@@ -22,8 +25,9 @@ void Offer(u8* cpu, const Scene::Layout& layout);
 /// Render thread: the draw thread writes into the ring last offered, no longer into an earlier one.
 bool TakenUp();
 
-/// Draw thread: a free slot to write this frame's scene into, and its layout, or null.
-u8* Begin(Scene::Layout& layout);
+/// Draw thread: a free slot to write this frame's scene into, and its layout, or null. keep: the
+/// frame is one the game captures.
+u8* Begin(Scene::Layout& layout, bool keep);
 
 /// Draw thread: the slot Begin returned holds frame's scene, described by header.
 void Publish(u64 frame, const Scene::Header& header);
@@ -36,8 +40,8 @@ struct Packet {
     const Scene::Header* header;
 };
 
-/// Render thread: waits for a frame newer than seen, then takes the newest and frees the older
-/// ones. False when none was left to take.
+/// Render thread: waits for a frame newer than seen, then takes the oldest kept one or else the
+/// newest, and frees the older ones. False when none was left to take.
 bool Take(u64 seen, Packet& packet);
 
 /// Render thread: the GPU no longer reads slot.

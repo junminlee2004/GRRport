@@ -2465,7 +2465,7 @@ void Capture(u64 packet, u64 renderer) {
     }
     PublishPending();
     Scene::Layout layout;
-    u8* const slot = SceneRing::Begin(layout);
+    u8* const slot = SceneRing::Begin(layout, Read<u64>(packet + CaptureTarget) != 0);
     if (slot == nullptr) {
         return;
     }
@@ -2848,7 +2848,7 @@ void PS4_SYSV_ABI OnScreenPassBegin(u32, const Hooks::Registers*, u64) {
     }
     if (g_pending_slot == nullptr) {
         Scene::Layout layout;
-        u8* const slot = SceneRing::Begin(layout);
+        u8* const slot = SceneRing::Begin(layout, false);
         if (slot == nullptr) {
             return;
         }

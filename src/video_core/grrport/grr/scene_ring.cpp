@@ -53,7 +53,7 @@ bool TakenUp() {
     return g_taken.load(std::memory_order_acquire) == g_offered.load(std::memory_order_relaxed);
 }
 
-u8* Begin(Scene::Layout& layout) {
+u8* Begin(Scene::Layout& layout, bool keep) {
     const u32 offered = g_offered.load(std::memory_order_acquire);
     if (offered != g_taken.load(std::memory_order_relaxed)) {
         g_cpu = g_offered_cpu;
@@ -76,8 +76,9 @@ u8* Begin(Scene::Layout& layout) {
             return start_writing(i);
         }
     }
-    // Above the GPU's frame rate the ready frames pile up. The render thread only draws the newest,
-    // so the oldest of two or more is overwritten.
+    // Above the GPU's frame rate the ready frames pile up. The render thread only draws the newest
+    // and the kept ones, so the oldest other of two or more is overwritten; by a kept frame, even
+    // the only one.
     u32 oldest = Slots;
     u32 ready = 0;
     for (u32 i = 0; i < Slots; i++) {
@@ -85,14 +86,16 @@ u8* Begin(Scene::Layout& layout) {
             continue;
         }
         ready++;
-        if (oldest == Slots || g_slots[i].frame.load(std::memory_order_relaxed) <
-                                   g_slots[oldest].frame.load(std::memory_order_relaxed)) {
+        if (g_slots[i].header.capture == 0 &&
+            (oldest == Slots || g_slots[i].frame.load(std::memory_order_relaxed) <
+                                    g_slots[oldest].frame.load(std::memory_order_relaxed))) {
             oldest = i;
         }
     }
     u32 expected = Ready;
-    if (ready >= 2 && g_slots[oldest].state.compare_exchange_strong(expected, Writing,
-                                                                    std::memory_order_acquire)) {
+    if ((ready >= 2 || keep) && oldest != Slots &&
+        g_slots[oldest].state.compare_exchange_strong(expected, Writing,
+                                                      std::memory_order_acquire)) {
         return start_writing(oldest);
     }
     g_skipped.fetch_add(1, std::memory_order_relaxed);
@@ -117,6 +120,8 @@ bool Take(u64 seen, Packet& packet) {
     for (;;) {
         u32 newest = Slots;
         u64 newest_frame = 0;
+        u32 kept = Slots;
+        u64 kept_frame = 0;
         for (u32 i = 0; i < Slots; i++) {
             if (g_slots[i].state.load(std::memory_order_acquire) != Ready) {
                 continue;
@@ -132,9 +137,17 @@ bool Take(u64 seen, Packet& packet) {
                 newest = i;
                 newest_frame = frame;
             }
+            if (g_slots[i].header.capture != 0 && (kept == Slots || frame < kept_frame)) {
+                kept = i;
+                kept_frame = frame;
+            }
         }
         if (newest == Slots) {
             return false;
+        }
+        if (kept != Slots) {
+            newest = kept;
+            newest_frame = kept_frame;
         }
         u32 expected = Ready;
         if (!g_slots[newest].state.compare_exchange_strong(expected, InUse,

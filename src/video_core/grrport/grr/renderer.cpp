@@ -3300,8 +3300,8 @@ void Thread::Run() {
         const Scene::Capacities wanted =
             header.layout.size == ring_layout.size ? Wanted(header) : ring_layout.size;
         // A frame that found a room full is not drawn once the ring has grown: the frame before
-        // stays on screen, and the next frames have the room.
-        if (header.full != 0 && GrowRing(wanted)) {
+        // stays on screen, and the next frames have the room. A captured one is drawn as it is.
+        if (header.full != 0 && header.capture == 0 && GrowRing(wanted)) {
             SceneRing::Release(packet.slot);
             continue;
         }
