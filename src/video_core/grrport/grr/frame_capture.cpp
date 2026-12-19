@@ -323,8 +323,8 @@ constexpr u32 SmokeEyeRow = 3 + 4;
 constexpr u32 SmokeVertexBytes = 14 * 16;
 constexpr u32 SmokePixelBytes = 12 * 4;
 
-// Kat's veins (G_CH_Vein, category 0x18): the transparents pass draws them (FUN_012d6c00) in
-// Scene::VeinEffectState where the stencil holds Kat's (item +0x84, 0x81). Their vertex
+// Kat's veins (G_CH_Vein, category 0x18): the transparents pass draws them (FUN_012d6c00) where
+// the stencil holds Kat's (item +0x84, 0x81); the renderer in Scene::VeinEffectState. Their vertex
 // constants: World * ViewProj, then the second texture coordinates' transform (rows 4 and 5);
 // their pixel constants one row.
 constexpr u32 VeinCategory = 0x18;
