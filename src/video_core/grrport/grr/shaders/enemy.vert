@@ -70,27 +70,29 @@ void main() {
     // displacement's scale in the lean's place.
     const vec4 eye = pixel_rows.rows[row + 4u];
     const vec4 terms = pixel_rows.rows[row + 5u];
-    const vec2 at = origin.xy + down.xy * texcoord.y + across.xy * texcoord.x;
+    precise vec2 at = origin.xy + down.xy * texcoord.y;
+    at = at + across.xy * texcoord.x;
     precise vec3 moved =
         (2.0 * textureLod(Map(floatBitsToUint(terms.w)),
                           at, 0.0)
                    .xyz -
          1.0) *
         vertex_colour.r;
-    vec3 posed = position;
+    const bool shell = (draw.x & DrawContour) != 0u;
+    // Pushed out first, then moved by the bones, in the game's order for the last bit.
+    precise float out_by = (shell ? terms.x : eye.w) * moved.z;
+    precise vec3 posed = position + vertex_normal.xyz * out_by;
     vec3 leaned = vertex_normal.xyz;
     // A draw of a mesh without skin has no bones (Scene::NoBones).
     if (draw.z != 0xffffffffu) {
         SkinWithNormal(posed, leaned, bone_index, bone_weight, draw.z, draw.w);
     }
-    if ((draw.x & DrawContour) != 0u) {
-        precise vec3 pushed = posed + leaned * (terms.x * moved.z);
-        pushed = pushed - leaned * Across(eye, pushed);
-        posed = pushed;
+    if (shell) {
+        posed = posed - leaned * Across(eye, posed);
     } else {
-        precise vec3 pushed = posed + leaned * (eye.w * moved.z);
-        posed = pushed;
-        leaned.xy += terms.x * eye.w * moved.xy;
+        precise vec2 lean = eye.w * moved.xy;
+        lean = leaned.xy + terms.x * lean;
+        leaned.xy = lean;
     }
     leaned = Unit(leaned);
     const mat4 world_view_proj =
