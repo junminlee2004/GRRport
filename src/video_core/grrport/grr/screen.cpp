@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <span>
 #include <string>
@@ -18,6 +19,7 @@
 #include "video_core/grrport/grr/shaders/grr_screen_vert.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
+#include "video_core/renderer_vulkan/liverpool_to_vk.h"
 
 namespace GrrPort::Grr::Screen {
 
@@ -82,11 +84,13 @@ constexpr u32 Colour8888 = 0xa;
 constexpr u32 PrimitiveMask = 0x3f;
 constexpr u32 TriangleList = 4;
 constexpr u32 TriangleStrip = 6;
-// CB_BLEND0_CONTROL's enable bit and the blends' values (Scene::ScreenBlend*).
+// CB_BLEND0_CONTROL's enable bit and the values the 2D draws set: the comic's six colour blends
+// (FUN_005af4d0) and the fades' SrcAlpha, 1 - SrcAlpha. The bit for a separate alpha blend, which
+// keeps the target's alpha, is state of its own, so each comes with it and without.
 constexpr u32 BlendEnable = 1u << 30;
 constexpr std::array<u32, Scene::ScreenBlends> BlendControls{
-    0,          0x61000501, 0x41000501, 0x61000200, 0x41000504,
-    0x61000504, 0x61000101, 0x61000009, 0x61000109, 0x61000309};
+    0,          0x61000501, 0x41000501, 0x61000101, 0x41000101, 0x61000200, 0x41000200, 0x61000009,
+    0x41000009, 0x61000109, 0x41000109, 0x61000309, 0x41000309, 0x61000504, 0x41000504};
 // An S#'s CLAMP_X, 0 when it repeats, and its XY_MAG_FILTER, 0 for point sampling.
 constexpr u32 SamplerClampX = 7;
 constexpr u32 SamplerMagShift = 20;
@@ -780,67 +784,21 @@ bool CreateSet() {
 }
 
 vk::PipelineColorBlendAttachmentState BlendState(u32 blend) {
-    using Factor = vk::BlendFactor;
-    vk::PipelineColorBlendAttachmentState state{
+    const auto control = std::bit_cast<AmdGpu::BlendControl>(BlendControls[blend]);
+    const bool separate = control.separate_alpha_blend != 0;
+    const auto src = separate ? control.alpha_src_factor : control.color_src_factor;
+    const auto dst = separate ? control.alpha_dst_factor : control.color_dst_factor;
+    return {
         .blendEnable = blend != Scene::ScreenBlendNone,
+        .srcColorBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(control.color_src_factor),
+        .dstColorBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(control.color_dst_factor),
         .colorBlendOp = vk::BlendOp::eAdd,
+        .srcAlphaBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(src),
+        .dstAlphaBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(dst),
         .alphaBlendOp = vk::BlendOp::eAdd,
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                           vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
     };
-    // The target's alpha kept: Zero, One.
-    const auto keep_alpha = [&state] {
-        state.srcAlphaBlendFactor = Factor::eZero;
-        state.dstAlphaBlendFactor = Factor::eOne;
-    };
-    switch (blend) {
-    case Scene::ScreenBlendPremultiplied:
-        state.srcColorBlendFactor = Factor::eOne;
-        state.dstColorBlendFactor = Factor::eOneMinusSrcAlpha;
-        keep_alpha();
-        break;
-    case Scene::ScreenBlendPremultipliedAlpha:
-        state.srcColorBlendFactor = state.srcAlphaBlendFactor = Factor::eOne;
-        state.dstColorBlendFactor = state.dstAlphaBlendFactor = Factor::eOneMinusSrcAlpha;
-        break;
-    case Scene::ScreenBlendMultiply:
-        state.srcColorBlendFactor = Factor::eZero;
-        state.dstColorBlendFactor = Factor::eSrcColor;
-        keep_alpha();
-        break;
-    case Scene::ScreenBlendAlpha:
-        state.srcColorBlendFactor = state.srcAlphaBlendFactor = Factor::eSrcAlpha;
-        state.dstColorBlendFactor = state.dstAlphaBlendFactor = Factor::eOneMinusSrcAlpha;
-        break;
-    case Scene::ScreenBlendAlphaKept:
-        state.srcColorBlendFactor = Factor::eSrcAlpha;
-        state.dstColorBlendFactor = Factor::eOneMinusSrcAlpha;
-        keep_alpha();
-        break;
-    case Scene::ScreenBlendAdd:
-        state.srcColorBlendFactor = Factor::eOne;
-        state.dstColorBlendFactor = Factor::eOne;
-        keep_alpha();
-        break;
-    case Scene::ScreenBlendInvert:
-        state.srcColorBlendFactor = Factor::eOneMinusDstColor;
-        state.dstColorBlendFactor = Factor::eZero;
-        keep_alpha();
-        break;
-    case Scene::ScreenBlendInvertAdd:
-        state.srcColorBlendFactor = Factor::eOneMinusDstColor;
-        state.dstColorBlendFactor = Factor::eOne;
-        keep_alpha();
-        break;
-    case Scene::ScreenBlendExclusion:
-        state.srcColorBlendFactor = Factor::eOneMinusDstColor;
-        state.dstColorBlendFactor = Factor::eOneMinusSrcColor;
-        keep_alpha();
-        break;
-    default:
-        break;
-    }
-    return state;
 }
 
 vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, u32 blend,

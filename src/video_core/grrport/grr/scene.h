@@ -339,23 +339,9 @@ static_assert(sizeof(ScreenCall) == 16);
 inline constexpr u32 ScreenTargetBack = 0;
 inline constexpr u32 ScreenTargetMask = 1;
 inline constexpr u32 ScreenTargetMovie = 2;
-/// The blends the 2D draws use (CB_BLEND0_CONTROL): none; One, 1 - SrcAlpha on the colour with
-/// the target's alpha kept (0x61000501) or on both (0x41000501); the target's colour times the
-/// source's, alpha kept (0x61000200); SrcAlpha, 1 - SrcAlpha on both (0x41000504) or on the colour,
-/// alpha kept (0x61000504); and the rest of the comic's (FUN_005af4d0), alpha kept: One, One
-/// (0x61000101); 1 - DstColor, Zero (0x61000009); 1 - DstColor, One (0x61000109); 1 - DstColor,
-/// 1 - SrcColor (0x61000309).
+/// The blends the 2D draws use, as screen.cpp's BlendControls orders them; 0 is none.
 inline constexpr u32 ScreenBlendNone = 0;
-inline constexpr u32 ScreenBlendPremultiplied = 1;
-inline constexpr u32 ScreenBlendPremultipliedAlpha = 2;
-inline constexpr u32 ScreenBlendMultiply = 3;
-inline constexpr u32 ScreenBlendAlpha = 4;
-inline constexpr u32 ScreenBlendAlphaKept = 5;
-inline constexpr u32 ScreenBlendAdd = 6;
-inline constexpr u32 ScreenBlendInvert = 7;
-inline constexpr u32 ScreenBlendInvertAdd = 8;
-inline constexpr u32 ScreenBlendExclusion = 9;
-inline constexpr u32 ScreenBlends = 10;
+inline constexpr u32 ScreenBlends = 15;
 /// The game's target size the 2D draws' viewports and pixel positions use, and its mask's.
 inline constexpr u32 ScreenWidth = 1920;
 inline constexpr u32 ScreenHeight = 1080;
