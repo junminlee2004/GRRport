@@ -1609,12 +1609,15 @@ bool Thread::CreateShadows() {
                              },
                              nullptr, dl)
                          .value;
+    const vk::ShaderStageFlags every_stage =
+        vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex |
+        (d.geometry_shaders ? vk::ShaderStageFlagBits::eGeometry : vk::ShaderStageFlagBits{});
     const std::array bindings{
         vk::DescriptorSetLayoutBinding{
             .binding = 0,
             .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
             .descriptorCount = 1,
-            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+            .stageFlags = every_stage,
         },
         vk::DescriptorSetLayoutBinding{
             .binding = 1,
@@ -1633,9 +1636,7 @@ bool Thread::CreateShadows() {
             .binding = 3,
             .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
             .descriptorCount = 1,
-            .stageFlags = vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex |
-                          (d.geometry_shaders ? vk::ShaderStageFlagBits::eGeometry
-                                              : vk::ShaderStageFlagBits{}),
+            .stageFlags = every_stage,
         },
         // The scene's mask, which the veins read after the scene pass (CreateTargets).
         vk::DescriptorSetLayoutBinding{
@@ -1854,7 +1855,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                dl);
         cmd.bindVertexBuffers(0, buffers, offsets, dl);
         cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
-        const Constants constants{.matrix = header.cascade_view_proj[c], .eye = header.eye};
+        const Constants constants{.matrix = header.light_view_proj, .eye = header.cascade_crops[c]};
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
                           &constants, dl);
         cmd.drawIndexedIndirect(

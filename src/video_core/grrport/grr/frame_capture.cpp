@@ -1274,10 +1274,9 @@ bool IsAffine(const Matrix& m) {
 Matrix Multiply(const Matrix& a, const Inverse& b);
 
 // Draws a shadow caster item into the cascades its mask names, each instance with its World; an
-// enemy's World from its matrix and light, the inverse of the light's view-projection, and none
-// without it.
+// enemy's with its World * LightViewProj.
 void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u64 block,
-                   u64 overflow, const Inverse* light) {
+                   u64 overflow) {
     Scene::Header& header = out.header;
     const bool vegetation = category == VegetationCasters;
     // An enemy's caster goes into every cascade.
@@ -1311,13 +1310,7 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
             header.full |= Scene::FullCasters;
             break;
         }
-        Matrix world = Read<Matrix>(address + first + n * stride);
-        if (category == EnemyCasters) {
-            if (light == nullptr) {
-                continue;
-            }
-            world = Multiply(world, *light);
-        }
+        const Matrix world = Read<Matrix>(address + first + n * stride);
         if (!IsAffine(world)) {
             continue;
         }
@@ -1401,22 +1394,20 @@ Matrix Multiply(const Matrix& a, const Matrix& b) {
     return product;
 }
 
-// The frame's constants: each cascade of its shadow pass as the light's view-projection times the
-// cascade's crop, and the light's direction, that of rising depth in its clip space.
+// The frame's constants, and the light's view-projection and crops of its shadow pass.
 Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
     Scene::FrameConstants frame{};
     if (Read<u8>(packet + ShadowsOn) != 0) {
         header.cascades = Read<u32>(packet + ShadowMode) == 2 ? Scene::MaxCascades : 1;
         header.caster_slope_bias = Read<float>(packet + CasterSlopeBias);
     }
-    const Matrix light = Read<Matrix>(packet + LightViewProj);
+    header.light_view_proj = Read<Matrix>(packet + LightViewProj);
     for (u32 c = 0; c < header.cascades; c++) {
-        frame.cascade_view_proj[c] =
-            Multiply(light, Read<Matrix>(packet + CascadeCrop + c * CascadeStride));
+        const auto crop = Read<Matrix>(packet + CascadeCrop + c * CascadeStride);
+        header.cascade_crops[c] = {crop[0], crop[5], crop[12], crop[13]};
     }
     frame.eye = header.eye;
     frame.cascades = header.cascades;
-    header.cascade_view_proj = frame.cascade_view_proj;
     return frame;
 }
 
@@ -2532,8 +2523,6 @@ void Capture(u64 packet, u64 renderer) {
         header.scene_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
     }
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
-    Inverse light;
-    const bool light_known = Invert(Read<Matrix>(packet + LightViewProj), light);
     u32 first_vein = 0;
     u32 end_vein = 0;
     u32 first_blended = 0;
@@ -2610,8 +2599,7 @@ void Capture(u64 packet, u64 renderer) {
         const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
         const u32 size = Read<u32>(item + ItemConstants + 12);
         if (caster) {
-            CaptureCaster(out, item, category, address, size, block, overflow,
-                          light_known ? &light : nullptr);
+            CaptureCaster(out, item, category, address, size, block, overflow);
             continue;
         }
         if (category == OccluderCategory) {

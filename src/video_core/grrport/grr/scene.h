@@ -231,14 +231,12 @@ inline constexpr u32 SkyFog = 2;
 /// and scale.
 inline constexpr u32 SkyRows = 4;
 
-/// What the shaders read of a frame: each cascade's view-projection in the game's order (a row
-/// vector times it gives the light's clip space, depth from -w to w), the eye, the cascade count, a
-/// bit per cascade with casters, whose layer the frame draws (a cascade without casters lights what
-/// it holds), the composite's variant, the frame's light, the composite's constants, the sky
-/// pass's, and the frame's point lights: the first of their pixel rows (NoConstants without) and
-/// how many lights of two rows each (position and range, colour) they hold.
+/// What the shaders read of a frame: the eye, the cascade count, a bit per cascade with casters,
+/// whose layer the frame draws (a cascade without casters lights what it holds), the composite's
+/// variant, the frame's light, the composite's constants, the sky pass's, and the frame's point
+/// lights: the first of their pixel rows (NoConstants without) and how many lights of two rows each
+/// (position and range, colour) they hold.
 struct FrameConstants {
-    std::array<std::array<float, 16>, MaxCascades> cascade_view_proj;
     std::array<float, 4> eye;
     u32 cascades;
     u32 cascades_with_casters;
@@ -517,10 +515,13 @@ struct Header {
     u32 not_resident = 0;
     u32 bad_range = 0;
     u32 overflow = 0;
-    /// The cascades the frame's shadow pass draws, 0 when it has none, and their view-projections;
+    /// The cascades the frame's shadow pass draws, 0 when it has none; the light's view-projection
+    /// in the game's order (a row vector times it gives the light's clip space, depth from -w to w)
+    /// and each cascade's crop of that space, the scales of x and y, then their offsets;
     /// the caster draws, one per instance, and each cascade's commands.
     u32 cascades = 0;
-    std::array<std::array<float, 16>, MaxCascades> cascade_view_proj{};
+    std::array<float, 16> light_view_proj{};
+    std::array<std::array<float, 4>, MaxCascades> cascade_crops{};
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
     /// The casters' depth bias by their slope (frame packet +0x2a30; FUN_00674b30 sets it times

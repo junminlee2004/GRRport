@@ -56,9 +56,12 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
 } pixel_rows;
 
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame.glsl"
 #include "skin.glsl"
-#include "slide.glsl"
 #include "transform.glsl"
+#include "slide.glsl"
 #include "wind.glsl"
 
 // The world position less the eye's.
@@ -75,15 +78,16 @@ layout(location = 5) out vec2 uv1;
 layout(location = 6) out vec3 world_tangent;
 layout(location = 7) out vec3 world_binormal;
 layout(location = 8) out vec4 colour;
+// The shadow's coordinates (ShadowPoint).
+layout(location = 9) out vec4 shadow_point;
 #ifdef GEOMETRY
 // The vertex pushed out, its position's fourth value as w; its normal, the draw's curve as w.
-layout(location = 9) out vec4 model_position;
-layout(location = 10) out vec4 model_normal;
-// The normal in clip space, and a character's shadow box: the way to it and its corner less the
-// eye.
-layout(location = 11) out vec4 clip_normal;
-layout(location = 12) flat out vec3 box_toward;
-layout(location = 13) flat out vec3 box_corner;
+layout(location = 10) out vec4 model_position;
+layout(location = 11) out vec4 model_normal;
+// The normal in clip space, and a character's shadow box: the way to it and its corner.
+layout(location = 12) out vec4 clip_normal;
+layout(location = 13) flat out vec3 box_toward;
+layout(location = 14) flat out vec3 box_corner;
 #endif
 
 void main() {
@@ -111,7 +115,7 @@ void main() {
         normal = normalize(normal);
     }
     const vec3 toward = contour_plane.xyz;
-    const vec3 corner = vec3(contour_plane.w, uintBitsToFloat(contour.xy)) - pc.eye.xyz;
+    const vec3 corner = vec3(contour_plane.w, uintBitsToFloat(contour.xy));
 #ifdef GEOMETRY
     model_position = vec4(posed, vertex_normal.w);
     model_normal = vec4(normal, uintBitsToFloat(contour.w));
@@ -125,19 +129,19 @@ void main() {
     uv = texcoord.xy;
     uv1 = texcoord.zw;
     colour = vertex_colour;
-    // A character's shadow lookup point, as its geometry program (G_CH_Main_2_gso) makes it: slid
-    // along its row 12 to the box at row 13. Out less the eye through colour, which a character's
-    // pixel program does not take.
+    vec3 place = pc.eye.xyz + from_eye;
+    // A character's, as its geometry program (G_CH_Main_2_gso) makes it: slid along its row 12 to
+    // the box at row 13.
     if ((draw.x & DrawOpaque) != 0u) {
-        colour = vec4(Slide(from_eye, toward, corner), 1.0);
+        place = Slide(place, toward, corner);
     }
     // A ShadowCast leaf's (G_BG_Leaf_ShadowCast_*_vso) the same way, along its record's third row
     // to the box at its fourth (Scene::LeafSlide).
     if ((draw.x & DrawLeaf) != 0u && ((draw.x >> DrawVariantShift) & LeafSlide) != 0u) {
-        colour = vec4(Slide(from_eye, pixel_rows.rows[draw_pixel.z].xyz,
-                            pixel_rows.rows[draw_pixel.z + 1u].xyz - pc.eye.xyz),
-                      1.0);
+        place = Slide(place, pixel_rows.rows[draw_pixel.z].xyz,
+                      pixel_rows.rows[draw_pixel.z + 1u].xyz);
     }
+    shadow_point = ShadowPoint(place, clip.w);
     world_tangent = (pc.clip_to_world * (world_view_proj * vec4(tangent, 0.0))).xyz;
     world_binormal = (pc.clip_to_world * (world_view_proj * vec4(binormal, 0.0))).xyz;
     material = uvec4(draw.xy, draw_pixel.zw);

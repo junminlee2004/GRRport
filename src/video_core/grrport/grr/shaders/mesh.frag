@@ -63,6 +63,8 @@ layout(location = 5) in vec2 uv1;
 layout(location = 6) in vec3 world_tangent;
 layout(location = 7) in vec3 world_binormal;
 layout(location = 8) in vec4 vertex_colour;
+// The shadow's coordinates, made as the game's vertex and geometry programs make them.
+layout(location = 9) in vec4 shadow_point;
 
 layout(location = 0) out vec4 colour;
 layout(location = 1) out float character;
@@ -81,8 +83,6 @@ const uint VariantNormal = 2u;
 const uint VariantSpecular = 4u;
 const uint VariantByCategory = 8u;
 const uint VariantDither = 16u;
-// A leaf's variant bit Scene::LeafSlide.
-const uint LeafSlide = 32u;
 // A character's (DrawOpaque) variant bits: VariantNormal, Gradation and Scene::OwnStencil, and
 // the mask it leaves: 1 with its own stencil reference (Kat), 0.75 without.
 const uint VariantGradation = 8u;
@@ -166,17 +166,15 @@ float CascadeTaps(float layer, vec4 s) {
 
 // The light reaching the point, as every material's pixel program looks it up (G_BG_Main_fso,
 // G_BG_Leaf_*_fso, G_BG_Vblend_fso, G_CH_Main_2_*_fso) from the coordinates its vertex or geometry
-// program makes: the world position, moved by the frame's offset times the clip w, through the
-// frame's shadow matrix; with four cascades
-// (shadow_mode 2) the cascade is picked by the camera's depth in w, z log2(w' y + 1) of w' = (w +
-// x) y clamped (the split's x to w), at most 3.5, the next cascade blended in past 0.9 of the
-// way; else one tap at the coordinates over w. A cascade no caster drew is lit.
-float Shadow(vec3 position) {
+// program makes (shadow_point); with four cascades (shadow_mode 2) the cascade is picked by the
+// camera's depth in w, z log2(w' y + 1) of w' = (w + x) y clamped (the split's x to w), at most
+// 3.5, the next cascade blended in past 0.9 of the way; else one tap at the coordinates over w. A
+// cascade no caster drew is lit.
+float Shadow() {
     if (frame.cascades == 0u) {
         return 1.0;
     }
-    const vec4 s = frame.character_shadow *
-                   vec4(position + frame.shadow_offset.xyz / gl_FragCoord.w, 1.0);
+    const vec4 s = shadow_point;
     if (frame.shadow_mode != 2u) {
         if ((frame.cascades_with_casters & 1u) == 0u) {
             return 1.0;
@@ -256,7 +254,7 @@ vec4 Reflection() {
 // halves into the first colour and their fourth sum joins the sun's light; with a reflection
 // (ReflectionM, ReflectionA) the second texture, weighted as the others, is mixed in or added by
 // the material's mask times the texture's alpha.
-vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
+vec3 Toon(vec4 texel, vec3 normal, float facing, uint flags) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec4 m1 = PixelRow(1u, vec4(0.0));
     const vec4 m2 = PixelRow(2u, vec4(0.0));
@@ -267,7 +265,7 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
     // Light row 6's last value weights the sun on characters; constant 33 lets it in.
     const bool sunlit = floatBitsToUint(PixelRow(8u, vec4(0.0)).y) != 0u;
     const float sun_weight = sunlit ? frame.light[6].w : 0.0;
-    const float lit = sun_weight != 0.0 ? sun_weight * Shadow(position) : 0.0;
+    const float lit = sun_weight != 0.0 ? sun_weight * Shadow() : 0.0;
     const bool lights = (flags & DrawLights) != 0u;
     const vec4 point = lights ? PointLights(normal, 8u, true) : vec4(0.0);
     const float sun = sun_weight * max(-dot(normal, frame.light[5].xyz), 0.0) + point.a;
@@ -315,7 +313,7 @@ vec3 EnemyCore(vec4 texel, bool highlighted) {
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
     const float highlight = m0.z * (towards > 0.0 ? pow(towards, m0.w) : 0.0);
-    return mixed + frame.light[4].rgb * (highlight * Shadow(frame.eye.xyz + from_eye));
+    return mixed + frame.light[4].rgb * (highlight * Shadow());
 }
 
 // x clamped to 0 to 1 as the game's clamp takes it, then eased in and out.
@@ -424,10 +422,7 @@ void main() {
             light += PointLights(vec3(0.0), 3u, false).rgb;
         }
         if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
-            // A ShadowCast leaf's at the point its vertex program slid out of its box.
-            const bool slid = ((flags >> DrawVariantShift) & LeafSlide) != 0u;
-            light += frame.light[4].rgb *
-                     Shadow(frame.eye.xyz + (slid ? vertex_colour.xyz : from_eye));
+            light += frame.light[4].rgb * Shadow();
         }
         colour = vec4(base.rgb * m0.rgb * light, 1.0);
         character = 0.0;
@@ -444,7 +439,7 @@ void main() {
     if (category == GlassesCategory) {
         const vec4 m0 = PixelRow(0u, vec4(1.0));
         const vec4 m1 = PixelRow(1u, vec4(0.0, 0.0, 1.0, 0.0));
-        const float shade = m1.x + Shadow(frame.eye.xyz + from_eye) * (1.0 - m1.x);
+        const float shade = m1.x + Shadow() * (1.0 - m1.x);
         const float a = m0.a * base.a;
         vec3 rgb = m0.rgb * base.rgb * a;
         float cover = a;
@@ -466,7 +461,7 @@ void main() {
         const vec3 view = normalize(from_eye);
         const float facing = max(-dot(normal, view), 0.0);
         const float toward = max(-dot(normal, frame.light[5].xyz), 0.0);
-        const float lit = toward > 0.0 ? Shadow(frame.eye.xyz + from_eye) : 1.0;
+        const float lit = toward > 0.0 ? Shadow() : 1.0;
         colour = vec4(texel * m0.rgb *
                           (frame.light[3].rgb + frame.light[2].rgb * facing +
                            frame.light[4].rgb * (toward * lit)),
@@ -553,9 +548,7 @@ void main() {
                              : base.rgb;
     // A character with its material's constants (9 rows or more).
     if (opaque && HasPixelRow(8u)) {
-        colour = vec4(Toon(vec4(surface, base.a), normal, facing,
-                           frame.eye.xyz + vertex_colour.xyz, flags),
-                      0.0);
+        colour = vec4(Toon(vec4(surface, base.a), normal, facing, flags), 0.0);
         // The Blend program (G_CH_Main_2_Blend_fso): the colour times the item's alpha, the last
         // of the draw's rows, which is the alpha.
         if ((flags & DrawBlend) != 0u) {
@@ -611,7 +604,7 @@ void main() {
         float lit = fade.z;
         if (!(by_category && category == MainCategory)) {
             const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
-            const float shadow = Shadow(frame.eye.xyz + from_eye);
+            const float shadow = Shadow();
             lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
         }
         const vec3 sun = frame.light[4].rgb * lit;

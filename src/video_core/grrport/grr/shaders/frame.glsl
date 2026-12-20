@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// The frame's constants (Scene::FrameConstants), at FRAME_SET and FRAME_BINDING: matrices in the
+// The frame's constants (Scene::FrameConstants), at FRAME_SET and FRAME_BINDING: the matrix in the
 // game's order, rows as columns; the composite's variant (Scene::Composite*); the frame's light
 // rows (Scene::LightRows), the composite's constants (Scene::CompositeRows), the sky pass's
 // (Scene::SkyRows), the point lights' first pixel row and count, and the characters' shadow.
 layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
-    mat4 cascade_view_proj[4];
     vec4 eye;
     uint cascades;
     uint cascades_with_casters;

@@ -5,15 +5,17 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
 
-// A shadow caster of the game drawn into one cascade: its World, then the cascade's
-// view-projection, both in the game's order. A vegetation caster may bend in the wind
+// A shadow caster of the game drawn into one cascade: its World, the light's view-projection, then
+// the cascade's crop, each rounded as the game's programs do (an enemy's matrix holds the first
+// two). A vegetation caster may bend in the wind
 // (G_BG_LeafShadow_Wind_vso), as its leaves do (mesh.vert); an enemy's moves along its normal by
 // its displacement map first (G_EN_Main_Shadow_vso), as its body does (enemy.vert).
 
 layout(push_constant) uniform Constants {
-    // The cascade's view-projection: rows load as columns, as World does below.
-    mat4 cascade_view_proj;
-    vec4 eye;
+    // The light's view-projection: rows load as columns, as World does below.
+    mat4 light_view_proj;
+    // Of the light's clip space the cascade's scales of x and y, then their offsets.
+    vec4 crop;
     uint kind;
 } pc;
 
@@ -38,6 +40,7 @@ layout(location = 13) in vec4 vertex_colour;
 
 #include "skin.glsl"
 #include "textures.glsl"
+#include "transform.glsl"
 #include "wind.glsl"
 
 layout(location = 0) out vec2 uv;
@@ -67,7 +70,11 @@ void main() {
         // Unlike the leaf's own program, a caster's puts it back at that distance in the world.
         posed *= length(posed) / max(length(mat3(world) * posed), 1e-37);
     }
-    vec4 clip = pc.cascade_view_proj * (world * vec4(posed, 1.0));
+    precise vec4 clip = Transform(world, posed);
+    if ((draw.x & 0xffu) != EnemyCategory) {
+        clip = Transform(pc.light_view_proj, clip.xyz);
+    }
+    clip.xy = clip.xy * pc.crop.xy + pc.crop.zw;
     uv = texcoord;
     texture_index = draw.y;
     leaf = draw.x & DrawLeaf;

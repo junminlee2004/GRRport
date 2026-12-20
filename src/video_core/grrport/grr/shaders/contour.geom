@@ -25,11 +25,12 @@ layout(location = 5) in vec2 in_uv1[];
 layout(location = 6) in vec3 in_world_tangent[];
 layout(location = 7) in vec3 in_world_binormal[];
 layout(location = 8) in vec4 in_colour[];
-layout(location = 9) in vec4 model_position[];
-layout(location = 10) in vec4 model_normal[];
-layout(location = 11) in vec4 clip_normal[];
-layout(location = 12) flat in vec3 box_toward[];
-layout(location = 13) flat in vec3 box_corner[];
+layout(location = 9) in vec4 in_shadow_point[];
+layout(location = 10) in vec4 model_position[];
+layout(location = 11) in vec4 model_normal[];
+layout(location = 12) in vec4 clip_normal[];
+layout(location = 13) flat in vec3 box_toward[];
+layout(location = 14) flat in vec3 box_corner[];
 
 layout(location = 0) out vec3 from_eye;
 layout(location = 1) out vec2 uv;
@@ -40,11 +41,16 @@ layout(location = 5) out vec2 uv1;
 layout(location = 6) out vec3 world_tangent;
 layout(location = 7) out vec3 world_binormal;
 layout(location = 8) out vec4 colour;
+layout(location = 9) out vec4 shadow_point;
 
 // Scene::DrawContour and Scene::DrawOpaque.
 const uint DrawContour = 0x80000000u;
 const uint DrawOpaque = 0x40000000u;
 
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame.glsl"
+#include "transform.glsl"
 #include "slide.glsl"
 
 void Corner(int i) {
@@ -57,6 +63,7 @@ void Corner(int i) {
     world_tangent = in_world_tangent[i];
     world_binormal = in_world_binormal[i];
     colour = in_colour[i];
+    shadow_point = in_shadow_point[i];
     gl_Position = gl_in[i].gl_Position;
     EmitVertex();
 }
@@ -81,11 +88,15 @@ void Middle(int i, int j, float curve) {
     uv1 = (in_uv1[i] + in_uv1[j]) * 0.5;
     world_tangent = (in_world_tangent[i] + in_world_tangent[j]) * 0.5;
     world_binormal = (in_world_binormal[i] + in_world_binormal[j]) * 0.5;
-    colour = (in_material[0].x & DrawOpaque) != 0u
-                 ? vec4(Slide(from_eye, box_toward[0], box_corner[0]), 1.0)
-                 : (in_colour[i] + in_colour[j]) * 0.5;
-    gl_Position = (gl_in[i].gl_Position + gl_in[j].gl_Position) * 0.5 + clip_normal[j] * along_q -
-                  clip_normal[i] * along_p;
+    colour = (in_colour[i] + in_colour[j]) * 0.5;
+    const vec4 clip = (gl_in[i].gl_Position + gl_in[j].gl_Position) * 0.5 +
+                      clip_normal[j] * along_q - clip_normal[i] * along_p;
+    const vec3 place = frame.eye.xyz + from_eye;
+    shadow_point = ShadowPoint((in_material[0].x & DrawOpaque) != 0u
+                                   ? Slide(place, box_toward[0], box_corner[0])
+                                   : place,
+                               clip.w);
+    gl_Position = clip;
     EmitVertex();
 }
 
