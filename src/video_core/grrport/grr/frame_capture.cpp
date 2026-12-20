@@ -1116,7 +1116,8 @@ std::array<float, 4> ReadWind(u64 record, u64 world, std::array<float, 4>& plane
     const auto wind = Read<std::array<float, 4>>(record + LeafWindRow);
     for (u32 r = 0; r < 3; r++) {
         const auto row = Read<std::array<float, 3>>(world + r * 16ull);
-        plane[r] = row[0] * wind[0] + row[1] * wind[1] + row[2] * wind[2];
+        // In the program's order, for the last bit.
+        plane[r] = row[2] * wind[2] + row[1] * wind[1] + row[0] * wind[0];
     }
     plane[3] = wind[3];
     return Read<std::array<float, 4>>(record);
