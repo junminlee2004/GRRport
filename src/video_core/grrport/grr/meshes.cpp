@@ -5,10 +5,12 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -405,21 +407,60 @@ void LogMesh(const char* what, u64 mesh, u32 serial, const Sharp& position, u32 
              position.records, indices, wide ? 32 : 16, Read<u16>(mesh + MeshListCount), layout);
 }
 
+// Where a list of the mesh draws from in its indices, from begin on, up to end. False when the list
+// is not the mesh's.
+bool ListRange(u64 mesh, u32 l, size_t indices, s64& begin, s64& end) {
+    const u64 list = Read<u64>(mesh + MeshLists + l * 8);
+    if (list == 0 || Read<u64>(list + ListMesh) != mesh) {
+        return false;
+    }
+    begin = s64{Read<s32>(list + ListBase)} + Read<s32>(list + ListFirst);
+    end = std::min<s64>(begin + Read<u32>(list + ListCount), indices);
+    return true;
+}
+
 // Marks the indices the mesh's lists draw. False when a list is not the mesh's.
 bool MarkDrawn(u64 mesh, std::vector<u8>& drawn) {
     const u32 lists = Read<u16>(mesh + MeshListCount);
     for (u32 l = 0; l < lists; l++) {
-        const u64 list = Read<u64>(mesh + MeshLists + l * 8);
-        if (list == 0 || Read<u64>(list + ListMesh) != mesh) {
+        s64 begin;
+        s64 end;
+        if (!ListRange(mesh, l, drawn.size(), begin, end)) {
             return false;
         }
-        const s64 begin = s64{Read<s32>(list + ListBase)} + Read<s32>(list + ListFirst);
-        const s64 end = std::min<s64>(begin + Read<u32>(list + ListCount), drawn.size());
         for (s64 i = std::max<s64>(begin, 0); i < end; i++) {
             drawn[i] = 1;
         }
     }
     return true;
+}
+
+// Whether a weight of vertex v is not a number, as a few are in the game's files. Its position is
+// then none either in the game's vertex programs, and the GPU drops its triangles.
+bool Nowhere(const Skin& skin, u32 v) {
+    if (v >= skin.weights.records) {
+        return false;
+    }
+    const auto w = Read<std::array<float, 4>>(skin.weights.base + u64{v} * skin.weights.stride);
+    return std::ranges::any_of(w, [](float weight) { return std::isnan(weight); });
+}
+
+// Shrinks the triangles of a skinned mesh's lists that have a vertex nowhere to a point.
+void DropNowhere(u64 mesh, const Skin& skin, std::span<u32> indices) {
+    const u32 lists = Read<u16>(mesh + MeshListCount);
+    for (u32 l = 0; l < lists; l++) {
+        s64 begin;
+        s64 end;
+        if (!ListRange(mesh, l, indices.size(), begin, end) || begin < 0) {
+            continue;
+        }
+        for (s64 i = begin; i + 3 <= end; i += 3) {
+            const auto triangle = indices.subspan(i, 3);
+            if (std::ranges::any_of(triangle, [&](u32 v) { return Nowhere(skin, v); })) {
+                triangle[1] = triangle[2] = triangle[0];
+            }
+        }
+    }
 }
 
 // Copies the positions and indices of the mesh the game just built into a job.
@@ -523,6 +564,10 @@ void Register(u64 mesh) {
         skinned &= no_skin.empty() || drawn[i] == 0 || no_skin[index] == 0;
         std::memcpy(out, &index, 4);
         out += 4;
+    }
+    if (skinned) {
+        DropNowhere(mesh, skin,
+                    {reinterpret_cast<u32*>(job.data.data() + job.data.size()) - indices, indices});
     }
     if (bad != 0 && g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
         LogMesh("not taken (indices)", mesh, serial, position, indices, wide);
