@@ -202,8 +202,9 @@ float Shadow(vec3 position) {
 // squared, less 0.01, with d the distance (at least 1) and w its range, and lights by the facing
 // toward it. The lights' positions are relative to the eye, as G_BG_Main_vso's position output
 // (the world position less the eye) is. An index past the frame's lights reads nothing, as the
-// PS4's buffer loads do.
-vec4 PointLights(vec3 normal, uint count_row, bool facing) {
+// PS4's buffer loads do. The Specular PL programs add each light mirrored in the surface to the
+// highlight: gloss holds its power and strength, 0 for the others.
+vec4 PointLights(vec3 normal, uint count_row, bool facing, vec2 gloss, inout vec3 highlight) {
     vec4 sum = vec4(0.0);
     const uint first = frame.point_lights.x;
     const uint lights = frame.point_lights.y;
@@ -224,9 +225,18 @@ vec4 PointLights(vec3 normal, uint count_row, bool facing) {
         const float d = max(length(to_light), 1.0);
         const float fade = position.w / (position.w + 9.0 * (d - 1.0));
         const float lit = max(fade * fade - 0.01, 0.0);
-        sum += colour * lit * (facing ? max(dot(normal, normalize(to_light)), 0.0) : 1.0);
+        const vec3 toward = normalize(to_light);
+        sum += colour * lit * (facing ? max(dot(normal, toward), 0.0) : 1.0);
+        const float mirrored =
+            gloss.y != 0.0 ? dot(reflect(toward, normal), normalize(from_eye)) : 0.0;
+        highlight += colour.rgb * (mirrored > 0.0 ? lit * gloss.y * pow(mirrored, gloss.x) : 0.0);
     }
     return sum;
+}
+
+vec4 PointLights(vec3 normal, uint count_row, bool facing) {
+    vec3 highlight = vec3(0.0);
+    return PointLights(normal, count_row, facing, vec2(0.0), highlight);
 }
 
 // The reflection texture (Scene::ReflectionRows, the last of the draw's rows) at the mesh's
@@ -562,14 +572,20 @@ void main() {
     // the FixedShadow ones of the plain category, which take the fade's scale for the sun's share.
     const bool by_category = (variant & VariantByCategory) != 0u;
     vec3 light = frame.light[3].rgb + frame.light[2].rgb * facing;
+    // The Specular programs' highlight: its power, and its strength times the specular map's green.
+    vec3 highlight = vec3(0.0);
+    vec2 gloss = vec2(0.0);
+    if (main_material && (variant & VariantSpecular) != 0u) {
+        gloss = PixelRow(1u, vec4(0.0)).xy * vec2(1.0, texture(Map(material.z), at).g);
+    }
     if (category == PointLitCategory ||
         (by_category && (category == CutCategory || category == BlendCategory)) ||
         (vblend && (variant & VblendLights) != 0u) || (mblend && (variant & MblendLights) != 0u)) {
-        light += PointLights(normal, 4u, true).rgb;
+        light += PointLights(normal, 4u, true, gloss, highlight).rgb;
     }
     // G_BG_Vblend: the second texture, at the second coordinates, times the material's second
     // colour, mixed to the first by the vertex's red; each has its highlight's power and
-    // strength (the material's third row), the strength from its specular map's green in the
+    // strength (the material's third row), the strength times its specular map's green in the
     // Specular and SubSpecular programs.
     const float mixed = vertex_colour.r;
     vec3 tinted = surface * (opaque ? vec3(1.0) : PixelRow(0u, vec4(1.0)).rgb);
@@ -590,7 +606,6 @@ void main() {
         tinted = mix(base.rgb * PixelRow(0u, vec4(1.0)).rgb, second * PixelRow(1u, vec4(1.0)).rgb,
                      mask);
     }
-    vec3 highlight = vec3(0.0);
     if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
         const vec4 fade = frame.light[1];
         float lit = fade.z;
@@ -602,20 +617,15 @@ void main() {
         const vec3 sun = frame.light[4].rgb * lit;
         const vec3 from_sun = frame.light[5].xyz;
         light += sun * max(-dot(normal, from_sun), 0.0);
-        // The Specular programs: the sun mirrored in the surface, towards the eye, to the
-        // material's power, by its strength and the specular map's green.
+        // The Specular programs: the sun mirrored in the surface, towards the eye.
         const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
         const float towards = max(dot(mirrored, normalize(to_eye)), 0.0);
         if (vblend) {
             const vec4 m2 = PixelRow(2u, vec4(0.0));
             const float first_strength =
-                (variant & VblendSpecular) != 0u
-                    ? texture(Map(material.w), at).g
-                    : m2.z;
+                m2.z * ((variant & VblendSpecular) != 0u ? texture(Map(material.w), at).g : 1.0);
             const float second_strength =
-                (variant & VblendSubSpecular) != 0u
-                    ? texture(Map(pixel.z), at).g
-                    : m2.w;
+                m2.w * ((variant & VblendSubSpecular) != 0u ? texture(Map(pixel.z), at).g : 1.0);
             const vec2 powers =
                 towards > 0.0 ? vec2(pow(towards, m2.x), pow(towards, m2.y)) : vec2(0.0);
             highlight =
@@ -633,11 +643,8 @@ void main() {
                 towards > 0.0 ? vec2(pow(towards, m3.x), pow(towards, m3.y)) : vec2(0.0);
             highlight =
                 sun * mix(first_strength * powers.x, second_strength * powers.y, mask);
-        } else if ((variant & VariantSpecular) != 0u) {
-            const vec4 m1 = PixelRow(1u, vec4(0.0));
-            const float gloss =
-                texture(Map(material.z), at).g;
-            highlight = sun * (m1.y * gloss * (towards > 0.0 ? pow(towards, m1.x) : 0.0));
+        } else {
+            highlight += sun * (gloss.y * (towards > 0.0 ? pow(towards, gloss.x) : 0.0));
         }
     }
     colour = vec4(highlight + tinted * light, opaque ? 0.0 : facing);
