@@ -617,19 +617,24 @@ T Read(u64 address) {
     return value;
 }
 
-bool Near(float a, float b) {
-    return std::abs(a - b) <= 1e-3f * std::max(1.0f, std::abs(b));
-}
+// The game's matrices round to a part of the terms summed, which far from the world's origin
+// (Boutoume is 7,200 under it) are far larger than their sums.
+constexpr double TermRounding = 1e-6;
 
 // Whether product = a * b, with element (r, c) at r * 4 + c.
 bool IsProduct(const Matrix& a, const Matrix& b, const Matrix& product) {
     for (u32 r = 0; r < 4; r++) {
         for (u32 c = 0; c < 4; c++) {
-            float sum = 0.0f;
+            double sum = 0.0;
+            double magnitude = 0.0;
             for (u32 k = 0; k < 4; k++) {
-                sum += a[r * 4 + k] * b[k * 4 + c];
+                const double term = static_cast<double>(a[r * 4 + k]) * b[k * 4 + c];
+                sum += term;
+                magnitude += std::abs(term);
             }
-            if (!Near(sum, product[r * 4 + c])) {
+            const double expected = product[r * 4 + c];
+            if (std::abs(sum - expected) >
+                1e-3 * std::max(1.0, std::abs(expected)) + TermRounding * magnitude) {
                 return false;
             }
         }
@@ -687,24 +692,29 @@ bool Invert(const Matrix& m, Inverse& out) {
 // Whether m = W * ViewProj for an affine W (last column 0, 0, 0, 1), given ViewProj's inverse;
 // position receives W's translation.
 bool IsWorldViewProj(const Matrix& m, const Inverse& inverse, std::array<float, 3>& position) {
-    for (u32 r = 0; r < 4; r++) {
-        double sum = 0.0;
-        double magnitude = 0.0;
-        for (u32 k = 0; k < 4; k++) {
-            const double term = m[r * 4 + k] * inverse[k * 4 + 3];
-            sum += term;
-            magnitude += std::abs(term);
-        }
-        if (std::abs(sum - (r == 3 ? 1.0 : 0.0)) > 1e-3 * (1.0 + magnitude)) {
-            return false;
-        }
-    }
+    double farthest = 0.0;
     for (u32 c = 0; c < 3; c++) {
         double sum = 0.0;
         for (u32 k = 0; k < 4; k++) {
             sum += m[12 + k] * inverse[k * 4 + c];
         }
         position[c] = static_cast<float>(sum);
+        farthest = std::max(farthest, std::abs(sum));
+    }
+    for (u32 r = 0; r < 4; r++) {
+        double sum = 0.0;
+        double magnitude = 0.0;
+        double scale = 0.0;
+        for (u32 k = 0; k < 4; k++) {
+            const double term = m[r * 4 + k] * inverse[k * 4 + 3];
+            sum += term;
+            magnitude += std::abs(term);
+            scale += std::abs(inverse[k * 4 + 3]);
+        }
+        const double rounding = r == 3 ? TermRounding * farthest * scale : 0.0;
+        if (std::abs(sum - (r == 3 ? 1.0 : 0.0)) > 1e-3 * (1.0 + magnitude) + rounding) {
+            return false;
+        }
     }
     return true;
 }
