@@ -1036,7 +1036,7 @@ bool Thread::CreatePipelines() {
         vk::VertexInputAttributeDescription{
             .location = 8,
             .binding = 0,
-            .format = vk::Format::eR8G8B8A8Unorm,
+            .format = vk::Format::eR16G16B16A16Unorm,
             .offset = offsetof(Meshes::Vertex, weights),
         },
         vk::VertexInputAttributeDescription{
@@ -1054,7 +1054,7 @@ bool Thread::CreatePipelines() {
         vk::VertexInputAttributeDescription{
             .location = 11,
             .binding = 0,
-            .format = vk::Format::eR8G8B8A8Snorm,
+            .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, normal),
         },
         vk::VertexInputAttributeDescription{
@@ -1072,13 +1072,13 @@ bool Thread::CreatePipelines() {
         vk::VertexInputAttributeDescription{
             .location = 14,
             .binding = 0,
-            .format = vk::Format::eR8G8B8A8Snorm,
+            .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, tangent),
         },
         vk::VertexInputAttributeDescription{
             .location = 15,
             .binding = 0,
-            .format = vk::Format::eR8G8B8A8Snorm,
+            .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, binormal),
         },
     };

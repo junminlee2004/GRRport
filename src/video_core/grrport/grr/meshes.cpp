@@ -188,18 +188,14 @@ bool VectorFormat(const Sharp& sharp, u32& bytes) {
            sharp.stride >= bytes && sharp.base != 0;
 }
 
-// The normal of vertex v in 127ths.
-std::array<s8, 4> ReadNormal(const Sharp& normal, u32 v) {
+// The normal, tangent or binormal of vertex v at the length the game stores, which weighs the
+// vertex in its triangles: some are thousands long. Zeros for one that is not finite.
+std::array<u16, 4> ReadNormal(const Sharp& normal, u32 v) {
     const auto n = ReadPosition(normal, v);
-    const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    if (!(length > 1e-6f)) {
+    if (!std::isfinite(n[0] + n[1] + n[2])) {
         return {};
     }
-    std::array<s8, 4> packed{};
-    for (u32 i = 0; i < 3; i++) {
-        packed[i] = static_cast<s8>(std::lround(std::clamp(n[i] / length, -1.0f, 1.0f) * 127.0f));
-    }
-    return packed;
+    return {ToHalf(n[0]), ToHalf(n[1]), ToHalf(n[2]), 0};
 }
 
 bool TexcoordFormat(const Sharp& texcoord) {
@@ -257,10 +253,11 @@ bool SkinFormat(const Skin& skin) {
 // The bones and weights vertex v follows; the first bone alone past the skin's records. A slot
 // without weight may name any bone, as unused slots often hold -1. False when a weighted slot
 // names a bone outside 0 to 255.
-bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones, std::array<u8, 4>& weights) {
+bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones,
+                    std::array<u16, 4>& weights) {
     if (v >= skin.weights.records || v >= skin.bones.records) {
         bones = {};
-        weights = {255, 0, 0, 0};
+        weights = {65535, 0, 0, 0};
         return true;
     }
     const auto w = Read<std::array<float, 4>>(skin.weights.base + u64{v} * skin.weights.stride);
@@ -270,7 +267,7 @@ bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones, std::arra
         const bool weighted = w[i] > 0.0f;
         ok &= !weighted || (b[i] >= 0 && b[i] <= 255);
         bones[i] = weighted ? static_cast<u8>(std::clamp<s32>(b[i], 0, 255)) : u8{0};
-        weights[i] = static_cast<u8>(std::clamp(w[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+        weights[i] = static_cast<u16>(std::clamp(w[i], 0.0f, 1.0f) * 65535.0f + 0.5f);
     }
     return ok;
 }
@@ -496,19 +493,18 @@ void Register(u64 mesh) {
         Vertex vertex{
             .position = ReadPosition(position, v),
             .texcoord = has_texcoord ? ReadTexcoord(texcoord, v, scale) : std::array<float, 2>{},
-            .normal = has_normal ? ReadNormal(normal, v) : std::array<s8, 4>{},
+            .normal = has_normal ? ReadNormal(normal, v) : std::array<u16, 4>{},
             .colour = has_colour ? Read<std::array<u8, 4>>(colour.base + u64{v} * colour.stride)
                                  : std::array<u8, 4>{255, 255, 255, 255},
-            .tangent = has_tangents ? ReadNormal(tangent, v) : std::array<s8, 4>{},
-            .binormal = has_tangents ? ReadNormal(binormal, v) : std::array<s8, 4>{},
+            .tangent = has_tangents ? ReadNormal(tangent, v) : std::array<u16, 4>{},
+            .binormal = has_tangents ? ReadNormal(binormal, v) : std::array<u16, 4>{},
         };
         vertex.texcoord1 = has_texcoord1 ? ReadTexcoord(texcoord1, v, scale1) : vertex.texcoord;
-        vertex.normal[3] = static_cast<s8>(
-            std::lround(std::clamp(ReadPositionW(position, v), -1.0f, 1.0f) * 127.0f));
+        vertex.normal[3] = ToHalf(ReadPositionW(position, v));
         if (skinned && !ReadVertexSkin(skin, v, vertex.bones, vertex.weights)) {
             no_skin[v] = 1;
             vertex.bones = {};
-            vertex.weights = {255, 0, 0, 0};
+            vertex.weights = {65535, 0, 0, 0};
         }
         std::memcpy(out, &vertex, sizeof(vertex));
         out += sizeof(vertex);
@@ -735,6 +731,21 @@ void Drop(const Job& job, u64 frame) {
 }
 
 } // namespace
+
+u16 ToHalf(float value) {
+    const u32 bits = std::bit_cast<u32>(value);
+    const u32 sign = (bits >> 16) & 0x8000u;
+    const s32 exponent = static_cast<s32>((bits >> 23) & 0xff) - 127 + 15;
+    if (exponent <= 0) {
+        return static_cast<u16>(sign);
+    }
+    if (exponent >= 31) {
+        return static_cast<u16>(sign | 0x7c00u);
+    }
+    // A carry out of the mantissa raises the exponent, as rounding should.
+    return static_cast<u16>((sign | (static_cast<u32>(exponent) << 10)) +
+                            (((bits & 0x7fffffu) + 0x1000u) >> 13));
+}
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const auto ok = [](Hooks::Result r) {

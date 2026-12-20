@@ -16,14 +16,11 @@ void Blend(uvec4 index, vec4 weight, uint first, uint count, out vec4 row0, out 
     row0 = vec4(0.0);
     row1 = vec4(0.0);
     row2 = vec4(0.0);
-    // The weights are stored in 255ths; their sum is brought back to 1.
-    const float total = max(dot(weight, vec4(1.0)), 1e-4);
     for (int i = 0; i < 4; i++) {
         const uint row = first + min(index[i], count - 1u) * 3u;
-        const float w = weight[i] / total;
-        row0 += w * bones.rows[row];
-        row1 += w * bones.rows[row + 1u];
-        row2 += w * bones.rows[row + 2u];
+        row0 += weight[i] * bones.rows[row];
+        row1 += weight[i] * bones.rows[row + 1u];
+        row2 += weight[i] * bones.rows[row + 2u];
     }
 }
 

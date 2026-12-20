@@ -21,30 +21,33 @@ class CodeGenerator;
 namespace GrrPort::Grr::Meshes {
 
 /// The first sizes of the pools of the resident meshes' vertices and indices, which double when
-/// full (Episode 25's underground holds 131 MB and 55 MB), up to the device's largest buffer.
+/// full (Episode 25's underground holds 161 MB and 55 MB), up to the device's largest buffer.
 inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 
 /// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
-/// and their weights in 255ths (zeros for other meshes), the first texture coordinates and the
-/// second (the first again for a mesh without them), the normal in 127ths (zeros for a mesh
+/// and their weights in 65535ths (zeros for other meshes), the first texture coordinates and the
+/// second (the first again for a mesh without them), the normal in half floats (zeros for a mesh
 /// without normals) and the position's fourth value (1 where its format has three; the
 /// characters' contour shells split a triangle's edge only where it is above 0), the colour in
 /// 255ths (white for a mesh without colours, or with colours in a format other than 8_8_8_8 UNORM),
-/// and the tangent and binormal in 127ths (zeros for a mesh without them). Indices are 32 bits
+/// and the tangent and binormal in half floats (zeros for a mesh without them). Indices are 32 bits
 /// each.
 struct Vertex {
     std::array<float, 3> position;
     std::array<u8, 4> bones;
     std::array<float, 2> texcoord;
     std::array<float, 2> texcoord1;
-    std::array<u8, 4> weights;
-    std::array<s8, 4> normal;
+    std::array<u16, 4> weights;
+    std::array<u16, 4> normal;
     std::array<u8, 4> colour;
-    std::array<s8, 4> tangent;
-    std::array<s8, 4> binormal;
+    std::array<u16, 4> tangent;
+    std::array<u16, 4> binormal;
 };
-static_assert(sizeof(Vertex) == 52);
+static_assert(sizeof(Vertex) == 68);
+
+/// A float as a half float, rounded half up; too small for one, zero; too large, infinity.
+u16 ToHalf(float value);
 
 /// Where a resident mesh lies in the renderer's buffers, in vertices and in indices.
 struct Resident {

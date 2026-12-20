@@ -783,25 +783,9 @@ struct Extra {
     float fixed_depth = 0.0f;
 };
 
-// A float as a half float, rounded half up; too small for one, zero; too large, infinity.
-u16 ToHalf(float value) {
-    const u32 bits = std::bit_cast<u32>(value);
-    const u32 sign = (bits >> 16) & 0x8000u;
-    const s32 exponent = static_cast<s32>((bits >> 23) & 0xff) - 127 + 15;
-    if (exponent <= 0) {
-        return static_cast<u16>(sign);
-    }
-    if (exponent >= 31) {
-        return static_cast<u16>(sign | 0x7c00u);
-    }
-    // A carry out of the mantissa raises the exponent, as rounding should.
-    return static_cast<u16>((sign | (static_cast<u32>(exponent) << 10)) +
-                            (((bits & 0x7fffffu) + 0x1000u) >> 13));
-}
-
 // Two floats as half floats, the first in the low bits (GLSL's unpackHalf2x16).
 u32 PackHalves(float low, float high) {
-    return ToHalf(low) | (u32{ToHalf(high)} << 16);
+    return Meshes::ToHalf(low) | (u32{Meshes::ToHalf(high)} << 16);
 }
 
 // The first 4 values of the pixel constants whose descriptor is at item + offset; false when they
