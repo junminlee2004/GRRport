@@ -142,14 +142,18 @@ vec3 CategoryColour(uint category) {
 
 // A cascade's four taps of the shadow at its coordinates s (Shadow): its
 // texture coordinates by its scale and offset, the depth s.z on its layer; around them four
-// texels apart by half and one and a half texels, a pattern that moves with each pixel's parity.
-float CascadeTaps(float layer, vec4 s) {
+// texels apart by half and one and a half texels, a pattern that moves with each pixel's parity;
+// or the one at them.
+float CascadeTaps(float layer, vec4 s, bool one) {
     const uint c = uint(layer);
     if (((frame.cascades_with_casters >> c) & 1u) == 0u) {
         return 1.0;
     }
     const vec4 crop = frame.cascade_texture[c];
     const vec2 at = s.xy * crop.xy + crop.zw;
+    if (one) {
+        return texture(shadow_map, vec4(at, layer, s.z));
+    }
     const vec2 texel = frame.cascade_texel[c].xy;
     const bvec2 odd = greaterThan(fract(gl_FragCoord.xy * 0.5), vec2(0.35));
     float k = float(odd.x) + float(odd.y);
@@ -169,8 +173,8 @@ float CascadeTaps(float layer, vec4 s) {
 // program makes (shadow_point); with four cascades (shadow_mode 2) the cascade is picked by the
 // camera's depth in w, z log2(w' y + 1) of w' = (w + x) y clamped (the split's x to w), at most
 // 3.5, the next cascade blended in past 0.9 of the way; else one tap at the coordinates over w. A
-// cascade no caster drew is lit.
-float Shadow() {
+// cascade no caster drew is lit. one: a single tap in each cascade.
+float Shadow(bool one) {
     if (frame.cascades == 0u) {
         return 1.0;
     }
@@ -186,13 +190,17 @@ float Shadow() {
     const float f = min(split.z * log2(near * split.w + 1.0), 3.5);
     // The layer stays a float: NVIDIA's driver folds float(uint(f)) to f, rounding past .5 up.
     const float layer = floor(f);
-    float lit = CascadeTaps(layer, s);
+    float lit = CascadeTaps(layer, s, one);
     const float past = fract(f);
     if (past > 0.9) {
         const float t = clamp((past - 0.9) * 9.9999, 0.0, 1.0);
-        lit += t * t * (3.0 - 2.0 * t) * (CascadeTaps(layer + 1.0, s) - lit);
+        lit += t * t * (3.0 - 2.0 * t) * (CascadeTaps(layer + 1.0, s, one) - lit);
     }
     return lit;
+}
+
+float Shadow() {
+    return Shadow(false);
 }
 
 // The point lights G_BG_Main_PL_fso adds to the fill light: as many as the material's row 4.x
@@ -297,8 +305,7 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, uint flags) {
 
 // G_EN_Core_fso: row 0 of the material: the ramp's reach, its scale, the highlight's strength and
 // power. The ramp is contour colour's first word; the texture the draw's, mixed over the ramp by
-// its alpha (all G_EN_Core_Blend_fso adds before its alpha). The game looks the shadow up with
-// one tap per cascade; this takes the shared lookup.
+// its alpha (all G_EN_Core_Blend_fso adds before its alpha).
 vec3 EnemyCore(vec4 texel, bool highlighted) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec3 normal = normalize(world_normal);
@@ -313,7 +320,7 @@ vec3 EnemyCore(vec4 texel, bool highlighted) {
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
     const float highlight = m0.z * (towards > 0.0 ? pow(towards, m0.w) : 0.0);
-    return mixed + frame.light[4].rgb * (highlight * Shadow());
+    return mixed + frame.light[4].rgb * (highlight * Shadow(true));
 }
 
 // x clamped to 0 to 1 as the game's clamp takes it, then eased in and out.
