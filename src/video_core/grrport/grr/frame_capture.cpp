@@ -462,6 +462,7 @@ constexpr u64 EnemyCoresOn = 0x4c30;
 // The characters' glasses (G_CH_Glasses, category 0x33, class 0x1ac7070): World and World *
 // ViewProj or World * ViewProj alone, their texture +0x78 (FUN_0124ce40).
 constexpr u32 GlassesCategory = 0x33;
+constexpr u32 GlassesShadowBoxRow = 13;
 constexpr u64 EnemyCoreRamp = 0x80;
 // The curve of G_EN_Core_gso's split and, after it, the switch for it, in the vertex constants.
 constexpr u64 EnemyCoreSplit = 36 * sizeof(float);
@@ -818,22 +819,26 @@ bool ReadPixelConstants(u64 item, u64 offset, u64 block, u64 overflow,
     return true;
 }
 
-// A character's split (CharacterSplit), and its shadow box (ShadowBoxRow) in the contour fields,
-// which a character leaves unused: the direction and the corner's x in the plane, its y and z in
-// the widths.
+// An item's shadow box, two rows of its vertex constants, in the contour fields, which a character
+// leaves unused: the direction and the corner's x in the plane, its y and z in the widths.
+void CaptureShadowBox(u64 address, u32 size, u32 row, Extra& extra) {
+    if (size < (row + 2) * 16) {
+        return;
+    }
+    const auto toward = Read<std::array<float, 4>>(address + row * 16ull);
+    const auto corner = Read<std::array<float, 4>>(address + (row + 1) * 16ull);
+    extra.contour_plane = {toward[0], toward[1], toward[2], corner[0]};
+    extra.contour_width = corner[1];
+    extra.contour_range = corner[2];
+}
+
+// A character's split (CharacterSplit), and its shadow box.
 void CaptureCharacterShape(u64 address, u32 size, Extra& extra) {
     if (size >= CharacterSplit + 2 * sizeof(float) &&
         Read<float>(address + CharacterSplit + sizeof(float)) != 0.0f) {
         extra.fixed_depth = Read<float>(address + CharacterSplit);
     }
-    if (size < (ShadowBoxRow + 2) * 16) {
-        return;
-    }
-    const auto toward = Read<std::array<float, 4>>(address + ShadowBoxRow * 16ull);
-    const auto corner = Read<std::array<float, 4>>(address + (ShadowBoxRow + 1) * 16ull);
-    extra.contour_plane = {toward[0], toward[1], toward[2], corner[0]};
-    extra.contour_width = corner[1];
-    extra.contour_range = corner[2];
+    CaptureShadowBox(address, size, ShadowBoxRow, extra);
 }
 
 // The flags of an item's draw and, for a contour shell, its push, colour, cut and split; the
@@ -2023,9 +2028,14 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
     Extra extra = FindExtra(item, *item_class, block, overflow, address, size);
     CaptureVariant(item, category, extra);
     PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
-    if (category == GlassesCategory && (Read<u16>(item + ItemVariant) & GlassesReflection) != 0) {
-        CaptureReflection(out, address, size, Read<u64>(item + GlassesReflectionTexture),
-                          GlassesReflectionShift, Scene::DrawReflection, extra, pixel);
+    if (category == GlassesCategory) {
+        // As a character's, so the wearer does not shadow them.
+        extra.flags |= Scene::DrawOpaque;
+        CaptureShadowBox(address, size, GlassesShadowBoxRow, extra);
+        if ((Read<u16>(item + ItemVariant) & GlassesReflection) != 0) {
+            CaptureReflection(out, address, size, Read<u64>(item + GlassesReflectionTexture),
+                              GlassesReflectionShift, Scene::DrawReflection, extra, pixel);
+        }
     }
     const bool core = category == EnemyCoreBlendCategory;
     if (item_class->vtable == BlendedCharacterClass || core) {
