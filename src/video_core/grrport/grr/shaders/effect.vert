@@ -35,8 +35,8 @@ layout(location = 12) in uvec4 draw_pixel;
 layout(location = 13) in vec4 vertex_colour;
 
 #include "skin.glsl"
-
 #include "textures.glsl"
+#include "transform.glsl"
 
 // The pixel constants of the frame's items (Scene::PixelOffset).
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
@@ -76,7 +76,7 @@ void main() {
         posed += normal * ((2.0 * red - 1.0) * terms.x * vertex_colour.r);
         colour = vec4(1.0, 1.0, 1.0, vertex_colour.a);
     }
-    vec4 clip = world_view_proj * vec4(posed, 1.0);
+    vec4 clip = Transform(world_view_proj, posed);
     mesh_position = posed;
     mesh_normal = normal;
     uv = texcoord.xy;

@@ -13,6 +13,7 @@
 // the vertex where it lies.
 
 #include "particle.glsl"
+#include "transform.glsl"
 
 layout(set = 1, binding = 1, std430) readonly buffer Data {
     uint words[];
@@ -45,8 +46,8 @@ void main() {
     const vec4 zoffset = Word4(c + 20u);
     const float push = param.z * Word(at + 3u);
     const float distance = abs(dot(zoffset.xyz, p) + zoffset.w) * 0.5;
-    const vec4 moved = mvp * vec4(p + zoffset.xyz * (min(abs(push), distance) * sign(push)), 1.0);
-    vec4 clip = mvp * vec4(p, 1.0);
+    const vec4 moved = Transform(mvp, p + zoffset.xyz * (min(abs(push), distance) * sign(push)));
+    vec4 clip = Transform(mvp, p);
     clip.z = clip.w * (moved.z / moved.w);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;

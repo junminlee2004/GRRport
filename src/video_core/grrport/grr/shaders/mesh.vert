@@ -57,10 +57,9 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 } pixel_rows;
 
 #include "skin.glsl"
-
-#include "wind.glsl"
-
 #include "slide.glsl"
+#include "transform.glsl"
+#include "wind.glsl"
 
 // The world position less the eye's.
 layout(location = 0) out vec3 from_eye;
@@ -121,7 +120,7 @@ void main() {
     box_toward = toward;
     box_corner = corner;
 #endif
-    vec4 clip = world_view_proj * vec4(posed, 1.0);
+    vec4 clip = Transform(world_view_proj, posed);
     from_eye = (pc.clip_to_world * clip).xyz;
     uv = texcoord.xy;
     uv1 = texcoord.zw;

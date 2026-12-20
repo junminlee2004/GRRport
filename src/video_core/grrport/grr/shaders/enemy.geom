@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
 // The enemies' geometry program (G_EN_Main_gso): with the item's split switch it makes four
 // triangles of each, the new corners on the edges' middles pushed out by the corners' normals
@@ -19,6 +20,8 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
 } pixel_rows;
 
+#include "transform.glsl"
+
 layout(location = 0) in vec3 model_position[];
 layout(location = 1) in vec3 model_normal[];
 layout(location = 2) flat in uvec3 vertex_material[];
@@ -35,7 +38,7 @@ void Emit(vec3 at, vec3 its_normal, vec3 eye) {
     to_eye = eye - at;
     normal = its_normal;
     material = vertex_material[0];
-    vec4 clip = vertex_world_view_proj[0] * vec4(at, 1.0);
+    vec4 clip = Transform(vertex_world_view_proj[0], at);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
     gl_Position = clip;

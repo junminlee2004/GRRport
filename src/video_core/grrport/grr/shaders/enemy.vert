@@ -42,6 +42,7 @@ layout(location = 12) in uvec4 draw_pixel;
 layout(location = 13) in vec4 vertex_colour;
 
 #include "skin.glsl"
+#include "transform.glsl"
 
 // Scene::DrawContour.
 const uint DrawContour = 0x80000000u;
@@ -102,7 +103,7 @@ void main() {
     to_eye = eye.xyz - posed;
     normal = leaned;
     material = uvec3(draw.xy, row);
-    vec4 clip = world_view_proj * vec4(posed, 1.0);
+    vec4 clip = Transform(world_view_proj, posed);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
     gl_Position = clip;
