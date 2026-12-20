@@ -512,29 +512,30 @@ void main() {
     if ((variant & VariantDither) != 0u && DitheredOut(PixelRow(3u, vec4(1.0)))) {
         discard;
     }
-    // The side of the surface the camera sees: the face's normal turned to the eye, and the
-    // vertex's normal turned with it, as the game turns the normal of a back face.
+    // G_BG_Main's programs turn the normal of a back face and make it a unit one, as Vblend's and
+    // Mblend's Specular one do without the turn; the characters' and Mblend's other ones take it
+    // as it comes; nor do the Normal Specular Dither ones but the PT turn it. A mesh without
+    // normals takes its face's, turned to the eye.
+    const uint unturned = VariantNormal | VariantSpecular | VariantDither;
+    const bool turned =
+        main_material && (category == CutCategory || (variant & unturned) != unturned);
     const vec3 to_eye = -from_eye;
-    vec3 face = normalize(cross(dFdx(from_eye), dFdy(from_eye)));
-    if (dot(face, to_eye) < 0.0) {
-        face = -face;
-    }
-    vec3 normal = face;
-    if (dot(world_normal, world_normal) > 1e-8) {
-        normal = normalize(world_normal);
-        if (dot(normal, face) < 0.0) {
-            normal = -normal;
-        }
+    vec3 normal = world_normal;
+    if (dot(normal, normal) <= 1e-8) {
+        normal = normalize(cross(dFdx(from_eye), dFdy(from_eye)));
+        normal = dot(normal, to_eye) < 0.0 ? -normal : normal;
+    } else if (!opaque && (!mblend || (variant & MblendSpecular) != 0u)) {
+        normal = normalize(turned && !gl_FrontFacing ? -normal : normal);
     }
     // The Normal programs of G_BG_Main and of the characters (G_CH_Main_2_Normal_*): the normal
     // map's two channels, from -1 to 1 times the material's scale (G_BG_Main's row 1 z, a
-    // character's row 4 x), lean the normal along the binormal and the tangent.
+    // character's row 4 x), lean the normal along the tangent and the binormal.
     if ((main_material || opaque) && (variant & VariantNormal) != 0u && material.w != 0u) {
         const vec2 lean =
             (2.0 * texture(Map(material.w), at).xy -
              1.0) *
             (opaque ? PixelRow(4u, vec4(0.0)).x : PixelRow(1u, vec4(0.0)).z);
-        normal = normalize(normal + lean.x * world_binormal + lean.y * world_tangent);
+        normal = normalize(normal + lean.x * world_tangent + lean.y * world_binormal);
     }
     const float facing = max(dot(normal, normalize(to_eye)), 0.0);
     const vec3 surface = texture_index == 0u
