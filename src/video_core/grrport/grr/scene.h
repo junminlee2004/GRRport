@@ -118,7 +118,8 @@ inline constexpr u32 GStoneViewRows = 3;
 /// holds its second texture's descriptor and its mask's. A character's draw (DrawOpaque): 2 the
 /// Normal programs (contour_colour's second word holds the normal map's descriptor), 8 Gradation,
 /// OwnStencil when it draws with its own stencil reference.
-/// A leaf's (DrawLeaf): 16 Dither, LeafSlide when its vertex program is a ShadowCast one.
+/// A leaf's (DrawLeaf): 16 Dither, LeafSlide when its vertex program is a ShadowCast one. A glow's
+/// or a stand-in's: 16 Dither.
 inline constexpr u32 DrawVariantShift = 8;
 /// A ShadowCast leaf (G_BG_Leaf_ShadowCast_*_vso) slides its shadow lookup point as a character
 /// does, along its record's third row to the first face of the box at its fourth, so the plant does
@@ -134,9 +135,9 @@ inline constexpr u32 OwnStencil = 32;
 /// 40, 41, 45 and 46), and that texture's descriptor.
 inline constexpr u32 ReflectionRows = 3;
 
-/// A glow draw's pixel rows: its colour (G_BG_Glow_fso), then its texture coordinates' transform
-/// (G_BG_Glow_vso): u's row, v's row and the offset.
-inline constexpr u32 GlowRows = 4;
+/// A glow draw's rows after its pixel constants: its texture coordinates' transform
+/// (G_BG_Glow_vso), u's row, v's row and the offset.
+inline constexpr u32 GlowRows = 3;
 
 /// The effect lists the renderer draws, in the frame's order (FUN_00428de0): after the clouds
 /// (frame packet +0x4a30, FUN_006769c0), after the transparents (+0x4a00, FUN_00676120), after

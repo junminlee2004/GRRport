@@ -99,6 +99,7 @@ const uint MblendSpecular = 4u;
 const uint MblendLights = 8u;
 const uint SkyCategory = 0x27u;
 const uint GlowCategory = 0x28u;
+const uint DummyCategory = 0x41u;
 const uint CutLeafCategory = 0x2au;
 const uint CloudCategory = 0x44u;
 const uint GStoneCategory = 0x30u;
@@ -401,8 +402,9 @@ void Shade() {
     }
     // A glow's texture coordinates through its transform (Scene::GlowRows).
     const vec2 at = (flags & DrawTransform) != 0u
-                        ? uv.x * PixelRow(1u, vec4(0.0)).xy + uv.y * PixelRow(2u, vec4(0.0)).xy +
-                              PixelRow(3u, vec4(0.0)).xy
+                        ? uv.x * PixelRow(pixel.y - 3u, vec4(0.0)).xy +
+                              uv.y * PixelRow(pixel.y - 2u, vec4(0.0)).xy +
+                              PixelRow(pixel.y - 1u, vec4(0.0)).xy
                         : uv;
     const vec4 base =
         texture(Map(texture_index), at);
@@ -503,6 +505,9 @@ void Shade() {
     if (category == GlowCategory) {
         const vec4 glow = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
         colour = vec4(base.rgb * (glow.rgb + glow.a * base.a), 0.0);
+        // Its Dither program (G_BG_Glow_Dither_fso) fades by the second row.
+        cut = ((flags >> DrawVariantShift) & VariantDither) != 0u &&
+              DitheredOut(PixelRow(1u, vec4(1.0)));
         character = 0.0;
         return;
     }
@@ -513,8 +518,10 @@ void Shade() {
                                category == CutCategory || category == BlendCategory;
     const bool vblend = category == VblendCategory;
     const bool mblend = category == MblendCategory;
-    const uint variant =
-        main_material || vblend || mblend || opaque ? (flags >> DrawVariantShift) & 0xffu : 0u;
+    const bool stand_in = category == DummyCategory;
+    const uint variant = main_material || vblend || mblend || opaque || stand_in
+                             ? (flags >> DrawVariantShift) & 0xffu
+                             : 0u;
     // A PT character's programs (G_CH_Main_2_*PT_fso) cut under its cut (Scene::Draw), by the
     // texture's alpha times row 5's w; the other characters' cut is 0.
     if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w
@@ -522,8 +529,8 @@ void Shade() {
                       : !vblend && !mblend && base.a < 0.5) {
         cut = true;
     }
-    // The Dither programs fade by the fourth row.
-    if ((variant & VariantDither) != 0u && DitheredOut(PixelRow(3u, vec4(1.0)))) {
+    // The Dither programs fade by the fourth row, G_BG_Dummy_Dither_fso by the first.
+    if ((variant & VariantDither) != 0u && DitheredOut(PixelRow(stand_in ? 0u : 3u, vec4(1.0)))) {
         cut = true;
     }
     // G_BG_Main's programs turn the normal of a back face and make it a unit one, as Vblend's and

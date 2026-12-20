@@ -559,8 +559,8 @@ constexpr u64 LeafWorld = 0x40;
 // constants: G_BG_Glow_vso (the glow class), after a header whose rows 0, 1 and 3 transform the
 // texture coordinates (u's row, v's row, the offset), 64-byte records of World * ViewProj alone;
 // G_BG_Leaf_vso and its variants (the leaf classes), 192-byte records holding World at +0x40 and
-// World * ViewProj at +0x80. The glow's pixel rows are its pixel constants' first row (its colour,
-// G_BG_Glow_fso) and the transform's three (Scene::GlowRows).
+// World * ViewProj at +0x80. The transform's three rows follow the glow's pixel constants
+// (Scene::GlowRows).
 struct RecordLayout {
     u64 vtable;
     u32 first;
@@ -573,7 +573,9 @@ constexpr std::array<RecordLayout, 3> RecordLayouts{{
     {0x1ac6eb0, 0, 0xc0, 0x80, false},
     {0x1ac6ee0, 0, 0xc0, 0x80, false},
 }};
-constexpr std::array<u32, 3> GlowTransformRows{0, 1, 3};
+constexpr std::array<u32, Scene::GlowRows> GlowTransformRows{0, 1, 3};
+// The variant bit for the Dither programs of the glow (FUN_01245340) and stand-ins (FUN_01244c90).
+constexpr u32 CardDither = 2;
 
 // The longest instance record the search tries; category 0x2a's (FUN_00445210) is 0xc0 bytes.
 constexpr u32 MaxInstanceStride = 0x200;
@@ -1146,23 +1148,25 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     const u32 texture = FindItemTexture(item, category, *item_class);
     PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
     if (layout.transform && pixel.count != 0) {
-        if (pixel.first + Scene::GlowRows > out.room.pixel_rows) {
+        if (header.pixel_rows + Scene::GlowRows > out.room.pixel_rows) {
             header.full |= Scene::FullPixels;
             header.lost_pixel_constants++;
             pixel = {};
         } else {
-            // The colour row, then the transform's rows in place of the rest.
-            header.pixel_rows = pixel.first + 1;
             for (const u32 row : GlowTransformRows) {
                 std::memcpy(out.pixel_rows + header.pixel_rows++ * 16ull,
                             reinterpret_cast<const void*>(address + row * 16ull), 16);
             }
-            pixel.count = Scene::GlowRows;
+            pixel.count += Scene::GlowRows;
         }
     }
     const Bones bones = CaptureBones(out, item, range);
-    Extra extra{.flags =
-                    pixel.count == Scene::GlowRows && layout.transform ? Scene::DrawTransform : 0u};
+    const u32 variant = Read<u16>(item + ItemVariant);
+    Extra extra;
+    if (layout.transform && pixel.count != 0) {
+        extra.flags = Scene::DrawTransform |
+                      ((variant & CardDither) != 0 ? VariantDither << Scene::DrawVariantShift : 0u);
+    }
     const bool leaf = std::ranges::find(LeafClasses, layout.vtable) != LeafClasses.end();
     const u8 programs = leaf ? Read<u8>(item + LeafPrograms) : u8{0};
     if (leaf) {
@@ -1170,7 +1174,7 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
             Scene::DrawLeaf | ((programs & LeafPointLit) != 0 ? Scene::DrawLights : 0u) |
             ((programs & LeafDither) != 0 ? VariantDither << Scene::DrawVariantShift : 0u);
     }
-    extra.flags |= CullsBack(category, Read<u16>(item + ItemVariant)) ? Scene::DrawCull : 0u;
+    extra.flags |= CullsBack(category, variant) ? Scene::DrawCull : 0u;
     const u32 first_draw = header.draws;
     for (u32 n = 0; n < instances; n++) {
         const u64 at = layout.first + u64{n} * layout.stride + layout.world_view_proj;
@@ -1943,6 +1947,9 @@ void CaptureVariant(u64 item, u32 category, Extra& extra) {
     extra.flags |= CullsBack(category, variant) ? Scene::DrawCull : 0u;
     if (category == EnemyCoreCategory || category == EnemyCoreBlendCategory) {
         extra.contour_colour[0] = FindTextureAt(item, EnemyCoreRamp);
+    }
+    if (category == DummyCategory && (variant & CardDither) != 0) {
+        extra.flags |= VariantDither << Scene::DrawVariantShift;
     }
     if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
         extra.flags |= variant << Scene::DrawVariantShift;
