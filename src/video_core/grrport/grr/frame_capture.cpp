@@ -1487,19 +1487,14 @@ std::array<float, 2> Curve(float k) {
     return {10000.0f, 10001.0f};
 }
 
-// The composite's variant and constants as FUN_00672380 sets them, from the frame's settings and
-// the renderer's exposure, and the bloom's blurs.
+// The composite's variant and constants as FUN_00672380 sets them from the frame's settings, but
+// those of the renderer's exposure and white (OnDrawFrameEnd), and the bloom's blurs.
 void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
                       Scene::Header& header) {
-    const auto exposure = Read<std::array<float, 2>>(renderer + RendererExposure);
     const u64 result = Read<u64>(renderer + AutoExposure + ExposureResult);
     header.exposure_result = result != 0 ? Read<u64>(result) : 0;
-    const auto ink = Read<std::array<float, 3>>(packet + InkColour);
     const auto bloom = Read<std::array<float, 3>>(packet + BloomColour);
     auto& c = frame.composite_constants;
-    c[0] = {exposure[0], exposure[1], Read<float>(packet + InkStrength), 0.0f};
-    c[1] = {exposure[1] * ink[0], exposure[1] * ink[1], exposure[1] * ink[2],
-            Read<float>(packet + InkAlpha)};
     c[2] = {bloom[0], bloom[1], bloom[2], Read<float>(packet + CharacterBloom)};
     u32 variant = 0;
     const float tone = Read<u8>(packet + ToneOn) != 0 ? Read<float>(packet + Tone) : 0.0f;
@@ -1507,9 +1502,7 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
         variant |= Scene::CompositeTone;
     }
     const std::array<float, 2> curve = Curve(tone);
-    const float white = Read<float>(renderer + RendererWhite);
-    c[3] = {curve[0], curve[1], Reciprocal(Read<float>(packet + CharacterTone)),
-            Reciprocal(white * white)};
+    c[3] = {curve[0], curve[1], Reciprocal(Read<float>(packet + CharacterTone)), 0.0f};
     // The saturation matrix of the luminance weights 0.3086, 0.6094 and 0.082, each input channel
     // scaled by its gain; the identity without correction.
     c[4] = {1.0f, 0.0f, 0.0f, 0.0f};
@@ -1535,7 +1528,6 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     header.bloom_blurs = Read<u32>(g_module_base + BloomBlurs - ImageBase);
     header.post_aa =
         Read<u32>(g_module_base + PostAntiAliasing - ImageBase) == PostAntiAliasingOn ? 1 : 0;
-    header.exposure = exposure;
     header.capture = Read<u64>(packet + CaptureTarget) != 0 ? 1 : 0;
     const auto clear = Read<std::array<float, 3>>(packet + ClearColour);
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
@@ -2871,6 +2863,28 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
+// The 3D frame's end: the exposure and the white, which the frame's first pass (FUN_006732b0) moved
+// on after the capture, and the composite's constants that take them.
+void PS4_SYSV_ABI OnDrawFrameEnd(u32, const Hooks::Arguments* arguments, u64) {
+    if (g_pending_slot == nullptr) {
+        return;
+    }
+    const u64 packet = arguments->rdx;
+    const auto exposure = Read<std::array<float, 2>>(arguments->rsi + RendererExposure);
+    g_pending_header.exposure = exposure;
+    const auto ink = Read<std::array<float, 3>>(packet + InkColour);
+    const std::array<std::array<float, 4>, 2> rows{
+        {{exposure[0], exposure[1], Read<float>(packet + InkStrength), 0.0f},
+         {exposure[1] * ink[0], exposure[1] * ink[1], exposure[1] * ink[2],
+          Read<float>(packet + InkAlpha)}}};
+    const float white = Read<float>(arguments->rsi + RendererWhite);
+    const float inverse_white = Reciprocal(white * white);
+    u8* const constants = g_pending_slot + g_pending_header.layout.frame +
+                          offsetof(Scene::FrameConstants, composite_constants);
+    std::memcpy(constants, rows.data(), sizeof(rows));
+    std::memcpy(constants + 3 * sizeof(rows[0]) + 3 * sizeof(float), &inverse_white, sizeof(float));
+}
+
 } // namespace
 
 // The 2D pass starts: its draws go into the frame's slot, or into one of their own when the
@@ -2917,6 +2931,8 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
             return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
         };
         if (!hooked(
+                Hooks::ObserveReturn(module_base, DrawFrame, c, capacity, &OnDrawFrameEnd, 0)) ||
+            !hooked(
                 Hooks::ObserveEntry(module_base, ScreenPass, c, capacity, &OnScreenPassBegin, 0)) ||
             !hooked(Hooks::ObserveReturn(module_base, ScreenPass, c, capacity, &OnScreenPass, 0)) ||
             !hooked(Hooks::ObserveReturn(module_base, RenderFrame, c, capacity, &OnRenderFrameEnd,
