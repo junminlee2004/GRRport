@@ -200,6 +200,24 @@ constexpr auto Counters = std::to_array<Counter>({
     {0x5d92f1, 0x8b, 0xeb},  {0x5d92f2, 0x83, 0x4c},
 });
 
+// FUN_004709a0 draws a text viewer (the credits, the licence), in r14, and first moves its text
+// (+0x90, a double) a step: 10 for a held button, up to 21 for the stick, then the viewer's own
+// speed (+0x54) and the speed a touch left (+0xa8), of which each step keeps a share (+0x50). The
+// instructions that add the steps, take the speed from a touch and keep its share.
+constexpr Hooks::Entry ViewerUp{0x470b50, 8, {0xc5, 0xfb, 0x58, 0x05, 0xc8, 0x90, 0xfb, 0x00}};
+constexpr Hooks::Entry ViewerDown{0x470ba1, 8, {0xc5, 0xfb, 0x58, 0x05, 0x7f, 0x90, 0xfb, 0x00}};
+constexpr Hooks::Entry ViewerStick{0x470c48, 9, {0xc4, 0xc1, 0x7b, 0x58, 0x86, 0x90}};
+constexpr Hooks::Entry ViewerTouch{0x470d24, 6, {0xc4, 0xc1, 0x6a, 0x59, 0x56, 0x4c}};
+constexpr Hooks::Entry ViewerKeep{0x470d47, 6, {0xc4, 0xc1, 0x7a, 0x59, 0x46, 0x50}};
+constexpr Hooks::Entry ViewerStep{0x470d79, 9, {0xc4, 0xc1, 0x7b, 0x58, 0x8e, 0x90}};
+constexpr std::array ViewerSites{ViewerUp,    ViewerDown, ViewerStick,
+                                 ViewerTouch, ViewerKeep, ViewerStep};
+// The doubles -10 and 10, and the float 1.
+constexpr u64 ViewerUpStep = 0x1429c20;
+constexpr u64 ViewerDownStep = 0x1429c28;
+constexpr u64 One = 0x1429be8;
+constexpr size_t ViewerBytes = 1024;
+
 // Where a constant is read: one float, or two for the instructions that take pairs.
 struct Slot {
     float* values;
@@ -284,8 +302,54 @@ bool IsExpected() {
             return false;
         }
     }
+    for (const Hooks::Entry& site : ViewerSites) {
+        if (std::memcmp(At(site.address), site.bytes.data(), site.size) != 0) {
+            return false;
+        }
+    }
     return std::ranges::all_of(
         Counters, [](const Counter& counter) { return *At(counter.address) == counter.running; });
+}
+
+// Scales a text viewer's steps by the frame's time in 60 Hz ticks.
+void ScaleViewer(Xbyak::CodeGenerator& c, size_t capacity) {
+    using namespace Xbyak::util;
+    const auto at = [](u64 address) { return ptr[rip + static_cast<const void*>(At(address))]; };
+    const auto replace = [&c, capacity](const Hooks::Entry& site, const auto& code) {
+        const u8* const stub = c.getCurr();
+        code();
+        c.jmp(At(site.address + site.size), Xbyak::CodeGenerator::T_NEAR);
+        (void)Hooks::Replace(g_base, site, c, capacity, stub);
+    };
+    const auto button = [&c, &at](u64 step) {
+        c.vcvtss2sd(xmm1, xmm1, at(FrameTicks));
+        c.vmulsd(xmm1, xmm1, at(step));
+        c.vaddsd(xmm0, xmm0, xmm1);
+    };
+    const auto move = [&c, &at](const Xbyak::Xmm& position) {
+        c.vcvtss2sd(xmm1, xmm1, at(FrameTicks));
+        c.vmulsd(xmm0, xmm0, xmm1);
+        c.vaddsd(position, xmm0, ptr[r14 + 0x90]);
+    };
+    replace(ViewerUp, [&] { button(ViewerUpStep); });
+    replace(ViewerDown, [&] { button(ViewerDownStep); });
+    replace(ViewerStick, [&] { move(xmm0); });
+    replace(ViewerStep, [&] { move(xmm1); });
+    // The touch moved the text as far as it went in the frame: its speed is that over the time.
+    replace(ViewerTouch, [&] {
+        c.vmulss(xmm2, xmm2, ptr[r14 + 0x4c]);
+        c.vdivss(xmm2, xmm2, at(FrameTicks));
+    });
+    // max(1 - (1 - share) * t, 0): a share of 0.9 is 0.80 at 30 fps, where 0.9 ^ 2 is 0.81.
+    replace(ViewerKeep, [&] {
+        c.vmovss(xmm1, at(One));
+        c.vsubss(xmm2, xmm1, ptr[r14 + 0x50]);
+        c.vmulss(xmm2, xmm2, at(FrameTicks));
+        c.vsubss(xmm1, xmm1, xmm2);
+        c.vxorps(xmm2, xmm2, xmm2);
+        c.vmaxss(xmm1, xmm1, xmm2);
+        c.vmulss(xmm0, xmm0, xmm1);
+    });
 }
 
 } // namespace
@@ -302,7 +366,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     // A constant takes 16 bytes, aligned for the instructions that read pairs; one more for the
     // alignment itself.
     constexpr size_t SlotBytes = 16;
-    if (capacity - c.getSize() < (Reads.size() + 1) * SlotBytes ||
+    if (capacity - c.getSize() < (Reads.size() + 1) * SlotBytes + ViewerBytes ||
         Hooks::ObserveReturn(module_base, SetFrameRate, c, capacity, &OnFrameRate, 0) !=
             Hooks::Result::Chained) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the frame steps");
@@ -324,8 +388,9 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     for (const Read& place : Places) {
         g_slots.push_back({reinterpret_cast<float*>(At(place.address)), 1, place.constant});
     }
+    ScaleViewer(c, capacity);
     LOG_INFO(Render_Vulkan, "GRRport: {} frame steps follow the frame time",
-             Reads.size() + Places.size() + Counters.size());
+             Reads.size() + Places.size() + Counters.size() + ViewerSites.size());
 }
 
 } // namespace GrrPort::Grr::Steps
