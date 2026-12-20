@@ -142,6 +142,11 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
         // A C++ throw goes to its catch block. One without a catch block ends in AbortHandler.
         return EXCEPTION_CONTINUE_SEARCH;
     default:
+        // Codes that are not NTSTATUS errors (Win32 codes, HRESULTs, customer codes) come from
+        // software raises that the raiser catches, such as RPC's 0x6bf for a call that failed.
+        if ((code & 0xE0000000) != 0xC0000000) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
         break;
     }
 
