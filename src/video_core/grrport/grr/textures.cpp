@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <unordered_map>
@@ -45,6 +46,9 @@ constexpr Hooks::Entry Build{0x415e60, 6, Hooks::FramePrologueR14};
 // header, whose pixels its caller writes. Both store the serial at +0x20 as they return.
 constexpr Hooks::Entry RuntimeBuild{0x41ba60, 6, Hooks::FramePrologue};
 constexpr Hooks::Entry HeaderBuild{0x41bb70, 6, Hooks::FramePrologue};
+// FUN_0041bef0(texture, owner, serial, source) builds a texture from a copy of source's data: the
+// still a comic's panel or the UI keeps of a movie.
+constexpr Hooks::Entry StillBuild{0x41bef0, 6, Hooks::FramePrologue};
 // The serials of run-time textures' copies, above the game's.
 constexpr u32 CopySerials = 0x80000000;
 constexpr u32 CopySerialTries = 16;
@@ -431,6 +435,72 @@ u32 Copy(const Layout& layout, u64 data) {
     return 0;
 }
 
+// A movie's frame: copies of its planes, unloaded with the last picture that shows it, and the part
+// of their width it fills.
+struct MovieFrame {
+    MovieFrame(u32 chroma_, u32 luma_, u32 crop_) : chroma{chroma_}, luma{luma_}, crop{crop_} {}
+    ~MovieFrame() {
+        for (const u32 plane : {chroma, luma}) {
+            if (plane != 0) {
+                Unload(plane);
+            }
+        }
+    }
+    MovieFrame(const MovieFrame&) = delete;
+    MovieFrame& operator=(const MovieFrame&) = delete;
+
+    bool Shown() const {
+        return Resident(chroma) != 0 && Resident(luma) != 0;
+    }
+
+    u32 chroma;
+    u32 luma;
+    u32 crop;
+};
+// The textures that show a movie, by their serial: the picture of its player's target, whose owner
+// is the serial of the player's chroma plane, and the stills taken of it, which have none. Each
+// shows its newest resident frame: its frames, oldest first, are that one and the later ones.
+struct Picture {
+    u32 owner = 0;
+    std::vector<std::shared_ptr<MovieFrame>> frames;
+
+    const MovieFrame* Show() {
+        for (size_t i = frames.size(); i-- > 0;) {
+            if (frames[i]->Shown()) {
+                frames.erase(frames.begin(), frames.begin() + i);
+                return frames[0].get();
+            }
+        }
+        return nullptr;
+    }
+};
+// Taken before g_mutex.
+std::mutex g_picture_mutex;
+std::unordered_map<u32, Picture> g_pictures;
+
+// Forgets the still of serial, or the picture of the player whose chroma plane it is.
+void DropPictures(u32 serial) {
+    if (serial == 0) {
+        return;
+    }
+    std::scoped_lock lock{g_picture_mutex};
+    std::erase_if(g_pictures, [serial](const auto& picture) {
+        return picture.first == serial || picture.second.owner == serial;
+    });
+}
+
+void PS4_SYSV_ABI OnStillBuild(u32, const Hooks::Registers* registers, u64) {
+    const u32 serial = static_cast<u32>(registers->rdx);
+    const u32 source = Read<u32>(registers->rcx + TextureSerial);
+    std::scoped_lock lock{g_picture_mutex};
+    const auto it = g_pictures.find(source);
+    if (it != g_pictures.end()) {
+        const Picture still{0, it->second.frames};
+        g_pictures.erase(Read<u32>(registers->rdi + TextureSerial));
+        g_pictures.insert_or_assign(serial, still);
+    }
+}
+
 void PS4_SYSV_ABI OnRuntimeBuild(u32, const Hooks::Registers* registers, u64) {
     const u32 serial = static_cast<u32>(registers->rdx);
     if (serial != 0) {
@@ -447,6 +517,7 @@ void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
 
 void PS4_SYSV_ABI OnFree(u32, const Hooks::Registers* registers, u64) {
     if (registers->rdi != 0) {
+        DropPictures(Read<u32>(registers->rdi + TextureSerial));
         Unregister(registers->rdi);
     }
 }
@@ -832,7 +903,8 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     if (!ok(Hooks::ObserveReturn(module_base, Build, c, capacity, &OnBuilt, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, Free, c, capacity, &OnFree, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, RuntimeBuild, c, capacity, &OnRuntimeBuild, 0)) ||
-        !ok(Hooks::ObserveEntry(module_base, HeaderBuild, c, capacity, &OnRuntimeBuild, 1))) {
+        !ok(Hooks::ObserveEntry(module_base, HeaderBuild, c, capacity, &OnRuntimeBuild, 1)) ||
+        !ok(Hooks::ObserveEntry(module_base, StillBuild, c, capacity, &OnStillBuild, 0))) {
         LOG_ERROR(Render_Vulkan, "GRRport: the texture build or free is not the expected code");
         return false;
     }
@@ -860,15 +932,10 @@ u32 FindRuntime(u64 texture, u64 frame) {
     Layout layout{};
     const u64 record = Read<u64>(texture + TextureMemory);
     if (runtime.checked != frame && record != 0 && Describe(sharp, layout) == Kind::Converted) {
-        const u64 memory = Read<u64>(record);
         const u64 data = sharp.Address();
-        // A T# the game pointed elsewhere (a movie's planes, in the decoder's buffers outside the
-        // texture's memory) is checked at once and every frame; large textures of their own memory
-        // in turn, a few each frame.
-        const bool own =
-            data >= memory && data + layout.size <= memory + Read<u32>(record + RecordBytes);
+        // Large textures are checked in turn, a few each frame.
         const bool moved = words != runtime.sharp;
-        const bool due = runtime.copy == 0 || moved || !own || layout.size <= RecheckBytes ||
+        const bool due = runtime.copy == 0 || moved || layout.size <= RecheckBytes ||
                          (frame + serial) % RecheckFrames == 0;
         if (due) {
             const u64 hash = XXH3_64bits(reinterpret_cast<const void*>(data), layout.size);
@@ -913,6 +980,38 @@ u32 FindRuntime(u64 texture, u64 frame) {
         }
     }
     return descriptor;
+}
+
+void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
+    const auto copy = [](u64 plane) {
+        const auto sharp = Read<AmdGpu::Image>(plane + TextureSharp);
+        Layout layout{};
+        return Describe(sharp, layout) == Kind::Converted ? Copy(layout, sharp.Address()) : 0u;
+    };
+    auto frame = std::make_shared<MovieFrame>(copy(chroma), copy(luma), crop);
+    const u32 owner = Read<u32>(chroma + TextureSerial);
+    const u32 serial = Read<u32>(picture + TextureSerial);
+    std::scoped_lock lock{g_picture_mutex};
+    // The player gives its picture a new serial when the frames' size changes.
+    std::erase_if(g_pictures, [owner, serial](const auto& other) {
+        return other.second.owner == owner && other.first != serial;
+    });
+    Picture& shown = g_pictures[serial];
+    shown.owner = owner;
+    shown.Show();
+    if (frame->chroma != 0 && frame->luma != 0) {
+        shown.frames.push_back(std::move(frame));
+    }
+}
+
+MoviePlanes FindMovie(u64 texture) {
+    std::scoped_lock lock{g_picture_mutex};
+    const auto it = g_pictures.find(Read<u32>(texture + TextureSerial));
+    const MovieFrame* frame = it != g_pictures.end() ? it->second.Show() : nullptr;
+    if (frame == nullptr) {
+        return {};
+    }
+    return {Resident(frame->chroma), Resident(frame->luma), frame->crop};
 }
 
 bool Create(const Device& device, Memory& memory, u32 slots) {

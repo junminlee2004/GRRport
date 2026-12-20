@@ -33,13 +33,26 @@ u32 Find(u64 texture);
 
 /// Draw thread, for the 2D pass's draws: the descriptor of a texture the game built at run time,
 /// whose data is copied at the first call and again when it has changed, checked at each frame's
-/// first call for textures of at most RecheckBytes, for textures whose T# the game pointed
-/// outside their memory (a movie's planes) and whenever the T# changes, and every RecheckFrames
-/// frames for other large ones; frame counts the 2D passes. The last copy drawn is drawn until
-/// the new one is resident. 0 for other textures, and while the first copy is not resident.
+/// first call for textures of at most RecheckBytes and whenever the T# changes, and every
+/// RecheckFrames frames for larger ones; frame counts the 2D passes. The last copy drawn is drawn
+/// until the new one is resident. 0 for other textures, and while the first copy is not resident.
 u32 FindRuntime(u64 texture, u64 frame);
 inline constexpr u64 RecheckBytes = 1_MB;
 inline constexpr u64 RecheckFrames = 30;
+
+/// Draw thread: copies the frame the game's movie player draws into its target from the planes
+/// chroma and luma. The target's texture picture, and the stills the game takes of it, show the
+/// copy; crop is the part of the planes' width the frame fills, as two 16-bit fractions.
+void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop);
+
+/// Draw thread, for the 2D pass's draws: the descriptors of the planes of the movie's frame the
+/// texture object at texture shows, the last resident one, and its crop; zeros for others.
+struct MoviePlanes {
+    u32 chroma = 0;
+    u32 luma = 0;
+    u32 crop = 0;
+};
+MoviePlanes FindMovie(u64 texture);
 
 /// Render thread: creates the texture array, its sampler, the detile pipelines, and the staging
 /// and detile buffers for each of slots frame slots.

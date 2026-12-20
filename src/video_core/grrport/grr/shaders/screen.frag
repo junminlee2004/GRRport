@@ -16,9 +16,8 @@
 // alpha raised to 1 / 2.2). Colmat variants put the premultiplied colour through the colour matrix
 // (constants 40 to 55, scaled by 56, plus the colour times 57); Masked ones draw only where the
 // comic's mask lies between constants 0 and 1 (8 and 9 for text); Scissor ones only within the
-// rectangle of constants 12 to 15, in the game's pixels. The movie's target (screen_movie.frag
-// draws it) is ScreenTextureGamma_fso's texture; the held frame (the frame the game captured) a
-// comic's backdrop's.
+// rectangle of constants 12 to 15, in the game's pixels. A movie's texture is its planes; a
+// comic's backdrop is the held frame (the frame the game captured).
 
 #include "screen.glsl"
 
@@ -26,7 +25,6 @@ layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 1, binding = 2) uniform sampler2D mask;
 layout(set = 1, binding = 3) uniform sampler repeat_sampler;
 layout(set = 1, binding = 4) uniform sampler clamp_sampler;
-layout(set = 1, binding = 5) uniform sampler2D movie;
 layout(set = 1, binding = 6) uniform sampler repeat_point_sampler;
 layout(set = 1, binding = 7) uniform sampler clamp_point_sampler;
 layout(set = 1, binding = 8) uniform sampler2D held;
@@ -44,9 +42,6 @@ layout(location = 0) out vec4 target;
 
 // A texture as the draw's S# reads it: repeated or clamped, filtered or by point, its first level.
 vec4 SampleTexture(uint descriptor, uint bits, vec2 at) {
-    if (descriptor == TextureMovie) {
-        return textureLod(movie, at, 0.0);
-    }
     if (descriptor == TextureHeld) {
         return textureLod(held, at, 0.0);
     }
@@ -64,18 +59,43 @@ vec4 SampleTexture(uint descriptor, uint bits, vec2 at) {
     }
 }
 
+vec4 Plane(uint descriptor, vec2 at) {
+    return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], clamp_sampler), at, 0.0);
+}
+
+// A movie's frame as MovieTexture_fso draws it into the texture the game samples: its planes, Y
+// (the draw's luma) and Cb, Cr (its texture), video range, into RGB with BT.601's matrix.
+vec4 Movie(Draw d, vec2 at) {
+    const vec2 crop = unpackUnorm2x16(d.crop);
+    const vec2 plane = vec2(mix(crop.x, crop.y, at.x), at.y);
+    const float luma = 1.164384 * Plane(d.luma, plane).r - 0.0730594;
+    const vec2 chroma = Plane(d.texture, plane).rg - 0.5;
+    return clamp(vec4(luma + 1.596027 * chroma.y, luma - 0.391762 * chroma.x - 0.812968 * chroma.y,
+                      luma + 2.017232 * chroma.x, 1.0),
+                 0.0, 1.0);
+}
+
 vec4 Sample(Draw d, vec2 at) {
-    return SampleTexture(d.texture, d.sampler_bits, at);
+    return d.luma != 0u ? Movie(d, at) : SampleTexture(d.texture, d.sampler_bits, at);
+}
+
+vec2 Size(Draw d) {
+    if (d.texture == TextureHeld) {
+        return vec2(textureSize(held, 0));
+    }
+    if (d.luma != 0u) {
+        const vec2 crop = unpackUnorm2x16(d.crop);
+        const ivec2 plane =
+            textureSize(sampler2D(textures[nonuniformEXT(d.luma)], clamp_sampler), 0);
+        return vec2(plane) * vec2(crop.y - crop.x, 1.0);
+    }
+    return vec2(textureSize(sampler2D(textures[nonuniformEXT(d.texture)], repeat_sampler), 0));
 }
 
 // ComicDemoMap1Bicubic_fso's filter: the B-spline's four weights along each axis paired into two
 // bilinear samples.
 vec4 Bicubic(Draw d, vec2 at) {
-    const vec2 size = d.texture == TextureHeld
-                          ? vec2(textureSize(held, 0))
-                          : vec2(textureSize(sampler2D(textures[nonuniformEXT(d.texture)],
-                                                       repeat_sampler),
-                                             0));
+    const vec2 size = Size(d);
     const vec2 texel = at * size;
     const vec2 centre = floor(texel - 0.5) + 0.5;
     const vec2 b = texel - centre;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <span>
 #include <string>
@@ -15,7 +16,6 @@
 #include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/shaders/grr_screen_frag.h"
 #include "video_core/grrport/grr/shaders/grr_screen_mask_frag.h"
-#include "video_core/grrport/grr/shaders/grr_screen_movie_frag.h"
 #include "video_core/grrport/grr/shaders/grr_screen_vert.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
@@ -75,11 +75,10 @@ constexpr u64 ProgramBlockData = 0x318;
 // A constant buffer's most.
 constexpr u32 MaxBlockBytes = 64 * 1024;
 constexpr u32 MaxNameBytes = 64;
-// CB_COLOR_INFO's format field, COLOR_8 and COLOR_8_8_8_8.
+// CB_COLOR_INFO's format field, and COLOR_8.
 constexpr u32 FormatShift = 2;
 constexpr u32 FormatMask = 0x1f;
 constexpr u32 Colour8 = 1;
-constexpr u32 Colour8888 = 0xa;
 // VGT_PRIMITIVE_TYPE.
 constexpr u32 PrimitiveMask = 0x3f;
 constexpr u32 TriangleList = 4;
@@ -117,12 +116,11 @@ struct VertexProgram {
     std::string_view name;
     std::array<u32, 3> slots;
 };
-constexpr std::array<VertexProgram, 6> VertexPrograms{{
+constexpr std::array<VertexProgram, 5> VertexPrograms{{
     {"Screen2DColor_vso", {0, 1, 2}},
     {"ComicDemo2DColor_vso", {0, NoSlot, 1}},
     {"ComicDemo3DMap1Color_vso", {0, 1, 2}},
     {"ComicDemo3D_vso", {0, NoSlot, NoSlot}},
-    {"MovieTexture_vso", {0, 1, NoSlot}},
     {"ComicDemo3DMap1ColorSkin_vso", {0, 1, 2}},
 }};
 // A skinned draw's second binding (FUN_004135a0 merges the bindings' V#s at the device's +0x2b8):
@@ -151,7 +149,7 @@ struct PixelProgram {
 constexpr u32 Colmat = Scene::ScreenPixelColmat;
 constexpr u32 Masked = Scene::ScreenPixelMasked;
 constexpr u32 Scissor = Scene::ScreenPixelScissor;
-constexpr std::array<PixelProgram, 21> PixelPrograms{{
+constexpr std::array<PixelProgram, 20> PixelPrograms{{
     {"ScreenColor_fso", Scene::ScreenPixelColour},
     {"ScreenTexture_fso", Scene::ScreenPixelTexture},
     {"ScreenTextureGamma_fso", Scene::ScreenPixelTextureGamma},
@@ -172,9 +170,15 @@ constexpr std::array<PixelProgram, 21> PixelPrograms{{
     {"ComicDemoTextScissor_fso", Scene::ScreenPixelText | Scissor},
     {"ComicDemoTextMaskedScissor_fso", Scene::ScreenPixelText | Masked | Scissor},
     {"ComicDemoMask_fso", Scene::ScreenPixelMask},
-    {"MovieTexture_fso", Scene::ScreenPixelMovie},
 }};
 constexpr u32 Unknown = ~0u;
+// MovieTexture_fso's program object. The movie player (FUN_00659200) draws each frame it decodes
+// into its target with it, once, from its planes: the textures at +0x100 (Cb and Cr, slot 0) and
+// +0x160 (Y, slot 1) of the player, whose target's texture is at +0x2c8. V# 1 holds the texture
+// coordinates.
+constexpr u64 MovieProgram = 0x22f06f8;
+constexpr u64 MoviePicture = 0x2c8 - 0x100;
+constexpr u32 MovieCoordinates = 1;
 
 // Why a draw is left out.
 enum Lost : u32 {
@@ -205,12 +209,11 @@ u64 g_module_base = 0;
 bool g_active = false;
 u8* g_slot = nullptr;
 Scene::Header* g_header = nullptr;
-// The 2D passes so far; the frame's back buffer (CB_COLOR_BASE), and the comic's mask and the
-// movie's target as their T#s hold them, once a draw has drawn into them.
+// The 2D passes so far; the frame's back buffer (CB_COLOR_BASE), and the comic's mask as its T#
+// holds it, once a draw has drawn into it.
 u64 g_passes = 0;
 u32 g_back_buffer = 0;
 u64 g_mask = 0;
-u64 g_movie = 0;
 // The programs met, by object: the name they had and what they are.
 struct Known {
     u64 name;
@@ -341,8 +344,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     }
     const u32 kind = pixel & 0xf;
 
-    // The back buffer; the comic's mask, the 8-bit target ComicDemoMask_fso draws into; the
-    // movie's target, which MovieTexture_fso draws the movie's frame into.
+    // The back buffer, or the comic's mask, the 8-bit target ComicDemoMask_fso draws into.
     if (Read<u64>(device + DeviceColourTarget) == 0) {
         return LostTarget;
     }
@@ -354,13 +356,10 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         if (format == Colour8 && kind == Scene::ScreenPixelMask) {
             target = Scene::ScreenTargetMask;
             g_mask = u64{base} << 8;
-        } else if (format == Colour8888 && kind == Scene::ScreenPixelMovie) {
-            target = Scene::ScreenTargetMovie;
-            g_movie = u64{base} << 8;
         } else {
             return LostTarget;
         }
-    } else if (kind == Scene::ScreenPixelMask || kind == Scene::ScreenPixelMovie) {
+    } else if (kind == Scene::ScreenPixelMask) {
         return LostTarget;
     }
 
@@ -467,28 +466,30 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         return LostConstants;
     }
 
-    // The texture the program samples: the game's, or the movie's target; a movie's planes; the
-    // mask a Masked program reads.
+    // The texture the program samples: the game's, or a movie's planes; the mask a Masked program
+    // reads.
     u32 texture = 0;
     u32 sampler = 0;
-    u32 texture2 = 0;
+    u32 luma = 0;
+    u32 crop = 0;
     if (kind == Scene::ScreenPixelTexture || kind == Scene::ScreenPixelTextureGamma ||
-        kind == Scene::ScreenPixelMap1 || kind == Scene::ScreenPixelText ||
-        kind == Scene::ScreenPixelMovie) {
+        kind == Scene::ScreenPixelMap1 || kind == Scene::ScreenPixelText) {
         const u64 object = Read<u64>(device + DeviceTextures);
-        const u64 address = SharpAddress(device, 0);
+        if (object == 0) {
+            return LostTexture;
+        }
         if (object == g_module_base + FrameTexture - ImageBase) {
             texture = Scene::ScreenTextureHeld;
-        } else if (g_movie != 0 && address == g_movie &&
-                   (kind == Scene::ScreenPixelTexture || kind == Scene::ScreenPixelTextureGamma)) {
-            texture = Scene::ScreenTextureMovie;
         } else {
             texture = FindTexture(object);
         }
-        if (kind == Scene::ScreenPixelMovie) {
-            texture2 = FindTexture(Read<u64>(device + DeviceTextures + 8));
+        if (texture == 0) {
+            const Textures::MoviePlanes movie = Textures::FindMovie(object);
+            texture = movie.chroma;
+            luma = movie.luma;
+            crop = movie.crop;
         }
-        if (texture == 0 || (kind == Scene::ScreenPixelMovie && texture2 == 0)) {
+        if (texture == 0) {
             return LostTexture;
         }
         const auto words = Read<std::array<u32, 3>>(device + DeviceSamplers);
@@ -530,9 +531,10 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .pixel_constants = pixel_constants,
         .texture = texture,
         .sampler = sampler,
-        .texture2 = texture2,
+        .luma = luma,
         .skin = skin_word,
         .bones = bone_word | (bones << Scene::ScreenBoneCountShift),
+        .crop = crop,
     };
     const auto viewport = Read<std::array<s32, 4>>(device + DeviceViewport);
     const Scene::ScreenCall call{
@@ -548,13 +550,40 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     return Kept;
 }
 
-void PS4_SYSV_ABI OnDraw(u32 id, const Hooks::Registers* registers, u64) {
-    if (!g_active) {
+// Takes the frame the movie player draws into its target, whether the pass is captured or not: it
+// draws each frame once, and a comic's waiting panel only its movie's first.
+void TakeMovieFrame(u64 device, u32 first) {
+    const u64 binding = Read<u64>(device + DeviceVertexBinding);
+    const u64 chroma = Read<u64>(device + DeviceTextures);
+    const u64 luma = Read<u64>(device + DeviceTextures + 8);
+    if (binding == 0 || chroma == 0 || luma == 0) {
         return;
     }
+    // The strip's first two vertices lie at the frame's left and right edges.
+    const Stream at = ReadStream(binding + BindingSharps + 16ull * MovieCoordinates);
+    if (at.base == 0 || at.stride == 0 || u64{first} + 1 >= at.records) {
+        return;
+    }
+    const auto edge = [&at, first](u32 vertex) {
+        const float u = Read<float>(at.base + (u64{first} + vertex) * at.stride);
+        return static_cast<u32>(std::lround(std::clamp(u, 0.0f, 1.0f) * 65535.0f));
+    };
+    Textures::TakeMovieFrame(chroma, luma, chroma + MoviePicture, edge(0) | (edge(1) << 16));
+}
+
+void PS4_SYSV_ABI OnDraw(u32 id, const Hooks::Registers* registers, u64) {
     const u64 device = registers->rdi;
+    const bool movie =
+        Read<u64>(device + DevicePixelProgram) == g_module_base + MovieProgram - ImageBase;
+    if (!movie && !g_active) {
+        return;
+    }
     // As the wrapper, which draws nothing then.
     if (Read<u64>(device + DeviceNoDraw) != 0 || Read<u64>(device + DeviceVertexProgram) == 0) {
+        return;
+    }
+    if (movie) {
+        TakeMovieFrame(device, static_cast<u32>(registers->rdx));
         return;
     }
     const Lost lost = Capture(device, id == 1, static_cast<u32>(registers->rsi),
@@ -582,13 +611,10 @@ void Report() {
 // Render thread only.
 const Device* g_device = nullptr;
 Image g_mask_target;
-Image g_movie_target;
-bool g_targets_cleared = false;
+bool g_mask_cleared = false;
 vk::RenderPass g_load_pass;
 vk::RenderPass g_mask_pass;
-vk::RenderPass g_movie_pass;
 vk::Framebuffer g_mask_framebuffer;
-vk::Framebuffer g_movie_framebuffer;
 vk::Sampler g_mask_sampler;
 vk::Sampler g_repeat_sampler;
 vk::Sampler g_clamp_sampler;
@@ -600,7 +626,6 @@ vk::DescriptorSet g_set;
 vk::PipelineLayout g_layout;
 std::array<vk::Pipeline, Scene::ScreenBlends> g_back_pipelines{};
 vk::Pipeline g_mask_pipeline;
-vk::Pipeline g_movie_pipeline;
 
 // screen.frag's push constants: 1 / the target's size, and the game's pixels per target pixel.
 struct PushConstants {
@@ -697,8 +722,6 @@ bool CreateSet() {
                                        vk::ShaderStageFlagBits::eFragment},
         vk::DescriptorSetLayoutBinding{4, vk::DescriptorType::eSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
-        vk::DescriptorSetLayoutBinding{5, vk::DescriptorType::eCombinedImageSampler, 1,
-                                       vk::ShaderStageFlagBits::eFragment},
         vk::DescriptorSetLayoutBinding{6, vk::DescriptorType::eSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
         vk::DescriptorSetLayoutBinding{7, vk::DescriptorType::eSampler, 1,
@@ -714,7 +737,7 @@ bool CreateSet() {
             .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
-        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 3},
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 2},
         vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 4},
     };
     g_pool = d.device
@@ -739,12 +762,6 @@ bool CreateSet() {
     };
     const vk::DescriptorImageInfo repeat{.sampler = g_repeat_sampler};
     const vk::DescriptorImageInfo clamp{.sampler = g_clamp_sampler};
-    // The movie's target as ScreenTextureGamma_fso reads it (its S#: clamped, bilinear).
-    const vk::DescriptorImageInfo movie{
-        .sampler = g_clamp_sampler,
-        .imageView = g_movie_target.view,
-        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-    };
     const vk::DescriptorImageInfo repeat_point{.sampler = g_repeat_point_sampler};
     const vk::DescriptorImageInfo clamp_point{.sampler = g_clamp_point_sampler};
     const std::array writes{
@@ -763,11 +780,6 @@ bool CreateSet() {
                                .descriptorCount = 1,
                                .descriptorType = vk::DescriptorType::eSampler,
                                .pImageInfo = &clamp},
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 5,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-                               .pImageInfo = &movie},
         vk::WriteDescriptorSet{.dstSet = g_set,
                                .dstBinding = 6,
                                .descriptorCount = 1,
@@ -853,39 +865,30 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
     return pipeline;
 }
 
-// The first clear of the mask and the movie's target, which leaves them in the shader-read layout
-// the passes expect.
-void ClearTargets(vk::CommandBuffer cmd) {
+// The mask's first clear, which leaves it in the shader-read layout the passes expect.
+void ClearMask(vk::CommandBuffer cmd) {
     const auto& dl = g_device->dispatch;
     const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
-    std::array<vk::ImageMemoryBarrier, 2> barriers;
-    const std::array images{g_mask_target.image, g_movie_target.image};
-    for (size_t i = 0; i < images.size(); i++) {
-        barriers[i] = {
-            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
-            .oldLayout = vk::ImageLayout::eUndefined,
-            .newLayout = vk::ImageLayout::eTransferDstOptimal,
-            .image = images[i],
-            .subresourceRange = range,
-        };
-    }
+    vk::ImageMemoryBarrier barrier{
+        .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .oldLayout = vk::ImageLayout::eUndefined,
+        .newLayout = vk::ImageLayout::eTransferDstOptimal,
+        .image = g_mask_target.image,
+        .subresourceRange = range,
+    };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTransfer,
-                        {}, {}, {}, barriers, dl);
-    for (const vk::Image image : images) {
-        cmd.clearColorImage(image, vk::ImageLayout::eTransferDstOptimal,
-                            vk::ClearColorValue{std::array<float, 4>{}}, range, dl);
-    }
-    for (vk::ImageMemoryBarrier& barrier : barriers) {
-        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-        barrier.dstAccessMask =
-            vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eColorAttachmentWrite;
-        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
-        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-    }
+                        {}, {}, {}, barrier, dl);
+    cmd.clearColorImage(g_mask_target.image, vk::ImageLayout::eTransferDstOptimal,
+                        vk::ClearColorValue{std::array<float, 4>{}}, range, dl);
+    barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+    barrier.dstAccessMask =
+        vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eColorAttachmentWrite;
+    barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+    barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
                         vk::PipelineStageFlagBits::eFragmentShader |
                             vk::PipelineStageFlagBits::eColorAttachmentOutput,
-                        {}, {}, {}, barriers, dl);
+                        {}, {}, {}, barrier, dl);
 }
 
 vk::Framebuffer CreateFramebuffer(vk::RenderPass pass, const Image& image, u32 width, u32 height) {
@@ -967,22 +970,15 @@ bool Create(const Device& device, Memory& memory) {
     const auto& dl = device.dispatch;
     g_load_pass = CreatePass(vk::Format::eR8G8B8A8Srgb);
     g_mask_pass = CreatePass(vk::Format::eR8Unorm);
-    g_movie_pass = CreatePass(vk::Format::eR8G8B8A8Unorm);
     const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
                        vk::ImageUsageFlagBits::eTransferDst;
     g_mask_target = memory.CreateImage(vk::Format::eR8Unorm, {Scene::MaskWidth, Scene::MaskHeight},
                                        usage, vk::ImageAspectFlagBits::eColor);
-    g_movie_target =
-        memory.CreateImage(vk::Format::eR8G8B8A8Unorm, {Scene::ScreenWidth, Scene::ScreenHeight},
-                           usage, vk::ImageAspectFlagBits::eColor);
-    if (!g_load_pass || !g_mask_pass || !g_movie_pass || !g_mask_target.image ||
-        !g_movie_target.image) {
+    if (!g_load_pass || !g_mask_pass || !g_mask_target.image) {
         return false;
     }
     g_mask_framebuffer =
         CreateFramebuffer(g_mask_pass, g_mask_target, Scene::MaskWidth, Scene::MaskHeight);
-    g_movie_framebuffer =
-        CreateFramebuffer(g_movie_pass, g_movie_target, Scene::ScreenWidth, Scene::ScreenHeight);
     // The game reads the mask by point (S# XY filters 0) and clamps it.
     g_mask_sampler = CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
     g_repeat_sampler = CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eRepeat);
@@ -990,8 +986,8 @@ bool Create(const Device& device, Memory& memory) {
     g_repeat_point_sampler = CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eRepeat);
     g_clamp_point_sampler =
         CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
-    if (!g_mask_framebuffer || !g_movie_framebuffer || !g_mask_sampler || !g_repeat_sampler ||
-        !g_clamp_sampler || !g_repeat_point_sampler || !g_clamp_point_sampler || !CreateSet()) {
+    if (!g_mask_framebuffer || !g_mask_sampler || !g_repeat_sampler || !g_clamp_sampler ||
+        !g_repeat_point_sampler || !g_clamp_point_sampler || !CreateSet()) {
         return false;
     }
     const std::array set_layouts{Textures::SetLayout(), g_set_layout};
@@ -1012,21 +1008,18 @@ bool Create(const Device& device, Memory& memory) {
     const vk::ShaderModule vertex = CreateModule(*g_device, GRR_SCREEN_VERT);
     const vk::ShaderModule fragment = CreateModule(*g_device, GRR_SCREEN_FRAG);
     const vk::ShaderModule mask = CreateModule(*g_device, GRR_SCREEN_MASK_FRAG);
-    const vk::ShaderModule movie = CreateModule(*g_device, GRR_SCREEN_MOVIE_FRAG);
-    bool built = vertex && fragment && mask && movie;
+    bool built = vertex && fragment && mask;
     for (u32 blend = 0; built && blend < Scene::ScreenBlends; blend++) {
         g_back_pipelines[blend] = CreatePipeline(vertex, fragment, blend, g_load_pass);
         built = static_cast<bool>(g_back_pipelines[blend]);
     }
     if (built) {
         g_mask_pipeline = CreatePipeline(vertex, mask, Scene::ScreenBlendNone, g_mask_pass);
-        g_movie_pipeline = CreatePipeline(vertex, movie, Scene::ScreenBlendNone, g_movie_pass);
-        built = g_mask_pipeline && g_movie_pipeline;
+        built = static_cast<bool>(g_mask_pipeline);
     }
     device.device.destroyShaderModule(vertex, nullptr, dl);
     device.device.destroyShaderModule(fragment, nullptr, dl);
     device.device.destroyShaderModule(mask, nullptr, dl);
-    device.device.destroyShaderModule(movie, nullptr, dl);
     if (!built) {
         LOG_ERROR(Render_Vulkan, "GRRport: no pipelines for the 2D pass");
     }
@@ -1055,9 +1048,9 @@ void SetHeldFrame(vk::ImageView view) {
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
             vk::Framebuffer framebuffer, vk::Extent2D extent) {
     const auto& dl = g_device->dispatch;
-    if (!g_targets_cleared) {
-        ClearTargets(cmd);
-        g_targets_cleared = true;
+    if (!g_mask_cleared) {
+        ClearMask(cmd);
+        g_mask_cleared = true;
     }
     if (header.screen_draws == 0) {
         return;
@@ -1075,37 +1068,29 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
     std::memcpy(calls.data(), slot + header.layout.screen_calls,
                 header.screen_draws * sizeof(Scene::ScreenCall));
     for (u32 i = 0; i < header.screen_draws;) {
-        // A run of draws into one target: the screen's target, the mask or the movie's target.
+        // A run of draws into one target: the screen's target or the mask.
         const u32 target = calls[i].target;
         const bool back = target == Scene::ScreenTargetBack;
-        const bool mask = target == Scene::ScreenTargetMask;
-        const vk::Extent2D size = back   ? extent
-                                  : mask ? vk::Extent2D{Scene::MaskWidth, Scene::MaskHeight}
-                                         : vk::Extent2D{Scene::ScreenWidth, Scene::ScreenHeight};
+        const vk::Extent2D size = back ? extent : vk::Extent2D{Scene::MaskWidth, Scene::MaskHeight};
         cmd.beginRenderPass(
             {
-                .renderPass = back   ? g_load_pass
-                              : mask ? g_mask_pass
-                                     : g_movie_pass,
-                .framebuffer = back   ? framebuffer
-                               : mask ? g_mask_framebuffer
-                                      : g_movie_framebuffer,
+                .renderPass = back ? g_load_pass : g_mask_pass,
+                .framebuffer = back ? framebuffer : g_mask_framebuffer,
                 .renderArea = {.extent = size},
             },
             vk::SubpassContents::eInline, dl);
         cmd.setScissor(0, vk::Rect2D{.extent = size}, dl);
         // The game's viewports are in its targets' pixels: the back buffer's 1920 x 1080 become
-        // the screen target's; the mask and the movie's target are the game's size. A negative
-        // height puts clip space's +y at the top.
+        // the screen target's; the mask is the game's size. A negative height puts clip space's
+        // +y at the top.
         const float x_scale = back ? static_cast<float>(extent.width) / Scene::ScreenWidth : 1.0f;
         const float y_scale = back ? static_cast<float>(extent.height) / Scene::ScreenHeight : 1.0f;
         vk::Pipeline bound;
         for (; i < header.screen_draws && calls[i].target == target; i++) {
             const Scene::ScreenCall& call = calls[i];
             const vk::Pipeline pipeline =
-                back   ? g_back_pipelines[std::min<u32>(call.blend, Scene::ScreenBlends - 1)]
-                : mask ? g_mask_pipeline
-                       : g_movie_pipeline;
+                back ? g_back_pipelines[std::min<u32>(call.blend, Scene::ScreenBlends - 1)]
+                     : g_mask_pipeline;
             if (pipeline != bound) {
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
                 bound = pipeline;
