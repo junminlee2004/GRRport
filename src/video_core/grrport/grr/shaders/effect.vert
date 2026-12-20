@@ -36,8 +36,7 @@ layout(location = 13) in vec4 vertex_colour;
 
 #include "skin.glsl"
 
-layout(set = 0, binding = 1) uniform sampler linear_sampler;
-layout(set = 0, binding = 2) uniform texture2D textures[];
+#include "textures.glsl"
 
 // The pixel constants of the frame's items (Scene::PixelOffset).
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
@@ -71,7 +70,7 @@ void main() {
         const vec2 at = texcoord.z * pixel_rows.rows[row + 6u].xy +
                         texcoord.w * pixel_rows.rows[row + 7u].xy + pixel_rows.rows[row + 8u].xy;
         const float red =
-            textureLod(sampler2D(textures[nonuniformEXT(floatBitsToUint(terms.y))], linear_sampler),
+            textureLod(Map(floatBitsToUint(terms.y)),
                        at, 0.0)
                 .r;
         posed += normal * ((2.0 * red - 1.0) * terms.x * vertex_colour.r);

@@ -31,6 +31,12 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 /// Draw thread: the descriptor of the texture object at texture, or 0 while it is not resident.
 u32 Find(u64 texture);
 
+/// Draw thread: the same for a texture an item draws with, which the game samples as the texture's
+/// own S# says; its top two bits are set where that clamps the coordinates, u then v
+/// (shaders/textures.glsl), and clear where it repeats them. A run-time texture's (the materials'
+/// default maps are solid colours) is FindRuntime's; frame counts the scene's frames.
+u32 FindMap(u64 texture, u64 frame);
+
 /// Draw thread, for the 2D pass's draws: the descriptor of a texture the game built at run time,
 /// whose data is copied at the first call and again when it has changed, checked at each frame's
 /// first call for textures of at most RecheckBytes and whenever the T# changes, and every
@@ -74,8 +80,9 @@ bool Create(const Device& device, Memory& memory, u32 slots);
 /// render thread's frames; each frame draws the scene it took before this call.
 void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed);
 
-/// The set with a repeating sampler at binding 1 and the texture array at binding 2 (the last, as
-/// its count varies), for fragment shaders. A frame binds the set Set returns after Upload.
+/// The set with the samplers of shaders/textures.glsl at binding 1 and the texture array at binding
+/// 2 (the last, as its count varies), for fragment shaders. A frame binds the set Set returns after
+/// Upload.
 vk::DescriptorSetLayout SetLayout();
 vk::DescriptorSet Set();
 

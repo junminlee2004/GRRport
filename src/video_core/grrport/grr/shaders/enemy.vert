@@ -20,8 +20,7 @@ layout(push_constant) uniform Constants {
     uint kind;
 } pc;
 
-layout(set = 0, binding = 1) uniform sampler linear_sampler;
-layout(set = 0, binding = 2) uniform texture2D textures[];
+#include "textures.glsl"
 // The pixel constants of the frame's items (Scene::PixelOffset), an enemy's as Scene::EnemyRows.
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
@@ -72,8 +71,7 @@ void main() {
     const vec4 terms = pixel_rows.rows[row + 5u];
     const vec2 at = origin.xy + down.xy * texcoord.y + across.xy * texcoord.x;
     const vec3 moved =
-        (2.0 * textureLod(sampler2D(textures[nonuniformEXT(floatBitsToUint(terms.w))],
-                                    linear_sampler),
+        (2.0 * textureLod(Map(floatBitsToUint(terms.w)),
                           at, 0.0)
                    .xyz -
          1.0) *

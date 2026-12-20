@@ -58,6 +58,7 @@ constexpr Hooks::Entry Free{0x41c040, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
 constexpr u64 TextureMemory = 0x18;
 constexpr u64 TextureSerial = 0x20;
 constexpr u64 TextureSharp = 0x28;
+constexpr u64 TextureSampler = 0x48;
 // A buffer record: the address, then the size in bytes.
 constexpr u64 RecordBytes = 0x8;
 
@@ -282,7 +283,8 @@ Image& ImageAt(u32 handle) {
     }
     return g_images[handle];
 }
-vk::Sampler g_sampler;
+// By a map's top bits (Textures::FindMap): repeated or clamped across, then down.
+std::array<vk::Sampler, 4> g_samplers;
 Image g_white;
 bool g_white_cleared = false;
 vk::DescriptorSetLayout g_detile_set_layout;
@@ -808,7 +810,7 @@ bool CreateSet(const Device& d) {
         vk::DescriptorSetLayoutBinding{
             .binding = 1,
             .descriptorType = vk::DescriptorType::eSampler,
-            .descriptorCount = 1,
+            .descriptorCount = static_cast<u32>(g_samplers.size()),
             .stageFlags = vk::ShaderStageFlagBits::eFragment | vk::ShaderStageFlagBits::eVertex,
         },
         vk::DescriptorSetLayoutBinding{
@@ -844,31 +846,41 @@ bool CreateSet(const Device& d) {
     }
     g_descriptors = FirstDescriptors;
     const auto limits = d.gpu.getProperties(dl).limits;
-    g_sampler = d.device
-                    .createSampler(
-                        {
-                            .magFilter = vk::Filter::eLinear,
-                            .minFilter = vk::Filter::eLinear,
-                            .mipmapMode = vk::SamplerMipmapMode::eLinear,
-                            .addressModeU = vk::SamplerAddressMode::eRepeat,
-                            .addressModeV = vk::SamplerAddressMode::eRepeat,
-                            .addressModeW = vk::SamplerAddressMode::eRepeat,
-                            .anisotropyEnable = VK_TRUE,
-                            .maxAnisotropy = std::min(16.0f, limits.maxSamplerAnisotropy),
-                            .maxLod = VK_LOD_CLAMP_NONE,
-                        },
-                        nullptr, dl)
-                    .value;
-    const vk::DescriptorImageInfo sampler_info{.sampler = g_sampler};
+    std::array<vk::DescriptorImageInfo, 4> samplers;
+    for (u32 i = 0; i < samplers.size(); i++) {
+        const auto mode = [i](u32 bit) {
+            return (i & bit) != 0 ? vk::SamplerAddressMode::eClampToEdge
+                                  : vk::SamplerAddressMode::eRepeat;
+        };
+        g_samplers[i] = d.device
+                            .createSampler(
+                                {
+                                    .magFilter = vk::Filter::eLinear,
+                                    .minFilter = vk::Filter::eLinear,
+                                    .mipmapMode = vk::SamplerMipmapMode::eLinear,
+                                    .addressModeU = mode(1),
+                                    .addressModeV = mode(2),
+                                    .addressModeW = vk::SamplerAddressMode::eRepeat,
+                                    .anisotropyEnable = VK_TRUE,
+                                    .maxAnisotropy = std::min(16.0f, limits.maxSamplerAnisotropy),
+                                    .maxLod = VK_LOD_CLAMP_NONE,
+                                },
+                                nullptr, dl)
+                            .value;
+        if (!g_samplers[i]) {
+            return false;
+        }
+        samplers[i] = {.sampler = g_samplers[i]};
+    }
     const vk::WriteDescriptorSet write{
         .dstSet = g_set,
         .dstBinding = 1,
-        .descriptorCount = 1,
+        .descriptorCount = static_cast<u32>(samplers.size()),
         .descriptorType = vk::DescriptorType::eSampler,
-        .pImageInfo = &sampler_info,
+        .pImageInfo = samplers.data(),
     };
     d.device.updateDescriptorSets(write, {}, dl);
-    return static_cast<bool>(g_sampler);
+    return true;
 }
 
 // Records the clear of the white texture, which every descriptor without a texture shows.
@@ -921,6 +933,18 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 
 u32 Find(u64 texture) {
     return Resident(Read<u32>(texture + TextureSerial));
+}
+
+u32 FindMap(u64 texture, u64 frame) {
+    u32 descriptor = Find(texture);
+    if (descriptor == 0) {
+        descriptor = FindRuntime(texture, frame);
+    }
+    // The S#'s clamp_x and clamp_y, 0 to repeat.
+    const u32 modes = Read<u32>(texture + TextureSampler) & 0x3f;
+    return descriptor == 0 ? 0
+                           : descriptor | ((modes & 7) != 0 ? 1u << 30 : 0u) |
+                                 ((modes >> 3) != 0 ? 1u << 31 : 0u);
 }
 
 u32 FindQueued(u64 texture) {

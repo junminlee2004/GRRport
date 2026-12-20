@@ -34,8 +34,7 @@
 // leaned view normal, faded in by how little it faces, plus the sun's highlight; alpha that facing.
 // G_BG_Mblend (0x1a) is lit as G_BG_Main, its texture mixed to a second by a mask, uncut.
 
-layout(set = 0, binding = 2) uniform texture2D textures[];
-layout(set = 0, binding = 1) uniform sampler linear_sampler;
+#include "textures.glsl"
 
 #define FRAME_SET 1
 #define FRAME_BINDING 0
@@ -237,7 +236,7 @@ vec4 Reflection() {
     const vec4 r1 = PixelRow(row + 1u, vec4(0.0));
     const uint descriptor = floatBitsToUint(PixelRow(row + 2u, vec4(0.0)).x);
     const vec2 at = (uv.x + r1.z) * r0.xy + (uv.y + r1.w) * r0.zw + r1.xy;
-    return texture(sampler2D(textures[nonuniformEXT(descriptor)], linear_sampler), at);
+    return texture(Map(descriptor), at);
 }
 
 // A character's colour (G_CH_Main_2_fso) from its texture's: a toon coordinate from the facing
@@ -295,18 +294,8 @@ vec3 EnemyCore(vec4 texel, bool highlighted) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec3 normal = normalize(world_normal);
     const vec3 view = normalize(frame.eye.xyz - world_position);
-    const uint ramp_index = material.z;
-    const ivec2 size =
-        textureSize(sampler2D(textures[nonuniformEXT(ramp_index)], linear_sampler), 0);
-    const float edge = 0.5 / float(size.x);
-    // Mip 0: the shared sampler repeats, so a filter footprint where u clamps at 1 would wrap to
-    // the ramp's bright start (dotted rings on the nevi heads).
-    const vec3 ramp = textureLod(sampler2D(textures[nonuniformEXT(ramp_index)], linear_sampler),
-                                 vec2(clamp(min(1.0, m0.x * (1.0 - dot(normal, view))), edge,
-                                            1.0 - edge),
-                                      0.5 / float(size.y)),
-                                 0.0)
-                          .rgb;
+    const vec3 ramp =
+        texture(Map(material.z), vec2(min(1.0, m0.x * (1.0 - dot(normal, view))), 0.0)).rgb;
     const vec3 mixed = mix(m0.y * ramp, texel.rgb, texel.a);
     if (!highlighted) {
         return mixed;
@@ -328,7 +317,7 @@ float Ease(float x) {
 // pattern, repeated over the screen by the light's ninth row, lets through.
 bool DitheredOut(vec4 fade) {
     const float pattern =
-        texture(sampler2D(textures[nonuniformEXT(frame.dither.x)], linear_sampler),
+        texture(Map(frame.dither.x),
                 gl_FragCoord.xy * frame.light[8].xy)
             .r;
     return fade.x < 1.0 && (fade.x < pattern ? fade.y : fade.z) <= 0.0;
@@ -350,7 +339,7 @@ vec4 GStone(bool blended) {
         discard;
     }
     const vec2 lean =
-        2.0 * texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), uv).xy -
+        2.0 * texture(Map(material.w), uv).xy -
         1.0;
     const vec3 normal = normalize(world_normal + m0.x * (lean.x * world_tangent +
                                                          lean.y * world_binormal));
@@ -360,23 +349,16 @@ vec4 GStone(bool blended) {
     const vec3 turned = world_normal.x * PixelRow(row, vec4(0.0)).xyz +
                         world_normal.y * PixelRow(row + 1u, vec4(0.0)).xyz +
                         world_normal.z * PixelRow(row + 2u, vec4(0.0)).xyz;
-    // The ramp's first row, clamped as the enemies' is (enemy.frag).
-    const ivec2 size =
-        textureSize(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), 0);
-    const float edge = 0.5 / float(size.x);
-    const vec3 ramp = textureLod(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler),
-                                 vec2(clamp(min(1.0, m0.w * (1.0 - facing)), edge, 1.0 - edge),
-                                      0.5 / float(size.y)),
-                                 0.0)
-                          .rgb;
+    const vec3 ramp =
+        texture(Map(material.y), vec2(min(1.0, m0.w * (1.0 - facing)), 0.0)).rgb;
     const vec3 lit = ramp * Ease((facing - m1.x) / (1.0 - m1.x)) * m1.y;
     if (blended) {
         return vec4(lit * m2.y, m2.y);
     }
     // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
-    const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, linear_sampler), 0));
+    const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, samplers[0]), 0));
     const vec2 at = gl_FragCoord.xy / scene_size + m1.z * (turned.xy + m0.x * lean);
-    const vec3 copy = min(textureLod(sampler2D(scene_copy, linear_sampler), at, 0.0).rgb, 10.0);
+    const vec3 copy = min(textureLod(sampler2D(scene_copy, samplers[0]), at, 0.0).rgb, 10.0);
     const vec3 from_sun = frame.light[5].xyz;
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
@@ -405,7 +387,7 @@ void main() {
                               PixelRow(3u, vec4(0.0)).xy
                         : uv;
     const vec4 base =
-        texture(sampler2D(textures[nonuniformEXT(texture_index)], linear_sampler), at);
+        texture(Map(texture_index), at);
     if ((flags & DrawContour) != 0u) {
         if (gl_FrontFacing || base.a < uintBitsToFloat(pixel.z)) {
             discard;
@@ -466,7 +448,7 @@ void main() {
     if (category == LambertCategory || category == LambertSkinCategory) {
         const vec4 m0 = PixelRow(0u, vec4(1.0));
         const vec3 texel =
-            texture(sampler2D(textures[nonuniformEXT(texture_index)], linear_sampler), uv * m0.w)
+            texture(Map(texture_index), uv * m0.w)
                 .rgb;
         const vec3 normal = normalize(world_normal);
         const vec3 view = normalize(world_position - frame.eye.xyz);
@@ -547,7 +529,7 @@ void main() {
     // character's row 4 x), lean the normal along the binormal and the tangent.
     if ((main_material || opaque) && (variant & VariantNormal) != 0u && material.w != 0u) {
         const vec2 lean =
-            (2.0 * texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), at).xy -
+            (2.0 * texture(Map(material.w), at).xy -
              1.0) *
             (opaque ? PixelRow(4u, vec4(0.0)).x : PixelRow(1u, vec4(0.0)).z);
         normal = normalize(normal + lean.x * world_binormal + lean.y * world_tangent);
@@ -588,18 +570,18 @@ void main() {
     vec3 tinted = surface * (opaque ? vec3(1.0) : PixelRow(0u, vec4(1.0)).rgb);
     if (vblend) {
         const vec3 second =
-            texture(sampler2D(textures[nonuniformEXT(material.z)], linear_sampler), uv1).rgb;
+            texture(Map(material.z), uv1).rgb;
         tinted = mix(second * PixelRow(1u, vec4(1.0)).rgb,
                      base.rgb * PixelRow(0u, vec4(1.0)).rgb, mixed);
     }
     // G_BG_Mblend: the second texture times the material's second colour, mixed in by the green
     // of the mask at the second coordinates.
     const float mask =
-        mblend ? texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), uv1).g
+        mblend ? texture(Map(material.w), uv1).g
                : 0.0;
     if (mblend) {
         const vec3 second =
-            texture(sampler2D(textures[nonuniformEXT(material.z)], linear_sampler), at).rgb;
+            texture(Map(material.z), at).rgb;
         tinted = mix(base.rgb * PixelRow(0u, vec4(1.0)).rgb, second * PixelRow(1u, vec4(1.0)).rgb,
                      mask);
     }
@@ -623,11 +605,11 @@ void main() {
             const vec4 m2 = PixelRow(2u, vec4(0.0));
             const float first_strength =
                 (variant & VblendSpecular) != 0u
-                    ? texture(sampler2D(textures[nonuniformEXT(material.w)], linear_sampler), at).g
+                    ? texture(Map(material.w), at).g
                     : m2.z;
             const float second_strength =
                 (variant & VblendSubSpecular) != 0u
-                    ? texture(sampler2D(textures[nonuniformEXT(pixel.z)], linear_sampler), at).g
+                    ? texture(Map(pixel.z), at).g
                     : m2.w;
             const vec2 powers =
                 towards > 0.0 ? vec2(pow(towards, m2.x), pow(towards, m2.y)) : vec2(0.0);
@@ -639,9 +621,9 @@ void main() {
             const vec4 m3 = PixelRow(3u, vec4(0.0));
             const uvec2 maps = floatBitsToUint(PixelRow(pixel.y - 1u, vec4(0.0)).xy);
             const float first_strength =
-                m3.z * texture(sampler2D(textures[nonuniformEXT(maps.x)], linear_sampler), at).g;
+                m3.z * texture(Map(maps.x), at).g;
             const float second_strength =
-                m3.w * texture(sampler2D(textures[nonuniformEXT(maps.y)], linear_sampler), at).g;
+                m3.w * texture(Map(maps.y), at).g;
             const vec2 powers =
                 towards > 0.0 ? vec2(pow(towards, m3.x), pow(towards, m3.y)) : vec2(0.0);
             highlight =
@@ -649,7 +631,7 @@ void main() {
         } else if ((variant & VariantSpecular) != 0u) {
             const vec4 m1 = PixelRow(1u, vec4(0.0));
             const float gloss =
-                texture(sampler2D(textures[nonuniformEXT(material.z)], linear_sampler), at).g;
+                texture(Map(material.z), at).g;
             highlight = sun * (m1.y * gloss * (towards > 0.0 ? pow(towards, m1.x) : 0.0));
         }
     }

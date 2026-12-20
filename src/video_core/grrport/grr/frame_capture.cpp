@@ -737,13 +737,13 @@ const MeshItemClass* FindClass(u64 item) {
 // The descriptor of the texture the item's class draws it with; 0, white, while there is none.
 u32 FindTexture(u64 item, const MeshItemClass& item_class) {
     const u64 texture = item_class.texture != 0 ? Read<u64>(item + item_class.texture) : 0;
-    return texture != 0 ? Textures::Find(texture) : 0;
+    return texture != 0 ? Textures::FindMap(texture, g_frame) : 0;
 }
 
 // The descriptor of the texture an item holds at offset; 0, white, while there is none.
 u32 FindTextureAt(u64 item, u64 offset) {
     const u64 texture = Read<u64>(item + offset);
-    return texture != 0 ? Textures::Find(texture) : 0;
+    return texture != 0 ? Textures::FindMap(texture, g_frame) : 0;
 }
 
 // The texture an item's pass binds to slot 1: its own for PassTextureCategories, else the one
@@ -753,7 +753,7 @@ u32 FindItemTexture(u64 item, u32 category, const MeshItemClass& item_class) {
         return FindTexture(item, item_class);
     }
     const u64 texture = Read<u64>(item + PassTexture);
-    return texture != 0 ? Textures::Find(texture) : 0;
+    return texture != 0 ? Textures::FindMap(texture, g_frame) : 0;
 }
 
 // What a draw adds to its queue category: flags, and a contour shell's push, colour and cut.
@@ -1628,7 +1628,7 @@ void CaptureReflection(Output& out, u64 address, u32 size, u64 texture, u32 shif
     for (u32 i = 0; i < ReflectionWords.size(); i++) {
         rows[i] = Read<u32>(address + (ReflectionWords[i] + shift) * 4ull);
     }
-    rows[8] = texture != 0 ? Textures::Find(texture) : 0;
+    rows[8] = texture != 0 ? Textures::FindMap(texture, g_frame) : 0;
     std::memcpy(out.pixel_rows + header.pixel_rows * 16ull, rows.data(), sizeof(rows));
     header.pixel_rows += Scene::ReflectionRows;
     pixel.count += Scene::ReflectionRows;
@@ -1885,7 +1885,7 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
                     reinterpret_cast<const void*>(address + vertex_rows[r] * 16ull), 16);
     }
     if (smoke) {
-        const u32 descriptor = normal_map != 0 ? Textures::Find(normal_map) : 0;
+        const u32 descriptor = normal_map != 0 ? Textures::FindMap(normal_map, g_frame) : 0;
         std::memcpy(rows + SmokeEyeRow * 16ull, &descriptor, sizeof(descriptor));
     }
     if (deform) {

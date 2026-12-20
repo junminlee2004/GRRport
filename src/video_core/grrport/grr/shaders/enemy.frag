@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #version 450
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
 
 // The enemies' pixel programs (G_EN_Main_fso, G_EN_Main_Blend_fso): the material's ramp texture
@@ -10,8 +11,7 @@
 // program's colour is times the item's alpha, which is its alpha. A contour shell's
 // (G_CH_Contour_fso, the enemies' too; Scene::DrawContour): its colour times its alpha, alpha 0.
 
-layout(set = 0, binding = 1) uniform sampler linear_sampler;
-layout(set = 0, binding = 2) uniform texture2D textures[];
+#include "textures.glsl"
 // The pixel constants of the frame's items (Scene::PixelOffset), an enemy's as Scene::EnemyRows.
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
@@ -46,15 +46,8 @@ void main() {
         return;
     }
     const float facing = dot(Unit(to_eye), Unit(normal));
-    // The ramp's first row between its end texels' centres at mip 0, as a sampler that clamps reads
-    // it (the shared sampler repeats: a wider footprint would wrap to the ramp's other end).
-    const ivec2 size =
-        textureSize(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), 0);
-    const float edge = 0.5 / float(size.x);
-    const vec2 at = vec2(clamp(min(scale.x * (1.0 - facing), 1.0), edge, 1.0 - edge),
-                         0.5 / float(size.y));
     const vec3 ramp =
-        textureLod(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at, 0.0).rgb;
+        texture(Map(material.y), vec2(min(1.0, scale.x * (1.0 - facing)), 0.0)).rgb;
     colour = (material.x & DrawBlend) != 0u ? vec4(ramp * scale.y, scale.y) : vec4(ramp, facing);
     mask = (material.x & 0xffu) == MarkedCategory ? EnemyMask : 0.0;
 }

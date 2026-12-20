@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #version 450
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
 
 // Kat's veins (G_CH_Vein_fso, DrawVein; rows as Scene::VeinRows): where the scene's mask holds a
@@ -27,8 +28,7 @@
 // that alpha is 0, or under the reference with the step (Discard); the colour times the colour
 // scale and the alpha.
 
-layout(set = 0, binding = 2) uniform texture2D textures[];
-layout(set = 0, binding = 1) uniform sampler linear_sampler;
+#include "textures.glsl"
 // The pixel constants of the frame's items (Scene::PixelOffset).
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
@@ -90,10 +90,10 @@ void DrawSmoke(uint programs, uint first) {
                                pixel_rows.rows[first + 10u].xy;
         const uint normal_map = floatBitsToUint(eye_row.x);
         const vec2 n =
-            texture(sampler2D(textures[nonuniformEXT(normal_map)], linear_sampler), normal_at).xy;
+            texture(Map(normal_map), normal_at).xy;
         at += constants.x * (n * 2.0 - 1.0);
     }
-    const vec4 texel = texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at);
+    const vec4 texel = texture(Map(material.y), at);
     const vec4 c = pixel_rows.rows[first + 6u] * colour;
     vec3 rgb = texel.rgb * c.rgb;
     float alpha = texel.a * c.a;
@@ -115,7 +115,7 @@ void DrawSmoke(uint programs, uint first) {
 // EnemyMask, 0.25, the game's stencil 2).
 void DrawVein(uint first, bool enemy) {
     const float mask =
-        texelFetch(sampler2D(scene_mask, linear_sampler), ivec2(gl_FragCoord.xy), 0).r;
+        texelFetch(sampler2D(scene_mask, samplers[0]), ivec2(gl_FragCoord.xy), 0).r;
     if (enemy ? abs(mask - 0.25) > 0.125 : mask <= 0.875) {
         discard;
     }
@@ -123,27 +123,27 @@ void DrawVein(uint first, bool enemy) {
     const vec4 v_row = pixel_rows.rows[first + 2u];
     const vec2 at = vec2(dot(u_row.xyw, vec3(uv, 1.0)), dot(v_row.xyw, vec3(uv, 1.0)));
     const vec3 rgb =
-        texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at).rgb;
+        texture(Map(material.y), at).rgb;
     const float alpha =
-        texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), uv).a;
+        texture(Map(material.y), uv).a;
     target = vec4(rgb * pixel_rows.rows[first].rgb * alpha, 1.0);
 }
 
 // The scene's copy at a place on the screen, the edge's texels past it.
 vec3 Copy(vec2 at) {
-    const vec2 edge = 0.5 / vec2(textureSize(sampler2D(scene_copy, linear_sampler), 0));
-    return textureLod(sampler2D(scene_copy, linear_sampler), clamp(at, edge, 1.0 - edge), 0.0).rgb;
+    const vec2 edge = 0.5 / vec2(textureSize(sampler2D(scene_copy, samplers[0]), 0));
+    return textureLod(sampler2D(scene_copy, samplers[0]), clamp(at, edge, 1.0 - edge), 0.0).rgb;
 }
 
 void DrawDistortion(uint first) {
     const vec4 u_row = pixel_rows.rows[first + 1u];
     const vec4 v_row = pixel_rows.rows[first + 2u];
     const vec2 at = vec2(dot(u_row.xyw, vec3(uv, 1.0)), dot(v_row.xyw, vec3(uv, 1.0)));
-    const vec4 map = texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at);
+    const vec4 map = texture(Map(material.y), at);
     const vec2 push = 0.5 * pixel_rows.rows[first].x * (16.0 / 9.0) * (1.0 - 2.0 * map.rg);
     // The game divides by its 1920 by 1080 target: the mask is the scene's size.
     const vec2 once = gl_FragCoord.xy /
-                      vec2(textureSize(sampler2D(scene_mask, linear_sampler), 0)) + push;
+                      vec2(textureSize(sampler2D(scene_mask, samplers[0]), 0)) + push;
     const vec4 c = pixel_rows.rows[first + 3u] * colour;
     target = vec4(0.5 * (Copy(once) + Copy(once + push)) * c.rgb, map.a * c.a);
 }
@@ -175,7 +175,7 @@ void main() {
     if ((programs & Tex) != 0u) {
         const vec2 at = uv.x * pixel_rows.rows[first + 1u].xy +
                         uv.y * pixel_rows.rows[first + 2u].xy + pixel_rows.rows[first + 3u].xy;
-        c *= texture(sampler2D(textures[nonuniformEXT(material.y)], linear_sampler), at);
+        c *= texture(Map(material.y), at);
     }
     float alpha = c.a;
     if ((programs & Fresnel) != 0u) {
