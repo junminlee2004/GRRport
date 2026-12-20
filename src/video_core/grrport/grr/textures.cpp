@@ -411,8 +411,8 @@ u32 Queued(u32 serial) {
 }
 
 // Queues a copy of a run-time texture's data under a serial of its own, which it returns; 0 when
-// it found no handle or table entry.
-u32 Copy(const Layout& layout, u64 data) {
+// it found no handle or table entry. A first one goes before the jobs that wait.
+u32 Copy(const Layout& layout, u64 data, bool first = false) {
     Job job{
         .layout = layout,
         .data = std::vector<u8>(layout.size),
@@ -435,7 +435,7 @@ u32 Copy(const Layout& layout, u64 data) {
         if (g_table.Insert(Entry(serial, job.handle))) {
             job.serial = serial;
             g_job_bytes += job.data.size();
-            g_jobs.push_back(std::move(job));
+            g_jobs.insert(first ? g_jobs.begin() : g_jobs.end(), std::move(job));
             g_counts.runtime_copies++;
             return serial;
         }
@@ -1025,9 +1025,12 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
     const auto copy = [](u64 plane) {
         const auto sharp = Read<AmdGpu::Image>(plane + TextureSharp);
         Layout layout{};
-        return Describe(sharp, layout) == Kind::Converted ? Copy(layout, sharp.Address()) : 0u;
+        return Describe(sharp, layout) == Kind::Converted ? Copy(layout, sharp.Address(), true)
+                                                          : 0u;
     };
-    auto frame = std::make_shared<MovieFrame>(copy(chroma), copy(luma), crop);
+    // The last queued uploads first (Copy): chroma's before luma's.
+    const u32 luma_copy = copy(luma);
+    auto frame = std::make_shared<MovieFrame>(copy(chroma), luma_copy, crop);
     const u32 owner = Read<u32>(chroma + TextureSerial);
     const u32 serial = Read<u32>(picture + TextureSerial);
     std::scoped_lock lock{g_picture_mutex};
@@ -1049,14 +1052,16 @@ MoviePlanes FindMovie(u64 texture) {
     if (it == g_pictures.end() || it->second.frames.empty()) {
         return {};
     }
-    const MovieFrame* const shown = it->second.Show();
-    const MovieFrame& frame = shown != nullptr ? *shown : *it->second.frames.back();
-    const u32 chroma = Queued(frame.chroma);
-    const u32 luma = Queued(frame.luma);
-    if (chroma == 0 || luma == 0) {
-        return {};
+    it->second.Show();
+    const auto& frames = it->second.frames;
+    for (size_t i = frames.size(); i-- > 0;) {
+        const u32 chroma = Queued(frames[i]->chroma);
+        const u32 luma = Queued(frames[i]->luma);
+        if (chroma != 0 && luma != 0) {
+            return {chroma, luma, frames[i]->crop, !frames[i]->Shown()};
+        }
     }
-    return {chroma, luma, frame.crop, shown == nullptr};
+    return {};
 }
 
 bool Create(const Device& device, Memory& memory, u32 slots) {

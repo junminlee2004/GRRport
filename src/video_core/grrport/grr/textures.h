@@ -60,8 +60,8 @@ bool Uploaded(u32 descriptor);
 void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop);
 
 /// Draw thread, for the 2D pass's draws: the descriptors of the planes of the movie's frame the
-/// texture object at texture shows, the last resident one or else the last queued, and its crop;
-/// zeros for others. Luma's upload follows chroma's.
+/// texture object at texture shows, the last one taken, and its crop; zeros for others. Luma's
+/// upload follows chroma's, before the frame's draws when it is queued.
 struct MoviePlanes {
     u32 chroma = 0;
     u32 luma = 0;
