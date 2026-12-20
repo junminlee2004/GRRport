@@ -29,8 +29,9 @@ const uint CompositeTone = 4u;
 const uint CompositeExposure = 8u;
 const uint CompositeCorrection = 0x10u;
 
+// The game leaves this texture's sampler repeating: past the edge lies the other side.
 float Alpha(ivec2 pixel) {
-    return clamp(texelFetch(scene, min(pixel, textureSize(scene, 0) - 1), 0).a, 0.0, 1.0);
+    return clamp(texelFetch(scene, pixel % textureSize(scene, 0), 0).a, 0.0, 1.0);
 }
 
 vec3 ToSrgb(vec3 linear) {
