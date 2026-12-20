@@ -1652,6 +1652,13 @@ bool Thread::CreateShadows() {
             .descriptorCount = 1,
             .stageFlags = vk::ShaderStageFlagBits::eFragment,
         },
+        // The frame's draws, whose matrices the characters' geometry programs read.
+        vk::DescriptorSetLayoutBinding{
+            .binding = 6,
+            .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
+            .descriptorCount = 1,
+            .stageFlags = every_stage,
+        },
     };
     frame_set_layout =
         d.device
@@ -1662,7 +1669,7 @@ bool Thread::CreateShadows() {
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
         vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 3},
         vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 2},
     };
     frame_pool = d.device
@@ -1702,6 +1709,8 @@ void Thread::WriteRingDescriptors() {
     const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
     const vk::DescriptorBufferInfo bones_info{ring.buffer, 0, ring_layout.size.bone_rows * 16ull};
     const vk::DescriptorBufferInfo pixel_info{ring.buffer, 0, ring_layout.size.pixel_rows * 16ull};
+    const vk::DescriptorBufferInfo draws_info{ring.buffer, 0,
+                                              ring_layout.size.draws * sizeof(Scene::Draw)};
     const auto buffer = [](vk::DescriptorSet set, u32 binding, vk::DescriptorType type,
                            const vk::DescriptorBufferInfo& info) {
         return vk::WriteDescriptorSet{.dstSet = set,
@@ -1715,6 +1724,7 @@ void Thread::WriteRingDescriptors() {
         buffer(frame_set, 0, Type::eUniformBufferDynamic, frame_info),
         buffer(frame_set, 2, Type::eStorageBufferDynamic, bones_info),
         buffer(frame_set, 3, Type::eStorageBufferDynamic, pixel_info),
+        buffer(frame_set, 6, Type::eStorageBufferDynamic, draws_info),
         buffer(composite_set, 2, Type::eUniformBufferDynamic, frame_info),
         buffer(sky_set, 3, Type::eUniformBufferDynamic, frame_info),
     };
@@ -1829,9 +1839,10 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
     const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + where.caster_draws};
     const std::array sets{Textures::Set(), frame_set};
-    const std::array<u32, 3> frame_offsets{static_cast<u32>(packet.offset + where.frame),
+    const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
                                            static_cast<u32>(packet.offset + where.bones),
-                                           static_cast<u32>(packet.offset + where.pixels)};
+                                           static_cast<u32>(packet.offset + where.pixels),
+                                           static_cast<u32>(packet.offset + where.draws)};
     for (u32 c = 0; c < header.cascades; c++) {
         // The mesh pass reads no layer of a cascade without casters.
         if (header.cascade_commands[c] == 0) {
@@ -2441,9 +2452,10 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     const auto& dl = d.dispatch;
     const Scene::Layout& where = packet.header->layout;
     const std::array sets{Textures::Set(), frame_set};
-    const std::array<u32, 3> frame_offsets{static_cast<u32>(packet.offset + where.frame),
+    const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
                                            static_cast<u32>(packet.offset + where.bones),
-                                           static_cast<u32>(packet.offset + where.pixels)};
+                                           static_cast<u32>(packet.offset + where.pixels),
+                                           static_cast<u32>(packet.offset + where.draws)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets, dl);
     const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
     const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + where.draws};

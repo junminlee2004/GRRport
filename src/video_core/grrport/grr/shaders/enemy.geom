@@ -45,14 +45,6 @@ void Emit(vec3 at, vec3 its_normal, vec3 eye) {
     EmitVertex();
 }
 
-// The middle of the edge from a to b, curved by the corners' normals.
-vec3 Middle(vec3 a, vec3 a_normal, vec3 b, vec3 b_normal, float curve) {
-    const vec3 edge = b - a;
-    const vec3 from_a = a + (edge - a_normal * dot(a_normal, edge)) * curve;
-    const vec3 to_b = b - (edge - b_normal * dot(b_normal, edge)) * curve;
-    return from_a + (to_b - from_a) * 0.5;
-}
-
 void main() {
     const uint row = vertex_material[0].z;
     const vec3 eye = pixel_rows.rows[row + 4u].xyz;
@@ -73,10 +65,9 @@ void main() {
         EndPrimitive();
         return;
     }
-    const float curve = 0.5 * terms.y;
-    const vec3 ab = Middle(a, an, b, bn, curve);
-    const vec3 bc = Middle(b, bn, c, cn, curve);
-    const vec3 ca = Middle(c, cn, a, an, curve);
+    const vec3 ab = Middle(a, an, b, bn, 1.0, terms.y);
+    const vec3 bc = Middle(b, bn, c, cn, 1.0, terms.y);
+    const vec3 ca = Middle(c, cn, a, an, 1.0, terms.y);
     const vec3 abn = an + (bn - an) * 0.5;
     const vec3 bcn = bn + (cn - bn) * 0.5;
     const vec3 can = cn + (an - cn) * 0.5;

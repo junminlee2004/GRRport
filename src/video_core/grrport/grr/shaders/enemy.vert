@@ -71,7 +71,7 @@ void main() {
     const vec4 eye = pixel_rows.rows[row + 4u];
     const vec4 terms = pixel_rows.rows[row + 5u];
     const vec2 at = origin.xy + down.xy * texcoord.y + across.xy * texcoord.x;
-    const vec3 moved =
+    precise vec3 moved =
         (2.0 * textureLod(Map(floatBitsToUint(terms.w)),
                           at, 0.0)
                    .xyz -
@@ -84,13 +84,15 @@ void main() {
         SkinWithNormal(posed, leaned, bone_index, bone_weight, draw.z, draw.w);
     }
     if ((draw.x & DrawContour) != 0u) {
-        posed += leaned * (moved.z * terms.x);
-        posed -= leaned * (dot(eye.xyz, posed) + eye.w);
+        precise vec3 pushed = posed + leaned * (terms.x * moved.z);
+        pushed = pushed - leaned * Across(eye, pushed);
+        posed = pushed;
     } else {
-        posed += leaned * (moved.z * eye.w);
+        precise vec3 pushed = posed + leaned * (eye.w * moved.z);
+        posed = pushed;
         leaned.xy += terms.x * eye.w * moved.xy;
     }
-    leaned *= inversesqrt(max(dot(leaned, leaned), 1e-37));
+    leaned = Unit(leaned);
     const mat4 world_view_proj =
         mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);
 #ifdef GEOMETRY

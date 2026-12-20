@@ -9,3 +9,24 @@ vec4 Transform(mat4 m, vec3 p) {
     sum = sum + m[0] * p.x;
     return sum;
 }
+
+// The middle of the edge from a to b as the game's geometry programs place it: each corner goes
+// half the curve along the edge, kept in the plane across its normal where flat_to is 1, and the
+// middle is between the two. Edges run from corner 0 to 1, 1 to 2 and 2 to 0.
+vec3 Middle(vec3 a, vec3 a_normal, vec3 b, vec3 b_normal, float flat_to, float curve) {
+    precise vec3 edge = b - a;
+    precise float off_a = edge.z * a_normal.z;
+    off_a = off_a + edge.y * a_normal.y;
+    off_a = off_a + edge.x * a_normal.x;
+    precise float off_b = edge.z * b_normal.z;
+    off_b = off_b + edge.y * b_normal.y;
+    off_b = off_b + edge.x * b_normal.x;
+    precise float half_curve = curve * 0.5;
+    precise vec3 from_a = edge - flat_to * (a_normal * off_a);
+    from_a = a + from_a * half_curve;
+    precise vec3 from_b = edge - flat_to * (b_normal * off_b);
+    from_b = b - from_b * half_curve;
+    precise vec3 middle = from_b - from_a;
+    middle = from_a + middle * 0.5;
+    return middle;
+}

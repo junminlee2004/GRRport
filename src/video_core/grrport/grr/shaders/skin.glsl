@@ -28,13 +28,35 @@ void Blend(uvec4 index, vec4 weight, uint first, uint count, precise out vec4 ro
     }
 }
 
-// The position p through a bone's rows, summed as the game's programs do.
-vec3 Place(vec4 row0, vec4 row1, vec4 row2, vec3 p) {
-    precise vec3 sum =
-        vec3(row0.x, row1.x, row2.x) * p.x + vec3(row0.y, row1.y, row2.y) * p.y;
-    sum = vec3(row0.z, row1.z, row2.z) * p.z + sum;
-    sum = vec3(row0.w, row1.w, row2.w) + sum;
+// The position p through a matrix's row, or its height over a plane, summed as the game's programs
+// do.
+float Across(vec4 row, vec3 p) {
+    precise float sum = row.x * p.x + row.y * p.y;
+    sum = row.z * p.z + sum;
+    sum = row.w + sum;
     return sum;
+}
+
+// The position p through a bone's rows.
+vec3 Place(vec4 row0, vec4 row1, vec4 row2, vec3 p) {
+    return vec3(Across(row0, p), Across(row1, p), Across(row2, p));
+}
+
+// The direction n through a bone's rows, summed as the game's programs do.
+vec3 Turn(vec4 row0, vec4 row1, vec4 row2, vec3 n) {
+    precise vec3 sum = vec3(row0.z, row1.z, row2.z) * n.z;
+    sum = sum + vec3(row0.y, row1.y, row2.y) * n.y;
+    sum = sum + vec3(row0.x, row1.x, row2.x) * n.x;
+    return sum;
+}
+
+// The normal n as a unit one, as the game's programs make it; none stays none.
+vec3 Unit(vec3 n) {
+    precise float square = n.z * n.z;
+    square = square + n.y * n.y;
+    square = square + n.x * n.x;
+    precise vec3 unit = n * inversesqrt(max(square, 1e-37));
+    return unit;
 }
 
 // The position p of a vertex that follows bone indices index by weight.
@@ -55,7 +77,7 @@ void SkinWithNormal(inout vec3 p, inout vec3 n, uvec4 index, vec4 weight, uint f
     vec4 row2;
     Blend(index, weight, first, count, row0, row1, row2);
     p = Place(row0, row1, row2, p);
-    n = vec3(dot(row0.xyz, n), dot(row1.xyz, n), dot(row2.xyz, n));
+    n = Turn(row0, row1, row2, n);
 }
 
 // The same with the tangent t and binormal b, which turn as the normal does.
@@ -66,7 +88,7 @@ void SkinWithFrame(inout vec3 p, inout vec3 n, inout vec3 t, inout vec3 b, uvec4
     vec4 row2;
     Blend(index, weight, first, count, row0, row1, row2);
     p = Place(row0, row1, row2, p);
-    n = vec3(dot(row0.xyz, n), dot(row1.xyz, n), dot(row2.xyz, n));
-    t = vec3(dot(row0.xyz, t), dot(row1.xyz, t), dot(row2.xyz, t));
-    b = vec3(dot(row0.xyz, b), dot(row1.xyz, b), dot(row2.xyz, b));
+    n = Turn(row0, row1, row2, n);
+    t = Turn(row0, row1, row2, t);
+    b = Turn(row0, row1, row2, b);
 }

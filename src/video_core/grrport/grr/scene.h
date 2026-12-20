@@ -428,7 +428,7 @@ constexpr u64 Align256(u64 value) {
 
 constexpr Layout MakeLayout(const Capacities& c) {
     Layout l{.size = c};
-    l.draws = MaxMarkers * sizeof(Marker);
+    l.draws = Align256(MaxMarkers * sizeof(Marker));
     l.commands = l.draws + u64{c.draws} * sizeof(Draw);
     l.frame = Align256(l.commands + u64{c.draws} * sizeof(DrawCommand));
     l.caster_draws = l.frame + 1024;

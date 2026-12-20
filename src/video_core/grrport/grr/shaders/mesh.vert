@@ -84,10 +84,8 @@ layout(location = 9) out vec4 shadow_point;
 // The vertex pushed out, its position's fourth value as w; its normal, the draw's curve as w.
 layout(location = 10) out vec4 model_position;
 layout(location = 11) out vec4 model_normal;
-// The normal in clip space, and a character's shadow box: the way to it and its corner.
-layout(location = 12) out vec4 clip_normal;
-layout(location = 13) flat out vec3 box_toward;
-layout(location = 14) flat out vec3 box_corner;
+// The draw, as an index into the frame's draws.
+layout(location = 12) flat out uint draw_index;
 #endif
 
 void main() {
@@ -106,23 +104,23 @@ void main() {
     }
     if ((draw.x & DrawContour) != 0u) {
         // Out by the depth past the plane, less the part of it between the two widths.
-        const float depth = -dot(contour_plane, vec4(posed, 1.0));
-        posed += normal * (depth - clamp(depth - uintBitsToFloat(contour.x), 0.0,
-                                         uintBitsToFloat(contour.y)));
+        const float depth = -Across(contour_plane, posed);
+        precise float out_by = depth - clamp(depth - uintBitsToFloat(contour.x), 0.0,
+                                             uintBitsToFloat(contour.y));
+        precise vec3 pushed = posed + normal * out_by;
+        posed = pushed;
     }
-    // The characters' vertex programs (G_CH_Main_2_Export_*_vso) make the normal a unit one.
-    if ((draw.x & DrawOpaque) != 0u && normal != vec3(0.0)) {
-        normal = normalize(normal);
+    // The characters' and the shells' vertex programs (G_CH_Main_2_Export_*_vso,
+    // G_CH_Contour_Export_*_vso) make the normal a unit one.
+    if ((draw.x & (DrawOpaque | DrawContour)) != 0u) {
+        normal = Unit(normal);
     }
     const vec3 toward = contour_plane.xyz;
     const vec3 corner = vec3(contour_plane.w, uintBitsToFloat(contour.xy));
 #ifdef GEOMETRY
     model_position = vec4(posed, vertex_normal.w);
     model_normal = vec4(normal, uintBitsToFloat(contour.w));
-    clip_normal = world_view_proj * vec4(normal, 0.0);
-    clip_normal.z = (clip_normal.z + clip_normal.w) * 0.5;
-    box_toward = toward;
-    box_corner = corner;
+    draw_index = gl_InstanceIndex;
 #endif
     vec4 clip = Transform(world_view_proj, posed);
     from_eye = (pc.clip_to_world * clip).xyz;
