@@ -940,6 +940,12 @@ u32 FindMap(u64 texture, u64 frame) {
     if (descriptor == 0) {
         descriptor = FindRuntime(texture, frame);
     }
+    if (descriptor == 0) {
+        // shortcut: a queued one past the smallest descriptor set stays white until its upload, as
+        // the set may not hold it yet; worth more once a scene holds that many textures.
+        const u32 queued = FindQueued(texture);
+        descriptor = queued < FirstDescriptors ? queued : 0;
+    }
     // The S#'s clamp_x and clamp_y, 0 to repeat.
     const u32 modes = Read<u32>(texture + TextureSampler) & 0x3f;
     return descriptor == 0 ? 0

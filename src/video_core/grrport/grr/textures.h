@@ -34,7 +34,8 @@ u32 Find(u64 texture);
 /// Draw thread: the same for a texture an item draws with, which the game samples as the texture's
 /// own S# says; its top two bits are set where that clamps the coordinates, u then v
 /// (shaders/textures.glsl), and clear where it repeats them. A run-time texture's (the materials'
-/// default maps are solid colours) is FindRuntime's; frame counts the scene's frames.
+/// default maps are solid colours) is FindRuntime's; one still queued is FindQueued's, white if the
+/// frame's Upload has no room for it. frame counts the scene's frames.
 u32 FindMap(u64 texture, u64 frame);
 
 /// Draw thread, for the 2D pass's draws: the descriptor of a texture the game built at run time,
