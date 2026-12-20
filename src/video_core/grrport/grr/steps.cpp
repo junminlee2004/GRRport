@@ -218,6 +218,21 @@ constexpr u64 ViewerDownStep = 0x1429c28;
 constexpr u64 One = 0x1429be8;
 constexpr size_t ViewerBytes = 1024;
 
+// FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
+// the buttons held (+0x7c), pressed (+0x80) and released (+0x84) since the last state, which the
+// comics, menus and moves take. A read without a new state counts itself at +0x1ac and keeps the
+// presses; states come every 4 ms, so above 250 fps one press counted in several frames. The
+// count's increment and reset, and the stores of the presses and releases.
+constexpr Hooks::Entry ReadPad{0x1239d80, 6, Hooks::FramePrologue};
+constexpr std::array PadSites{
+    Hooks::Entry{0x1239da9, 6, {0xff, 0x83, 0xac, 0x01, 0x00, 0x00}},
+    Hooks::Entry{0x1239e71, 10, {0xc7, 0x83, 0xac, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
+    Hooks::Entry{0x1239f04, 6, {0x89, 0x93, 0x80, 0x00, 0x00, 0x00}},
+    Hooks::Entry{0x1239f0f, 7, {0x44, 0x89, 0x8b, 0x84, 0x00, 0x00, 0x00}},
+};
+constexpr u64 PadEmptyReads = 0x1ac;
+constexpr u64 PadPressed = 0x80;
+
 // Where a constant is read: one float, or two for the instructions that take pairs.
 struct Slot {
     float* values;
@@ -281,6 +296,16 @@ void PS4_SYSV_ABI OnFrameRate(u32, const Hooks::Arguments*, u64) {
     g_held = held;
 }
 
+// A read without a new state presses and releases nothing.
+void PS4_SYSV_ABI OnReadPad(u32, const Hooks::Arguments* arguments, u64) {
+    u8* const pad = reinterpret_cast<u8*>(arguments->rdi);
+    s32 empty_reads;
+    std::memcpy(&empty_reads, pad + PadEmptyReads, sizeof(empty_reads));
+    if (empty_reads != 0) {
+        std::memset(pad + PadPressed, 0, 2 * sizeof(u32));
+    }
+}
+
 // The constant an instruction of Reads reads, or nullptr when it is not the expected code.
 const u8* Operand(const Read& read) {
     const u8* const site = At(read.address);
@@ -302,10 +327,12 @@ bool IsExpected() {
             return false;
         }
     }
-    for (const Hooks::Entry& site : ViewerSites) {
-        if (std::memcmp(At(site.address), site.bytes.data(), site.size) != 0) {
-            return false;
-        }
+    const auto matches = [](const Hooks::Entry& site) {
+        return std::memcmp(At(site.address), site.bytes.data(), site.size) == 0;
+    };
+    if (!std::ranges::all_of(ViewerSites, matches) || !matches(ReadPad) ||
+        !std::ranges::all_of(PadSites, matches)) {
+        return false;
     }
     return std::ranges::all_of(
         Counters, [](const Counter& counter) { return *At(counter.address) == counter.running; });
@@ -389,6 +416,10 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         g_slots.push_back({reinterpret_cast<float*>(At(place.address)), 1, place.constant});
     }
     ScaleViewer(c, capacity);
+    if (Hooks::ObserveReturn(module_base, ReadPad, c, capacity, &OnReadPad, 0) !=
+        Hooks::Result::Hooked) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no room for the pad hook");
+    }
     LOG_INFO(Render_Vulkan, "GRRport: {} frame steps follow the frame time",
              Reads.size() + Places.size() + Counters.size() + ViewerSites.size());
 }
