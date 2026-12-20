@@ -493,11 +493,9 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
             (((words[2] >> SamplerMagShift) & SamplerFilterMask) == 0 ? Scene::ScreenSamplerPoint
                                                                       : 0u);
     }
-    if ((pixel & Masked) != 0) {
-        const u32 slot = kind == Scene::ScreenPixelMap1 || kind == Scene::ScreenPixelText ? 1 : 0;
-        if (g_mask == 0 || SharpAddress(device, slot) != g_mask) {
-            return LostTexture;
-        }
+    // The comic binds its mask in slot 1 for every Masked program, with or without a texture in 0.
+    if ((pixel & Masked) != 0 && (g_mask == 0 || SharpAddress(device, 1) != g_mask)) {
+        return LostTexture;
     }
 
     const u64 skin_bytes = skinned ? u64{vertices} * SkinBytes : 0;
