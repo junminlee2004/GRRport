@@ -1036,7 +1036,7 @@ bool Thread::CreatePipelines() {
         vk::VertexInputAttributeDescription{
             .location = 8,
             .binding = 0,
-            .format = vk::Format::eR16G16B16A16Unorm,
+            .format = vk::Format::eR32G32B32A32Sfloat,
             .offset = offsetof(Meshes::Vertex, weights),
         },
         vk::VertexInputAttributeDescription{

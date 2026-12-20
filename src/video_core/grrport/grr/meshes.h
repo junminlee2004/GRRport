@@ -26,7 +26,7 @@ inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 
 /// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
-/// and their weights in 65535ths (zeros for other meshes), the first texture coordinates and the
+/// and their weights (zeros for other meshes), the first texture coordinates and the
 /// second (the first again for a mesh without them), the normal in half floats (zeros for a mesh
 /// without normals) and the position's fourth value (1 where its format has three; the
 /// characters' contour shells split a triangle's edge only where it is above 0), the colour in
@@ -38,13 +38,13 @@ struct Vertex {
     std::array<u8, 4> bones;
     std::array<float, 2> texcoord;
     std::array<float, 2> texcoord1;
-    std::array<u16, 4> weights;
+    std::array<float, 4> weights;
     std::array<u16, 4> normal;
     std::array<u8, 4> colour;
     std::array<u16, 4> tangent;
     std::array<u16, 4> binormal;
 };
-static_assert(sizeof(Vertex) == 68);
+static_assert(sizeof(Vertex) == 76);
 
 /// A float as a half float, rounded half up; too small for one, zero; too large, infinity.
 u16 ToHalf(float value);

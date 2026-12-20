@@ -256,10 +256,10 @@ bool SkinFormat(const Skin& skin) {
 // without weight may name any bone, as unused slots often hold -1. False when a weighted slot
 // names a bone outside 0 to 255.
 bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones,
-                    std::array<u16, 4>& weights) {
+                    std::array<float, 4>& weights) {
     if (v >= skin.weights.records || v >= skin.bones.records) {
         bones = {};
-        weights = {65535, 0, 0, 0};
+        weights = {1.0f, 0.0f, 0.0f, 0.0f};
         return true;
     }
     const auto w = Read<std::array<float, 4>>(skin.weights.base + u64{v} * skin.weights.stride);
@@ -269,7 +269,7 @@ bool ReadVertexSkin(const Skin& skin, u32 v, std::array<u8, 4>& bones,
         const bool weighted = w[i] > 0.0f;
         ok &= !weighted || (b[i] >= 0 && b[i] <= 255);
         bones[i] = weighted ? static_cast<u8>(std::clamp<s32>(b[i], 0, 255)) : u8{0};
-        weights[i] = static_cast<u16>(std::clamp(w[i], 0.0f, 1.0f) * 65535.0f + 0.5f);
+        weights[i] = weighted ? w[i] : 0.0f;
     }
     return ok;
 }
@@ -545,7 +545,7 @@ void Register(u64 mesh) {
         if (skinned && !ReadVertexSkin(skin, v, vertex.bones, vertex.weights)) {
             no_skin[v] = 1;
             vertex.bones = {};
-            vertex.weights = {65535, 0, 0, 0};
+            vertex.weights = {1.0f, 0.0f, 0.0f, 0.0f};
         }
         std::memcpy(out, &vertex, sizeof(vertex));
         out += sizeof(vertex);
