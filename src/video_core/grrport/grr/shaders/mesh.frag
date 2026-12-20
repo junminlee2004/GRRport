@@ -141,6 +141,12 @@ vec3 CategoryColour(uint category) {
     return clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
 }
 
+// One compared lookup in the shadow map, which has one level, by zero gradients: Intel's driver can
+// lose the device on an implicit level inside a branch taken by the pixel, as the cascade's is.
+float ShadowTap(vec4 at) {
+    return textureGrad(shadow_map, at, vec2(0.0), vec2(0.0));
+}
+
 // A cascade's four taps of the shadow at its coordinates s (Shadow): its
 // texture coordinates by its scale and offset, the depth s.z on its layer; around them four
 // texels apart by half and one and a half texels, a pattern that moves with each pixel's parity;
@@ -153,7 +159,7 @@ float CascadeTaps(float layer, vec4 s, bool one) {
     const vec4 crop = frame.cascade_texture[c];
     const vec2 at = s.xy * crop.xy + crop.zw;
     if (one) {
-        return texture(shadow_map, vec4(at, layer, s.z));
+        return ShadowTap(vec4(at, layer, s.z));
     }
     const vec2 texel = frame.cascade_texel[c].xy;
     const bvec2 odd = greaterThan(fract(gl_FragCoord.xy * 0.5), vec2(0.35));
@@ -164,7 +170,7 @@ float CascadeTaps(float layer, vec4 s, bool one) {
     float lit = 0.0;
     for (int i = 0; i < 4; i++) {
         const vec2 offset = vec2(x[i & 1], y[i >> 1]) * texel;
-        lit += texture(shadow_map, vec4(at + offset, layer, s.z));
+        lit += ShadowTap(vec4(at + offset, layer, s.z));
     }
     return 0.25 * lit;
 }
@@ -184,7 +190,7 @@ float Shadow(bool one) {
         if ((frame.cascades_with_casters & 1u) == 0u) {
             return 1.0;
         }
-        return texture(shadow_map, vec4(s.xy / s.w, 0.0, s.z / s.w));
+        return ShadowTap(vec4(s.xy / s.w, 0.0, s.z / s.w));
     }
     const vec4 split = frame.shadow_split;
     const float near = clamp((s.w + split.x) * split.y, 0.0, 1.0);
