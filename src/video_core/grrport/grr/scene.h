@@ -535,11 +535,13 @@ struct Header {
     /// The commands drawn with pipelines of their own: the sky (category 0x27), into the sky's own
     /// target; the background's stand-ins (0x41), into alpha and depth only; the clouds (0x44),
     /// blended over the scene after the sky pass; the occluders (0x3d), into depth only before
-    /// the rest; and their commands not next to the others of their kind, drawn as the rest.
+    /// the rest; the gravity stones (0x30), after the ambient occlusion, which they neither cast
+    /// nor take; and their commands not next to the others of their kind, drawn as the rest.
     CommandRange sky;
     CommandRange dummies;
     CommandRange clouds;
     CommandRange occluders;
+    CommandRange stones;
     /// Kat's veins (G_CH_Vein, category 0x18), drawn as effects of VeinEffectState after the
     /// depth of field, before the effect list after the transparents.
     CommandRange veins;

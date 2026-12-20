@@ -341,10 +341,8 @@ bool DitheredOut(vec4 fade) {
 // strength and power, the ramp's reach; m1: where the ramp fades in, its scale, the copy's push,
 // where the copy fades in; m2.x the copy's scale; m3 the dither cut), then the view's turn
 // (Scene::GStoneViewRows). The ramp is the draw's texture, the normal map contour colour's second
-// word. shortcut: the game draws no stone in a frame after one without a copy of the scene; this
-// draws them with the copy it holds (black before the first), one frame at most. Alpha is the
-// facing. The blended stones (0x31, G_BG_GStone_Blend_fso) draw the ramp's term alone, times m2.y,
-// which is their alpha.
+// word. Alpha is the facing. The blended stones (0x31, G_BG_GStone_Blend_fso) draw the ramp's term
+// alone, times m2.y, which is their alpha.
 vec4 GStone(bool blended) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec4 m1 = PixelRow(1u, vec4(0.0));

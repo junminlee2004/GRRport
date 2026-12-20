@@ -389,6 +389,9 @@ private:
     // frame's first items.
     std::array<vk::Pipeline, 2 * EffectTests> distortions{};
     vk::RenderPass overlay_resume_pass;
+    // The gravity stones (Scene::Header::stones), over the scene before its fog, and their pass.
+    vk::RenderPass stone_pass;
+    vk::Pipeline stones;
     Image scene_copy;
     bool scene_copy_cleared = false;
     bool scene_copy_valid = false;
@@ -626,6 +629,11 @@ bool Thread::CreateRenderPass() {
     split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
     overlay_resume_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
+    // The gravity stones, into the colour and the depth the fog's pass takes next.
+    split = overlay_attachments;
+    split[0].finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
+    split[1].finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    stone_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
     // The screen's target as the anti-aliasing or the composite left it, and the scene's depth as
     // the pass over the scene left it.
     split = overlay_attachments;
@@ -721,7 +729,7 @@ bool Thread::CreateRenderPass() {
     return result == vk::Result::eSuccess && fog_result == vk::Result::eSuccess &&
            overlay_result == vk::Result::eSuccess && window_result == vk::Result::eSuccess &&
            post_result == vk::Result::eSuccess && overlay_first_pass && overlay_second_pass &&
-           overlay_resume_pass && late_pass;
+           overlay_resume_pass && stone_pass && late_pass;
 }
 
 // A pass that draws one target of the bloom's format, cleared, kept from the frames before (load,
@@ -1165,6 +1173,9 @@ bool Thread::CreatePipelines() {
                                  : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
                                                   vk::PrimitiveTopology::eTriangleList, Pass::Scene,
                                                   &enemy_states);
+    // The gravity stones in the same states (FUN_006747f0), over the scene.
+    stones = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                            vk::PrimitiveTopology::eTriangleList, Pass::Over, &enemy_states);
     PipelineStates enemy_contour_states = enemy_states;
     enemy_contour_states.cull = vk::CullModeFlagBits::eFront;
     enemy_contours = d.geometry_shaders
@@ -1180,7 +1191,7 @@ bool Thread::CreatePipelines() {
                  "the meshes hold them, not split in four, and their contour shells and the "
                  "characters' keep the triangles the game's geometry programs leave out");
     }
-    if (!sky_meshes || !blended || !glasses || !enemies || !enemy_contours) {
+    if (!sky_meshes || !blended || !glasses || !stones || !enemies || !enemy_contours) {
         return false;
     }
     for (u32 i = 0; i < EffectPipelines; i++) {
@@ -2513,10 +2524,11 @@ void Thread::RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     cmd.endRenderPass(dl);
 }
 
-// Over the scene after its opaque draws, as FUN_00428de0 goes on: the sky pass (FUN_006759f0),
-// the fog and the ink contours' fade, or the sky behind the scene's depth; then the clouds
-// (FUN_006769c0), and the effect lists after the clouds, the transparents and the distortion,
-// each run of effects of one state with its pipeline.
+// Over the scene after its opaque draws and its ambient occlusion, as FUN_00428de0 goes on: the
+// gravity stones (FUN_006747f0); the sky pass (FUN_006759f0), the fog and the ink contours' fade,
+// or the sky behind the scene's depth; then the clouds (FUN_006769c0), and the effect lists after
+// the clouds, the transparents and the distortion, each run of effects of one state with its
+// pipeline.
 void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                            const Constants& constants) {
     const auto& dl = d.dispatch;
@@ -2548,6 +2560,15 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
         cmd.draw(3, 1, 0, 0, dl);
     };
+    const Scene::CommandRange stone_commands = Within(header, header.stones);
+    // None after a frame that made no copy of the scene, as the game.
+    if (stone_commands.count != 0 && scene_copy_valid) {
+        begin(stone_pass, overlay_framebuffer);
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, stones, dl);
+        BindMeshes(cmd, packet, constants);
+        DrawCommands(cmd, packet, stone_commands);
+        cmd.endRenderPass(dl);
+    }
     if (fog) {
         begin(fog_pass, fog_framebuffer);
         draw_sky(sky_fog);
@@ -2804,8 +2825,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        std::array<Apart, 15 + Distortions * Scene::EffectDepthModes> apart{{
+        std::array<Apart, 16 + Distortions * Scene::EffectDepthModes> apart{{
             {occluder_commands, {}},
+            {Within(header, header.stones), {}},
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
@@ -2821,7 +2843,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.characters[1]), split_meshes},
             {Within(header, header.characters[2]), split_meshes},
         }};
-        size_t next_apart = 15;
+        size_t next_apart = 16;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};

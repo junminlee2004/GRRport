@@ -1077,6 +1077,7 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
         (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
         (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
+        (category == GStoneCategory && !Extend(header.stones, header.commands)) ||
         (category == ContourCategory && !Extend(header.contours, header.commands)) ||
         (category == EnemyCoreCategory && !Extend(header.cores, header.commands))) {
         header.scattered_commands++;
