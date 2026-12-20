@@ -2463,8 +2463,8 @@ void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet
 }
 
 // The sky (category 0x27) over its own target, without depth, in the order of the queue, as the
-// bloom pass draws it (FUN_00670e20); a frame without sky items keeps the sky drawn last. The game
-// draws it at the end of a frame for the next; this draws it before the frame's sky pass.
+// bloom pass draws it (FUN_00670e20) for the next frame, whose camera the items already have; a
+// frame without sky items keeps the sky drawn last.
 void Thread::RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                              const Constants& constants) {
     const auto& dl = d.dispatch;
@@ -2745,7 +2745,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     }
     const vk::Extent2D extent = swapchain->Extent();
     const Constants constants{.matrix = header.clip_to_world, .eye = header.eye};
-    RecordSkyTarget(cmd, packet, constants);
+    if (!sky_cleared) {
+        RecordSkyTarget(cmd, packet, constants);
+    }
     // The game's clear colour, alpha 0 as its clear pass writes; no character.
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{
@@ -2845,6 +2847,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     cmd.endRenderPass(dl);
     Ssao::Record(cmd, header, fog_framebuffer);
     RecordOverlay(cmd, packet, constants);
+    RecordSkyTarget(cmd, packet, constants);
     RecordBloom(cmd, slot_index, packet);
     RecordComposite(cmd, packet);
     RecordLate(cmd, packet, constants);
