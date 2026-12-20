@@ -388,8 +388,11 @@ constexpr std::array<EnemyLayout, 5> EnemyLayouts{{
 }};
 // The enemies' shadow casters (G_EN_Main_Shadow_vso, class 0x1ac74f0, category 0x25: the shadow
 // pass draws them into every cascade, FUN_012d6750): World x the light's view-projection
-// (LightViewProj) at their constants' start (FUN_012564c0), the cascade's crop then applied.
+// (LightViewProj) at their constants' start (FUN_012564c0), the cascade's crop then applied. Their
+// displacement map, its coordinates' transform (rows 4, 5 and 7) and scale (row 8's w) are the
+// bodies'.
 constexpr u32 EnemyCasters = 0x25;
+constexpr u64 EnemyCasterMap = 0x78;
 // The pattern the Dither programs sample by the pixel (slot 6, FUN_00448a80 and the like).
 constexpr u64 DitherPattern = 0x2ce8;
 constexpr u32 MainNormal = 2;
@@ -1277,7 +1280,7 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
                    u64 overflow, const Inverse* light) {
     Scene::Header& header = out.header;
     const bool vegetation = category == VegetationCasters;
-    // An enemy's caster goes into every cascade, and without its body's displacement here.
+    // An enemy's caster goes into every cascade.
     const u32 mask =
         (category == EnemyCasters ? ~0u
                                   : Read<u32>(item + (vegetation ? VegetationMask : CasterMask))) &
@@ -1326,6 +1329,15 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
             .bone_count = bones.count,
             .contour_colour = {std::bit_cast<u32>(cut[0]), 0},
         };
+        if (category == EnemyCasters && size >= 9 * 16) {
+            const auto across = Read<std::array<float, 2>>(address + 4 * 16);
+            const auto down = Read<std::array<float, 2>>(address + 5 * 16);
+            draw.contour_plane = {across[0], across[1], down[0], down[1]};
+            draw.contour_width = Read<float>(address + 7 * 16);
+            draw.contour_range = Read<float>(address + 7 * 16 + 4);
+            draw.contour_cut = Read<float>(address + 8 * 16 + 12);
+            draw.contour_colour[1] = FindTextureAt(item, EnemyCasterMap);
+        }
         if (vegetation && Read<u8>(item + VegetationWind) != 0) {
             const u64 record = address + VegetationHeader + n * stride;
             draw.category |= Scene::DrawWind;
