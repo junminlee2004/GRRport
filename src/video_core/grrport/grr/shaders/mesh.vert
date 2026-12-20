@@ -4,18 +4,18 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// A mesh of the game drawn with its item's World * ViewProj; the world position, for the face
-// normal, comes back through the inverse of the camera's view-projection. A contour shell is first
+// A mesh of the game drawn with its item's World * ViewProj; its world position less the eye's
+// comes back from the clip position's x, y and w. A contour shell is first
 // pushed out along its normals as the game's contour vertex shaders do (G_CH_Contour_Export_vso,
 // G_CH_Contour_Export_Skin_vso). A sky or cloud draw goes at its fixed depth k, as the game's
 // G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it. A leaf may bend
-// in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a contour shell's geometry program
-// (contour.geom) also takes the vertex in the mesh's space.
+// in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a character's, its contour shell's or an enemy
+// core's geometry program (contour.geom) also takes the vertex in the mesh's space.
 
 layout(push_constant) uniform Constants {
-    // The inverse of the game's view-projection in its order: rows load as columns, as the
-    // per-draw World * ViewProj does below.
-    mat4 inverse_view_proj;
+    // Scene::Header::clip_to_world, in the game's order: rows load as columns, as the per-draw
+    // World * ViewProj does below.
+    mat4 clip_to_world;
     vec4 eye;
     uint kind;
 } pc;
@@ -60,7 +60,10 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 
 #include "wind.glsl"
 
-layout(location = 0) out vec3 world_position;
+#include "slide.glsl"
+
+// The world position less the eye's.
+layout(location = 0) out vec3 from_eye;
 layout(location = 1) out vec2 uv;
 // The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
 // half floats.
@@ -77,7 +80,11 @@ layout(location = 8) out vec4 colour;
 // The vertex pushed out, its position's fourth value as w; its normal, the draw's curve as w.
 layout(location = 9) out vec4 model_position;
 layout(location = 10) out vec4 model_normal;
-layout(location = 11) flat out mat4 vertex_world_view_proj;
+// The normal in clip space, and a character's shadow box: the way to it and its corner less the
+// eye.
+layout(location = 11) out vec4 clip_normal;
+layout(location = 12) flat out vec3 box_toward;
+layout(location = 13) flat out vec3 box_corner;
 #endif
 
 void main() {
@@ -100,51 +107,45 @@ void main() {
         posed += normal * (depth - clamp(depth - uintBitsToFloat(contour.x), 0.0,
                                          uintBitsToFloat(contour.y)));
     }
+    // The characters' vertex programs (G_CH_Main_2_Export_*_vso) make the normal a unit one.
+    if ((draw.x & DrawOpaque) != 0u && normal != vec3(0.0)) {
+        normal = normalize(normal);
+    }
+    const vec3 toward = contour_plane.xyz;
+    const vec3 corner = vec3(contour_plane.w, uintBitsToFloat(contour.xy)) - pc.eye.xyz;
 #ifdef GEOMETRY
     model_position = vec4(posed, vertex_normal.w);
     model_normal = vec4(normal, uintBitsToFloat(contour.w));
-    vertex_world_view_proj = world_view_proj;
+    clip_normal = world_view_proj * vec4(normal, 0.0);
+    clip_normal.z = (clip_normal.z + clip_normal.w) * 0.5;
+    box_toward = toward;
+    box_corner = corner;
 #endif
     vec4 clip = world_view_proj * vec4(posed, 1.0);
-    const vec4 world = pc.inverse_view_proj * clip;
-    world_position = world.xyz / world.w;
+    from_eye = (pc.clip_to_world * clip).xyz;
     uv = texcoord.xy;
     uv1 = texcoord.zw;
     colour = vertex_colour;
     // A character's shadow lookup point, as its geometry program (G_CH_Main_2_gso) makes it: slid
-    // along its row 12 to the first face of the box at row 13 it reaches, so the character does
-    // not shadow itself. Out through colour, which a character's pixel program does not take.
+    // along its row 12 to the box at row 13. Out less the eye through colour, which a character's
+    // pixel program does not take.
     if ((draw.x & DrawOpaque) != 0u) {
-        const vec3 toward = contour_plane.xyz;
-        const vec3 t =
-            (vec3(contour_plane.w, uintBitsToFloat(contour.xy)) - world_position) / toward;
-        colour = vec4(all(notEqual(toward, vec3(0.0)))
-                          ? world_position + toward * min(min(t.x, t.y), t.z)
-                          : world_position,
-                      1.0);
+        colour = vec4(Slide(from_eye, toward, corner), 1.0);
     }
     // A ShadowCast leaf's (G_BG_Leaf_ShadowCast_*_vso) the same way, along its record's third row
-    // to the box at its fourth (Scene::LeafSlide); an axis the row does not move along has no face.
+    // to the box at its fourth (Scene::LeafSlide).
     if ((draw.x & DrawLeaf) != 0u && ((draw.x >> DrawVariantShift) & LeafSlide) != 0u) {
-        const vec3 toward = pixel_rows.rows[draw_pixel.z].xyz;
-        const vec3 corner = pixel_rows.rows[draw_pixel.z + 1u].xyz;
-        float t = 3.0e38;
-        for (int i = 0; i < 3; i++) {
-            if (toward[i] != 0.0) {
-                t = min(t, (corner[i] - world_position[i]) / toward[i]);
-            }
-        }
-        colour = vec4(any(notEqual(toward, vec3(0.0))) ? world_position + toward * t
-                                                       : world_position,
+        colour = vec4(Slide(from_eye, pixel_rows.rows[draw_pixel.z].xyz,
+                            pixel_rows.rows[draw_pixel.z + 1u].xyz - pc.eye.xyz),
                       1.0);
     }
-    world_tangent = (pc.inverse_view_proj * (world_view_proj * vec4(tangent, 0.0))).xyz;
-    world_binormal = (pc.inverse_view_proj * (world_view_proj * vec4(binormal, 0.0))).xyz;
+    world_tangent = (pc.clip_to_world * (world_view_proj * vec4(tangent, 0.0))).xyz;
+    world_binormal = (pc.clip_to_world * (world_view_proj * vec4(binormal, 0.0))).xyz;
     material = uvec4(draw.xy, draw_pixel.zw);
     pixel = uvec3(draw_pixel.xy, contour.z);
-    // World * ViewProj, then the inverse of the view-projection, turns a direction as World does.
+    // World * ViewProj, then the way back from clip space, turns a direction as World does.
     world_normal = dot(normal, normal) > 0.0
-                       ? (pc.inverse_view_proj * (world_view_proj * vec4(normal, 0.0))).xyz
+                       ? (pc.clip_to_world * (world_view_proj * vec4(normal, 0.0))).xyz
                        : vec3(0.0);
     if ((draw.x & DrawFixedDepth) != 0u) {
         clip.z = uintBitsToFloat(contour.w) * clip.w;

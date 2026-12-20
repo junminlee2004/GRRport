@@ -2483,10 +2483,15 @@ void Capture(u64 packet, u64 renderer) {
     header.layout = layout;
     header.view_proj = Read<Matrix>(packet + ViewProj);
     Inverse inverse{};
-    if (Invert(header.view_proj, inverse)) {
-        for (u32 i = 0; i < 16; i++) {
-            header.inverse_view_proj[i] = static_cast<float>(inverse[i]);
-        }
+    (void)Invert(header.view_proj, inverse);
+    // The view-projection without its z and the eye's place; z goes through as the fourth value.
+    Matrix about_eye = header.view_proj;
+    about_eye[2] = about_eye[6] = about_eye[10] = 0.0f;
+    about_eye[12] = about_eye[13] = about_eye[15] = 0.0f;
+    about_eye[14] = 1.0f;
+    if (Inverse back{}; Invert(about_eye, back)) {
+        std::ranges::transform(back, header.clip_to_world.begin(),
+                               [](double value) { return static_cast<float>(value); });
     }
     const auto eye = Read<std::array<float, 3>>(packet + CameraPosition);
     header.eye = {eye[0], eye[1], eye[2], 1.0f};

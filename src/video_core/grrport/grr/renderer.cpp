@@ -185,8 +185,8 @@ struct BloomConstants {
 
 using Ms = std::chrono::duration<double, std::milli>;
 
-// The push constants of debug.vert and mesh.vert: the view-projection for the lines, its inverse
-// for the meshes.
+// The push constants of debug.vert and mesh.vert: the view-projection for the lines,
+// Scene::Header::clip_to_world for the meshes.
 struct Constants {
     std::array<float, 16> matrix;
     std::array<float, 4> eye;
@@ -2737,7 +2737,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                            Timestamps * slot_index + 1, dl);
     }
     const vk::Extent2D extent = swapchain->Extent();
-    const Constants constants{.matrix = header.inverse_view_proj, .eye = header.eye};
+    const Constants constants{.matrix = header.clip_to_world, .eye = header.eye};
     RecordSkyTarget(cmd, packet, constants);
     // The game's clear colour, alpha 0 as its clear pass writes; no character.
     const std::array clear{

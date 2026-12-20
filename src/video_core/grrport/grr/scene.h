@@ -462,10 +462,11 @@ struct CommandRange {
 
 /// What the render thread reads on the CPU, kept in ordinary memory beside the ring slot.
 struct Header {
-    /// The game's view-projection (frame packet +0x140) and its inverse, 16 floats each in the
-    /// game's order.
+    /// The game's view-projection (frame packet +0x140) in the game's order, and the matrix that
+    /// takes a clip position back to the world position less the eye's, from its x, y and w alone:
+    /// through z, whose difference from w holds the distance's last bits, it would shake.
     std::array<float, 16> view_proj{};
-    std::array<float, 16> inverse_view_proj{};
+    std::array<float, 16> clip_to_world{};
     std::array<float, 4> eye{};
     /// The colour the game clears the scene to (frame packet +0x14, made linear) and the
     /// composite's exposure factors and variant.

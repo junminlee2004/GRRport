@@ -15,7 +15,7 @@
 // normal by its height over the item's plane.
 
 layout(push_constant) uniform Constants {
-    mat4 inverse_view_proj;
+    mat4 clip_to_world;
     vec4 eye;
     uint kind;
 } pc;

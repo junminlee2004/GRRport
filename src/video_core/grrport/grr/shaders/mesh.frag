@@ -47,7 +47,8 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 // The scene's colour at half its size as the frame before copied it (renderer.cpp, CopyScene).
 layout(set = 1, binding = 5) uniform texture2D scene_copy;
 
-layout(location = 0) in vec3 world_position;
+// The world position less the eye's.
+layout(location = 0) in vec3 from_eye;
 layout(location = 1) in vec2 uv;
 // The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
 // half floats.
@@ -219,7 +220,7 @@ vec4 PointLights(vec3 normal, uint count_row, bool facing) {
         }
         const vec4 position = pixel_rows.rows[first + index * 2u];
         const vec4 colour = pixel_rows.rows[first + index * 2u + 1u];
-        const vec3 to_light = position.xyz - (world_position - frame.eye.xyz);
+        const vec3 to_light = position.xyz - from_eye;
         const float d = max(length(to_light), 1.0);
         const float fade = position.w / (position.w + 9.0 * (d - 1.0));
         const float lit = max(fade * fade - 0.01, 0.0);
@@ -293,7 +294,7 @@ vec3 Toon(vec4 texel, vec3 normal, float facing, vec3 position, uint flags) {
 vec3 EnemyCore(vec4 texel, bool highlighted) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec3 normal = normalize(world_normal);
-    const vec3 view = normalize(frame.eye.xyz - world_position);
+    const vec3 view = normalize(-from_eye);
     const vec3 ramp =
         texture(Map(material.z), vec2(min(1.0, m0.x * (1.0 - dot(normal, view))), 0.0)).rgb;
     const vec3 mixed = mix(m0.y * ramp, texel.rgb, texel.a);
@@ -304,7 +305,7 @@ vec3 EnemyCore(vec4 texel, bool highlighted) {
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
     const float highlight = m0.z * (towards > 0.0 ? pow(towards, m0.w) : 0.0);
-    return mixed + frame.light[4].rgb * (highlight * Shadow(world_position));
+    return mixed + frame.light[4].rgb * (highlight * Shadow(frame.eye.xyz + from_eye));
 }
 
 // x clamped to 0 to 1 as the game's clamp takes it, then eased in and out.
@@ -343,7 +344,7 @@ vec4 GStone(bool blended) {
         1.0;
     const vec3 normal = normalize(world_normal + m0.x * (lean.x * world_tangent +
                                                          lean.y * world_binormal));
-    const vec3 view = normalize(world_position - frame.eye.xyz);
+    const vec3 view = normalize(from_eye);
     const float facing = max(-dot(normal, view), 0.0);
     const uint row = pixel.y - 3u;
     const vec3 turned = world_normal.x * PixelRow(row, vec4(0.0)).xyz +
@@ -415,7 +416,8 @@ void main() {
         if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
             // A ShadowCast leaf's at the point its vertex program slid out of its box.
             const bool slid = ((flags >> DrawVariantShift) & LeafSlide) != 0u;
-            light += frame.light[4].rgb * Shadow(slid ? vertex_colour.xyz : world_position);
+            light += frame.light[4].rgb *
+                     Shadow(frame.eye.xyz + (slid ? vertex_colour.xyz : from_eye));
         }
         colour = vec4(base.rgb * m0.rgb * light, 1.0);
         character = 0.0;
@@ -432,7 +434,7 @@ void main() {
     if (category == GlassesCategory) {
         const vec4 m0 = PixelRow(0u, vec4(1.0));
         const vec4 m1 = PixelRow(1u, vec4(0.0, 0.0, 1.0, 0.0));
-        const float shade = m1.x + Shadow(world_position) * (1.0 - m1.x);
+        const float shade = m1.x + Shadow(frame.eye.xyz + from_eye) * (1.0 - m1.x);
         const float a = m0.a * base.a;
         vec3 rgb = m0.rgb * base.rgb * a;
         float cover = a;
@@ -451,10 +453,10 @@ void main() {
             texture(Map(texture_index), uv * m0.w)
                 .rgb;
         const vec3 normal = normalize(world_normal);
-        const vec3 view = normalize(world_position - frame.eye.xyz);
+        const vec3 view = normalize(from_eye);
         const float facing = max(-dot(normal, view), 0.0);
         const float toward = max(-dot(normal, frame.light[5].xyz), 0.0);
-        const float lit = toward > 0.0 ? Shadow(world_position) : 1.0;
+        const float lit = toward > 0.0 ? Shadow(frame.eye.xyz + from_eye) : 1.0;
         colour = vec4(texel * m0.rgb *
                           (frame.light[3].rgb + frame.light[2].rgb * facing +
                            frame.light[4].rgb * (toward * lit)),
@@ -512,8 +514,8 @@ void main() {
     }
     // The side of the surface the camera sees: the face's normal turned to the eye, and the
     // vertex's normal turned with it, as the game turns the normal of a back face.
-    const vec3 to_eye = frame.eye.xyz - world_position;
-    vec3 face = normalize(cross(dFdx(world_position), dFdy(world_position)));
+    const vec3 to_eye = -from_eye;
+    vec3 face = normalize(cross(dFdx(from_eye), dFdy(from_eye)));
     if (dot(face, to_eye) < 0.0) {
         face = -face;
     }
@@ -540,7 +542,9 @@ void main() {
                              : base.rgb;
     // A character with its material's constants (9 rows or more).
     if (opaque && HasPixelRow(8u)) {
-        colour = vec4(Toon(vec4(surface, base.a), normal, facing, vertex_colour.xyz, flags), 0.0);
+        colour = vec4(Toon(vec4(surface, base.a), normal, facing,
+                           frame.eye.xyz + vertex_colour.xyz, flags),
+                      0.0);
         // The Blend program (G_CH_Main_2_Blend_fso): the colour times the item's alpha, the last
         // of the draw's rows, which is the alpha.
         if ((flags & DrawBlend) != 0u) {
@@ -591,7 +595,7 @@ void main() {
         float lit = fade.z;
         if (!(by_category && category == MainCategory)) {
             const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
-            const float shadow = Shadow(world_position);
+            const float shadow = Shadow(frame.eye.xyz + from_eye);
             lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
         }
         const vec3 sun = frame.light[4].rgb * lit;
