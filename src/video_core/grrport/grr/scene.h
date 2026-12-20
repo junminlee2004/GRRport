@@ -25,8 +25,9 @@ static_assert(sizeof(Marker) == 16);
 /// texture, for a skinned mesh the first row of its bones in the frame's bone rows and their count
 /// (NoBones for others), for a contour shell the plane and the two widths of its push and the alpha
 /// of its texture under which it is cut and in fixed_depth the curve of its geometry program's
-/// split (0 for none), for a character (DrawOpaque) in the plane and widths its shadow box (the
-/// direction, then the corner) and in the cut a PT character's, the depth k of a sky or cloud draw
+/// split (0 for none; a character's and an enemy's core their own), for a character (DrawOpaque) in
+/// the plane and widths its shadow box (the direction, then the corner) and in the cut a PT
+/// character's, the depth k of a sky or cloud draw
 /// (DrawFixedDepth), the first row of its item's pixel constants in the frame's pixel rows and
 /// their count (NoConstants without), and a contour shell's colour in four half floats (a
 /// vegetation caster's cut in the first, DrawLeaf), read as instance attributes.
@@ -560,6 +561,11 @@ struct Header {
     /// The characters' contour shells (G_CH_Contour, category 0x1e), drawn with their geometry
     /// program where the GPU has geometry shaders.
     CommandRange contours;
+    /// The enemies' cores (G_EN_Core, category 0x35), split by a geometry program as the shells.
+    CommandRange cores;
+    /// The characters (G_CH_Main_2) of categories 0x1c, 0x1d and 0x2e that their geometry programs
+    /// split, each category's from its first to its last.
+    std::array<CommandRange, 3> characters;
     /// The distortion items (G_EF_Distortion), drawn after the particles: category 0x21's with
     /// the half-size copy of the scene the frame before made (FUN_00673a30), then, the scene
     /// copied, category 0x20's and the refraction items of category 0x22 with this frame's

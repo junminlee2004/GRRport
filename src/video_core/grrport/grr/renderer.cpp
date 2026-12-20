@@ -363,9 +363,11 @@ private:
     vk::PipelineLayout layout;
     vk::Pipeline lines;
     vk::Pipeline meshes;
-    // The characters' contour shells (Scene::Header::contours): with a geometry stage where the
-    // device has one, which leaves out and splits their triangles as the game's does.
-    vk::Pipeline contours;
+    // The characters' contour shells (Scene::Header::contours), the enemies' cores
+    // (Scene::Header::cores) and the characters the game splits (Scene::Header::characters): with a
+    // geometry stage where the device has one, which leaves out and splits their triangles as the
+    // game's does.
+    vk::Pipeline split_meshes;
     // The background's stand-ins, into alpha and depth; the clouds, blended over after the sky
     // (Scene::Header).
     vk::Pipeline dummies;
@@ -1090,10 +1092,11 @@ bool Thread::CreatePipelines() {
     };
     meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList);
-    contours = d.geometry_shaders ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
-                                                   vk::PrimitiveTopology::eTriangleList,
-                                                   Pass::Scene, nullptr, GRR_CONTOUR_GEOM)
-                                  : meshes;
+    split_meshes = d.geometry_shaders
+                       ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+                                        vk::PrimitiveTopology::eTriangleList, Pass::Scene, nullptr,
+                                        GRR_CONTOUR_GEOM)
+                       : meshes;
     dummies = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::SceneAlpha);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -1112,7 +1115,7 @@ bool Thread::CreatePipelines() {
     };
     shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
-    if (!lines || !meshes || !contours || !dummies || !clouds || !occluders || !shadows ||
+    if (!lines || !meshes || !split_meshes || !dummies || !clouds || !occluders || !shadows ||
         !CreateBloom() || !CreateComposite() || !CreateSky()) {
         return false;
     }
@@ -1249,8 +1252,12 @@ bool Thread::CreatePipelines() {
             return pipelines[EffectPipeline(state)];
         };
         list(Scene::ListCharacterState) =
-            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                           vk::PrimitiveTopology::eTriangleList, pass, &list_states);
+            d.geometry_shaders
+                ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states,
+                                 GRR_CONTOUR_GEOM)
+                : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states);
         list(Scene::ListContourState) =
             d.geometry_shaders
                 ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
@@ -2782,7 +2789,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        std::array<Apart, 11 + Distortions * Scene::EffectDepthModes> apart{{
+        std::array<Apart, 15 + Distortions * Scene::EffectDepthModes> apart{{
             {occluder_commands, {}},
             {Within(header, header.sky), {}},
             {Within(header, header.dummies), dummies},
@@ -2793,9 +2800,13 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemy_veins), {}},
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
-            {Within(header, header.contours), contours},
+            {Within(header, header.contours), split_meshes},
+            {Within(header, header.cores), split_meshes},
+            {Within(header, header.characters[0]), split_meshes},
+            {Within(header, header.characters[1]), split_meshes},
+            {Within(header, header.characters[2]), split_meshes},
         }};
-        size_t next_apart = 11;
+        size_t next_apart = 15;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};

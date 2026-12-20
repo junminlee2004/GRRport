@@ -236,6 +236,10 @@ constexpr u8 PassStencil = 0x80;
 // A character's vertex constants rows 12 and 13: the direction its geometry program
 // (G_CH_Main_2_gso) slides the shadow's lookup point along, and the corner of the box it stops at.
 constexpr u32 ShadowBoxRow = 12;
+// The curve by which the characters' geometry programs (G_CH_Main_2_*gso) split each triangle in
+// four, in their vertex constants, and after it the switch for it (Scene::Draw).
+constexpr u64 CharacterSplit = 56 * sizeof(float);
+constexpr std::array<u32, 3> CharacterCategories{0x1c, 0x1d, 0x2e};
 // The mesh classes the effect lists hold, drawn among the effects by their own draws: the blended
 // characters (category 0x3a, FUN_01252220: G_CH_Main_2's programs without lights or reflection,
 // the pixel one its Blend, which takes the item's alpha from the constants at +0x98), their
@@ -456,6 +460,8 @@ constexpr u64 EnemyCoresOn = 0x4c30;
 // ViewProj or World * ViewProj alone, their texture +0x78 (FUN_0124ce40).
 constexpr u32 GlassesCategory = 0x33;
 constexpr u64 EnemyCoreRamp = 0x80;
+// The curve of G_EN_Core_gso's split and, after it, the switch for it, in the vertex constants.
+constexpr u64 EnemyCoreSplit = 36 * sizeof(float);
 constexpr std::array<u64, 2> GStoneClasses{0x1ac6e50, 0x1ac6e80};
 constexpr u32 GStoneViewRow = 3;
 constexpr u32 GStoneWorldViewProjRow = 6;
@@ -811,9 +817,14 @@ bool ReadPixelConstants(u64 item, u64 offset, u64 block, u64 overflow,
     return true;
 }
 
-// A character's shadow box (ShadowBoxRow) in the contour fields, which a character leaves unused:
-// the direction and the corner's x in the plane, its y and z in the widths.
-void CaptureShadowBox(u64 address, u32 size, Extra& extra) {
+// A character's split (CharacterSplit), and its shadow box (ShadowBoxRow) in the contour fields,
+// which a character leaves unused: the direction and the corner's x in the plane, its y and z in
+// the widths.
+void CaptureCharacterShape(u64 address, u32 size, Extra& extra) {
+    if (size >= CharacterSplit + 2 * sizeof(float) &&
+        Read<float>(address + CharacterSplit + sizeof(float)) != 0.0f) {
+        extra.fixed_depth = Read<float>(address + CharacterSplit);
+    }
     if (size < (ShadowBoxRow + 2) * 16) {
         return;
     }
@@ -835,7 +846,7 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
             Read<u8>(item + CharacterStencil) != PassStencil) {
             extra.flags |= Scene::OwnStencil << Scene::DrawVariantShift;
         }
-        CaptureShadowBox(address, size, extra);
+        CaptureCharacterShape(address, size, extra);
         std::array<float, 4> cut;
         if (item_class.vtable == CutCharacterClass &&
             ReadPixelConstants(item, CharacterCutConstants, block, overflow, cut)) {
@@ -1060,7 +1071,8 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
         (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
         (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
-        (category == ContourCategory && !Extend(header.contours, header.commands))) {
+        (category == ContourCategory && !Extend(header.contours, header.commands)) ||
+        (category == EnemyCoreCategory && !Extend(header.cores, header.commands))) {
         header.scattered_commands++;
     }
     WriteCommand(out, range, first_draw);
@@ -2039,7 +2051,7 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
     }
     if (item_class->vtable == BlendedCharacterClass) {
         extra.flags = Scene::DrawOpaque | Scene::DrawBlend;
-        CaptureShadowBox(address, size, extra);
+        CaptureCharacterShape(address, size, extra);
         if ((Read<u16>(item + ItemVariant) & CharacterNormal) != 0) {
             extra.flags |= CharacterNormal << Scene::DrawVariantShift;
             extra.contour_colour[1] = FindTextureAt(item, CharacterNormalMap);
@@ -2697,6 +2709,10 @@ void Capture(u64 packet, u64 renderer) {
                 if (category == MblendCategory) {
                     CaptureMblendMaps(out, item, extra, pixel);
                 }
+                if (category == EnemyCoreCategory && size >= EnemyCoreSplit + 2 * sizeof(float) &&
+                    Read<float>(address + EnemyCoreSplit + sizeof(float)) != 0.0f) {
+                    extra.fixed_depth = Read<float>(address + EnemyCoreSplit);
+                }
                 if ((category == SkyCategory || category == CloudCategory) &&
                     size >= FixedDepthConstant + sizeof(float)) {
                     extra.flags |= Scene::DrawFixedDepth;
@@ -2704,6 +2720,13 @@ void Capture(u64 packet, u64 renderer) {
                 }
                 AddDraw(out, world_view_proj, category, texture, CaptureBones(out, item, range),
                         extra, pixel);
+                if (const auto character = std::ranges::find(CharacterCategories, category);
+                    character != CharacterCategories.end() && extra.fixed_depth != 0.0f) {
+                    Scene::CommandRange& split =
+                        header.characters[character - CharacterCategories.begin()];
+                    split.first = split.count == 0 ? header.commands : split.first;
+                    split.count = header.commands - split.first + 1;
+                }
                 AddCommand(out, range, first_draw, category);
                 continue;
             }
