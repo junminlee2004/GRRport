@@ -40,17 +40,27 @@ u32 FindRuntime(u64 texture, u64 frame);
 inline constexpr u64 RecheckBytes = 1_MB;
 inline constexpr u64 RecheckFrames = 30;
 
+/// Draw thread, for the 2D pass's draws, when neither finds one: the descriptor of the texture, or
+/// of its copy, whose upload is queued, which the frame's Upload makes if it has room. 0 for
+/// others.
+u32 FindQueued(u64 texture);
+
+/// Render thread, after the frame's Upload: whether the texture of descriptor is uploaded.
+bool Uploaded(u32 descriptor);
+
 /// Draw thread: copies the frame the game's movie player draws into its target from the planes
 /// chroma and luma. The target's texture picture, and the stills the game takes of it, show the
 /// copy; crop is the part of the planes' width the frame fills, as two 16-bit fractions.
 void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop);
 
 /// Draw thread, for the 2D pass's draws: the descriptors of the planes of the movie's frame the
-/// texture object at texture shows, the last resident one, and its crop; zeros for others.
+/// texture object at texture shows, the last resident one or else the last queued, and its crop;
+/// zeros for others. Luma's upload follows chroma's.
 struct MoviePlanes {
     u32 chroma = 0;
     u32 luma = 0;
     u32 crop = 0;
+    bool queued = false;
 };
 MoviePlanes FindMovie(u64 texture);
 

@@ -322,16 +322,18 @@ inline constexpr u32 ScreenSamplerClamp = 1;
 inline constexpr u32 ScreenSamplerPoint = 2;
 inline constexpr u32 ScreenTextureHeld = ~0u;
 /// What the render thread reads of a 2D draw on the CPU: the vertices the draw runs (a strip's
-/// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*) and its viewport in
-/// its target's pixels as the game sets it: x, y, width, height.
+/// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*), its viewport in its
+/// target's pixels as the game sets it: x, y, width, height, and the descriptor of its texture when
+/// the upload was still queued, else 0.
 struct ScreenCall {
     u32 count;
     u8 target;
     u8 blend;
     u16 padding;
     std::array<u16, 4> viewport;
+    u32 queued;
 };
-static_assert(sizeof(ScreenCall) == 16);
+static_assert(sizeof(ScreenCall) == 20);
 /// The back buffer and the comic's mask (an 8-bit target of 960 x 544, ComicDemoMask_fso).
 inline constexpr u32 ScreenTargetBack = 0;
 inline constexpr u32 ScreenTargetMask = 1;

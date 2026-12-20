@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -224,6 +225,8 @@ std::unordered_map<u64, Known> g_pixel_programs;
 u32 g_logged_names = 0;
 // Since the last report.
 std::array<u32, LostReasons> g_lost{};
+// Of the render thread: draws whose texture the frame's upload had no room for.
+std::atomic<u32> g_waiting = 0;
 u32 g_peak_draws = 0;
 u32 g_peak_words = 0;
 
@@ -472,6 +475,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     u32 sampler = 0;
     u32 luma = 0;
     u32 crop = 0;
+    u32 queued = 0;
     if (kind == Scene::ScreenPixelTexture || kind == Scene::ScreenPixelTextureGamma ||
         kind == Scene::ScreenPixelMap1 || kind == Scene::ScreenPixelText) {
         const u64 object = Read<u64>(device + DeviceTextures);
@@ -488,6 +492,10 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
             texture = movie.chroma;
             luma = movie.luma;
             crop = movie.crop;
+            queued = movie.queued ? luma : 0;
+        }
+        if (texture == 0) {
+            texture = queued = Textures::FindQueued(object);
         }
         if (texture == 0) {
             return LostTexture;
@@ -543,6 +551,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .blend = static_cast<u8>(blend),
         .viewport = {Clamp16(viewport[0]), Clamp16(viewport[1]), Clamp16(viewport[2]),
                      Clamp16(viewport[3])},
+        .queued = queued,
     };
     const u32 n = header.screen_draws++;
     std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
@@ -600,11 +609,12 @@ void Report() {
              "draws left out over the last {} passes: {} of other programs, {} into other "
              "targets, {} of other primitives, {} with other blends, {} with other vertices or "
              "indices, {} with constants past {} bytes, {} without a resident texture or the "
-             "mask, {} without room",
+             "mask, {} without room, {} not drawn as their texture's upload waited",
              g_peak_draws, g_header->layout.size.screen_draws, g_peak_words,
              g_header->layout.size.screen_words, ReportPasses, g_lost[LostProgram],
              g_lost[LostTarget], g_lost[LostPrimitive], g_lost[LostBlend], g_lost[LostVertices],
-             g_lost[LostConstants], MaxBlockBytes, g_lost[LostTexture], g_lost[LostRoom]);
+             g_lost[LostConstants], MaxBlockBytes, g_lost[LostTexture], g_lost[LostRoom],
+             g_waiting.exchange(0));
     g_lost = {};
 }
 
@@ -1088,6 +1098,10 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
         vk::Pipeline bound;
         for (; i < header.screen_draws && calls[i].target == target; i++) {
             const Scene::ScreenCall& call = calls[i];
+            if (call.queued != 0 && !Textures::Uploaded(call.queued)) {
+                g_waiting++;
+                continue;
+            }
             const vk::Pipeline pipeline =
                 back ? g_back_pipelines[std::min<u32>(call.blend, Scene::ScreenBlends - 1)]
                      : g_mask_pipeline;

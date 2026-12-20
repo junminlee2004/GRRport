@@ -391,13 +391,21 @@ void Unregister(u64 texture) {
     }
 }
 
+// The serial's entry, or 0.
+u64 Load(u32 serial) {
+    const u64 value = g_table.Load(serial);
+    return serial != 0 && (value >> 32) == serial ? value : 0;
+}
+
 // The descriptor of the serial's entry once its texture is resident, else 0.
 u32 Resident(u32 serial) {
-    const u64 value = g_table.Load(serial);
-    if (serial == 0 || (value >> 32) != serial || (value & ReadyBit) == 0) {
-        return 0;
-    }
-    return static_cast<u32>(value & HandleMask);
+    const u64 value = Load(serial);
+    return (value & ReadyBit) != 0 ? static_cast<u32>(value & HandleMask) : 0;
+}
+
+// The descriptor of the serial's entry, its texture resident or queued, or 0.
+u32 Queued(u32 serial) {
+    return static_cast<u32>(Load(serial) & HandleMask);
 }
 
 // Queues a copy of a run-time texture's data under a serial of its own, which it returns; 0 when
@@ -915,6 +923,13 @@ u32 Find(u64 texture) {
     return Resident(Read<u32>(texture + TextureSerial));
 }
 
+u32 FindQueued(u64 texture) {
+    const u32 serial = Read<u32>(texture + TextureSerial);
+    std::scoped_lock lock{g_mutex};
+    const auto it = g_runtime.find(serial);
+    return Queued(it != g_runtime.end() ? it->second.copy : serial);
+}
+
 u32 FindRuntime(u64 texture, u64 frame) {
     const u32 serial = Read<u32>(texture + TextureSerial);
     Runtime runtime;
@@ -1007,11 +1022,17 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
 MoviePlanes FindMovie(u64 texture) {
     std::scoped_lock lock{g_picture_mutex};
     const auto it = g_pictures.find(Read<u32>(texture + TextureSerial));
-    const MovieFrame* frame = it != g_pictures.end() ? it->second.Show() : nullptr;
-    if (frame == nullptr) {
+    if (it == g_pictures.end() || it->second.frames.empty()) {
         return {};
     }
-    return {Resident(frame->chroma), Resident(frame->luma), frame->crop};
+    const MovieFrame* const shown = it->second.Show();
+    const MovieFrame& frame = shown != nullptr ? *shown : *it->second.frames.back();
+    const u32 chroma = Queued(frame.chroma);
+    const u32 luma = Queued(frame.luma);
+    if (chroma == 0 || luma == 0) {
+        return {};
+    }
+    return {chroma, luma, frame.crop, shown == nullptr};
 }
 
 bool Create(const Device& device, Memory& memory, u32 slots) {
@@ -1288,6 +1309,10 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
     }
     g_counts.uploaded += static_cast<u32>(pending.size());
     g_counts.uploaded_bytes += bytes;
+}
+
+bool Uploaded(u32 descriptor) {
+    return static_cast<bool>(ImageAt(descriptor - 1).image);
 }
 
 vk::DescriptorSetLayout SetLayout() {
