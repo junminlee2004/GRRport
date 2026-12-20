@@ -1594,18 +1594,18 @@ bool Thread::CreateShadows() {
                                          nullptr, dl)
                                      .value;
     }
-    // Nearest comparisons: the mesh pass filters four of them itself.
+    // The game's shadow sampler: four texels compared as less, their results mixed.
     shadow_sampler = d.device
                          .createSampler(
                              {
-                                 .magFilter = vk::Filter::eNearest,
-                                 .minFilter = vk::Filter::eNearest,
+                                 .magFilter = vk::Filter::eLinear,
+                                 .minFilter = vk::Filter::eLinear,
                                  .mipmapMode = vk::SamplerMipmapMode::eNearest,
                                  .addressModeU = vk::SamplerAddressMode::eClampToEdge,
                                  .addressModeV = vk::SamplerAddressMode::eClampToEdge,
                                  .addressModeW = vk::SamplerAddressMode::eClampToEdge,
                                  .compareEnable = VK_TRUE,
-                                 .compareOp = vk::CompareOp::eLessOrEqual,
+                                 .compareOp = vk::CompareOp::eLess,
                              },
                              nullptr, dl)
                          .value;
