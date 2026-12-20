@@ -64,14 +64,14 @@ vec4 Plane(uint descriptor, vec2 at) {
 }
 
 // A movie's frame as MovieTexture_fso draws it into the texture the game samples: its planes, Y
-// (the draw's luma) and Cb, Cr (its texture), video range, into RGB with BT.601's matrix.
+// (the draw's luma) and Cb, Cr (its texture), video range, into RGB with its rounded BT.601 matrix.
 vec4 Movie(Draw d, vec2 at) {
     const vec2 crop = unpackUnorm2x16(d.crop);
     const vec2 plane = vec2(mix(crop.x, crop.y, at.x), at.y);
-    const float luma = 1.164384 * Plane(d.luma, plane).r - 0.0730594;
+    const float luma = 1.1643 * Plane(d.luma, plane).r - 1.1643 / 16.0;
     const vec2 chroma = Plane(d.texture, plane).rg - 0.5;
-    return clamp(vec4(luma + 1.596027 * chroma.y, luma - 0.391762 * chroma.x - 0.812968 * chroma.y,
-                      luma + 2.017232 * chroma.x, 1.0),
+    return clamp(vec4(luma + 1.5958 * chroma.y, luma - 0.39173 * chroma.x - 0.8129 * chroma.y,
+                      luma + 2.017 * chroma.x, 1.0),
                  0.0, 1.0);
 }
 
