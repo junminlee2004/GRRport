@@ -114,11 +114,6 @@ void DrawSmoke(uint programs, uint first) {
 // veins (category 0x38 in the flags' low bits) show where the mask marks an enemy (enemy.frag's
 // EnemyMask, 0.25, the game's stencil 2).
 void DrawVein(uint first, bool enemy) {
-    const float mask =
-        texelFetch(sampler2D(scene_mask, samplers[0]), ivec2(gl_FragCoord.xy), 0).r;
-    if (enemy ? abs(mask - 0.25) > 0.125 : mask <= 0.875) {
-        discard;
-    }
     const vec4 u_row = pixel_rows.rows[first + 1u];
     const vec4 v_row = pixel_rows.rows[first + 2u];
     const vec2 at = vec2(dot(u_row.xyw, vec3(uv, 1.0)), dot(v_row.xyw, vec3(uv, 1.0)));
@@ -126,6 +121,12 @@ void DrawVein(uint first, bool enemy) {
         texture(Map(material.y), at).rgb;
     const float alpha =
         texture(Map(material.y), uv).a;
+    // After the reads, which take their mip from the pixel's neighbours.
+    const float mask =
+        texelFetch(sampler2D(scene_mask, samplers[0]), ivec2(gl_FragCoord.xy), 0).r;
+    if (enemy ? abs(mask - 0.25) > 0.125 : mask <= 0.875) {
+        discard;
+    }
     target = vec4(rgb * pixel_rows.rows[first].rgb * alpha, 1.0);
 }
 

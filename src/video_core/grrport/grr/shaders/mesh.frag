@@ -322,12 +322,17 @@ float Ease(float x) {
     return x * x * (3.0 - 2.0 * x);
 }
 
+// A pixel its program cuts, dropped at the end of main: the textures read after the cut take their
+// mip from the pixel's neighbours, which the game's GPU keeps running past it.
+bool cut = false;
+
 // The Dither programs' cut: a material fading out (fade.x under 1) keeps the pixels the frame's
-// pattern, repeated over the screen by the light's ninth row, lets through.
+// pattern, repeated over the screen by the light's ninth row, lets through. The game's sampler
+// holds the pattern to its first mip.
 bool DitheredOut(vec4 fade) {
     const float pattern =
-        texture(Map(frame.dither.x),
-                gl_FragCoord.xy * frame.light[8].xy)
+        textureLod(Map(frame.dither.x),
+                   gl_FragCoord.xy * frame.light[8].xy, 0.0)
             .r;
     return fade.x < 1.0 && (fade.x < pattern ? fade.y : fade.z) <= 0.0;
 }
@@ -344,9 +349,7 @@ vec4 GStone(bool blended) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec4 m1 = PixelRow(1u, vec4(0.0));
     const vec4 m2 = PixelRow(2u, vec4(0.0));
-    if (DitheredOut(PixelRow(3u, vec4(1.0)))) {
-        discard;
-    }
+    cut = DitheredOut(PixelRow(3u, vec4(1.0)));
     const vec2 lean =
         2.0 * texture(Map(material.w), uv).xy -
         1.0;
@@ -376,7 +379,7 @@ vec4 GStone(bool blended) {
                 facing);
 }
 
-void main() {
+void Shade() {
     const uint flags = material.x;
     // The back faces the game's pass culls (Scene::DrawCull).
     if ((flags & DrawCull) != 0u && !gl_FrontFacing) {
@@ -511,11 +514,11 @@ void main() {
     if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w
         : opaque      ? base.a * PixelRow(5u, vec4(1.0)).w < uintBitsToFloat(pixel.z)
                       : !vblend && !mblend && base.a < 0.5) {
-        discard;
+        cut = true;
     }
     // The Dither programs fade by the fourth row.
     if ((variant & VariantDither) != 0u && DitheredOut(PixelRow(3u, vec4(1.0)))) {
-        discard;
+        cut = true;
     }
     // G_BG_Main's programs turn the normal of a back face and make it a unit one, as Vblend's and
     // Mblend's Specular one do without the turn; the characters' and Mblend's other ones take it
@@ -648,4 +651,11 @@ void main() {
         colour = vec4(colour.rgb * alpha, alpha);
     }
     character = !opaque ? 0.0 : (variant & VariantOwnStencil) != 0u ? 1.0 : CharacterMask;
+}
+
+void main() {
+    Shade();
+    if (cut) {
+        discard;
+    }
 }
