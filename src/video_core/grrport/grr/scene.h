@@ -586,6 +586,9 @@ struct Header {
     /// comic or menu opens), which the 2D pass draws from while the 3D frame stops
     /// (ScreenTextureHeld).
     u32 capture = 0;
+    /// The frame draws the sky of another shot, the next frame's: that frame would show the old
+    /// shot's sky if the renderer left this one out.
+    u32 cut = 0;
     /// SSAO (FUN_00652800) runs, from the camera-space depth (the game's 0x19e8310 and 0x19e8311
     /// set): the inverse of the projection (frame packet +0xb0) in the game's order and the
     /// projection's [1][1]; the radius and bias (0x19e8318, 0x19e831c); the blur's passes across

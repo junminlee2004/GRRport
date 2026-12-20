@@ -41,6 +41,11 @@ std::atomic<u64> g_skipped{0};
 // The slot the draw thread is writing; only the draw thread touches it.
 u32 g_writing = Slots;
 
+// Whether a frame waits until it is drawn, however many newer ones do.
+bool Kept(const Scene::Header& header) {
+    return header.capture != 0 || header.cut != 0;
+}
+
 } // namespace
 
 void Offer(u8* cpu, const Scene::Layout& layout) {
@@ -86,7 +91,7 @@ u8* Begin(Scene::Layout& layout, bool keep) {
             continue;
         }
         ready++;
-        if (g_slots[i].header.capture == 0 &&
+        if (!Kept(g_slots[i].header) &&
             (oldest == Slots || g_slots[i].frame.load(std::memory_order_relaxed) <
                                     g_slots[oldest].frame.load(std::memory_order_relaxed))) {
             oldest = i;
@@ -137,7 +142,7 @@ bool Take(u64 seen, Packet& packet) {
                 newest = i;
                 newest_frame = frame;
             }
-            if (g_slots[i].header.capture != 0 && (kept == Slots || frame < kept_frame)) {
+            if (Kept(g_slots[i].header) && (kept == Slots || frame < kept_frame)) {
                 kept = i;
                 kept_frame = frame;
             }

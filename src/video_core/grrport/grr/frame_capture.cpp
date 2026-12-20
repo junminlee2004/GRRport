@@ -598,6 +598,8 @@ bool g_checked = false;
 bool g_mesh_items = false;
 std::chrono::nanoseconds g_capture{};
 Scene::Header g_last{};
+// World * ViewProj of the sky drawn last.
+Matrix g_sky_matrix{};
 // Since the last report: the most each per-frame room held in a frame, and the most it dropped.
 struct Peaks {
     u32 draws = 0;
@@ -696,6 +698,18 @@ bool Invert(const Matrix& m, Inverse& out) {
         out[i] = inv[i] / determinant;
     }
     return true;
+}
+
+// Whether b, the sky's World * ViewProj, is of another shot than a, the frame before's: turned or
+// zoomed by over a tenth, about 6 degrees.
+bool OtherShot(const Matrix& a, const Matrix& b) {
+    float change = 0.0f;
+    float size = 0.0f;
+    for (u32 i = 0; i < 12; i++) {
+        change += std::abs(b[i] - a[i]);
+        size += std::abs(b[i]);
+    }
+    return change > 0.1f * size;
 }
 
 // Whether m = W * ViewProj for an affine W (last column 0, 0, 0, 1), given ViewProj's inverse;
@@ -2666,6 +2680,10 @@ void Capture(u64 packet, u64 renderer) {
         } else {
             header.other_layout++;
             continue;
+        }
+        if (category == SkyCategory && header.sky.count == 0) {
+            header.cut = OtherShot(g_sky_matrix, world_view_proj) ? 1 : 0;
+            g_sky_matrix = world_view_proj;
         }
         if (const MeshItemClass* const item_class = FindClass(item)) {
             header.mesh_items++;
