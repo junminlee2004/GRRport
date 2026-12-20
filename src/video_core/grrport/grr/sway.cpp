@@ -131,9 +131,24 @@ std::mutex g_posture_mutex;
 std::unordered_map<u64, PostureClock> g_posture_clocks;
 // The tick share when the steps last ran.
 std::atomic<float> g_stepped_share{0.0f};
-// Each root's stepped matrix before its last step: the world its nodes' last moves started in.
+// Each root's stepped matrix before its last step, the world its nodes' last moves started in, and
+// its count of steps; a reset counts two, as its nodes start over.
+struct RootSteps {
+    Matrix before;
+    u32 steps = 0;
+};
 std::mutex g_before_mutex;
-std::unordered_map<u64, Matrix> g_before;
+std::unordered_map<u64, RootSteps> g_before;
+// Each object's nodes as its root's last step left them and as the step before left them: a step's
+// length limits move nodes that their speeds do not show.
+struct StepNodes {
+    u64 root = 0;
+    u32 steps = 0;
+    std::vector<Vec> last;
+    std::vector<Vec> previous;
+};
+std::mutex g_nodes_mutex;
+std::unordered_map<u64, StepNodes> g_nodes;
 // Roots come and go: past this many, the table starts over, and each root misses one tick.
 constexpr size_t MaxRoots = 4096;
 
@@ -211,30 +226,33 @@ void PS4_SYSV_ABI OnRootStep(u64 root) {
             if (g_before.size() >= MaxRoots && !g_before.contains(root)) {
                 g_before.clear();
             }
-            g_before.insert_or_assign(root, before);
+            RootSteps& steps = g_before[root];
+            steps.before = before;
+            steps.steps += reset ? 2 : 1;
         }
         g_root_step(root);
     }
 }
 
 // The skeleton gets the nodes one tick late, between their last two steps by the share of a tick
-// since, in the root's space: they keep to the owner, who is drawn at the frame's time. A pinned
-// node has no speed and is where the last step put it.
+// since, in the root's space: they keep to the owner, who is drawn at the frame's time. The
+// skeleton hangs the chain from its pinned nodes, so they move with the rest; without the step
+// before, a pinned node has no speed and is where the last step put it.
 template <size_t Class>
 void PS4_SYSV_ABI OnApply(u64 object, u64 bones) {
     const Nodes& nodes = Layouts[Class];
     const u64 root = Read<u64>(object + ObjectRoot);
-    std::optional<Matrix> before;
+    std::optional<RootSteps> root_steps;
     {
         std::scoped_lock lock{g_before_mutex};
         if (const auto found = g_before.find(root); found != g_before.end()) {
-            before = found->second;
+            root_steps = found->second;
         }
     }
     const Matrix stepped = ReadMatrix(root + RootSteppedWorld);
     const Inverse from_stepped{stepped};
-    const Inverse from_before{before.value_or(stepped)};
-    if (!before || !from_stepped.Valid() || !from_before.Valid() ||
+    const Inverse from_before{root_steps ? root_steps->before : stepped};
+    if (!root_steps || !from_stepped.Valid() || !from_before.Valid() ||
         (Read<u8>(object + nodes.flags) & 1) == 0) {
         g_applies[Class](object, bones);
         return;
@@ -248,15 +266,36 @@ void PS4_SYSV_ABI OnApply(u64 object, u64 bones) {
     const u64 positions = Read<u64>(object + nodes.positions);
     const u64 speeds = Read<u64>(object + nodes.speeds);
     thread_local std::vector<Vec> kept;
+    thread_local std::vector<Vec> previous;
     kept.resize(count);
     for (u32 i = 0; i < count; i++) {
         kept[i] = Read<Vec>(positions + i * RowStride);
+    }
+    {
+        std::scoped_lock lock{g_nodes_mutex};
+        if (g_nodes.size() >= MaxRoots && !g_nodes.contains(object)) {
+            g_nodes.clear();
+        }
+        StepNodes& step_nodes = g_nodes[object];
+        if (step_nodes.root != root || step_nodes.steps != root_steps->steps) {
+            const bool next = step_nodes.root == root && step_nodes.steps + 1 == root_steps->steps;
+            step_nodes.previous = next ? std::move(step_nodes.last) : std::vector<Vec>{};
+            step_nodes.last = kept;
+            step_nodes.root = root;
+            step_nodes.steps = root_steps->steps;
+        }
+        previous = step_nodes.previous;
+    }
+    // Without the step before (a frame of two steps, a reset, a new object), a node's speed tells.
+    const bool from_previous = previous.size() == count;
+    for (u32 i = 0; i < count; i++) {
         Vec local = from_stepped(kept[i]);
-        if (i % columns >= nodes.pinned) {
-            const Vec speed = Read<Vec>(speeds + i * RowStride);
-            const Vec last =
-                from_before({kept[i][0] - speed[0] * TickTime, kept[i][1] - speed[1] * TickTime,
-                             kept[i][2] - speed[2] * TickTime});
+        if (from_previous || i % columns >= nodes.pinned) {
+            const Vec speed = from_previous ? Vec{} : Read<Vec>(speeds + i * RowStride);
+            const Vec last = from_before(from_previous ? previous[i]
+                                                       : Vec{kept[i][0] - speed[0] * TickTime,
+                                                             kept[i][1] - speed[1] * TickTime,
+                                                             kept[i][2] - speed[2] * TickTime});
             for (u32 k = 0; k < local.size(); k++) {
                 local[k] = last[k] + (local[k] - last[k]) * share;
             }
