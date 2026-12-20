@@ -2741,7 +2741,8 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
         RecordDelay(cmd, delay_iterations);
     }
     Meshes::Upload(cmd, slot_index, frame, completed);
-    Textures::Upload(cmd, slot_index, frame, completed);
+    Textures::Upload(cmd, slot_index, frame, completed,
+                     Screen::Queued(header, ring.mapped + packet.offset));
     if (!held_frame_valid) {
         ClearToBlack(cmd, held_frame.image);
         held_frame_valid = true;

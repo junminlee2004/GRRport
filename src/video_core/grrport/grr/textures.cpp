@@ -1150,7 +1150,8 @@ bool GrowSet(u32 descriptor, u64 frame) {
     return true;
 }
 
-void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
+void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
+            std::span<const u32> needed) {
     Retire(frame, completed);
     if (!g_white_cleared) {
         g_white_cleared = true;
@@ -1172,6 +1173,12 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed) {
     u64 staged = 0;
     {
         std::scoped_lock lock{g_mutex};
+        // After a stall the frame's movie picture waits behind those of newer frames.
+        if (!needed.empty()) {
+            std::ranges::stable_partition(g_jobs, [needed](const Job& job) {
+                return std::ranges::find(needed, job.handle + 1) != needed.end();
+            });
+        }
         while (!g_jobs.empty() && jobs.size() < DetilesPerFrame) {
             const u64 bytes = ParamsBytes + AlignUp(g_jobs.front().data.size(), Alignment);
             if (staged != 0 && staged + bytes > slot.staging.size) {

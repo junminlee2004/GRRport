@@ -616,6 +616,8 @@ struct Header {
     /// left out (01-spectrum-methodology.md section 9); the frame has no 3D scene, only the 2D
     /// pass.
     u32 screen_draws = 0;
+    /// Of them, those with a queued texture (ScreenCall::queued).
+    u32 queued_screen_draws = 0;
     u32 screen_words = 0;
     u32 lost_screen_draws = 0;
     u32 screen_only = 0;

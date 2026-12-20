@@ -553,6 +553,9 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
                      Clamp16(viewport[3])},
         .queued = queued,
     };
+    if (queued != 0) {
+        header.queued_screen_draws++;
+    }
     const u32 n = header.screen_draws++;
     std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
     std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
@@ -1053,6 +1056,21 @@ void SetHeldFrame(vk::ImageView view) {
                                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
                                .pImageInfo = &held},
         {}, g_device->dispatch);
+}
+
+std::vector<u32> Queued(const Scene::Header& header, const u8* slot) {
+    std::vector<u32> queued;
+    for (u32 i = 0; i < header.screen_draws && queued.size() < 2 * header.queued_screen_draws;
+         i++) {
+        Scene::ScreenCall call;
+        std::memcpy(&call, slot + header.layout.screen_calls + i * sizeof(call), sizeof(call));
+        if (call.queued != 0) {
+            Scene::ScreenDraw draw;
+            std::memcpy(&draw, slot + header.layout.screen_draws + i * sizeof(draw), sizeof(draw));
+            queued.insert(queued.end(), {draw.texture, draw.luma});
+        }
+    }
+    return queued;
 }
 
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,

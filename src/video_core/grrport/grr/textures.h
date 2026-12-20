@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 #include "common/types.h"
 #include "video_core/grrport/memory.h"
 
@@ -77,9 +78,10 @@ bool Create(const Device& device, Memory& memory, u32 slots);
 
 /// Render thread, before the frame's draws, outside a render pass: frees the images of the
 /// textures the game freed once frames up to completed no longer sample them, and records into
-/// cmd the conversions of the textures built since, staged in slot's buffers. frame counts the
-/// render thread's frames; each frame draws the scene it took before this call.
-void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed);
+/// cmd the conversions of the textures built since, staged in slot's buffers: first the descriptors
+/// the frame needs. frame counts the render thread's frames; each frame draws the scene it took
+/// before this call.
+void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed, std::span<const u32> needed);
 
 /// The set with the samplers of shaders/textures.glsl at binding 1 and the texture array at binding
 /// 2 (the last, as its count varies), for fragment shaders. A frame binds the set Set returns after

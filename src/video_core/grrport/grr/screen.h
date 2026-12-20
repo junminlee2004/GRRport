@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <vector>
 #include "common/types.h"
 #include "video_core/grrport/grr/scene.h"
 #include "video_core/grrport/memory.h"
@@ -39,6 +40,10 @@ vk::RenderPass LoadPass();
 /// Render thread, with the GPU idle: the held frame (the frame the game captured, in the
 /// shader-read layout) that draws of Scene::ScreenTextureHeld read.
 void SetHeldFrame(vk::ImageView view);
+
+/// Render thread: the descriptors of the textures that the packet's draws need and that were queued
+/// as they were captured. slot is as for Record.
+std::vector<u32> Queued(const Scene::Header& header, const u8* slot);
 
 /// Render thread, outside a render pass, after the screen's target holds the frame: draws the
 /// packet's 2D draws over it (framebuffer, LoadPass's, of extent) and into the mask. slot is the
