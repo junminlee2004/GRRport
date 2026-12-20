@@ -57,9 +57,12 @@ void main() {
     vec3 posed = position;
     if ((draw.x & 0xffu) == EnemyCategory) {
         const vec3 origin = uintBitsToFloat(terms.xyz);
-        const vec2 at = origin.xy + wind.zw * texcoord.y + wind.xy * texcoord.x;
-        const float moved = 2.0 * textureLod(Map(pixel.w), at, 0.0).z - 1.0;
-        posed += vertex_normal.xyz * (moved * vertex_colour.r * origin.z);
+        precise vec2 at = origin.xy + wind.zw * texcoord.y;
+        at = at + wind.xy * texcoord.x;
+        precise float out_by = 2.0 * textureLod(Map(pixel.w), at, 0.0).z - 1.0;
+        out_by = origin.z * (vertex_colour.r * out_by);
+        precise vec3 pushed = position + vertex_normal.xyz * out_by;
+        posed = pushed;
     }
     // A draw of a mesh without skin has no bones (Scene::NoBones).
     if (draw.z != 0xffffffffu) {
