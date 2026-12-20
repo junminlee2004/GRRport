@@ -370,7 +370,8 @@ vec4 GStone(bool blended) {
     // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
     const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, samplers[0]), 0));
     const vec2 at = gl_FragCoord.xy / scene_size + m1.z * (turned.xy + m0.x * lean);
-    const vec3 copy = min(textureLod(sampler2D(scene_copy, samplers[0]), at, 0.0).rgb, 10.0);
+    // Clamped on both axes: a lean past the screen's edge reads the edge, not the other side.
+    const vec3 copy = min(textureLod(sampler2D(scene_copy, samplers[3]), at, 0.0).rgb, 10.0);
     const vec3 from_sun = frame.light[5].xyz;
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
