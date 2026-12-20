@@ -1044,8 +1044,9 @@ vk::RenderPass LoadPass() {
 }
 
 void SetHeldFrame(vk::ImageView view) {
+    // As the game's sampler for it: a panel's cubic filter wraps past the frame's rim.
     const vk::DescriptorImageInfo held{
-        .sampler = g_clamp_sampler,
+        .sampler = g_repeat_sampler,
         .imageView = view,
         .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
     };
