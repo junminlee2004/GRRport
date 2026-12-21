@@ -442,6 +442,15 @@ bool AvPlayerSource::GetVideoData(AvPlayerFrameInfoEx& video_info) {
     }
 
     auto frame = m_video_frames.Pop();
+    // GRR reads one frame a game frame and its movies are 60 fps: below 60 fps the frames
+    // already late give way to the newest due one, so a movie keeps to its sound.
+    while (m_audio_stream_index.has_value() &&
+           m_state.GetSyncMode() == AvPlayerAvSyncMode::Default && m_video_frames.Size() != 0 &&
+           loop_base + m_video_frames.Front().info.timestamp <= current_time) {
+        m_video_buffers.Push(std::move(frame->buffer));
+        m_video_buffers_cv.Notify();
+        frame = m_video_frames.Pop();
+    }
     video_info = frame->info;
     m_last_video_ts =
         looped ? frame->info.timestamp : std::max(m_last_video_ts, frame->info.timestamp);
