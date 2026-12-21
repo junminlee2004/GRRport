@@ -860,7 +860,37 @@ Frame AvPlayerSource::PrepareAudioFrame(GuestBuffer buffer, const AVFrame& frame
 
     auto p_buffer = buffer.GetBuffer();
     const auto size = frame.ch_layout.nb_channels * frame.nb_samples * sizeof(u16);
-    std::memcpy(p_buffer, frame.data[0], size);
+    // The PS4's player gives six channels in AAC's order: centre, left, right, the left and right
+    // surrounds, LFE. Games place them by it: GRR's movie mixer (FUN_0065a4a0) puts the first in
+    // the centre and the second on the left.
+    constexpr std::array<std::array<AVChannel, 2>, 6> PlayerOrder{{
+        {AV_CHAN_FRONT_CENTER, AV_CHAN_NONE},
+        {AV_CHAN_FRONT_LEFT, AV_CHAN_NONE},
+        {AV_CHAN_FRONT_RIGHT, AV_CHAN_NONE},
+        {AV_CHAN_SIDE_LEFT, AV_CHAN_BACK_LEFT},
+        {AV_CHAN_SIDE_RIGHT, AV_CHAN_BACK_RIGHT},
+        {AV_CHAN_LOW_FREQUENCY, AV_CHAN_NONE},
+    }};
+    std::array<int, 6> from{};
+    bool reorder = frame.ch_layout.nb_channels == 6;
+    for (u32 c = 0; reorder && c < from.size(); c++) {
+        from[c] = av_channel_layout_index_from_channel(&frame.ch_layout, PlayerOrder[c][0]);
+        if (from[c] < 0 && PlayerOrder[c][1] != AV_CHAN_NONE) {
+            from[c] = av_channel_layout_index_from_channel(&frame.ch_layout, PlayerOrder[c][1]);
+        }
+        reorder = from[c] >= 0;
+    }
+    if (reorder) {
+        const auto* in = reinterpret_cast<const s16*>(frame.data[0]);
+        auto* out = reinterpret_cast<s16*>(p_buffer);
+        for (int s = 0; s < frame.nb_samples; s++) {
+            for (u32 c = 0; c < from.size(); c++) {
+                out[s * 6 + c] = in[s * 6 + from[c]];
+            }
+        }
+    } else {
+        std::memcpy(p_buffer, frame.data[0], size);
+    }
 
     const auto stream_index = m_streams[m_audio_stream_index.value()].ffmpeg_index;
     const auto stream = m_avformat_context->streams[stream_index];
