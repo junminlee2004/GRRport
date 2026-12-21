@@ -7,7 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <thread>
+#include <unordered_map>
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_hints.h>
 
@@ -56,6 +58,20 @@ enum ChannelPos : u8 {
     STD_BL = 4,
     STD_BR = 5
 };
+
+// GRRport: ports bind their streams to one logical device per output, opened once and kept. This
+// SDL moves default logical devices to a new default (a headset connecting) without fixing a back
+// link (libsdl 5ff9c119), so closing one per port left it freed but linked; the mixer then read it.
+static SDL_AudioDeviceID SharedLogicalDevice(SDL_AudioDeviceID dev_id) {
+    static std::mutex mutex;
+    static std::unordered_map<SDL_AudioDeviceID, SDL_AudioDeviceID> opened;
+    std::scoped_lock lock{mutex};
+    SDL_AudioDeviceID& logical = opened[dev_id];
+    if (logical == SDL_INVALID_AUDIODEVICEID) {
+        logical = SDL_OpenAudioDevice(dev_id, nullptr);
+    }
+    return logical;
+}
 
 class SDLPortBackend : public PortBackend {
 public:
@@ -268,39 +284,32 @@ private:
             return false;
         }
 
-        const SDL_AudioSpec fmt = {
-            .format = SDL_AUDIO_F32LE,
-            .channels = static_cast<u8>(num_channels),
-            .freq = static_cast<int>(sample_rate),
-        };
-
-        // Create audio stream
-        stream = SDL_OpenAudioDeviceStream(dev_id, &fmt, nullptr, nullptr);
-        if (!stream) {
-            LOG_ERROR(Lib_AudioOut, "Failed to create SDL audio stream: {}", SDL_GetError());
+        const SDL_AudioDeviceID logical = SharedLogicalDevice(dev_id);
+        if (logical == SDL_INVALID_AUDIODEVICEID) {
+            LOG_ERROR(Lib_AudioOut, "Failed to open SDL audio device: {}", SDL_GetError());
             return false;
         }
 
         SDL_AudioSpec dev_spec{};
-        if (num_channels >= 6 &&
-            SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &dev_spec, nullptr) &&
+        if (num_channels >= 6 && SDL_GetAudioDeviceFormat(logical, &dev_spec, nullptr) &&
             dev_spec.channels >= 1 && dev_spec.channels <= 2) {
             ps4_downmix = true;
             internal_buffer_size = buffer_frames * sizeof(float) * 2;
             LOG_INFO(Lib_AudioOut, "Stereo device: using PS4-accurate {}ch->stereo downmix",
                      num_channels);
+        }
 
-            SDL_DestroyAudioStream(stream);
-            const SDL_AudioSpec stereo_fmt = {
-                .format = SDL_AUDIO_F32LE,
-                .channels = 2,
-                .freq = static_cast<int>(sample_rate),
-            };
-            stream = SDL_OpenAudioDeviceStream(dev_id, &stereo_fmt, nullptr, nullptr);
-            if (!stream) {
-                LOG_ERROR(Lib_AudioOut, "Failed to recreate SDL audio stream: {}", SDL_GetError());
-                return false;
-            }
+        const SDL_AudioSpec fmt = {
+            .format = SDL_AUDIO_F32LE,
+            .channels = static_cast<u8>(ps4_downmix ? 2 : num_channels),
+            .freq = static_cast<int>(sample_rate),
+        };
+
+        // Create audio stream
+        stream = SDL_CreateAudioStream(&fmt, nullptr);
+        if (!stream) {
+            LOG_ERROR(Lib_AudioOut, "Failed to create SDL audio stream: {}", SDL_GetError());
+            return false;
         }
 
         // Configure channel mapping (input is already stereo when folding)
@@ -317,8 +326,8 @@ private:
         }
 
         // Start playback
-        if (!SDL_ResumeAudioStreamDevice(stream)) {
-            LOG_ERROR(Lib_AudioOut, "Failed to resume audio stream: {}", SDL_GetError());
+        if (!SDL_BindAudioStream(logical, stream)) {
+            LOG_ERROR(Lib_AudioOut, "Failed to bind audio stream: {}", SDL_GetError());
             SDL_DestroyAudioStream(stream);
             stream = nullptr;
             return false;
