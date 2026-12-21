@@ -233,6 +233,17 @@ constexpr std::array PadSites{
 constexpr u64 PadEmptyReads = 0x1ac;
 constexpr u64 PadPressed = 0x80;
 
+// FUN_006bfd90 steps the stasis field's holds once a frame, the field in rdi: 5 records of 0x1d0
+// bytes, each in use while its byte +0x1c8 is set. Each step turns a held object by its record's
+// turn, a quaternion at +0x150, so above 60 fps held objects spun faster.
+constexpr Hooks::Entry HoldStep{0x6bfd90, 6, Hooks::FramePrologue};
+constexpr u64 Holds = 5;
+constexpr u64 HoldBytes = 0x1d0;
+constexpr u64 HoldInUse = 0x1c8;
+constexpr u64 HoldTurn = 0x150;
+using HoldStepFunction = void PS4_SYSV_ABI (*)(u64 field);
+using Turn = std::array<float, 4>;
+
 // Where a constant is read: one float, or two for the instructions that take pairs.
 struct Slot {
     float* values;
@@ -243,6 +254,7 @@ struct Slot {
 u64 g_base = 0;
 std::vector<Slot> g_slots;
 bool g_held = false;
+HoldStepFunction g_hold_step = nullptr;
 
 u8* At(u64 address) {
     return reinterpret_cast<u8*>(g_base + address - CodeBase);
@@ -303,6 +315,43 @@ void PS4_SYSV_ABI OnReadPad(u32, const Hooks::Arguments* arguments, u64) {
     std::memcpy(&empty_reads, pad + PadEmptyReads, sizeof(empty_reads));
     if (empty_reads != 0) {
         std::memset(pad + PadPressed, 0, 2 * sizeof(u32));
+    }
+}
+
+// The turn q taken t times: the same axis, t times the angle.
+Turn TurnShare(const Turn& q, float t) {
+    const float half = std::acos(std::clamp(q[3], -1.0f, 1.0f));
+    const float sine = std::sin(half);
+    if (sine < 1e-6f) {
+        return q;
+    }
+    const float share = std::sin(half * t) / sine;
+    return {q[0] * share, q[1] * share, q[2] * share, std::cos(half * t)};
+}
+
+// Each step turns a held object by the share of its turn the frame's time is. A record the step
+// gives a new turn keeps it.
+void PS4_SYSV_ABI OnHoldStep(u64 field) {
+    const float t = ReadAt<float>(FrameTicks);
+    std::array<Turn, Holds> turns{};
+    std::array<Turn, Holds> shares{};
+    std::array<bool, Holds> taken{};
+    for (u64 i = 0; i < Holds && t > 0.0f; i++) {
+        u8* const hold = reinterpret_cast<u8*>(field + i * HoldBytes);
+        if (hold[HoldInUse] == 0) {
+            continue;
+        }
+        std::memcpy(turns[i].data(), hold + HoldTurn, sizeof(Turn));
+        shares[i] = TurnShare(turns[i], t);
+        std::memcpy(hold + HoldTurn, shares[i].data(), sizeof(Turn));
+        taken[i] = true;
+    }
+    g_hold_step(field);
+    for (u64 i = 0; i < Holds; i++) {
+        u8* const hold = reinterpret_cast<u8*>(field + i * HoldBytes);
+        if (taken[i] && std::memcmp(hold + HoldTurn, shares[i].data(), sizeof(Turn)) == 0) {
+            std::memcpy(hold + HoldTurn, turns[i].data(), sizeof(Turn));
+        }
     }
 }
 
@@ -420,8 +469,16 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the pad hook");
     }
+    const void* original = nullptr;
+    if (Hooks::Replace(module_base, HoldStep, c, capacity,
+                       reinterpret_cast<const void*>(&OnHoldStep),
+                       &original) == Hooks::Result::Hooked) {
+        g_hold_step = reinterpret_cast<HoldStepFunction>(const_cast<void*>(original));
+    } else {
+        LOG_ERROR(Render_Vulkan, "GRRport: the stasis hold step is not the expected code");
+    }
     LOG_INFO(Render_Vulkan, "GRRport: {} frame steps follow the frame time",
-             Reads.size() + Places.size() + Counters.size() + ViewerSites.size());
+             Reads.size() + Places.size() + Counters.size() + ViewerSites.size() + 1);
 }
 
 } // namespace GrrPort::Grr::Steps
