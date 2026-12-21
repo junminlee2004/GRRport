@@ -108,6 +108,11 @@ constexpr u32 PostureSideStride = 0x140;
 constexpr u32 PostureSides = 2;
 // A place the step stored within this of the hook's own is the step taking this frame's points.
 constexpr float PlaceTolerance = 1e-3f;
+// While the posture's smoothed speed (+0x868) is over 1, the step shakes the body: it adds a turn
+// of a random angle, up to 0.002 x speed radians, to the body's turn. Above 60 fps that shook her
+// in each frame, not in each 60 Hz tick. Only the shake reads the speed.
+constexpr u32 PostureSpeed = 0x868;
+constexpr float ShakeSpeed = 1.0f;
 
 using StepFunction = void PS4_SYSV_ABI (*)(u64 root);
 using ApplyFunction = void PS4_SYSV_ABI (*)(u64 object, u64 bones);
@@ -378,7 +383,16 @@ void PS4_SYSV_ABI OnPosture(u64 posture) {
             }
         }
     }
+    // A frame without a tick does not shake.
+    const float speed = Read<float>(posture + PostureSpeed);
+    const bool calm = ticks == 0 && speed > ShakeSpeed;
+    if (calm) {
+        std::memcpy(reinterpret_cast<void*>(posture + PostureSpeed), &ShakeSpeed, sizeof(speed));
+    }
     g_posture(posture);
+    if (calm) {
+        std::memcpy(reinterpret_cast<void*>(posture + PostureSpeed), &speed, sizeof(speed));
+    }
     // A step that kept its old places did not take the points: start over from its next ones.
     bool took = true;
     for (u32 side = 0; side < PostureSides; side++) {
