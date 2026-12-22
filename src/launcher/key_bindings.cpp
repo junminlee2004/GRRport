@@ -29,8 +29,7 @@ constexpr const wchar_t* CaptureClass = L"GRRportKeyCapture";
 // Pixels at 96 DPI in the dialog's client area.
 constexpr int ClientWidth = 560;
 constexpr int ClientHeight = 430;
-constexpr RECT TabArea{10, 10, 550, 330};
-constexpr RECT TypeLine{10, 338, 550, 353};
+constexpr RECT ListArea{10, 10, 550, 348};
 constexpr RECT StatusLine{10, 358, 550, 373};
 constexpr RECT ChangeButton{10, 398, 110, 420};
 constexpr RECT ClearButton{116, 398, 206, 420};
@@ -43,25 +42,17 @@ constexpr int CaptureHeight = 90;
 constexpr int CaptureSeconds = 5;
 
 enum Control : int {
-    IdTypes = 2001,
-    IdList,
-    IdType,
+    IdList = 2001,
     IdStatus,
     IdChange,
     IdClear,
     IdDefaults,
 };
 
-constexpr std::array<const wchar_t*, Game::TypeCount> TypeNames{L"Type A", L"Type B", L"Type C",
-                                                                L"Type D", L"Type E"};
-
 struct Editor {
     KeyBindings keys;
-    u32 type = 0;
-    u32 game_type = 0;
     UINT dpi = USER_DEFAULT_SCREEN_DPI;
     HFONT font = nullptr;
-    HWND tab = nullptr;
     HWND list = nullptr;
 };
 
@@ -419,18 +410,12 @@ void SetCell(HWND list, int row, int column, const std::wstring& text) {
     SendMessageW(list, LVM_SETITEMTEXTW, row, reinterpret_cast<LPARAM>(&item));
 }
 
-// The pad column shows the type's pad inputs; the key column is the same in every type.
 void ShowRows(const Editor& editor) {
     const auto functions = Game::Functions();
     for (size_t i = 0; i < functions.size(); ++i) {
-        SetCell(editor.list, static_cast<int>(i), 1, Tr(Wide(functions[i].pad[editor.type])));
+        SetCell(editor.list, static_cast<int>(i), 1, Tr(Wide(functions[i].pad)));
         SetCell(editor.list, static_cast<int>(i), 2, KeyText(editor.keys[i]));
     }
-    LVCOLUMNW column{};
-    column.mask = LVCF_TEXT;
-    std::wstring header = Tr(L"Controller ({0})", {Tr(TypeNames[editor.type])});
-    column.pszText = header.data();
-    SendMessageW(editor.list, LVM_SETCOLUMNW, 1, reinterpret_cast<LPARAM>(&column));
 }
 
 void ShowStatus(HWND window, const std::wstring& text) {
@@ -486,34 +471,12 @@ void Build(HWND window, Editor& editor) {
                  (owner.top + owner.bottom - height) / 2, width, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 
-    editor.tab = MakeControl(editor, window, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS,
-                             IdTypes, TabArea);
-    for (size_t i = 0; i < TypeNames.size(); ++i) {
-        std::wstring name = Tr(TypeNames[i]);
-        if (i == editor.game_type) {
-            name = Tr(L"{0} (in use)", {name});
-        }
-        TCITEMW item{};
-        item.mask = TCIF_TEXT;
-        item.pszText = name.data();
-        SendMessageW(editor.tab, TCM_INSERTITEMW, i, reinterpret_cast<LPARAM>(&item));
-    }
-    SendMessageW(editor.tab, TCM_SETCURSEL, editor.type, 0);
-    RECT list_area{0, 0, Scaled(editor, TabArea.right - TabArea.left),
-                   Scaled(editor, TabArea.bottom - TabArea.top)};
-    TabCtrl_AdjustRect(editor.tab, FALSE, &list_area);
-    OffsetRect(&list_area, Scaled(editor, TabArea.left), Scaled(editor, TabArea.top));
-    editor.list = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
-                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
-                                      LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
-                                  list_area.left, list_area.top, list_area.right - list_area.left,
-                                  list_area.bottom - list_area.top, window,
-                                  reinterpret_cast<HMENU>(static_cast<INT_PTR>(IdList)),
-                                  GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(editor.list, WM_SETFONT, reinterpret_cast<WPARAM>(editor.font), FALSE);
+    editor.list = MakeControl(editor, window, WC_LISTVIEWW, L"",
+                              WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
+                                  LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                              IdList, ListArea);
     SendMessageW(editor.list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
                  LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
-    SetWindowPos(editor.list, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     constexpr std::array<const wchar_t*, 3> Headers{L"Game Function", L"Controller", L"Key"};
     for (size_t i = 0; i < Headers.size(); ++i) {
         LVCOLUMNW column{};
@@ -534,10 +497,6 @@ void Build(HWND window, Editor& editor) {
     }
     ShowRows(editor);
 
-    const std::wstring in_use = Tr(L"The game used {0} last (Options > Controls). Each key does "
-                                   L"its function in every type.",
-                                   {Tr(TypeNames[editor.game_type])});
-    MakeControl(editor, window, WC_STATICW, in_use.c_str(), SS_LEFT, IdType, TypeLine);
     MakeControl(editor, window, WC_STATICW,
                 Tr(L"Double-click a function, then press its key. Mouse buttons and the wheel "
                    L"count.")
@@ -596,10 +555,7 @@ INT_PTR CALLBACK EditorProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
         }
     case WM_NOTIFY: {
         const auto* header = reinterpret_cast<const NMHDR*>(lparam);
-        if (header->hwndFrom == editor->tab && header->code == TCN_SELCHANGE) {
-            editor->type = static_cast<u32>(SendMessageW(editor->tab, TCM_GETCURSEL, 0, 0));
-            ShowRows(*editor);
-        } else if (header->hwndFrom == editor->list && header->code == NM_DBLCLK) {
+        if (header->hwndFrom == editor->list && header->code == NM_DBLCLK) {
             ChangeKey(window, *editor);
         }
         return TRUE;
@@ -622,7 +578,6 @@ KeyBindings DefaultKeyBindings() {
 KeyBindings ReadKeyBindings(const std::filesystem::path& file) {
     const auto functions = Game::Functions();
     KeyBindings keys = DefaultKeyBindings();
-    std::vector<bool> read(functions.size());
     bool any = false;
     std::ifstream in(file);
     for (std::string line; std::getline(in, line);) {
@@ -637,11 +592,9 @@ KeyBindings ReadKeyBindings(const std::filesystem::path& file) {
             any = true;
             keys.assign(functions.size(), {});
         }
-        const size_t index = function - functions.data();
-        if (!read[index]) {
-            read[index] = true;
-            const std::string key = compact.substr(equal + 1);
-            keys[index] = key == "unmapped" ? std::string{} : key;
+        std::string& key = keys[function - functions.data()];
+        if (key.empty() && compact.substr(equal + 1) != "unmapped") {
+            key = compact.substr(equal + 1);
         }
     }
     return keys;
@@ -649,8 +602,8 @@ KeyBindings ReadKeyBindings(const std::filesystem::path& file) {
 
 bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys) {
     const auto functions = Game::Functions();
-    // The pad inputs the functions bind, and R2 and L3, which earlier configs gave keys.
-    std::set<std::string_view> pad_outputs{"r2", "l3"};
+    // The pad inputs the functions bind, and L2 and L3, which earlier configs gave keys.
+    std::set<std::string_view> pad_outputs{"l2", "l3"};
     for (const Game::Function& function : functions) {
         if (!function.output.empty()) {
             pad_outputs.insert(function.output);
@@ -682,7 +635,7 @@ bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys)
             const auto equal = compact.find('=');
             if (equal != std::string::npos) {
                 const std::string output = compact.substr(0, equal);
-                if (Game::Find(output) != nullptr ||
+                if (output.starts_with("gr2_") ||
                     (pad_outputs.contains(output) && keyboard_only(compact.substr(equal + 1)))) {
                     block_at = block_at.value_or(lines.size());
                     continue;
@@ -711,7 +664,7 @@ bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys)
     return !out.fail();
 }
 
-std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys, u32 control_type) {
+std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys) {
     struct alignas(4) Template {
         DLGTEMPLATE header;
         WORD menu;
@@ -725,8 +678,6 @@ std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys, 
     Editor editor;
     editor.keys = keys;
     editor.keys.resize(Game::Functions().size());
-    editor.game_type = std::min(control_type, Game::TypeCount - 1);
-    editor.type = editor.game_type;
     const INT_PTR result =
         DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &dialog_template.header, owner,
                                 &EditorProc, reinterpret_cast<LPARAM>(&editor));

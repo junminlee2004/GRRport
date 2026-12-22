@@ -60,9 +60,8 @@ constexpr std::string_view GetDefaultGlobalConfig() {
 constexpr std::string_view GetDefaultInputConfig() {
     return R"(#Feeling lost? Check out the Help section!
 
-# Keyboard and mouse bindings, by the game's own functions: each key does its function in every
-# control type of the game's Controls option. The keyboard button prompts show these keys, and the
-# mouse turns the camera.
+# Keyboard and mouse bindings, by the game's own functions. The keyboard button prompts show these
+# keys, and the mouse turns the camera.
 
 gr2_move_forward = w
 gr2_move_back = s
@@ -76,25 +75,14 @@ gr2_stasis_field = r
 gr2_shift_gravity = rightbutton
 gr2_return_gravity = q
 gr2_gravity_slide = lshift
-
 gr2_evade = e
-gr2_lunar_style = mousewheelup
-gr2_jupiter_style = mousewheeldown
-gr2_normal_style = middlebutton
-gr2_panther = c
-gr2_reset_camera = unmapped
 
-gr2_photo_mode = 1
-gr2_map = 2
-gr2_gesture = 3
-gr2_first_person = 4
+gr2_pad_up = 1
+gr2_reset_camera = middlebutton
+gr2_pad_left = left
+gr2_pad_right = right
+gr2_close_up = c
 gr2_pause = escape
-
-gr2_zoom_in = unmapped
-gr2_flick_up = unmapped
-gr2_flick_down = unmapped
-gr2_flick_left = z
-gr2_flick_right = x
 
 # Controller bindings
 
@@ -137,7 +125,7 @@ override_controller_color = false, 0, 0, 255
 # hotkey_toggle_mouse_to_touchpad_swipe. Threshold is the minimum drag in pixels.
 # touchpad_swipe_enabled = false
 # touchpad_swipe_threshold = 15
-# touchpad_swipe_button_delay = 200
+# touchpad_swipe_button_delay = 40
 # Hold-combo swipes: while the hold input is held, the four inputs play back touchpad swipes
 # instead of their normal mappings (hold_passthrough keeps the hold input's own mappings live)
 # touchpad_swipe_combo_enabled = false
@@ -743,7 +731,7 @@ void ParseInputConfig(const std::string game_id = "") {
         }
 
         // normal cases
-        // GRRport: a game function on the same pad input in every control type binds that input.
+        // GRRport: a game function on one pad input binds that input.
         if (const auto* function = GameFunctions::Find(output_string);
             function && !function->output.empty()) {
             output_string = std::string(function->output);
@@ -932,6 +920,17 @@ void ControllerOutput::AddUpdate(InputEvent event) {
             ToggleKeyInList(event.input);
         }
         return;
+    case GR2_GRAVITY_SLIDE:
+        // GRRport: the game slides while L2 and R2 are both held. The triggers add up their keys.
+        if (event.active && (event.input.type != InputType::Axis || event.axis_value > 0x40)) {
+            for (const u32 trigger :
+                 {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}) {
+                *std::ranges::find(output_arrays[gamepad_id].data,
+                                   ControllerOutput(SDL_GAMEPAD_BUTTON_INVALID, trigger))
+                     ->new_param += 127;
+            }
+        }
+        return;
     default:
         break;
     }
@@ -969,13 +968,6 @@ static Uint32 TwoFingerClickCallback(void* param, SDL_TimerID, Uint32) {
         LOG_INFO(Input, "[two-finger diag] click down (gen {})", gen); // TEMPORARY
     }
     return 0; // one-shot
-}
-
-// GRRport: where the bindings last put a stick axis of a gamepad, -127 to 127.
-static s16 OutputPosition(u8 gamepad_index, SDL_GamepadAxis axis) {
-    const auto& outputs = output_arrays[gamepad_index].data;
-    const auto it = std::ranges::find(outputs, ControllerOutput(SDL_GAMEPAD_BUTTON_INVALID, axis));
-    return it != outputs.end() ? it->old_param : 0;
 }
 
 void ControllerOutput::FinalizeUpdate(u8 gamepad_index) {
@@ -1147,19 +1139,6 @@ void ControllerOutput::FinalizeUpdate(u8 gamepad_index) {
             break;
         case MOTION_SHAKE:
             controller->SetMotionShake(new_button_state);
-            break;
-        case GR2_EVADE:
-            GameFunctions::Evade(controller, new_button_state,
-                                 OutputPosition(gamepad_index, SDL_GAMEPAD_AXIS_LEFTX),
-                                 OutputPosition(gamepad_index, SDL_GAMEPAD_AXIS_LEFTY));
-            break;
-        case GR2_NORMAL_STYLE:
-        case GR2_LUNAR_STYLE:
-        case GR2_JUPITER_STYLE:
-            GameFunctions::ChangeStyle(
-                controller, static_cast<GameFunctions::Style>(button - GR2_NORMAL_STYLE),
-                new_button_state, OutputPosition(gamepad_index, SDL_GAMEPAD_AXIS_LEFTY),
-                OutputPosition(gamepad_index, SDL_GAMEPAD_AXIS_RIGHTY));
             break;
         default: // is a normal key (hopefully)
             controller->Button(SDLGamepadToOrbisButton(button), new_button_state);

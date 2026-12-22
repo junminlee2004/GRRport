@@ -54,8 +54,9 @@ int swipe_frame_counter = 0;
 // touch down at the centre, touch down at the endpoint after the delay, then release all.
 namespace {
 
-constexpr int kButtonSwipeDefaultDelayMs = 200;
-constexpr int kButtonSwipeHoldMs = 100;
+// GRRport: the game counts a swipe only when it lasts less than 120 ms (FUN_012ef480).
+constexpr int kButtonSwipeDefaultDelayMs = 40;
+constexpr int kButtonSwipeHoldMs = 50;
 
 // Endpoints in normalized (x, y), matching the touchpad_* region outputs.
 constexpr float kButtonSwipeEndpoints[4][2] = {

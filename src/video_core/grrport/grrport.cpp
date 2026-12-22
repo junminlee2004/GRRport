@@ -26,7 +26,6 @@
 #include "video_core/grrport/meshes.h"
 #include "video_core/grrport/mouse_camera.h"
 #include "video_core/grrport/movies.h"
-#include "video_core/grrport/player_control.h"
 #include "video_core/grrport/renderer.h"
 #include "video_core/grrport/textures.h"
 #include "video_core/grrport/timeline.h"
@@ -195,7 +194,6 @@ void Install(VAddr module_base, std::string_view name) {
     UiCapture::Install(module_base);
     MouseCamera::Install(module_base, c, StubAreaSize);
     Timeline::Install(module_base, c, StubAreaSize);
-    PlayerControl::Install(module_base, c, StubAreaSize);
     if (Hooks::ObserveReturn(module_base, FrameGraph, c, StubAreaSize, &OnFrameGraphEnd, 0) ==
             Hooks::Result::Mismatch ||
         Hooks::ObserveEntry(module_base, NextContext, c, StubAreaSize, &OnNextContext, 0) ==

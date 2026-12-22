@@ -1724,13 +1724,11 @@ void Build(HWND window, Dialog& dialog) {
     for (const int language : Language::Listed()) {
         AddText(Item(dialog, IdLanguage), Phrase{L"{0}", {Language::WideName(language)}});
     }
-    // The mouse camera, Button Prompts and Key Bindings are Gravity Rush 2's: hidden, they keep
-    // their settings as saved. IdFootGroup to IdMouseNote are the camera speeds, the prompts and
-    // the mouse note.
+    // The mouse camera and Button Prompts are Gravity Rush 2's: hidden, they keep their settings as
+    // saved. IdFootGroup to IdMouseNote are the camera speeds, the prompts and the mouse note.
     for (int id = IdFootGroup; id <= IdMouseNote; ++id) {
         ShowWindow(Item(dialog, id), SW_HIDE);
     }
-    ShowWindow(Item(dialog, IdKeyBindings), SW_HIDE);
     ShowLanguage(dialog, Language::Current());
     Show(dialog, dialog.values.display);
     ShowGame(dialog, dialog.values.game);
@@ -1845,7 +1843,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         if (code == BN_CLICKED) {
             const KeyBindings keys =
                 dialog.key_bindings ? *dialog.key_bindings : ReadKeyBindings(dialog.input_config);
-            if (auto edited = EditKeyBindings(window, keys, dialog.values.mouse.control_type)) {
+            if (auto edited = EditKeyBindings(window, keys)) {
                 dialog.key_bindings = std::move(edited);
             }
         }

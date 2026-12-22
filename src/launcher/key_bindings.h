@@ -9,8 +9,6 @@
 #include <vector>
 #include <windows.h>
 
-#include "common/types.h"
-
 // The keys of the game's functions (Input::GameFunctions), one input config key name per function
 // in its order, empty for none.
 namespace GrrPort::Launcher {
@@ -27,8 +25,7 @@ KeyBindings ReadKeyBindings(const std::filesystem::path& file);
 /// the pad inputs the functions use.
 bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys);
 
-/// Shows the Key Bindings dialog over owner, opened on the control type the game used last.
-/// Returns the edited keys on OK.
-std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys, u32 control_type);
+/// Shows the Key Bindings dialog over owner. Returns the edited keys on OK.
+std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys);
 
 } // namespace GrrPort::Launcher
