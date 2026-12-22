@@ -663,10 +663,10 @@ void Shade() {
         }
     }
     colour = vec4(highlight + tinted * light, opaque ? 0.0 : facing);
-    // The Blend programs: the colour times the material's alpha (its third row's w), which is
+    // The Blend programs: the colour times the material's alpha (its first row's w), which is
     // the alpha.
     if (category == BlendCategory) {
-        const float alpha = PixelRow(2u, vec4(1.0)).w;
+        const float alpha = PixelRow(0u, vec4(1.0)).w;
         colour = vec4(colour.rgb * alpha, alpha);
     }
     character = !opaque ? 0.0 : (variant & VariantOwnStencil) != 0u ? 1.0 : CharacterMask;
