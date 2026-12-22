@@ -6,6 +6,7 @@
 #include "common/singleton.h"
 #include "common/thread.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/audio/audioout.h"
 #include "core/libraries/avplayer/avplayer_error.h"
 #include "core/libraries/avplayer/avplayer_file_streamer.h"
 #include "core/libraries/avplayer/avplayer_handle_streamer.h"
@@ -27,6 +28,13 @@ extern "C" {
 #include "common/support/avdec.h"
 
 namespace Libraries::AvPlayer {
+
+// GRRport: movies go by the clock of the sound, or a stall that the sound leaves out would have the
+// picture run ahead and then wait.
+static std::chrono::high_resolution_clock::time_point Now() {
+    using Clock = std::chrono::high_resolution_clock;
+    return Clock::time_point{std::chrono::duration_cast<Clock::duration>(AudioOut::ClockTime())};
+}
 
 static AvPlayerStreamType CodecTypeToStreamType(AVMediaType codec_type) {
     switch (codec_type) {
@@ -328,7 +336,7 @@ bool AvPlayerSource::Start() {
     m_demuxer_thread.Run([this](std::stop_token stop) { this->DemuxerThread(stop); });
     m_video_decoder_thread.Run([this](std::stop_token stop) { this->VideoDecoderThread(stop); });
     m_audio_decoder_thread.Run([this](std::stop_token stop) { this->AudioDecoderThread(stop); });
-    m_start_time = std::chrono::high_resolution_clock::now();
+    m_start_time = Now();
     return true;
 }
 
@@ -373,12 +381,12 @@ bool AvPlayerSource::Stop() {
 }
 
 void AvPlayerSource::Pause() {
-    m_pause_time = std::chrono::high_resolution_clock::now();
+    m_pause_time = Now();
     m_is_paused = true;
 }
 
 void AvPlayerSource::Resume() {
-    m_pause_duration += std::chrono::high_resolution_clock::now() - m_pause_time;
+    m_pause_duration += Now() - m_pause_time;
     m_is_paused = false;
 }
 
@@ -477,7 +485,7 @@ bool AvPlayerSource::GetAudioData(AvPlayerFrameInfo& audio_info) {
 
     auto frame = m_audio_frames.Pop();
     m_last_audio_ts = frame->info.timestamp;
-    m_last_data_time = std::chrono::high_resolution_clock::now();
+    m_last_data_time = Now();
     m_pause_duration = std::chrono::high_resolution_clock::duration(0);
 
     audio_info = {};
@@ -542,7 +550,7 @@ u64 AvPlayerSource::CurrentTime() {
     }
 
     using namespace std::chrono;
-    const auto now = m_is_paused.load() ? m_pause_time : high_resolution_clock::now();
+    const auto now = m_is_paused.load() ? m_pause_time : Now();
     if (m_audio_stream_index) {
         const auto last_audio = m_last_data_time.value_or(now);
         const auto elapsed =
@@ -559,7 +567,7 @@ u64 AvPlayerSource::PlayedTime() {
         return 0;
     }
     using namespace std::chrono;
-    const auto now = m_is_paused.load() ? m_pause_time : high_resolution_clock::now();
+    const auto now = m_is_paused.load() ? m_pause_time : Now();
     const auto elapsed =
         duration_cast<milliseconds>(now - m_start_time.value() - m_pause_duration).count();
     return elapsed > 0 ? u64(elapsed) : 0;
