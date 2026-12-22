@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -116,6 +118,13 @@ struct AudioFormatInfo {
         return sample_size * num_channels;
     }
 };
+
+/// GRRport: how long the whole PC stood still so far, which the sound leaves out, and the game's
+/// clock too (video_core/grrport/grr/clock.cpp). Any thread.
+std::chrono::nanoseconds StalledTime();
+/// GRRport: the clock that the sound's turns go by, without that time and without the pauses of the
+/// game's threads. Any thread.
+std::chrono::nanoseconds ClockTime();
 
 struct PortOut {
     std::mutex mutex;

@@ -81,6 +81,7 @@ void DebugStateImpl::PauseGuestThreads() {
         }
     }
     pause_time = Libraries::Kernel::Dev::GetClock()->GetUptime();
+    pause_start = std::chrono::steady_clock::now();
     is_guest_threads_paused = true;
     lock.unlock();
     if (self_guest) {
@@ -96,6 +97,7 @@ void DebugStateImpl::ResumeGuestThreads() {
 
     u64 delta_time = Libraries::Kernel::Dev::GetClock()->GetUptime() - pause_time;
     Libraries::Kernel::Dev::GetInitialPtc() += delta_time;
+    paused_time = paused_time.load() + (std::chrono::steady_clock::now() - pause_start);
     for (const auto& id : guest_threads) {
         ResumeThread(id);
     }

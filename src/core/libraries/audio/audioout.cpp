@@ -2,8 +2,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <chrono>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <shared_mutex>
 #include <stop_token>
 #include <thread>
@@ -13,6 +16,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/thread.h"
+#include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/audio/audioout.h"
 #include "core/libraries/audio/audioout_backend.h"
@@ -163,17 +167,80 @@ void AdjustVol() {
     }
 }
 
+// GRRport: the ports take their turns by a clock that stands still while the whole PC does, as the
+// sound's device does too: once neither a port nor the game has looked at it for this long after a
+// turn. The game's clock leaves out the same time.
+constexpr std::chrono::milliseconds StallTime{20};
+// GRRport: a port that is late alone makes up for this much, as its device played on meanwhile.
+constexpr std::chrono::milliseconds LateTime{100};
+
+static std::mutex clock_mutex;
+static std::multiset<std::chrono::nanoseconds> turns; // The ones that ports wait for.
+static std::chrono::nanoseconds last_look{};
+static std::chrono::nanoseconds stalled{};
+
+// The clock's time, with clock_mutex locked. It leaves out the pauses of the game's threads.
+static std::chrono::nanoseconds LookAtClock() {
+    std::chrono::nanoseconds paused;
+    std::chrono::nanoseconds now;
+    do { // Again when a pause fell between the two.
+        paused = DebugState.PausedTime();
+        now = std::chrono::steady_clock::now().time_since_epoch();
+    } while (paused != DebugState.PausedTime());
+    now -= paused + stalled;
+    if (!turns.empty()) {
+        // Back to the earliest turn: the game fills its ports together, once all had theirs.
+        const std::chrono::nanoseconds due = std::max(*turns.begin(), last_look);
+        if (now - due > StallTime) {
+            stalled += now - due;
+            now = due;
+        }
+    }
+    last_look = now;
+    return now;
+}
+
+std::chrono::nanoseconds StalledTime() {
+    std::scoped_lock lock{clock_mutex};
+    LookAtClock();
+    return stalled;
+}
+
+std::chrono::nanoseconds ClockTime() {
+    std::scoped_lock lock{clock_mutex};
+    return LookAtClock();
+}
+
+// Returns when the turn was: now for a port's first turn and for one that is too late.
+static std::chrono::nanoseconds WaitForTurn(std::chrono::nanoseconds turn) {
+    std::unique_lock lock{clock_mutex};
+    std::chrono::nanoseconds now = LookAtClock();
+    if (now - turn > LateTime) {
+        turn = now;
+    }
+    const auto waiting = turns.insert(turn);
+    while (now < turn) {
+        lock.unlock();
+        Common::AccurateSleep(turn - now, nullptr, false);
+        lock.lock();
+        now = LookAtClock(); // A stall may have set it back.
+    }
+    turns.erase(waiting);
+    return turn;
+}
+
 static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_token& stop) {
     {
         const auto thread_name = fmt::format("GRRport:AudioOutputThread:{}", fmt::ptr(port.get()));
         Common::SetCurrentThreadName(thread_name.c_str());
     }
 
-    Common::AccurateTimer timer(
-        std::chrono::nanoseconds(1000000000ULL * port->buffer_frames / port->sample_rate));
+    const std::chrono::nanoseconds interval{1000000000ULL * port->buffer_frames /
+                                            port->sample_rate};
+    std::chrono::nanoseconds turn{};
 
     while (true) {
-        timer.Start();
+        turn = WaitForTurn(turn) + interval;
 
         {
             std::unique_lock lock{port->mutex};
@@ -194,8 +261,6 @@ static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_tok
         if (stop.stop_requested()) {
             break;
         }
-
-        timer.End();
     }
 
     {

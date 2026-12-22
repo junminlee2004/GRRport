@@ -5,6 +5,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
@@ -142,6 +143,9 @@ class DebugStateImpl {
     std::vector<ThreadID> guest_threads{};
     std::atomic_bool is_guest_threads_paused = false;
     u64 pause_time{};
+    // GRRport: how long the pauses took by the steady clock, for the sound (audioout.cpp).
+    std::chrono::steady_clock::time_point pause_start{};
+    std::atomic<std::chrono::nanoseconds> paused_time{};
 
     std::atomic_int32_t flip_frame_count = 0;
     std::atomic_int32_t gnm_frame_count = 0;
@@ -196,6 +200,11 @@ public:
 
     bool IsGuestThreadsPaused() const {
         return is_guest_threads_paused;
+    }
+
+    // GRRport: raised before the threads go on.
+    std::chrono::nanoseconds PausedTime() const {
+        return paused_time;
     }
 
     void IncFlipFrameNum() {
