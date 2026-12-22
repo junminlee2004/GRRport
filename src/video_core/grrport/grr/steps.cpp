@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <vector>
 
 #include <xbyak/xbyak.h>
@@ -29,6 +31,24 @@ constexpr u64 FrameTicks = 0x27b7f24;
 // FUN_005eb2e0(fps) sets the game's frame time, once a frame. The patch puts its clock there, by
 // a jump.
 constexpr Hooks::Entry SetFrameRate{0x5eb2e0, 5, {0xe9}};
+constexpr u64 FrameSeconds = 0x19e8434;
+constexpr u64 FrameRate = 0x19e8438;
+
+// Loads of the frame rate's address, or of the frame time's, for values that come out right at 60
+// fps alone: a time in a node's name, the waits of two bosses' chases, how long a boss's shield
+// holds, the steps of three bosses' bullets, of thrown shots and of a missile, a boss's jump, the
+// push on broken pieces, the speeds of two volleys of a nevi (0x790705, 0x791640), the steps, 300
+// at most, of the search for where a boss's segment lies on its path (0x4b88e9), and those of the
+// sums of how far a blow will carry three kinds of nevi, who stay where they are when no floor is
+// there (0x798c99, 0x7a2630, 0x7c3afc). They read a 60 of the game's instead, or its 1/60.
+constexpr auto RateReads = std::to_array<u32>(
+    {0x4b49f8, 0x4b62e1, 0x4bdde0, 0x4d51f6, 0x5152b0, 0x6b09a1, 0x79a3a2, 0x7a15b0, 0x7a9a44,
+     0x7b4359, 0x7bb1ff, 0x7c33a7, 0x790705, 0x791640, 0x4b88e9, 0x798c99, 0x7a2630, 0x7c3afc});
+constexpr std::array<u8, 2> LoadAddress{0x48, 0x8d};
+constexpr u32 LoadOperand = 3;
+constexpr u32 LoadBytes = 7;
+constexpr u64 Sixty = 0x1449cd0;
+constexpr u64 Sixtieth = 0x1441c10;
 
 // What a constant is for, and so how it follows the frame's time t.
 enum class Scale : u8 {
@@ -46,6 +66,8 @@ enum class Scale : u8 {
     Pull,
     // As Pull, for a term the frame's time scales too.
     PullTime,
+    // Random numbers added in each frame: value * sqrt(t), as the sum of t of them grows.
+    Noise,
 };
 
 struct Constant {
@@ -65,11 +87,13 @@ struct Read {
 };
 
 // The instructions that read a constant other code shares, the ones of equal constants adjacent:
-// each is c5, two bytes, a rip relative operand, then the displacement.
+// each is c5, two bytes, a rip relative operand, then the displacement. The two of pi make radians
+// of a random turn: of a rock that Raven holds, and of the place where a jellyfish circles Yunica.
 constexpr auto Reads = std::to_array<Read>({
+    {0x4e01d6, {Scale::Step, 3.1415927f}},    {0x4f171a, {Scale::Step, 3.1415927f}},
     {0x7143ad, {Scale::Step, 0.0015707964f}}, {0x4a77ab, {Scale::Step, 0.002f}},
     {0x6c15f2, {Scale::Step, 0.003f}},        {0x4a7821, {Scale::Step, 0.005f}},
-    {0x61173c, {Scale::Step, 0.01f}},         {0x5a81c1, {Scale::Step, -0.02f}},
+    {0x5bdcd6, {Scale::Step, 0.5f}},          {0x5a81c1, {Scale::Step, -0.02f}},
     {0x5a81f6, {Scale::Step, -0.02f}},        {0x5a8226, {Scale::Step, -0.02f}},
     {0x5d35c6, {Scale::Step, -0.02f}},        {0x636532, {Scale::Step, -0.02f}},
     {0x636567, {Scale::Step, -0.02f}},        {0x636597, {Scale::Step, -0.02f}},
@@ -83,33 +107,38 @@ constexpr auto Reads = std::to_array<Read>({
     {0x61169c, {Scale::Step, -0.0375f}},      {0x6116d4, {Scale::Step, -0.0375f}},
     {0x6f087f, {Scale::Step, -0.05f}},        {0x61d958, {Scale::Step, 0.05f}},
     {0x63747e, {Scale::Step, 0.05f}},         {0x6374d4, {Scale::Step, 0.05f}},
+    {0x71ae2b, {Scale::Step, 0.05f}},         {0x71aee1, {Scale::Step, 0.05f}},
     {0x76e823, {Scale::Step, 0.05f}},         {0x5cf84c, {Scale::Step, -0.1f}},
     {0x5cf910, {Scale::Step, -0.1f}},         {0x5e3b15, {Scale::Step, -0.1f}},
     {0x6dcfe5, {Scale::Step, -0.1f}},         {0x76e349, {Scale::Step, -0.1f}},
     {0x790245, {Scale::Step, -0.1f}},         {0x4aaedf, {Scale::Step, 0.1f}},
     {0x4b9dc1, {Scale::Step, 0.1f}},          {0x5cf77c, {Scale::Step, 0.1f}},
     {0x5e3e23, {Scale::Step, 0.1f}},          {0x690ccd, {Scale::Step, 0.1f}},
-    {0x789304, {Scale::Step, 0.1f}},          {0x7defd5, {Scale::Step, 0.15f}},
+    {0x789304, {Scale::Step, 0.1f}},          {0x6e9bd5, {Scale::Step, 0.1f}},
+    {0x7defd5, {Scale::Step, 0.15f}},         {0x5bdccc, {Scale::Step, 0.3f}},
+    {0x61173c, {Scale::Step, 0.01f}},         {0x5bdb82, {Scale::Step, 0.01f}},
     {0x77c721, {Scale::Step, -0.16f}},        {0x776835, {Scale::Step, -0.12f}},
     {0x77683d, {Scale::Step, 0.12f}},         {0x6c18af, {Scale::Step, -0.2f}},
-    {0x6c18b7, {Scale::Step, -0.2f}},         {0x77c68c, {Scale::Step, 0.2f}},
-    {0x12884b6, {Scale::Step, 3.0f}},         {0x128a359, {Scale::Step, 3.0f}},
-    {0x12a5dd5, {Scale::Step, 3.0f}},         {0x5d3800, {Scale::Keep, 0.5f}},
-    {0x5d38a8, {Scale::Keep, 0.5f}},          {0x5d3950, {Scale::Keep, 0.5f}},
-    {0x79cae5, {Scale::Keep, 0.5f}},          {0x79caed, {Scale::Keep, 0.5f}},
-    {0x5d379b, {Scale::Keep, 0.6f}},          {0x5d37d8, {Scale::Keep, 0.6f}},
-    {0x5d3843, {Scale::Keep, 0.6f}},          {0x5d3880, {Scale::Keep, 0.6f}},
-    {0x5d38eb, {Scale::Keep, 0.6f}},          {0x5d3928, {Scale::Keep, 0.6f}},
-    {0x6d7df1, {Scale::Keep, 0.6f}},          {0x79f255, {Scale::Keep, 0.6f}},
-    {0x79f25d, {Scale::Keep, 0.6f}},          {0x128e412, {Scale::Keep, 0.6f}},
-    {0x5e1493, {Scale::Keep, 0.65f}},         {0x5d39e7, {Scale::Keep, 0.8f}},
-    {0x690a45, {Scale::Keep, 0.8f}},          {0x6c2572, {Scale::Keep, 0.8f}},
-    {0x6c257f, {Scale::Keep, 0.8f}},          {0x78c7ba, {Scale::Keep, 0.8f}},
-    {0x5e1568, {Scale::Keep, 0.85f}},         {0x76805f, {Scale::Keep, 0.85f}},
-    {0x76806e, {Scale::Keep, 0.85f}},         {0x7692b7, {Scale::Keep, 0.85f}},
-    {0x7692c6, {Scale::Keep, 0.85f}},         {0x76d47f, {Scale::Keep, 0.85f}},
-    {0x76d48c, {Scale::Keep, 0.85f}},         {0x128e53c, {Scale::Keep, 0.85f}},
-    {0x5bdb69, {Scale::Keep, 0.9f}},          {0x5cb50b, {Scale::Keep, 0.9f}},
+    {0x6dd604, {Scale::Step, -0.2f}},         {0x6c18b7, {Scale::Step, -0.2f}},
+    {0x77c68c, {Scale::Step, 0.2f}},          {0x6c14f3, {Scale::Step, 1.0f}},
+    {0x6c14fd, {Scale::Step, 1.0f}},          {0x12884b6, {Scale::Step, 3.0f}},
+    {0x128a359, {Scale::Step, 3.0f}},         {0x12a5dd5, {Scale::Step, 3.0f}},
+    {0x5d3800, {Scale::Keep, 0.5f}},          {0x5d38a8, {Scale::Keep, 0.5f}},
+    {0x5d3950, {Scale::Keep, 0.5f}},          {0x79cae5, {Scale::Keep, 0.5f}},
+    {0x79caed, {Scale::Keep, 0.5f}},          {0x5d379b, {Scale::Keep, 0.6f}},
+    {0x5d37d8, {Scale::Keep, 0.6f}},          {0x5d3843, {Scale::Keep, 0.6f}},
+    {0x5d3880, {Scale::Keep, 0.6f}},          {0x5d38eb, {Scale::Keep, 0.6f}},
+    {0x5d3928, {Scale::Keep, 0.6f}},          {0x6d7df1, {Scale::Keep, 0.6f}},
+    {0x79f255, {Scale::Keep, 0.6f}},          {0x79f25d, {Scale::Keep, 0.6f}},
+    {0x128e412, {Scale::Keep, 0.6f}},         {0x5e1493, {Scale::Keep, 0.65f}},
+    {0x5d39e7, {Scale::Keep, 0.8f}},          {0x690a45, {Scale::Keep, 0.8f}},
+    {0x6c2572, {Scale::Keep, 0.8f}},          {0x6c257f, {Scale::Keep, 0.8f}},
+    {0x78c7ba, {Scale::Keep, 0.8f}},          {0x5e1568, {Scale::Keep, 0.85f}},
+    {0x76805f, {Scale::Keep, 0.85f}},         {0x76806e, {Scale::Keep, 0.85f}},
+    {0x7692b7, {Scale::Keep, 0.85f}},         {0x7692c6, {Scale::Keep, 0.85f}},
+    {0x76d47f, {Scale::Keep, 0.85f}},         {0x76d48c, {Scale::Keep, 0.85f}},
+    {0x128e53c, {Scale::Keep, 0.85f}},        {0x48a074, {Scale::Keep, 0.9f}},
+    {0x48a0c4, {Scale::Keep, 0.9f}},          {0x5bdb69, {Scale::Keep, 0.9f}},
     {0x5d3544, {Scale::Keep, 0.9f}},          {0x5d36ea, {Scale::Keep, 0.9f}},
     {0x6e1b48, {Scale::Keep, 0.9f}},          {0x77734a, {Scale::Keep, 0.9f}},
     {0x77735b, {Scale::Keep, 0.9f}},          {0x782ec7, {Scale::Keep, 0.9f}},
@@ -135,12 +164,16 @@ constexpr auto Reads = std::to_array<Read>({
     {0x7c5986, {Scale::Blend, 0.01f}},        {0x7c7f22, {Scale::Blend, 0.01f}},
     {0x7c7f2a, {Scale::Blend, 0.01f}},        {0x6c92c6, {Scale::Blend, 0.02f}},
     {0x4894ef, {Scale::Blend, 0.04f}},        {0x489509, {Scale::Blend, 0.04f}},
-    {0x6d4b78, {Scale::Blend, 0.06f}},        {0x4d3ceb, {Scale::Blend, 0.1f}},
+    {0x6d4b78, {Scale::Blend, 0.06f}},        {0x48a06c, {Scale::Blend, 0.1f}},
+    {0x48a0f1, {Scale::Blend, 0.1f}},         {0x50b9a1, {Scale::Blend, 0.1f}},
+    {0x50b9d8, {Scale::Blend, 0.1f}},         {0x4d0a60, {Scale::Blend, 0.1f}},
+    {0x7c0804, {Scale::Blend, 0.1f}},         {0x4d3ceb, {Scale::Blend, 0.1f}},
     {0x6e1b50, {Scale::Blend, 0.1f}},         {0x7c0e6d, {Scale::Blend, 0.1f}},
     {0x7c6c42, {Scale::Blend, 0.1f}},         {0x7c6c52, {Scale::Blend, 0.1f}},
     {0x7976d0, {Scale::Blend, 0.100000024f}}, {0x7976d8, {Scale::Blend, 0.100000024f}},
     {0x5db673, {Scale::Blend, 0.2f}},         {0x4aa3f1, {Scale::Blend, 0.25f}},
     {0x1286945, {Scale::Blend, 0.25f}},       {0x1286a0d, {Scale::Blend, 0.25f}},
+    {0x129a265, {Scale::Blend, 0.25f}},       {0x129a32d, {Scale::Blend, 0.25f}},
     {0x5db99f, {Scale::Blend, 0.3f}},         {0x5dbae7, {Scale::Blend, 0.3f}},
     {0x5dbbee, {Scale::Blend, 0.3f}},         {0x6eca08, {Scale::Blend, 0.3f}},
     {0x6eca10, {Scale::Blend, 0.3f}},         {0x6ecb52, {Scale::Blend, 0.3f}},
@@ -152,7 +185,6 @@ constexpr auto Reads = std::to_array<Read>({
     {0x79cafd, {Scale::Blend, 0.5f}},         {0x79cb0d, {Scale::Blend, 0.5f}},
     {0x4a2080, {Scale::Blend, 0.8f}},         {0x4a2088, {Scale::Blend, 0.8f}},
     {0x4a97a1, {Scale::Blend, 0.8f}},         {0x4a97ad, {Scale::Blend, 0.8f}},
-    {0x6c17a2, {Scale::Blend, 0.8f}},         {0x6c17aa, {Scale::Blend, 0.8f}},
     {0x4b831a, {Scale::Divide, 2.0f}},        {0x4c3cc3, {Scale::Divide, 2.0f}},
     {0x6f09d2, {Scale::Push, 0.4f, 0.95f}},   {0x6f09da, {Scale::Push, 0.4f, 0.95f}},
     {0x6c25b7, {Scale::Push, 10.0f, 0.8f}},   {0x6c25bf, {Scale::Push, 10.0f, 0.8f}},
@@ -160,21 +192,63 @@ constexpr auto Reads = std::to_array<Read>({
     {0x496974, {Scale::Push, 1.0f, 0.9f}},    {0x128e51a, {Scale::Push, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
 });
+
+// As Reads, by the 60 Hz ticks that ended in the frame: FUN_004a2670 shakes the camera by random
+// numbers while Kat homes in on a target, and FUN_006c0c40 adds random steps to the place of what
+// the stasis field just caught.
+constexpr auto TickReads = std::to_array<Read>({
+    {0x4a282a, {Scale::Noise, 0.017453292f}},
+    {0x4a2bdf, {Scale::Blend, 0.2f}},
+    {0x4a2c4c, {Scale::Blend, 0.2f}},
+    {0x4a2d0d, {Scale::Blend, 0.2f}},
+    {0x4a2c1f, {Scale::Keep, 0.8f}},
+    {0x4a2c73, {Scale::Keep, 0.8f}},
+    {0x6c0d81, {Scale::Noise, 0.05f}},
+    {0x6c0d89, {Scale::Noise, 0.05f}},
+});
 constexpr u32 ReadBytes = 8;
 constexpr u32 DisplacementOffset = 4;
 
-// Constants only these steps read: operands in the code, and tables.
+// Constants only these steps read: operands in the code, and tables. They move the debris of a
+// special attack, the camera of another one, a cat, what the stasis field throws, Kat's feet, the
+// noise of a town, and people: out of view, in talks, fading and dropped.
 constexpr auto Places = std::to_array<Read>({
-    {0x1452588, {Scale::Blend, 0.1f}},
-    {0x145258c, {Scale::Blend, 0.05f}},
-    {0x19e8370, {Scale::Blend, 0.03f}},
+    {0x142b354, {Scale::Step, 1.5f}},           {0x142b410, {Scale::Step, 1.5f}},
+    {0x142b414, {Scale::Step, 1.5f}},           {0x142c3cc, {Scale::Step, 0.03f}},
+    {0x142c3e0, {Scale::Keep, 0.92f}},          {0x142c3e4, {Scale::Blend, 0.08f}},
+    {0x1433860, {Scale::Keep, 0.9f}},           {0x14338ac, {Scale::Keep, 0.9f}},
+    {0x14338b0, {Scale::Blend, 0.1f}},          {0x14338b8, {Scale::Step, 0.0001f}},
+    {0x14338bc, {Scale::Step, 0.15f}},          {0x1433908, {Scale::Keep, 0.9f}},
+    {0x143390c, {Scale::Blend, 0.1f}},          {0x144f9f0, {Scale::Keep, 0.9f}},
+    {0x144f9f4, {Scale::Blend, 0.1f}},          {0x1451ee0, {Scale::Step, 0.2f}},
+    {0x1451ee4, {Scale::Step, -0.2f}},          {0x1452498, {Scale::Keep, 0.92f}},
+    {0x145249c, {Scale::Blend, 0.08f}},         {0x14524ac, {Scale::Keep, 0.96f}},
+    {0x14524b0, {Scale::Blend, 0.04f}},         {0x1452588, {Scale::Blend, 0.1f}},
+    {0x145258c, {Scale::Blend, 0.05f}},         {0x14589a0, {Scale::Step, -0.04f}},
+    {0x14589a4, {Scale::Step, 0.04f}},          {0x1458cfc, {Scale::Step, 0.06f}},
+    {0x1458d00, {Scale::Step, 0.16f}},          {0x1458d1c, {Scale::Keep, 0.85f}},
+    {0x1458d20, {Scale::Blend, 0.15f}},         {0x1463644, {Scale::Step, 0.1782f}},
+    {0x1463648, {Scale::Step, 0.02f}},          {0x14636d0, {Scale::Step, 0.0069813174f}},
+    {0x14636d4, {Scale::Step, -0.0069813174f}}, {0x14639a4, {Scale::Step, 0.03f}},
+    {0x14639ac, {Scale::Step, -0.03f}},         {0x1463edc, {Scale::Step, 0.01f}},
+    {0x1463f40, {Scale::Keep, 0.8f}},           {0x1463f44, {Scale::Keep, 0.8f}},
+    {0x1463f48, {Scale::Keep, 0.8f}},           {0x1463f4c, {Scale::Keep, 0.8f}},
+    {0x14640c8, {Scale::Step, 0.16f}},          {0x14640cc, {Scale::Step, 0.06f}},
+    {0x14640d0, {Scale::Keep, 0.425f}},         {0x14640d4, {Scale::Keep, 0.85f}},
+    {0x14643b0, {Scale::Step, 0.01f}},          {0x14645b0, {Scale::Step, 0.01f}},
+    {0x14645b4, {Scale::Step, 0.01f}},          {0x19e8370, {Scale::Blend, 0.03f}},
     {0x19e8378, {Scale::Blend, 0.04f}},
 });
 
 // A byte of the code that steps a frame counter, and the byte that makes it keep its value: an
 // increment, decrement or subtraction becomes a test, an offset of 1 becomes 0, a store becomes a
-// load, and a branch around a decrement is always taken. The sample rings of a touch take two bytes
-// each, a jump over the new sample.
+// load, a branch around a decrement or a roll of the dice is always taken, and a time that must
+// pass is out of reach. The sample rings of a touch take two bytes each, a jump over the new
+// sample. So do the two crowds' switches on what Kat does: they leave out her attack, which lasts
+// many frames and has each person near it roll the dice. And so do their people who run away, who
+// have a chance of 3% in each frame to break off with another animation (0x749092, 0x7ee88c). One
+// who waits for company (0x7eba02) goes on after 256 frames: two branches to those counts, which
+// start at 0, lead past them.
 struct Counter {
     u32 address;
     u8 running;
@@ -197,7 +271,14 @@ constexpr auto Counters = std::to_array<Counter>({
     {0x12a81e3, 0x29, 0x85}, {0x12abaaa, 0x11, 0x10}, {0x12b1e65, 0x11, 0x10},
     {0x12c8300, 0x11, 0x10}, {0x12c95f9, 0x11, 0x10}, {0x58981a, 0x8b, 0xeb},
     {0x58981b, 0x83, 0x4c},  {0x5d0c0a, 0x8b, 0xeb},  {0x5d0c0b, 0x83, 0x4c},
-    {0x5d92f1, 0x8b, 0xeb},  {0x5d92f2, 0x83, 0x4c},
+    {0x5d92f1, 0x8b, 0xeb},  {0x5d92f2, 0x83, 0x4c},  {0x51b1d5, 0xff, 0x85},
+    {0x7e3874, 0xfe, 0x84},  {0x6dd74f, 0x86, 0x81},  {0x6f0cfd, 0x00, 0x7f},
+    {0x777244, 0x7f, 0x71},  {0x782db1, 0x8f, 0x81},  {0x12a59a4, 0x75, 0xeb},
+    {0x12a5a70, 0xff, 0x85}, {0x12a5ac1, 0x75, 0xeb}, {0x12a5ac2, 0x02, 0x6e},
+    {0x73d84c, 0x05, 0x00},  {0x73d84e, 0x87, 0x8e},  {0x7e036c, 0x05, 0x00},
+    {0x7e036e, 0x87, 0x8e},  {0x749092, 0x74, 0xeb},  {0x7ee88c, 0x74, 0xeb},
+    {0x7eba02, 0xc7, 0x4c},  {0x7eba03, 0x00, 0x01},  {0x7eba0a, 0xbf, 0x44},
+    {0x7eba0b, 0x00, 0x01},  {0x7ed1dc, 0xff, 0x00},
 });
 
 // FUN_004709a0 draws a text viewer (the credits, the licence), in r14, and first moves its text
@@ -210,13 +291,99 @@ constexpr Hooks::Entry ViewerStick{0x470c48, 9, {0xc4, 0xc1, 0x7b, 0x58, 0x86, 0
 constexpr Hooks::Entry ViewerTouch{0x470d24, 6, {0xc4, 0xc1, 0x6a, 0x59, 0x56, 0x4c}};
 constexpr Hooks::Entry ViewerKeep{0x470d47, 6, {0xc4, 0xc1, 0x7a, 0x59, 0x46, 0x50}};
 constexpr Hooks::Entry ViewerStep{0x470d79, 9, {0xc4, 0xc1, 0x7b, 0x58, 0x8e, 0x90}};
-constexpr std::array ViewerSites{ViewerUp,    ViewerDown, ViewerStick,
-                                 ViewerTouch, ViewerKeep, ViewerStep};
+// FUN_005bdb10 does the same to the list of the rankings (in r15), whose speed is in steps of a
+// frame. The store of a touch's speed.
+constexpr Hooks::Entry ListTouch{0x5bdc03, 9, {0xc4, 0xc1, 0x7a, 0x11, 0x8f, 0x4c, 0x01}};
 // The doubles -10 and 10, and the float 1.
 constexpr u64 ViewerUpStep = 0x1429c20;
 constexpr u64 ViewerDownStep = 0x1429c28;
 constexpr u64 One = 0x1429be8;
-constexpr size_t ViewerBytes = 1024;
+
+// FUN_012af6d0 takes each frame's time from a challenge's clock, in whole 1/3000 s: it lost the
+// rest, a seventh of the time at 1000 fps. The multiplication that makes the count, in xmm0.
+constexpr Hooks::Entry ChallengeTime{0x12af869, 8, {0xc5, 0xfa, 0x59, 0x05, 0x27, 0xf0, 0x18}};
+constexpr s32 ChallengeTicks = 3000 / 60;
+
+// FUN_007a0870 moves a boss (its jump in rbx) by a speed (+0x40) and pull (+0x30) per 60 Hz tick,
+// from its place (+0x10). The start of that step; the code after it takes the new place in xmm0 and
+// its height in xmm3 and on the stack.
+constexpr Hooks::Entry JumpStep{0x7a0b38, 5, {0xc5, 0xf8, 0x28, 0x43, 0x10}};
+constexpr u64 JumpStepBytes = 60;
+
+// FUN_00719850 moves a train, lift, ship or robot of the rails (in rdi) once a frame. It keeps its
+// speed, top speed, push and brake per frame, made from the top speed in km/h (+0x30) and the time
+// of the frame that placed it.
+constexpr Hooks::Entry MoveCart{0x719850, 6, Hooks::FramePrologue};
+constexpr u64 CartSpeed = 0x20;
+constexpr u64 CartKilometres = 0x30;
+// The last half metre to a stop: the brake in xmm1 is also the slowest speed.
+constexpr Hooks::Entry CartStop{
+    0x71af51, 11, {0xc4, 0xc1, 0x7a, 0x10, 0x4c, 0x24, 0x2c, 0xc5, 0xfa, 0x5c, 0xc1}};
+// FUN_007318f0 gives a robot (rdi) its cart's speed, which its step takes per 60 Hz tick.
+constexpr Hooks::Entry RobotSpeed{0x7318f0, 8, {0xc5, 0xfa, 0x11, 0x87, 0xe0, 0x0a}};
+
+// FUN_00771650 lets Kat (rbx), thrown to the ground, bounce and fall again: each step takes 1 m/s
+// along her up (+0x33d0) from her speed, the pull of 60 fps. The instructions that make that step,
+// in xmm0 and xmm1. Her state (+8) counts the time since the bounce (+0x24).
+constexpr Hooks::Entry BouncePull{0x7716c5, 8, {0xc5, 0xf8, 0x59, 0x05, 0x63, 0xa1, 0xce, 0x00}};
+constexpr u64 BouncePullBytes = 24;
+constexpr u32 PlayerState = 8;
+constexpr u32 BounceTime = 0x24;
+constexpr u32 UpHeight = 0x33d8;
+
+// The strength of the shake of FUN_004a2670 is how far Kat moved in the frame (xmm4, xmm5).
+constexpr Hooks::Entry ShakeStrength{0x4a27be, 8, {0xc5, 0xda, 0x59, 0xdc, 0xc5, 0xea, 0x59, 0xd2}};
+
+// FUN_004b64d0 adds a pull (+0x250) to the speed of a boss's arcing shot (rbx), and FUN_004d55e0
+// turns a missile (rbx) toward Kat by a share (+0x160) of the way; then both add the speed to the
+// place, once a frame. Speeds are per 60 Hz tick, as Sixty makes them.
+constexpr Hooks::Entry ArcPull{0x4b652b, 8, {0xc5, 0xf0, 0x58, 0x83, 0x50, 0x02}};
+constexpr u64 ArcPullBytes = 21;
+constexpr Hooks::Entry ArcMove{0x4b658e, 5, {0xc5, 0xf8, 0x58, 0x45, 0xd0}};
+constexpr Hooks::Entry MoveMissile{0x4d55e0, 6, Hooks::FramePrologue};
+constexpr u64 MissileShare = 0x160;
+constexpr Hooks::Entry MissileTurn{0x4d58b4, 8, {0xc5, 0xfa, 0x10, 0x8b, 0x60, 0x01}};
+constexpr Hooks::Entry MissileMove{0x4d5982, 5, {0xc4, 0xc1, 0x70, 0x58, 0xc8}};
+constexpr u64 MoveBytes = 10;
+
+// FUN_00513470, FUN_00513840 and FUN_00514140 turn three kinds of shots about themselves once a
+// frame, by a quaternion in the shot: one degree, or 169 for a boss's bullets. Where they load it
+// whole and its upper half again.
+constexpr Hooks::Entry TurnStraight{0x513470, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry TurnHoming{0x513840, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry TurnThrown{0x514140, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry SpinStraight{0x5135e9, 10, {0xc4, 0xc1, 0x79, 0x6f, 0x8c, 0x24, 0x60, 0x02}};
+constexpr Hooks::Entry SpinHoming{0x5139b9, 10, {0xc4, 0xc1, 0x79, 0x6f, 0x8c, 0x24, 0x80, 0x02}};
+constexpr Hooks::Entry SpinThrown{0x5142b9, 10, {0xc4, 0xc1, 0x79, 0x6f, 0x8c, 0x24, 0x60, 0x02}};
+constexpr u64 SpinBytes = 20;
+
+// FUN_0053d2e0 shakes a person that was hit along the blow, FUN_006b8b20 an object, by a sine over
+// the time left (here in eax) of the shake's time (off rbx). Of its up to 37 swings a second, 60
+// fps shows a few points: for Kat, who swings 30 times, the zeros, so she does not shake at all.
+// The code that takes the time left: it now gets that of the shake's last 60 Hz tick.
+constexpr std::array<u8, 11> TakeTime{0xc5, 0xf8, 0x57, 0xc0, 0xc4, 0xe1, 0xfa, 0x2a, 0xc0};
+constexpr Hooks::Entry PersonShake{0x53d6a4, 9, TakeTime};
+constexpr Hooks::Entry ObjectShake{0x6b8b8f, 9, TakeTime};
+constexpr u32 PersonShakeTime = 0x132c;
+constexpr u32 ObjectShakeTime = 0xe4;
+constexpr s32 TickTime = 75000 / 60;
+
+// FUN_004a4d70 lets Kat (r12) tremble while she slides: each frame it sends her pose off to a new
+// random place, 0.05 s away. The start and the end of that code, left out between two ticks: 1000
+// new places a second cancel out.
+constexpr Hooks::Entry SlideTremble{0x4a87a8, 8, {0x49, 0x8d, 0xbc, 0x24, 0xb0}};
+constexpr u64 SlideTrembled = 0x4a8b6d;
+
+// FUN_004df280 turns a rock that Raven threw (r15), once a frame, by the whole angle it had when it
+// left her. The load of that angle.
+constexpr Hooks::Entry RockTurn{0x4dfe28, 9, {0xc4, 0xc1, 0x7a, 0x10, 0x87, 0xa8, 0x03}};
+
+constexpr std::array Sites{ViewerUp,   ViewerDown,    ViewerStick,   ViewerTouch, ViewerKeep,
+                           ViewerStep, ChallengeTime, JumpStep,      CartStop,    RobotSpeed,
+                           ArcPull,    ArcMove,       MissileTurn,   MissileMove, SpinStraight,
+                           SpinHoming, SpinThrown,    ShakeStrength, PersonShake, ObjectShake,
+                           BouncePull, SlideTremble,  ListTouch,     RockTurn};
+constexpr size_t SiteBytes = 2048;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
 // the buttons held (+0x7c), pressed (+0x80) and released (+0x84) since the last state, which the
@@ -233,28 +400,53 @@ constexpr std::array PadSites{
 constexpr u64 PadEmptyReads = 0x1ac;
 constexpr u64 PadPressed = 0x80;
 
-// FUN_006bfd90 steps the stasis field's holds once a frame, the field in rdi: 5 records of 0x1d0
-// bytes, each in use while its byte +0x1c8 is set. Each step turns a held object by its record's
-// turn, a quaternion at +0x150, so above 60 fps held objects spun faster.
-constexpr Hooks::Entry HoldStep{0x6bfd90, 6, Hooks::FramePrologue};
-constexpr u64 Holds = 5;
-constexpr u64 HoldBytes = 0x1d0;
-constexpr u64 HoldInUse = 0x1c8;
-constexpr u64 HoldTurn = 0x150;
-using HoldStepFunction = void PS4_SYSV_ABI (*)(u64 field);
+// Steps that turn an object of each of their records once a frame, by a quaternion in the record;
+// above 60 fps the objects spun faster. FUN_006bfd90 steps what the stasis field (rdi) holds, and
+// FUN_004889f0 the debris of a special attack, in the player (rdi).
+struct Spinner {
+    Hooks::Entry step;
+    u32 records;
+    u32 record_bytes;
+    // In the first record: its state, 0 while it is free, and its turn.
+    u32 state;
+    u32 turn;
+};
+constexpr std::array Spinners{
+    Spinner{{0x6bfd90, 6, Hooks::FramePrologue}, 5, 0x1d0, 0x1c8, 0x150},
+    Spinner{{0x4889f0, 6, Hooks::FramePrologue}, 20, 0xd0, 0x16b0, 0x1730},
+};
+// The step that takes a piece of debris from the first state to the second slows its turn.
+constexpr u8 Rising = 2;
+constexpr u8 Following = 3;
+using SpinnerStep = void PS4_SYSV_ABI (*)(u64 object);
 using Turn = std::array<float, 4>;
+
+// FUN_006c3920(record, field) moves what the stasis field holds towards its place beside Kat, once
+// a frame, by the share of the way in its record; above 60 fps things snapped there and no longer
+// bobbed. A throw then goes only ThrownShare of the step (0x6c17a2).
+constexpr Hooks::Entry HeldStep{0x6c3920, 6, Hooks::FramePrologueR14};
+constexpr u64 HeldState = 0x4;
+constexpr u64 HeldShare = 0x90;
+constexpr u32 Holding = 1;
+constexpr float ThrownShare = 0.8f;
+// The place it returns: x and y in xmm0, z in xmm1.
+using HeldPlace = std::array<double, 2>;
+using HeldStepFunction = HeldPlace PS4_SYSV_ABI (*)(u64 record, u64 field);
 
 // Where a constant is read: one float, or two for the instructions that take pairs.
 struct Slot {
     float* values;
     u32 count;
     Constant constant;
+    // Of TickReads.
+    bool ticks = false;
 };
 
 u64 g_base = 0;
 std::vector<Slot> g_slots;
 bool g_held = false;
-HoldStepFunction g_hold_step = nullptr;
+std::array<SpinnerStep, Spinners.size()> g_spinner_steps{};
+HeldStepFunction g_held_step = nullptr;
 
 u8* At(u64 address) {
     return reinterpret_cast<u8*>(g_base + address - CodeBase);
@@ -286,6 +478,8 @@ float Scaled(const Constant& constant, float t) {
         return value * ((1.0f - kept) / kept) / ((1.0f - keep) / keep);
     case Scale::PullTime:
         return value * ((1.0f - kept) / kept) / ((1.0f - keep) / keep) / t;
+    case Scale::Noise:
+        return value * std::sqrt(t);
     }
     return value;
 }
@@ -295,10 +489,12 @@ void PS4_SYSV_ABI OnFrameRate(u32, const Hooks::Arguments*, u64) {
     if (!(t > 0.0f)) {
         return;
     }
+    const u32 ticks = ReadAt<u32>(Ticks);
     for (const Slot& slot : g_slots) {
-        std::fill_n(slot.values, slot.count, Scaled(slot.constant, t));
+        const float time = slot.ticks ? static_cast<float>(ticks) : t;
+        std::fill_n(slot.values, slot.count, Scaled(slot.constant, time));
     }
-    const bool held = ReadAt<u32>(Ticks) == 0;
+    const bool held = ticks == 0;
     if (held == g_held) {
         return;
     }
@@ -318,44 +514,121 @@ void PS4_SYSV_ABI OnReadPad(u32, const Hooks::Arguments* arguments, u64) {
     }
 }
 
-// The turn q taken t times: the same axis, t times the angle.
+// The turn q, of any length, taken t times: the same axis, t times the angle.
 Turn TurnShare(const Turn& q, float t) {
-    const float half = std::acos(std::clamp(q[3], -1.0f, 1.0f));
-    const float sine = std::sin(half);
-    if (sine < 1e-6f) {
+    const float length = std::hypot(q[0], q[1], q[2]);
+    if (length < 1e-6f) {
         return q;
     }
-    const float share = std::sin(half * t) / sine;
-    return {q[0] * share, q[1] * share, q[2] * share, std::cos(half * t)};
+    const float half = std::atan2(length, q[3]) * t;
+    const float share = std::sin(half) / length;
+    return {q[0] * share, q[1] * share, q[2] * share, std::cos(half)};
 }
 
-// Each step turns a held object by the share of its turn the frame's time is. A record the step
-// gives a new turn keeps it.
-void PS4_SYSV_ABI OnHoldStep(u64 field) {
+// Each step turns an object by the share of its turn the frame's time is. A record the step gives a
+// new turn keeps it.
+template <size_t Index>
+void PS4_SYSV_ABI OnSpinnerStep(u64 object) {
+    constexpr Spinner Kind = Spinners[Index];
     const float t = ReadAt<float>(FrameTicks);
-    std::array<Turn, Holds> turns{};
-    std::array<Turn, Holds> shares{};
-    std::array<bool, Holds> taken{};
-    for (u64 i = 0; i < Holds && t > 0.0f; i++) {
-        u8* const hold = reinterpret_cast<u8*>(field + i * HoldBytes);
-        if (hold[HoldInUse] == 0) {
+    std::array<Turn, Kind.records> turns{};
+    std::array<Turn, Kind.records> shares{};
+    std::array<u8, Kind.records> states{};
+    const auto at = [object](u32 offset, u32 record) {
+        return reinterpret_cast<u8*>(object + offset + record * Kind.record_bytes);
+    };
+    for (u32 i = 0; i < Kind.records && t > 0.0f; i++) {
+        states[i] = *at(Kind.state, i);
+        if (states[i] == 0) {
             continue;
         }
-        std::memcpy(turns[i].data(), hold + HoldTurn, sizeof(Turn));
+        std::memcpy(turns[i].data(), at(Kind.turn, i), sizeof(Turn));
         shares[i] = TurnShare(turns[i], t);
-        std::memcpy(hold + HoldTurn, shares[i].data(), sizeof(Turn));
-        taken[i] = true;
+        std::memcpy(at(Kind.turn, i), shares[i].data(), sizeof(Turn));
     }
-    g_hold_step(field);
-    for (u64 i = 0; i < Holds; i++) {
-        u8* const hold = reinterpret_cast<u8*>(field + i * HoldBytes);
-        if (taken[i] && std::memcmp(hold + HoldTurn, shares[i].data(), sizeof(Turn)) == 0) {
-            std::memcpy(hold + HoldTurn, turns[i].data(), sizeof(Turn));
+    g_spinner_steps[Index](object);
+    for (u32 i = 0; i < Kind.records; i++) {
+        if (states[i] == 0) {
+            continue;
         }
+        Turn turn;
+        std::memcpy(turn.data(), at(Kind.turn, i), sizeof(Turn));
+        if (turn == shares[i]) {
+            turn = turns[i];
+        } else if (states[i] == Rising && *at(Kind.state, i) == Following) {
+            turn = TurnShare(turn, 1.0f / t);
+        }
+        std::memcpy(at(Kind.turn, i), turn.data(), sizeof(Turn));
     }
 }
 
-// The constant an instruction of Reads reads, or nullptr when it is not the expected code.
+constexpr std::array<SpinnerStep, Spinners.size()> SpinnerSteps{&OnSpinnerStep<0>,
+                                                                &OnSpinnerStep<1>};
+
+HeldPlace PS4_SYSV_ABI OnHeldStep(u64 record, u64 field) {
+    const bool holding = *reinterpret_cast<const u32*>(record + HeldState) == Holding;
+    const float part = holding ? 1.0f : ThrownShare;
+    float& share = *reinterpret_cast<float*>(record + HeldShare);
+    const float whole = share;
+    share = (1.0f - std::pow(1.0f - part * whole, ReadAt<float>(FrameTicks))) / part;
+    const HeldPlace place = g_held_step(record, field);
+    share = whole;
+    return place;
+}
+
+// A cart's speeds follow the frame's time.
+void PS4_SYSV_ABI OnMoveCart(u32, const Hooks::Registers* registers, u64) {
+    const u64 cart = registers->rdi;
+    auto& [speed, top, push, brake] = *reinterpret_cast<std::array<float, 4>*>(cart + CartSpeed);
+    const float now = *reinterpret_cast<const float*>(cart + CartKilometres) * 1000.0f / 3600.0f *
+                      ReadAt<float>(FrameSeconds);
+    if (!(top > 0.0f) || !(now > 0.0f)) {
+        return;
+    }
+    const float scale = now / top;
+    speed *= scale;
+    top = now;
+    push *= scale * scale;
+    brake *= scale * scale;
+}
+
+// For the missile about to move, the share of the way it turns in this frame; for the shot about to
+// move, its turn. The code at MissileTurn and at the loads of turns takes them.
+float* g_missile_share = nullptr;
+Turn* g_shot_turn = nullptr;
+
+void PS4_SYSV_ABI OnMoveMissile(u32, const Hooks::Registers* registers, u64) {
+    const float share = *reinterpret_cast<const float*>(registers->rdi + MissileShare);
+    *g_missile_share = Scaled({Scale::Blend, share}, ReadAt<float>(FrameTicks));
+}
+
+void PS4_SYSV_ABI OnTurnShot(u32 offset, const Hooks::Registers* registers, u64) {
+    *g_shot_turn = TurnShare(*reinterpret_cast<const Turn*>(registers->rdi + offset),
+                             ReadAt<float>(FrameTicks));
+}
+
+// What runs before the functions that move something once a frame.
+struct Mover {
+    Hooks::Entry function;
+    Hooks::EntryObserver observer;
+    // Where a shot keeps its turn.
+    u32 id = 0;
+};
+constexpr auto Movers = std::to_array<Mover>({
+    {MoveCart, &OnMoveCart},
+    {MoveMissile, &OnMoveMissile},
+    {TurnStraight, &OnTurnShot, 0x260},
+    {TurnHoming, &OnTurnShot, 0x280},
+    {TurnThrown, &OnTurnShot, 0x260},
+});
+
+// The address an instruction of RateReads loads.
+u64 LoadedAddress(u32 load) {
+    return load + LoadBytes + ReadAt<s32>(load + LoadOperand);
+}
+
+// The constant an instruction of Reads or TickReads reads, or nullptr when it is not the expected
+// code.
 const u8* Operand(const Read& read) {
     const u8* const site = At(read.address);
     if (site[0] != 0xc5 || (site[3] & 0xc7) != 0x05) {
@@ -365,11 +638,12 @@ const u8* Operand(const Read& read) {
 }
 
 bool IsExpected() {
-    for (const Read& read : Reads) {
+    const auto reads = [](const Read& read) {
         const u8* const operand = Operand(read);
-        if (!operand || std::memcmp(operand, &read.constant.value, sizeof(float)) != 0) {
-            return false;
-        }
+        return operand && std::memcmp(operand, &read.constant.value, sizeof(float)) == 0;
+    };
+    if (!std::ranges::all_of(Reads, reads) || !std::ranges::all_of(TickReads, reads)) {
+        return false;
     }
     for (const Read& place : Places) {
         if (std::memcmp(At(place.address), &place.constant.value, sizeof(float)) != 0) {
@@ -379,22 +653,37 @@ bool IsExpected() {
     const auto matches = [](const Hooks::Entry& site) {
         return std::memcmp(At(site.address), site.bytes.data(), site.size) == 0;
     };
-    if (!std::ranges::all_of(ViewerSites, matches) || !matches(ReadPad) ||
-        !std::ranges::all_of(PadSites, matches)) {
+    if (!std::ranges::all_of(Sites, matches) || !std::ranges::all_of(PadSites, matches) ||
+        !matches(ReadPad) || !std::ranges::all_of(Movers, matches, &Mover::function)) {
+        return false;
+    }
+    const auto loads = [](u32 address) {
+        const u64 loaded = LoadedAddress(address);
+        return std::memcmp(At(address), LoadAddress.data(), LoadAddress.size()) == 0 &&
+               (loaded == FrameRate || loaded == FrameSeconds);
+    };
+    if (ReadAt<float>(Sixty) != 60.0f || ReadAt<float>(Sixtieth) != 1.0f / 60.0f ||
+        !std::ranges::all_of(RateReads, loads)) {
         return false;
     }
     return std::ranges::all_of(
         Counters, [](const Counter& counter) { return *At(counter.address) == counter.running; });
 }
 
-// Scales a text viewer's steps by the frame's time in 60 Hz ticks.
-void ScaleViewer(Xbyak::CodeGenerator& c, size_t capacity) {
+// Scales the steps of Sites by the frame's time in 60 Hz ticks.
+void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
     using namespace Xbyak::util;
+    g_missile_share = reinterpret_cast<float*>(const_cast<u8*>(c.getCurr()));
+    c.dd(0);
+    const u8* const turn = c.getCurr();
+    g_shot_turn = reinterpret_cast<Turn*>(const_cast<u8*>(turn));
+    c.dq(0);
+    c.dq(0);
     const auto at = [](u64 address) { return ptr[rip + static_cast<const void*>(At(address))]; };
-    const auto replace = [&c, capacity](const Hooks::Entry& site, const auto& code) {
+    const auto replace = [&c, capacity](const Hooks::Entry& site, const auto& code, u64 bytes = 0) {
         const u8* const stub = c.getCurr();
         code();
-        c.jmp(At(site.address + site.size), Xbyak::CodeGenerator::T_NEAR);
+        c.jmp(At(site.address + (bytes ? bytes : site.size)), Xbyak::CodeGenerator::T_NEAR);
         (void)Hooks::Replace(g_base, site, c, capacity, stub);
     };
     const auto button = [&c, &at](u64 step) {
@@ -411,10 +700,24 @@ void ScaleViewer(Xbyak::CodeGenerator& c, size_t capacity) {
     replace(ViewerDown, [&] { button(ViewerDownStep); });
     replace(ViewerStick, [&] { move(xmm0); });
     replace(ViewerStep, [&] { move(xmm1); });
+    // The touch moves only in frames with a new state of the pad, every 4 ms: its speed (in speed)
+    // is taken over a 60 Hz tick, or a touch that ends in another frame would leave none.
+    const auto smooth = [&c, &at](const Xbyak::Xmm& speed, const Xbyak::Address& last) {
+        c.vmovss(xmm3, at(FrameTicks));
+        c.vminss(xmm3, xmm3, at(One));
+        c.vsubss(xmm2, speed, last);
+        c.vmulss(xmm2, xmm2, xmm3);
+        c.vaddss(xmm2, xmm2, last);
+    };
     // The touch moved the text as far as it went in the frame: its speed is that over the time.
     replace(ViewerTouch, [&] {
         c.vmulss(xmm2, xmm2, ptr[r14 + 0x4c]);
         c.vdivss(xmm2, xmm2, at(FrameTicks));
+        smooth(xmm2, ptr[r14 + 0xa8]);
+    });
+    replace(ListTouch, [&] {
+        smooth(xmm1, ptr[r15 + 0x14c]);
+        c.vmovss(ptr[r15 + 0x14c], xmm2);
     });
     // max(1 - (1 - share) * t, 0): a share of 0.9 is 0.80 at 30 fps, where 0.9 ^ 2 is 0.81.
     replace(ViewerKeep, [&] {
@@ -426,6 +729,131 @@ void ScaleViewer(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vmaxss(xmm1, xmm1, xmm2);
         c.vmulss(xmm0, xmm0, xmm1);
     });
+    replace(ChallengeTime, [&] {
+        c.imul(eax, at(Ticks), ChallengeTicks);
+        c.vcvtsi2ss(xmm0, xmm0, eax);
+    });
+    const auto jump = [&] {
+        c.vbroadcastss(xmm2, at(FrameTicks));
+        c.vmulps(xmm1, xmm2, ptr[rbx + 0x30]);
+        c.vaddps(xmm1, xmm1, ptr[rbx + 0x40]);
+        c.vmovq(ptr[rbx + 0x40], xmm1);
+        c.vextractps(ptr[rbx + 0x48], xmm1, 2);
+        c.vmulps(xmm1, xmm1, xmm2);
+        c.vaddps(xmm0, xmm1, ptr[rbx + 0x10]);
+        c.vpshufd(xmm3, xmm0, 2);
+        c.vmovss(ptr[rbp - 0x84], xmm3);
+    };
+    replace(JumpStep, jump, JumpStepBytes);
+    replace(CartStop, [&] {
+        c.vmovss(xmm1, ptr[r12 + 0x2c]);
+        c.vsubss(xmm0, xmm0, xmm1);
+        c.vdivss(xmm1, xmm1, at(FrameTicks));
+    });
+    replace(RobotSpeed, [&] {
+        c.vdivss(xmm0, xmm0, at(FrameTicks));
+        c.vmovss(ptr[rdi + 0xae0], xmm0);
+    });
+    replace(ShakeStrength, [&] {
+        c.vbroadcastss(xmm3, at(FrameTicks));
+        c.vdivps(xmm4, xmm4, xmm3);
+        c.vdivss(xmm5, xmm5, xmm3);
+        c.vpshufd(xmm2, xmm4, 1);
+        c.vmulss(xmm3, xmm4, xmm4);
+        c.vmulss(xmm2, xmm2, xmm2);
+    });
+    const auto shake = [&](u32 time) {
+        c.mov(ecx, eax);
+        c.mov(eax, ptr[rbx + time]);
+        c.sub(eax, ecx);
+        c.xor_(edx, edx);
+        c.mov(esi, TickTime);
+        c.div(esi);
+        c.add(edx, ecx);
+        c.vxorps(xmm0, xmm0, xmm0);
+        c.vcvtsi2ss(xmm0, xmm0, rdx);
+    };
+    replace(PersonShake, [&] { shake(PersonShakeTime); });
+    replace(ObjectShake, [&] { shake(ObjectShakeTime); });
+    const auto drop = [&] {
+        Xbyak::Label later;
+        c.vmovss(xmm1, at(FrameTicks));
+        c.mov(rax, ptr[rbx + PlayerState]);
+        c.cmp(dword[rax + BounceTime], 0);
+        c.jne(later);
+        // At 60 fps she loses 1 m/s before she moves, and half a step's pull in each step: she
+        // rises as if she started 1.5 m/s slower. The first step takes 1 + (1 - t) / 2.
+        c.vmovss(xmm2, at(One));
+        c.vsubss(xmm1, xmm2, xmm1);
+        c.mov(eax, std::bit_cast<u32>(0.5f));
+        c.vmovd(xmm3, eax);
+        c.vmulss(xmm1, xmm1, xmm3);
+        c.vaddss(xmm1, xmm1, xmm2);
+        c.L(later);
+        c.vxorps(xmm2, xmm2, xmm2);
+        c.vsubss(xmm1, xmm2, xmm1);
+        c.vpshufd(xmm2, xmm1, 0);
+        c.vmulps(xmm0, xmm0, xmm2);
+        c.vmulss(xmm1, xmm1, ptr[rbx + UpHeight]);
+    };
+    replace(BouncePull, drop, BouncePullBytes);
+    replace(SlideTremble, [&] {
+        Xbyak::Label tick;
+        c.cmp(dword[rip + static_cast<const void*>(At(Ticks))], 0);
+        c.jne(tick);
+        c.jmp(At(SlideTrembled), Xbyak::CodeGenerator::T_NEAR);
+        c.L(tick);
+        c.lea(rdi, ptr[r12 + 0xb0]);
+    });
+    // The frame's share of the angle within half a turn: whole turns do not show at 60 fps.
+    replace(RockTurn, [&] {
+        const auto load = [&c](const Xbyak::Xmm& to, float value) {
+            c.mov(eax, std::bit_cast<u32>(value));
+            c.vmovd(to, eax);
+        };
+        c.vmovss(xmm0, ptr[r15 + 0x3a8]);
+        load(xmm1, 0.5f * std::numbers::inv_pi_v<float>);
+        c.vmulss(xmm1, xmm1, xmm0);
+        c.vroundss(xmm1, xmm1, xmm1, 0);
+        load(xmm2, 2.0f * std::numbers::pi_v<float>);
+        c.vmulss(xmm1, xmm1, xmm2);
+        c.vsubss(xmm0, xmm0, xmm1);
+        c.vmulss(xmm0, xmm0, at(FrameTicks));
+    });
+    const auto pull = [&] {
+        c.vbroadcastss(xmm4, at(FrameTicks));
+        c.vmulps(xmm0, xmm4, ptr[rbx + 0x250]);
+        c.vaddps(xmm0, xmm0, xmm1);
+        c.vpshufd(xmm2, xmm0, 1);
+        c.vmulss(xmm1, xmm4, ptr[rbx + 0x258]);
+        c.vaddss(xmm1, xmm1, xmm3);
+    };
+    replace(ArcPull, pull, ArcPullBytes);
+    const auto fall = [&] {
+        c.vbroadcastss(xmm2, at(FrameTicks));
+        c.vmulps(xmm0, xmm0, xmm2);
+        c.vaddps(xmm0, xmm0, ptr[rbp - 0x30]);
+        c.vmulss(xmm1, xmm1, xmm2);
+        c.vaddss(xmm1, xmm1, ptr[rbp - 0x28]);
+    };
+    replace(ArcMove, fall, MoveBytes);
+    replace(MissileTurn,
+            [&] { c.vmovss(xmm1, ptr[rip + static_cast<const void*>(g_missile_share)]); });
+    const auto fly = [&] {
+        c.vbroadcastss(xmm2, at(FrameTicks));
+        c.vmulps(xmm1, xmm1, xmm2);
+        c.vaddps(xmm1, xmm1, xmm8);
+        c.vmulss(xmm2, xmm2, xmm4);
+        c.vaddss(xmm2, xmm2, xmm10);
+    };
+    replace(MissileMove, fly, MoveBytes);
+    const auto spin = [&] {
+        c.vmovups(xmm1, ptr[rip + static_cast<const void*>(turn)]);
+        c.vmovq(xmm2, ptr[rip + static_cast<const void*>(turn + 2 * sizeof(float))]);
+    };
+    for (const Hooks::Entry& load : {SpinStraight, SpinHoming, SpinThrown}) {
+        replace(load, spin, SpinBytes);
+    }
 }
 
 } // namespace
@@ -442,43 +870,71 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     // A constant takes 16 bytes, aligned for the instructions that read pairs; one more for the
     // alignment itself.
     constexpr size_t SlotBytes = 16;
-    if (capacity - c.getSize() < (Reads.size() + 1) * SlotBytes + ViewerBytes ||
+    if (capacity - c.getSize() < (Reads.size() + TickReads.size() + 1) * SlotBytes + SiteBytes ||
         Hooks::ObserveReturn(module_base, SetFrameRate, c, capacity, &OnFrameRate, 0) !=
             Hooks::Result::Chained) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the frame steps");
         return;
     }
     c.align(SlotBytes);
-    for (const Read& read : Reads) {
-        if (g_slots.empty() || !(g_slots.back().constant == read.constant)) {
-            auto* const values = reinterpret_cast<float*>(const_cast<u8*>(c.getCurr()));
-            const std::array<float, 4> pair{read.constant.value, read.constant.value};
-            c.db(reinterpret_cast<const u8*>(pair.data()), sizeof(pair));
-            g_slots.push_back({values, 2, read.constant});
+    const auto follow = [&c](const auto& reads, bool ticks) {
+        for (const Read& read : reads) {
+            if (g_slots.empty() || g_slots.back().ticks != ticks ||
+                !(g_slots.back().constant == read.constant)) {
+                auto* const values = reinterpret_cast<float*>(const_cast<u8*>(c.getCurr()));
+                const std::array<float, 4> pair{read.constant.value, read.constant.value};
+                c.db(reinterpret_cast<const u8*>(pair.data()), sizeof(pair));
+                g_slots.push_back({values, 2, read.constant, ticks});
+            }
+            u8* const site = At(read.address);
+            const auto displacement = static_cast<s32>(
+                reinterpret_cast<const u8*>(g_slots.back().values) - (site + ReadBytes));
+            std::memcpy(site + DisplacementOffset, &displacement, sizeof(displacement));
         }
-        u8* const site = At(read.address);
-        const auto displacement = static_cast<s32>(
-            reinterpret_cast<const u8*>(g_slots.back().values) - (site + ReadBytes));
-        std::memcpy(site + DisplacementOffset, &displacement, sizeof(displacement));
-    }
+    };
+    follow(Reads, false);
+    follow(TickReads, true);
     for (const Read& place : Places) {
         g_slots.push_back({reinterpret_cast<float*>(At(place.address)), 1, place.constant});
     }
-    ScaleViewer(c, capacity);
+    for (const u32 address : RateReads) {
+        const u64 constant = LoadedAddress(address) == FrameRate ? Sixty : Sixtieth;
+        const auto displacement = static_cast<s32>(constant - (address + LoadBytes));
+        std::memcpy(At(address + LoadOperand), &displacement, sizeof(displacement));
+    }
+    ScaleSites(c, capacity);
+    for (const auto& [function, observer, id] : Movers) {
+        if (Hooks::ObserveEntry(module_base, function, c, capacity, observer, id) !=
+            Hooks::Result::Hooked) {
+            LOG_ERROR(Render_Vulkan, "GRRport: no room for a hook on trains, lifts and shots");
+        }
+    }
     if (Hooks::ObserveReturn(module_base, ReadPad, c, capacity, &OnReadPad, 0) !=
         Hooks::Result::Hooked) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the pad hook");
     }
-    const void* original = nullptr;
-    if (Hooks::Replace(module_base, HoldStep, c, capacity,
-                       reinterpret_cast<const void*>(&OnHoldStep),
-                       &original) == Hooks::Result::Hooked) {
-        g_hold_step = reinterpret_cast<HoldStepFunction>(const_cast<void*>(original));
+    for (size_t i = 0; i < Spinners.size(); i++) {
+        const void* original = nullptr;
+        if (Hooks::Replace(module_base, Spinners[i].step, c, capacity,
+                           reinterpret_cast<const void*>(SpinnerSteps[i]),
+                           &original) == Hooks::Result::Hooked) {
+            g_spinner_steps[i] = reinterpret_cast<SpinnerStep>(const_cast<void*>(original));
+        } else {
+            LOG_ERROR(Render_Vulkan,
+                      "GRRport: the step of turning objects is not the expected code");
+        }
+    }
+    const void* held_step = nullptr;
+    if (Hooks::Replace(module_base, HeldStep, c, capacity,
+                       reinterpret_cast<const void*>(&OnHeldStep),
+                       &held_step) == Hooks::Result::Hooked) {
+        g_held_step = reinterpret_cast<HeldStepFunction>(const_cast<void*>(held_step));
     } else {
-        LOG_ERROR(Render_Vulkan, "GRRport: the stasis hold step is not the expected code");
+        LOG_ERROR(Render_Vulkan, "GRRport: the step of held things is not the expected code");
     }
     LOG_INFO(Render_Vulkan, "GRRport: {} frame steps follow the frame time",
-             Reads.size() + Places.size() + Counters.size() + ViewerSites.size() + 1);
+             Reads.size() + TickReads.size() + Places.size() + Counters.size() + RateReads.size() +
+                 Sites.size() + Movers.size() + Spinners.size() + 2);
 }
 
 } // namespace GrrPort::Grr::Steps
