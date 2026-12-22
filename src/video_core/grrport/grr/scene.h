@@ -389,15 +389,16 @@ inline constexpr u32 ParticleWords =
 /// of World * ViewProj (and as many commands a cascade); bone rows (3 rows of 4 floats a bone, a
 /// 3 x 4 matrix that maps a column vector); pixel rows (the pixel constants of the items drawn,
 /// their material, 4 floats a row); 2D draws (ScreenDraw, ScreenCall) and the words of their data.
-/// The first room; the renderer doubles one when a frame overflowed it or filled more than half of
-/// it, and the following frames have that room.
+/// The first room, enough for the heaviest cutscenes and comics, as growing holds the picture for
+/// tens of ms; the renderer doubles one when a frame overflowed it or filled more than half of it,
+/// and the following frames have that room.
 struct Capacities {
-    u32 draws = 8192;
-    u32 casters = 4096;
+    u32 draws = 0x10000;
+    u32 casters = 0x8000;
     u32 bone_rows = 0x10000;
-    u32 pixel_rows = 0x4000;
+    u32 pixel_rows = 0x20000;
     u32 screen_draws = 1024;
-    u32 screen_words = 256 * 1024;
+    u32 screen_words = 512 * 1024;
     bool operator==(const Capacities&) const = default;
 };
 
