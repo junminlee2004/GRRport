@@ -40,8 +40,8 @@ layout(set = 1, binding = 5) uniform texture2D scene_copy;
 
 layout(location = 0) in vec3 mesh_position;
 layout(location = 1) in vec2 uv;
-// The draw's programs and flags, texture descriptor and first pixel row.
-layout(location = 2) flat in uvec3 material;
+// The draw's programs and flags, texture descriptor and first pixel row, and a corner's alpha.
+layout(location = 2) flat in uvec4 material;
 layout(location = 3) in vec3 mesh_normal;
 layout(location = 4) in vec4 colour;
 
@@ -69,6 +69,13 @@ vec3 Unit(vec3 v) {
     return v * inversesqrt(max(dot(v, v), 1e-37));
 }
 
+// The vertices' colour, with the alpha that the steps compare: where it is the same at a triangle's
+// corners the game's GPU gives just that at each pixel, others may miss it by a rounding.
+vec4 VertexColour() {
+    const float corner = uintBitsToFloat(material.w);
+    return vec4(colour.rgb, abs(colour.a - corner) < 1e-5 ? corner : colour.a);
+}
+
 float Fade(vec4 eye_row, float low, float high) {
     const vec3 v = Unit(eye_row.yzw - mesh_position);
     float t = (abs(dot(Unit(mesh_normal), v)) - low) / (high - low);
@@ -94,7 +101,7 @@ void DrawSmoke(uint programs, uint first) {
         at += constants.x * (n * 2.0 - 1.0);
     }
     const vec4 texel = texture(Map(material.y), at);
-    const vec4 c = pixel_rows.rows[first + 6u] * colour;
+    const vec4 c = pixel_rows.rows[first + 6u] * VertexColour();
     vec3 rgb = texel.rgb * c.rgb;
     float alpha = texel.a * c.a;
     if ((programs & SmokeFresnel) != 0u) {
@@ -172,7 +179,7 @@ void main() {
     // texture coordinates' transform, u's row, v's row and the offset; the colour; the eye.
     const uint first = material.z;
     const vec4 constants = pixel_rows.rows[first];
-    vec4 c = pixel_rows.rows[first + 4u] * colour;
+    vec4 c = pixel_rows.rows[first + 4u] * VertexColour();
     if ((programs & Tex) != 0u) {
         const vec2 at = uv.x * pixel_rows.rows[first + 1u].xy +
                         uv.y * pixel_rows.rows[first + 2u].xy + pixel_rows.rows[first + 3u].xy;

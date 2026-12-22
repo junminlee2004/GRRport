@@ -23,6 +23,7 @@ layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 colour;
 layout(location = 2) out float added;
 layout(location = 3) flat out uint draw_index;
+layout(location = 4) flat out float corner_alpha;
 
 const uint VertexWords = 8u;
 const uint Corners[6] = uint[6](0u, 1u, 2u, 0u, 2u, 3u);
@@ -54,6 +55,7 @@ void main() {
     gl_Position = clip;
     uv = vec2(Word(at + 6u), Word(at + 7u));
     colour = vec4(unpackSnorm2x16(words[at + 4u]), unpackSnorm2x16(words[at + 5u])) * param.xxxy;
+    corner_alpha = colour.a;
     added = param.w;
     draw_index = uint(gl_InstanceIndex);
 }

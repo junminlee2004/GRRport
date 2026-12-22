@@ -19,6 +19,7 @@ layout(location = 0) in vec2 uv;
 layout(location = 1) in vec4 colour;
 layout(location = 2) in float added;
 layout(location = 3) flat in uint draw_index;
+layout(location = 4) flat in float corner_alpha;
 
 layout(location = 0) out vec4 target;
 
@@ -26,7 +27,10 @@ void main() {
     const Draw d = draws[draw_index];
     const vec4 texel =
         texture(sampler2D(textures[nonuniformEXT(d.texture)], samplers[d.sampler_bits & 3u]), uv);
+    // The step takes an alpha that is the same at a square's corners as it is there (effect.frag's
+    // VertexColour).
+    const float reference = abs(colour.a - corner_alpha) < 1e-5 ? corner_alpha : colour.a;
     const float alpha =
-        d.program == 1u ? (texel.a >= colour.a ? 1.0 : 0.0) : texel.a * colour.a;
+        d.program == 1u ? (texel.a >= reference ? 1.0 : 0.0) : texel.a * colour.a;
     target = vec4((texel.rgb * colour.rgb + added) * d.scale, alpha);
 }

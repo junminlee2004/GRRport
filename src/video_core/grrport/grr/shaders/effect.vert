@@ -49,8 +49,8 @@ const uint Deform = 1u << 8;
 
 layout(location = 0) out vec3 mesh_position;
 layout(location = 1) out vec2 uv;
-// The draw's programs and flags, texture descriptor and first pixel row.
-layout(location = 2) flat out uvec3 material;
+// The draw's programs and flags, texture descriptor and first pixel row, and a corner's alpha.
+layout(location = 2) flat out uvec4 material;
 layout(location = 3) out vec3 mesh_normal;
 layout(location = 4) out vec4 colour;
 
@@ -89,7 +89,7 @@ void main() {
               pixel_rows.rows[row].x * vec2(turned.x, -(16.0 / 9.0) * turned.y)) *
              0.999;
     }
-    material = uvec3(draw.xy, draw_pixel.x);
+    material = uvec4(draw.xy, draw_pixel.x, floatBitsToUint(colour.a));
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = (clip.z + clip.w) * 0.5;
     gl_Position = clip;
