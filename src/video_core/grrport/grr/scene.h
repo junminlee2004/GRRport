@@ -322,13 +322,14 @@ inline constexpr u32 ScreenSamplerClamp = 1;
 inline constexpr u32 ScreenSamplerPoint = 2;
 inline constexpr u32 ScreenTextureHeld = ~0u;
 /// What the render thread reads of a 2D draw on the CPU: the vertices the draw runs (a strip's
-/// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*) and the descriptor of
-/// its texture when the upload was still queued, else 0.
+/// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*), whether the 16:9
+/// middle of the screen may cut it off, and the descriptor of its texture when the upload was still
+/// queued, else 0.
 struct ScreenCall {
     u32 count;
     u8 target;
     u8 blend;
-    u16 padding;
+    u16 inside;
     u32 queued;
 };
 static_assert(sizeof(ScreenCall) == 12);
@@ -617,6 +618,8 @@ struct Header {
     u32 screen_draws = 0;
     /// Of them, those with a queued texture (ScreenCall::queued).
     u32 queued_screen_draws = 0;
+    // The 2D draws marked inside are cut off by the screen's 16:9 middle.
+    u32 screen_inside = 0;
     u32 screen_words = 0;
     u32 lost_screen_draws = 0;
     u32 screen_only = 0;

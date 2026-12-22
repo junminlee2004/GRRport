@@ -12,6 +12,8 @@
 #include <string_view>
 #include <unordered_map>
 
+#include <xbyak/xbyak.h>
+
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/screen.h"
@@ -182,6 +184,43 @@ constexpr u64 MovieProgram = 0x22f06f8;
 constexpr u64 MoviePicture = 0x2c8 - 0x100;
 constexpr u32 MovieCoordinates = 1;
 
+// The game lays its 2D out for 16:9. How near the screen's edge a corner must be to reach it, from
+// where on a draw's outer corners stay there, and how uneven those of the menus' borders are.
+constexpr float LayoutAspect = 16.0f / 9.0f;
+constexpr float EdgeReach = 0.99f;
+constexpr float EdgePull = 0.985f;
+constexpr float OuterCorners = 0.07f;
+// Half of the layer the menus are laid out on, in its units.
+constexpr std::array<float, 2> HalfLayer{4.8f, 2.72f};
+constexpr u32 QuadIndices = 6;
+// What follows an object of the scene is placed in the 2D layer through the scene's camera, which
+// spans the whole screen. FUN_00591360, 01292bb0, 012a2130 and 012ad020 (marks of goals and of
+// enemies, the finishing attack's prompt) turn pixels from the middle into the layer's units with
+// these pairs, that nothing else reads; FUN_012915e0 (rings and scores at targets) keeps the
+// camera's matrix, which 0x665f70 returns in rows.
+constexpr std::array<u64, 4> MarkerScales{0x143bb50, 0x143ce10, 0x143d1a0, 0x143e720};
+constexpr float MarkerScale = 0.01f;
+constexpr u64 SceneCamera = 0x665f70;
+constexpr Hooks::Entry TargetCamera{0x12918e8, 5, {0xe8, 0x83, 0x46, 0x3d, 0xff}};
+// FUN_005ac8e0 skips texts outside of these limits, -1 and 1, before the layer shrinks.
+// FUN_005b39a0 skips meshes by two loads of its own pair, which it needs elsewhere too: the
+// distances from the loads' ends to that one, and to this.
+constexpr u64 SkipLimits = 0x143f6a0;
+struct LimitLoad {
+    u64 distance;
+    u32 expected;
+    u32 moved;
+};
+constexpr std::array<LimitLoad, 2> LimitLoads{{
+    {0x5b4288, 0xe8b5e8, SkipLimits - 0x5b428c},
+    {0x5b42a0, 0xe8b5cc, SkipLimits + 4 - 0x5b42a4},
+}};
+// FUN_005d41d0 skips cards of the Vita's mission log whose middle is outside of this rectangle.
+constexpr u64 CardLimits = 0x22dc090;
+constexpr std::array<float, 2> CardLimit{6.235f, 3.39f};
+// The rectangle of a Scissor program in its constants, in bytes.
+constexpr u32 ScissorConstants = 48;
+
 // Why a draw is left out.
 enum Lost : u32 {
     LostProgram,
@@ -216,6 +255,10 @@ Scene::Header* g_header = nullptr;
 u64 g_passes = 0;
 u32 g_back_buffer = 0;
 u64 g_mask = 0;
+// What the 2D layer shrinks by around the screen's middle, along x and y, to keep its 16:9 shape.
+std::array<float, 2> g_fit{1.0f, 1.0f};
+// What TargetCamera's matrix is multiplied by, across its rows.
+float* g_target_scale = nullptr;
 // The programs met, by object: the name they had and what they are.
 struct Known {
     u64 name;
@@ -326,6 +369,123 @@ u32 Append(u64 address, u64 bytes) {
     }
     header.screen_words += Words(bytes);
     return first;
+}
+
+void Write(u32 word, const void* data, u64 bytes) {
+    std::memcpy(g_slot + g_header->layout.screen_data + word * 4ull, data, bytes);
+}
+
+// Sets g_fit, and the game's own values that make up for it.
+void SetFit(std::array<float, 2> fit) {
+    if (fit == g_fit || g_target_scale == nullptr) {
+        return;
+    }
+    g_fit = fit;
+    const std::array whole{1.0f / fit[0], 1.0f / fit[1]};
+    std::memcpy(g_target_scale, whole.data(), sizeof(whole));
+    const auto write = [](u64 address, std::array<float, 2> pair) {
+        std::memcpy(reinterpret_cast<void*>(g_module_base + address - ImageBase), pair.data(),
+                    sizeof(pair));
+    };
+    for (const u64 scale : MarkerScales) {
+        write(scale, {MarkerScale * whole[0], MarkerScale * whole[1]});
+    }
+    const float limit = whole[0] * whole[1];
+    write(SkipLimits, {-limit, limit});
+    write(CardLimits, {-CardLimit[0] * whole[0], -CardLimit[1] * whole[1]});
+    write(CardLimits + 8, {CardLimit[0] * whole[0], CardLimit[1] * whole[1]});
+}
+
+// Fits the copy of a draw placed by a matrix, constants 0 to 15, to g_fit. A flat one of frame that
+// spans the screen keeps its outer corners at the edges: a fade, the held frame, a bar above or
+// below the page, the page's border, also while the page slides. A picture or a panel would
+// stretch: it lies over its own middle, which a border leaves free. The held frame has the screen's
+// shape: a part of the page that shows it shows its 16:9 middle. The page that slides
+// away stops just past the game's edge and is drawn there for a while: a border past it has the
+// 16:9 middle cut off all draws but those kept at the edges. False for the latter.
+bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32 vertices,
+         u64 indices, u32 count, bool frame) {
+    std::array<float, 26> m{};
+    std::memcpy(m.data(), reinterpret_cast<const void*>(block.data),
+                std::min<u64>(block.bytes, sizeof(m)));
+    const u32 stride = draw.stride * 4;
+    const auto place = [&](u32 v, u32 axis) {
+        const auto at = Read<std::array<float, 3>>(vertex_data + u64{v} * stride);
+        return (at[0] * m[axis] + at[1] * m[4 + axis] + at[2] * m[8 + axis] + m[12 + axis]) / m[15];
+    };
+    const u32 axis = g_fit[0] < 1.0f ? 0 : 1;
+    const float fit = g_fit[axis];
+    const bool held = draw.texture == Scene::ScreenTextureHeld;
+    const bool flat = m[3] == 0.0f && m[7] == 0.0f && m[11] == 0.0f && m[15] > 0.0f;
+    bool covers = false;
+    std::array<float, 2> low{};
+    std::array<float, 2> high{};
+    if (frame && flat) {
+        const auto corner = [&](u32 i) {
+            const u32 v = indices == 0 ? i
+                          : (draw.programs & Scene::ScreenIndex32) != 0
+                              ? Read<u32>(indices + i * 4ull)
+                              : u32{Read<u16>(indices + i * 2ull)};
+            return std::array{place(v, 0), place(v, 1)};
+        };
+        low = high = corner(0);
+        for (u32 i = 1; i < count; i++) {
+            const auto at = corner(i);
+            low = {std::min(low[0], at[0]), std::min(low[1], at[1])};
+            high = {std::max(high[0], at[0]), std::max(high[1], at[1])};
+        }
+        covers = low[axis] <= -EdgeReach && high[axis] >= EdgeReach;
+        if (draw.texture != 0 && !held && low[1 - axis] < 0.5f && high[1 - axis] > -0.5f) {
+            const std::array middle{(low[0] + high[0]) / 2, (low[1] + high[1]) / 2};
+            const auto side = [&](const auto& from, const auto& to) {
+                return (to[0] - from[0]) * (middle[1] - from[1]) -
+                       (to[1] - from[1]) * (middle[0] - from[0]);
+            };
+            // By the page's own scale: while it zooms in, its panels are wider than the screen too.
+            const float zoom = HalfLayer[axis] * std::hypot(m[axis], m[4 + axis]) / m[15];
+            covers = high[axis] - low[axis] >= 2 * EdgeReach * std::max(1.0f, zoom);
+            const u32 step = (draw.programs & Scene::ScreenStrip) != 0 ? 1 : 3;
+            for (u32 i = 0; covers && i + 2 < count; i += step) {
+                const std::array at{corner(i), corner(i + 1), corner(i + 2)};
+                const auto [least, most] =
+                    std::minmax({side(at[0], at[1]), side(at[1], at[2]), side(at[2], at[0])});
+                covers = least < -1e-6f && most > 1e-6f;
+            }
+            if (covers && (low[axis] >= 1.0f || high[axis] <= -1.0f)) {
+                g_header->screen_inside = 1;
+                covers = false;
+            }
+        }
+    }
+    if (covers) {
+        for (u32 v = 0; v < vertices; v++) {
+            std::array at{place(v, 0), place(v, 1), 0.0f};
+            const float in = at[axis] < 0.0f ? at[axis] - low[axis] : high[axis] - at[axis];
+            const bool outer = in <= OuterCorners;
+            const float pull = (std::abs(at[axis]) - EdgePull) / (EdgeReach - EdgePull);
+            at[axis] *= outer ? std::lerp(fit, 1.0f, std::clamp(pull, 0.0f, 1.0f)) : fit;
+            Write(draw.vertices + v * draw.stride, at.data(), sizeof(at));
+        }
+        std::fill_n(m.begin(), 16, 0.0f);
+        m[0] = m[5] = m[10] = m[15] = 1.0f;
+    } else {
+        for (u32 row = 0; row < 4; row++) {
+            m[row * 4 + axis] *= fit;
+        }
+        if (held) {
+            // Constants 20 to 25 turn, move and scale the texture coordinates (screen.vert).
+            const float u = axis == 0 ? fit : 1.0f;
+            const float v = axis == 1 ? fit : 1.0f;
+            m[20] *= u;
+            m[21] *= u;
+            m[22] = (m[22] - 0.5f) * u + 0.5f;
+            m[23] *= u;
+            m[24] = (m[24] - 0.5f) * v + 0.5f;
+            m[25] *= v / u;
+        }
+    }
+    Write(draw.vertex_constants, m.data(), std::min<u64>(block.bytes, sizeof(m)));
+    return flat && !covers;
 }
 
 // Writes the draw the device is making into the slot, or says why it is left out.
@@ -541,10 +701,33 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .bones = bone_word | (bones << Scene::ScreenBoneCountShift),
         .crop = crop,
     };
+    bool inside = false;
+    if (g_fit[0] * g_fit[1] < 1.0f && vertex >= Scene::ScreenVertex3DMap1Color) {
+        inside = Fit(draw, vertex_block, vertex_data, vertices, indices, count,
+                     bones == 0 && (texture == 0 || texture == Scene::ScreenTextureHeld ||
+                                    (count > QuadIndices && kind != Scene::ScreenPixelText)));
+        if ((pixel & Scissor) != 0) {
+            // The rectangle's corner and size in the game's pixels; its sides at an edge stay.
+            auto box = Read<std::array<float, 4>>(pixel_block.data + ScissorConstants);
+            for (u32 axis = 0; axis < 2; axis++) {
+                const float size = header.screen_size[axis];
+                const auto fit = [&](float at) {
+                    return at <= 0.0f || at >= size
+                               ? at
+                               : (at / size - 0.5f) * g_fit[axis] * size + size / 2;
+                };
+                const float end = fit(box[axis] + box[axis + 2]);
+                box[axis] = fit(box[axis]);
+                box[axis + 2] = end - box[axis];
+            }
+            Write(pixel_constants + ScissorConstants / 4, box.data(), sizeof(box));
+        }
+    }
     const Scene::ScreenCall call{
         .count = strip ? 3 * (count - 2) : count,
         .target = static_cast<u8>(target),
         .blend = static_cast<u8>(blend),
+        .inside = inside,
         .queued = queued,
     };
     if (queued != 0) {
@@ -901,6 +1084,29 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         LOG_ERROR(Render_Vulkan, "GRRport: the device wrapper's draws are not the expected code");
         return false;
     }
+    using namespace Xbyak::util;
+    g_target_scale = reinterpret_cast<float*>(const_cast<u8*>(c.getCurr()));
+    constexpr std::array<float, 4> Same{1.0f, 1.0f, 1.0f, 1.0f};
+    c.db(reinterpret_cast<const u8*>(Same.data()), sizeof(Same));
+    const u8* const stub = c.getCurr();
+    const auto at = [module_base](u64 address) {
+        return reinterpret_cast<const void*>(module_base + address - ImageBase);
+    };
+    c.call(at(SceneCamera));
+    for (int row = 0; row < 4; row++) {
+        c.vmulps(Xbyak::Xmm(row), Xbyak::Xmm(row), ptr[rip + g_target_scale]);
+        c.vmovups(ptr[rax + row * 16], Xbyak::Xmm(row));
+    }
+    c.jmp(at(TargetCamera.address + TargetCamera.size), Xbyak::CodeGenerator::T_NEAR);
+    if (!ok(Hooks::Replace(module_base, TargetCamera, c, capacity, stub))) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the rings at targets are not the expected code");
+    }
+    for (const LimitLoad& load : LimitLoads) {
+        const u64 distance = module_base + load.distance - ImageBase;
+        if (Read<u32>(distance) == load.expected) {
+            std::memcpy(reinterpret_cast<void*>(distance), &load.moved, sizeof(load.moved));
+        }
+    }
     return true;
 }
 
@@ -913,6 +1119,11 @@ void Begin(u8* slot, Scene::Header& header) {
     const u64 colour = graphics + BackBuffers + u64{index} * BackBufferBytes + TargetColour;
     g_back_buffer = Read<u32>(colour);
     header.screen_size = Read<std::array<u16, 2>>(colour + ColourSize);
+    const float wide = header.screen_size[0] / (header.screen_size[1] * LayoutAspect);
+    // The patches' 16:9 sizes come in whole steps of 8 pixels.
+    SetFit(std::abs(wide - 1.0f) < 0.01f
+               ? std::array{1.0f, 1.0f}
+               : std::array{std::min(1.0f / wide, 1.0f), std::min(wide, 1.0f)});
     g_slot = slot;
     g_header = &header;
     g_active = true;
@@ -1114,7 +1325,16 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
                 .renderArea = {.extent = size},
             },
             vk::SubpassContents::eInline, dl);
-        cmd.setScissor(0, vk::Rect2D{.extent = size}, dl);
+        const vk::Extent2D middle{std::min(size.width, size.height * 16 / 9),
+                                  std::min(size.height, size.width * 9 / 16)};
+        const std::array areas{
+            vk::Rect2D{.extent = size},
+            vk::Rect2D{{static_cast<s32>((size.width - middle.width) / 2),
+                        static_cast<s32>((size.height - middle.height) / 2)},
+                       middle},
+        };
+        u32 area = 0;
+        cmd.setScissor(0, areas[0], dl);
         // A negative height puts clip space's +y at the top.
         const vk::Viewport viewport{
             .y = static_cast<float>(size.height),
@@ -1136,6 +1356,10 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
             if (pipeline != bound) {
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
                 bound = pipeline;
+            }
+            if ((call.inside & header.screen_inside) != area) {
+                area = call.inside & header.screen_inside;
+                cmd.setScissor(0, areas[area], dl);
             }
             cmd.draw(call.count, 1, 0, i, dl);
         }
