@@ -51,7 +51,7 @@ void main() {
     vec4 clip = Transform(mvp, p);
     clip.z = clip.w * (moved.z / moved.w);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
-    clip.z = (clip.z + clip.w) * 0.5;
+    clip.z = ViewportDepth(clip);
     gl_Position = clip;
     uv = vec2(Word(at + 6u), Word(at + 7u));
     colour = vec4(unpackSnorm2x16(words[at + 4u]), unpackSnorm2x16(words[at + 5u])) * param.xxxy;

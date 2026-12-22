@@ -109,7 +109,7 @@ void main() {
     material = uvec3(draw.xy, row);
     vec4 clip = Transform(world_view_proj, posed);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
-    clip.z = (clip.z + clip.w) * 0.5;
+    clip.z = ViewportDepth(clip);
     gl_Position = clip;
 #endif
 }

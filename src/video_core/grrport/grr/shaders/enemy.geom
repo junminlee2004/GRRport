@@ -40,7 +40,7 @@ void Emit(vec3 at, vec3 its_normal, vec3 eye) {
     material = vertex_material[0];
     vec4 clip = Transform(vertex_world_view_proj[0], at);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
-    clip.z = (clip.z + clip.w) * 0.5;
+    clip.z = ViewportDepth(clip);
     gl_Position = clip;
     EmitVertex();
 }

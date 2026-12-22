@@ -152,6 +152,6 @@ void main() {
         clip.z = uintBitsToFloat(contour.w) * clip.w;
     }
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
-    clip.z = (clip.z + clip.w) * 0.5;
+    clip.z = ViewportDepth(clip);
     gl_Position = clip;
 }

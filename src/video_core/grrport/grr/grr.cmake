@@ -109,7 +109,7 @@ grr_add_shader(dof.frag grr_dof_apply_frag PASS=4)
 grr_add_shader(shadow.vert grr_shadow_vert)
 grr_add_shader(shadow.frag grr_shadow_frag)
 # The sky behind the scene at GfxRenderPassSky_vso's depth, 0.9999 in the game's clip space.
-grr_add_shader(composite.vert grr_sky_vert DEPTH=0.99995)
+grr_add_shader(composite.vert grr_sky_vert DEPTH=0.00005)
 grr_add_shader(sky.frag grr_sky_frag SKY=0)
 grr_add_shader(sky.frag grr_sky_fog_frag SKY=1)
 grr_add_shader(sky.frag grr_sky_contour_frag SKY=2)

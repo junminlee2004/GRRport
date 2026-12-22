@@ -2513,7 +2513,7 @@ void Thread::RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& pac
             .y = static_cast<float>(SkySize.height),
             .width = static_cast<float>(SkySize.width),
             .height = -static_cast<float>(SkySize.height),
-            .maxDepth = 1.0f,
+            .minDepth = 1.0f,
         };
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, vk::Rect2D{.extent = SkySize}, dl);
@@ -2538,7 +2538,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         .y = static_cast<float>(extent.height),
         .width = static_cast<float>(extent.width),
         .height = -static_cast<float>(extent.height),
-        .maxDepth = 1.0f,
+        .minDepth = 1.0f,
     };
     const bool sky = (header.sky_pass & Scene::SkyPass) != 0;
     const bool fog = sky && (header.sky_pass & Scene::SkyFog) != 0;
@@ -2718,7 +2718,7 @@ void Thread::RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                         .y = static_cast<float>(extent.height),
                         .width = static_cast<float>(extent.width),
                         .height = -static_cast<float>(extent.height),
-                        .maxDepth = 1.0f,
+                        .minDepth = 1.0f,
                     },
                     dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
@@ -2805,7 +2805,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         .y = static_cast<float>(extent.height),
         .width = static_cast<float>(extent.width),
         .height = -static_cast<float>(extent.height),
-        .maxDepth = 1.0f,
+        .minDepth = 1.0f,
     };
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);

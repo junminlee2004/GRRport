@@ -65,6 +65,6 @@ void main() {
     }
     vec4 clip = pc.view_proj * vec4(position, 1.0);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
-    clip.z = (clip.z + clip.w) * 0.5;
+    clip.z = (clip.w - clip.z) * 0.5;
     gl_Position = clip;
 }

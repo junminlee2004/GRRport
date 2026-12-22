@@ -10,6 +10,18 @@ vec4 Transform(mat4 m, vec3 p) {
     return sum;
 }
 
+// The depth that the game's viewport makes of a clip position, z / w / 2 + 1/2 rounded step by
+// step, as its distance from 1: the scene's viewport runs from 1 to 0, so the division by w brings
+// that depth back, bit for bit from half a metre on. (z + w) / 2 is a step or two off everywhere,
+// which shows where surfaces nearly touch.
+float ViewportDepth(vec4 clip) {
+    precise float depth = clip.z * (1.0 / clip.w);
+    depth = depth * 0.5 + 0.5;
+    precise float from_one = 1.0 - depth;
+    from_one = from_one * clip.w;
+    return abs(clip.z) < clip.w ? from_one : (clip.w - clip.z) * 0.5;
+}
+
 // The middle of the edge from a to b as the game's geometry programs place it: each corner goes
 // half the curve along the edge, kept in the plane across its normal where flat_to is 1, and the
 // middle is between the two. Edges run from corner 0 to 1, 1 to 2 and 2 to 0.
