@@ -543,6 +543,9 @@ void BindCopy(vk::ImageView copy) {
 bool Create(const Device& device, vk::RenderPass overlay_pass) {
     g_device = &device;
     const auto& dl = device.dispatch;
+    // The game's filter: it keeps the lines of a streak, a long thin square, and their ends.
+    const float anisotropy =
+        std::min(16.0f, device.gpu.getProperties(dl).limits.maxSamplerAnisotropy);
     // By Scene::ScreenSampler bits: repeated or clamped, filtered or by point.
     for (u32 bits = 0; bits < g_samplers.size(); bits++) {
         const vk::Filter filter =
@@ -559,6 +562,8 @@ bool Create(const Device& device, vk::RenderPass overlay_pass) {
                                        .addressModeU = mode,
                                        .addressModeV = mode,
                                        .addressModeW = mode,
+                                       .anisotropyEnable = filter == vk::Filter::eLinear,
+                                       .maxAnisotropy = anisotropy,
                                        .maxLod = VK_LOD_CLAMP_NONE,
                                    },
                                    nullptr, dl)
