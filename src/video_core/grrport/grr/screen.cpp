@@ -35,23 +35,24 @@ constexpr u64 ImageBase = 0x400000;
 constexpr Hooks::Entry Draw{0x413d30, 6, Hooks::FramePrologue};
 constexpr Hooks::Entry DrawIndexed{0x4142c0, 6, Hooks::FramePrologue};
 // The graphics system and its back buffers: target objects of 0x78 bytes from +0x320, their
-// colour registers at +0x18; FUN_004162f0 makes the one at index +0x2874 the 2D pass's target.
+// colour registers at +0x18, whose +0x18 holds the width and the height in 16 bits each;
+// FUN_004162f0 makes the one at index +0x2874 the 2D pass's target.
 constexpr u64 Graphics = 0x22a9c50;
 constexpr u64 BackBufferIndex = 0x2874;
 constexpr u64 BackBuffers = 0x320;
 constexpr u64 BackBufferBytes = 0x78;
 constexpr u64 TargetColour = 0x18;
+constexpr u64 ColourSize = 0x18;
 // The texture (FUN_00416180 of the 1920 x 1080 sRGB target 0x22d3a88, FUN_00467370) a frame the
 // game captures ends in (Scene::Header::capture), which the 2D pass draws from while the 3D frame
 // stops, as a comic's backdrop through a colour matrix: the renderer's held frame.
 constexpr u64 FrameTexture = 0x22d3b18;
-// The device's state as its flush (FUN_00413dd0) sends it: CB_BLEND0_CONTROL; the viewport's x,
-// y, width and height (FUN_004137b0); the colour target's registers (CB_COLOR_BASE, then
-// CB_COLOR_INFO fifth), which +0x1e0 points at while there is one; the index buffer object, whose
-// first word points at its address and size, with 32-bit indices when +0xc is set; the vertex
-// binding, its V#s from +0x18; by slot, the texture objects, their T#s and S#s; the programs.
+// The device's state as its flush (FUN_00413dd0) sends it: CB_BLEND0_CONTROL; the colour target's
+// registers (CB_COLOR_BASE, then CB_COLOR_INFO fifth), which +0x1e0 points at while there is one;
+// the index buffer object, whose first word points at its address and size, with 32-bit indices
+// when +0xc is set; the vertex binding, its V#s from +0x18; by slot, the texture objects, their
+// T#s and S#s; the programs. Its viewport is always the whole target (FUN_00412260).
 constexpr u64 DeviceBlend = 0x180;
-constexpr u64 DeviceViewport = 0x1c8;
 constexpr u64 DeviceColourTarget = 0x1e0;
 constexpr u64 DeviceColourRegisters = 0x1f0;
 constexpr u64 ColourInfo = 0x10;
@@ -327,10 +328,6 @@ u32 Append(u64 address, u64 bytes) {
     return first;
 }
 
-u16 Clamp16(s64 value) {
-    return static_cast<u16>(std::clamp<s64>(value, 0, 0xffff));
-}
-
 // Writes the draw the device is making into the slot, or says why it is left out.
 Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     Scene::Header& header = *g_header;
@@ -544,13 +541,10 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .bones = bone_word | (bones << Scene::ScreenBoneCountShift),
         .crop = crop,
     };
-    const auto viewport = Read<std::array<s32, 4>>(device + DeviceViewport);
     const Scene::ScreenCall call{
         .count = strip ? 3 * (count - 2) : count,
         .target = static_cast<u8>(target),
         .blend = static_cast<u8>(blend),
-        .viewport = {Clamp16(viewport[0]), Clamp16(viewport[1]), Clamp16(viewport[2]),
-                     Clamp16(viewport[3])},
         .queued = queued,
     };
     if (queued != 0) {
@@ -623,6 +617,7 @@ void Report() {
 
 // Render thread only.
 const Device* g_device = nullptr;
+Memory* g_memory = nullptr;
 Image g_mask_target;
 bool g_mask_cleared = false;
 vk::RenderPass g_load_pass;
@@ -768,21 +763,11 @@ bool CreateSet() {
         return false;
     }
     g_set = sets[0];
-    const vk::DescriptorImageInfo mask{
-        .sampler = g_mask_sampler,
-        .imageView = g_mask_target.view,
-        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-    };
     const vk::DescriptorImageInfo repeat{.sampler = g_repeat_sampler};
     const vk::DescriptorImageInfo clamp{.sampler = g_clamp_sampler};
     const vk::DescriptorImageInfo repeat_point{.sampler = g_repeat_point_sampler};
     const vk::DescriptorImageInfo clamp_point{.sampler = g_clamp_point_sampler};
     const std::array writes{
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 2,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-                               .pImageInfo = &mask},
         vk::WriteDescriptorSet{.dstSet = g_set,
                                .dstBinding = 3,
                                .descriptorCount = 1,
@@ -904,21 +889,6 @@ void ClearMask(vk::CommandBuffer cmd) {
                         {}, {}, {}, barrier, dl);
 }
 
-vk::Framebuffer CreateFramebuffer(vk::RenderPass pass, const Image& image, u32 width, u32 height) {
-    return g_device->device
-        .createFramebuffer(
-            {
-                .renderPass = pass,
-                .attachmentCount = 1,
-                .pAttachments = &image.view,
-                .width = width,
-                .height = height,
-                .layers = 1,
-            },
-            nullptr, g_device->dispatch)
-        .value;
-}
-
 } // namespace
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
@@ -940,7 +910,9 @@ void Begin(u8* slot, Scene::Header& header) {
         return;
     }
     const u32 index = Read<u32>(graphics + BackBufferIndex);
-    g_back_buffer = Read<u32>(graphics + BackBuffers + u64{index} * BackBufferBytes + TargetColour);
+    const u64 colour = graphics + BackBuffers + u64{index} * BackBufferBytes + TargetColour;
+    g_back_buffer = Read<u32>(colour);
+    header.screen_size = Read<std::array<u16, 2>>(colour + ColourSize);
     g_slot = slot;
     g_header = &header;
     g_active = true;
@@ -980,18 +952,10 @@ void Rebind(vk::Buffer ring, const Scene::Layout& layout) {
 
 bool Create(const Device& device, Memory& memory) {
     g_device = &device;
+    g_memory = &memory;
     const auto& dl = device.dispatch;
     g_load_pass = CreatePass(vk::Format::eR8G8B8A8Srgb);
     g_mask_pass = CreatePass(vk::Format::eR8Unorm);
-    const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
-                       vk::ImageUsageFlagBits::eTransferDst;
-    g_mask_target = memory.CreateImage(vk::Format::eR8Unorm, {Scene::MaskWidth, Scene::MaskHeight},
-                                       usage, vk::ImageAspectFlagBits::eColor);
-    if (!g_load_pass || !g_mask_pass || !g_mask_target.image) {
-        return false;
-    }
-    g_mask_framebuffer =
-        CreateFramebuffer(g_mask_pass, g_mask_target, Scene::MaskWidth, Scene::MaskHeight);
     // The game reads the mask by point (S# XY filters 0) and clamps it.
     g_mask_sampler = CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
     g_repeat_sampler = CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eRepeat);
@@ -999,7 +963,7 @@ bool Create(const Device& device, Memory& memory) {
     g_repeat_point_sampler = CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eRepeat);
     g_clamp_point_sampler =
         CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
-    if (!g_mask_framebuffer || !g_mask_sampler || !g_repeat_sampler || !g_clamp_sampler ||
+    if (!g_load_pass || !g_mask_pass || !g_mask_sampler || !g_repeat_sampler || !g_clamp_sampler ||
         !g_repeat_point_sampler || !g_clamp_point_sampler || !CreateSet()) {
         return false;
     }
@@ -1041,6 +1005,48 @@ bool Create(const Device& device, Memory& memory) {
 
 vk::RenderPass LoadPass() {
     return g_load_pass;
+}
+
+bool CreateMask(vk::Extent2D extent) {
+    const auto& dl = g_device->dispatch;
+    g_device->device.destroyFramebuffer(g_mask_framebuffer, nullptr, dl);
+    g_mask_framebuffer = nullptr;
+    g_memory->Destroy(g_mask_target);
+    // As the game's (FUN_005b61e0): half the back buffer, its height rounded up to 32 lines.
+    g_mask_target = g_memory->CreateImage(
+        vk::Format::eR8Unorm, {extent.width / 2, (extent.height / 2 + 31) / 32 * 32},
+        vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled |
+            vk::ImageUsageFlagBits::eTransferDst,
+        vk::ImageAspectFlagBits::eColor);
+    if (!g_mask_target.image) {
+        return false;
+    }
+    g_mask_cleared = false;
+    g_mask_framebuffer = g_device->device
+                             .createFramebuffer(
+                                 {
+                                     .renderPass = g_mask_pass,
+                                     .attachmentCount = 1,
+                                     .pAttachments = &g_mask_target.view,
+                                     .width = g_mask_target.extent.width,
+                                     .height = g_mask_target.extent.height,
+                                     .layers = 1,
+                                 },
+                                 nullptr, dl)
+                             .value;
+    const vk::DescriptorImageInfo mask{
+        .sampler = g_mask_sampler,
+        .imageView = g_mask_target.view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    g_device->device.updateDescriptorSets(
+        vk::WriteDescriptorSet{.dstSet = g_set,
+                               .dstBinding = 2,
+                               .descriptorCount = 1,
+                               .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                               .pImageInfo = &mask},
+        {}, dl);
+    return static_cast<bool>(g_mask_framebuffer);
 }
 
 void SetHeldFrame(vk::ImageView view) {
@@ -1089,8 +1095,8 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
                              static_cast<u32>(offset + header.layout.screen_data)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, sets, dynamic, dl);
     const PushConstants constants{{1.0f / extent.width, 1.0f / extent.height,
-                                   static_cast<float>(Scene::ScreenWidth) / extent.width,
-                                   static_cast<float>(Scene::ScreenHeight) / extent.height}};
+                                   static_cast<float>(header.screen_size[0]) / extent.width,
+                                   static_cast<float>(header.screen_size[1]) / extent.height}};
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
                       &constants, dl);
     std::vector<Scene::ScreenCall> calls(header.screen_draws);
@@ -1100,7 +1106,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
         // A run of draws into one target: the screen's target or the mask.
         const u32 target = calls[i].target;
         const bool back = target == Scene::ScreenTargetBack;
-        const vk::Extent2D size = back ? extent : vk::Extent2D{Scene::MaskWidth, Scene::MaskHeight};
+        const vk::Extent2D size = back ? extent : g_mask_target.extent;
         cmd.beginRenderPass(
             {
                 .renderPass = back ? g_load_pass : g_mask_pass,
@@ -1109,11 +1115,14 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
             },
             vk::SubpassContents::eInline, dl);
         cmd.setScissor(0, vk::Rect2D{.extent = size}, dl);
-        // The game's viewports are in its targets' pixels: the back buffer's 1920 x 1080 become
-        // the screen target's; the mask is the game's size. A negative height puts clip space's
-        // +y at the top.
-        const float x_scale = back ? static_cast<float>(extent.width) / Scene::ScreenWidth : 1.0f;
-        const float y_scale = back ? static_cast<float>(extent.height) / Scene::ScreenHeight : 1.0f;
+        // A negative height puts clip space's +y at the top.
+        const vk::Viewport viewport{
+            .y = static_cast<float>(size.height),
+            .width = static_cast<float>(size.width),
+            .height = -static_cast<float>(size.height),
+            .maxDepth = 1.0f,
+        };
+        cmd.setViewport(0, viewport, dl);
         vk::Pipeline bound;
         for (; i < header.screen_draws && calls[i].target == target; i++) {
             const Scene::ScreenCall& call = calls[i];
@@ -1128,14 +1137,6 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
                 bound = pipeline;
             }
-            const vk::Viewport viewport{
-                .x = call.viewport[0] * x_scale,
-                .y = (call.viewport[1] + call.viewport[3]) * y_scale,
-                .width = call.viewport[2] * x_scale,
-                .height = -(call.viewport[3] * y_scale),
-                .maxDepth = 1.0f,
-            };
-            cmd.setViewport(0, viewport, dl);
             cmd.draw(call.count, 1, 0, i, dl);
         }
         cmd.endRenderPass(dl);

@@ -12,7 +12,7 @@
 
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D character_mask;
-// The bloom at the game's 480 x 270, filtered.
+// The bloom, at a quarter of the game's lines, filtered.
 layout(set = 0, binding = 3) uniform sampler2D bloom;
 
 #define FRAME_SET 0
@@ -29,9 +29,13 @@ const uint CompositeTone = 4u;
 const uint CompositeExposure = 8u;
 const uint CompositeCorrection = 0x10u;
 
-// The game leaves this texture's sampler repeating: past the edge lies the other side.
-float Alpha(ivec2 pixel) {
-    return clamp(texelFetch(scene, pixel % textureSize(scene, 0), 0).a, 0.0, 1.0);
+// The scene's alpha so many of the game's 1080 lines across and down, which keeps the ink as thick
+// at every size. The game leaves this texture's sampler repeating: past the edge lies the other
+// side.
+float Alpha(vec2 lines) {
+    const vec2 size = vec2(textureSize(scene, 0));
+    const vec2 uv = (gl_FragCoord.xy + lines * size.y / 1080.0) / size;
+    return clamp(textureLod(scene, fract(uv), 0.0).a, 0.0, 1.0);
 }
 
 vec3 ToSrgb(vec3 linear) {
@@ -48,8 +52,8 @@ void main() {
     const bool character = texelFetch(character_mask, pixel, 0).r > 0.5;
     vec3 colour = max(texelFetch(scene, pixel, 0).rgb, 0.0) * exposure.y;
     if ((variant & CompositeContour) != 0u) {
-        const float across = Alpha(pixel + ivec2(1, 0)) - Alpha(pixel + ivec2(0, 1));
-        const float down = Alpha(pixel) - Alpha(pixel + ivec2(1, 1));
+        const float across = Alpha(vec2(1.0, 0.0)) - Alpha(vec2(0.0, 1.0));
+        const float down = Alpha(vec2(0.0)) - Alpha(vec2(1.0));
         const float edge = min(1.0, exposure.z * (across * across + down * down));
         colour = mix(colour, ink.rgb, ink.a * edge);
     }

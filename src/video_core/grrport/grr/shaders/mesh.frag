@@ -381,7 +381,10 @@ vec4 GStone(bool blended) {
     }
     // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
     const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, samplers[0]), 0));
-    const vec2 at = gl_FragCoord.xy / scene_size + m1.z * (turned.xy + m0.x * lean);
+    // The push is for a 16:9 scene; the patches for other shapes scale it with the shape.
+    const float shape = (16.0 / 9.0) * scene_size.y / scene_size.x;
+    const vec2 at =
+        gl_FragCoord.xy / scene_size + m1.z * shape * vec2(shape, 1.0) * (turned.xy + m0.x * lean);
     // Clamped on both axes: a lean past the screen's edge reads the edge, not the other side.
     const vec3 copy = min(textureLod(sampler2D(scene_copy, samplers[3]), at, 0.0).rgb, 10.0);
     const vec3 from_sun = frame.light[5].xyz;

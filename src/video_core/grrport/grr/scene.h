@@ -322,29 +322,27 @@ inline constexpr u32 ScreenSamplerClamp = 1;
 inline constexpr u32 ScreenSamplerPoint = 2;
 inline constexpr u32 ScreenTextureHeld = ~0u;
 /// What the render thread reads of a 2D draw on the CPU: the vertices the draw runs (a strip's
-/// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*), its viewport in its
-/// target's pixels as the game sets it: x, y, width, height, and the descriptor of its texture when
-/// the upload was still queued, else 0.
+/// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*) and the descriptor of
+/// its texture when the upload was still queued, else 0.
 struct ScreenCall {
     u32 count;
     u8 target;
     u8 blend;
     u16 padding;
-    std::array<u16, 4> viewport;
     u32 queued;
 };
-static_assert(sizeof(ScreenCall) == 20);
-/// The back buffer and the comic's mask (an 8-bit target of 960 x 544, ComicDemoMask_fso).
+static_assert(sizeof(ScreenCall) == 12);
+/// The back buffer and the comic's mask (an 8-bit target, ComicDemoMask_fso).
 inline constexpr u32 ScreenTargetBack = 0;
 inline constexpr u32 ScreenTargetMask = 1;
 /// The blends the 2D draws use, as screen.cpp's BlendControls orders them; 0 is none.
 inline constexpr u32 ScreenBlendNone = 0;
 inline constexpr u32 ScreenBlends = 15;
-/// The game's target size the 2D draws' viewports and pixel positions use, and its mask's.
-inline constexpr u32 ScreenWidth = 1920;
+/// The lines of the game's screen at its own render resolution, and of the targets it blurs the
+/// bloom and the depth of field in: ours keep them whatever the scene's size, so the blurs spread
+/// as far across the screen as the game's.
 inline constexpr u32 ScreenHeight = 1080;
-inline constexpr u32 MaskWidth = 960;
-inline constexpr u32 MaskHeight = 544;
+inline constexpr u32 BlurHeight = ScreenHeight / 4;
 /// A particle emitter's draw (JfParticle, FUN_006a63c0): its quads (the game's index buffer
 /// 0x22fbdf0 makes each 4 vertices the triangles 0 1 2 and 0 2 3), the word of its first vertex in
 /// the particle data (ParticleVertexWords each: the position and the z offset as 4 floats, the
@@ -622,6 +620,8 @@ struct Header {
     u32 screen_words = 0;
     u32 lost_screen_draws = 0;
     u32 screen_only = 0;
+    /// The size of the game's back buffer, which its render resolution sets; 0 before it has one.
+    std::array<u16, 2> screen_size{};
     /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off;
     /// items of a category no pass of the game draws, left out.
     u32 sky_pass = 0;

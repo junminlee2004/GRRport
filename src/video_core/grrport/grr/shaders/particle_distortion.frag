@@ -30,9 +30,11 @@ void main() {
     const Draw d = draws[draw_index];
     const vec4 map =
         texture(sampler2D(textures[nonuniformEXT(d.texture)], samplers[d.sampler_bits & 3u]), uv);
-    const vec2 push = vec2(2.0 * map.r - 1.0, (-16.0 / 9.0) * (2.0 * map.g - 1.0)) * colour.r;
     // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
     const vec2 size = vec2(textureSize(sampler2D(scene_copy, samplers[SamplerClamp]), 0));
+    // As far across as down at every shape.
+    const vec2 push = (16.0 / 9.0) * colour.r *
+                      vec2(size.y / size.x * (2.0 * map.r - 1.0), 1.0 - 2.0 * map.g);
     const vec2 edge = 0.5 / size;
     const vec2 at = clamp(gl_FragCoord.xy / (2.0 * size) + push, edge, 1.0 - edge);
     const vec3 rgb = textureLod(sampler2D(scene_copy, samplers[SamplerClamp]), at, 0.0).rgb;

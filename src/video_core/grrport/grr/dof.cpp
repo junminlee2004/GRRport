@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <span>
 
@@ -18,12 +19,10 @@ namespace GrrPort::Grr::Dof {
 
 namespace {
 
-// The circle of confusion, and the colour weighted by it down to the game's width, then to its
-// width and height (a quarter of its 1920 x 1080, whatever the scene's size, so the blur spreads
-// as far across the screen as the game's), and the blur's other target.
+// The circle of confusion, and the colour weighted by it down to the blur's width, then to its
+// width and height (Scene::BlurHeight), and the blur's other target.
 constexpr vk::Format CocFormat = vk::Format::eR16Sfloat;
 constexpr vk::Format ColourFormat = vk::Format::eR16G16B16A16Sfloat;
-constexpr vk::Extent2D QuarterSize{480, 270};
 
 // dof.frag's push constants.
 struct Constants {
@@ -227,12 +226,12 @@ vk::Framebuffer CreateFramebuffer(vk::RenderPass pass, const Image& image, vk::E
         .value;
 }
 
-vk::Extent2D AcrossExtent() {
-    return {QuarterSize.width, g_extent.height};
+vk::Extent2D QuarterExtent() {
+    return {std::max(Scene::BlurHeight * g_extent.width / g_extent.height, 1u), Scene::BlurHeight};
 }
 
-vk::Extent2D QuarterExtent() {
-    return QuarterSize;
+vk::Extent2D AcrossExtent() {
+    return {QuarterExtent().width, g_extent.height};
 }
 
 // The constants of the frame: the matrix as Ssao's (the game's pixels to NDC, then the inverse
@@ -260,7 +259,7 @@ Constants FrameConstants(const Scene::Header& header) {
         .w_column = {m[0][3], m[1][3], m[2][3], m[3][3]},
         .focus = {header.dof_focus, header.dof_inverse_range, 0.0f, 0.0f},
         .step_size = {0.0f, 0.0f, 1.0f / w, 1.0f / h},
-        .span = {w / QuarterSize.width, h / QuarterSize.height, 0.0f, 0.0f},
+        .span = {w / QuarterExtent().width, h / QuarterExtent().height, 0.0f, 0.0f},
     };
 }
 

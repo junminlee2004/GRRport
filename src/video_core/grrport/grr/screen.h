@@ -26,8 +26,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 void Begin(u8* slot, Scene::Header& header);
 void End();
 
-/// Render thread: creates the mask target, the passes, the set and the pipelines; ring holds the
-/// scene ring's slots.
+/// Render thread: creates the passes, the set and the pipelines; ring holds the scene ring's slots.
 bool Create(const Device& device, Memory& memory);
 
 /// Render thread: points the pass's set at ring's 2D draws and data, which layout places.
@@ -36,6 +35,9 @@ void Rebind(vk::Buffer ring, const Scene::Layout& layout);
 /// The pass that draws over the screen's target, R8G8B8A8_SRGB, which it keeps; the target is in
 /// the shader-read layout before and after.
 vk::RenderPass LoadPass();
+
+/// Render thread, with the GPU idle: makes the mask of a back buffer of extent. False without room.
+bool CreateMask(vk::Extent2D extent);
 
 /// Render thread, with the GPU idle: the held frame (the frame the game captured, in the
 /// shader-read layout) that draws of Scene::ScreenTextureHeld read.

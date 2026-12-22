@@ -41,7 +41,9 @@
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_split_vert.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
+#include "video_core/grrport/grr/shaders/grr_picture_vert.h"
 #include "video_core/grrport/grr/shaders/grr_present_frag.h"
+#include "video_core/grrport/grr/shaders/grr_scale_frag.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_frag.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_vert.h"
 #include "video_core/grrport/grr/shaders/grr_sky_contour_frag.h"
@@ -90,17 +92,17 @@ constexpr vk::Format PostFormat = vk::Format::eR8G8B8A8Srgb;
 constexpr vk::Format BloomFormat = vk::Format::eA2B10G10R10UnormPack32;
 // The sky's own target, of the game's size and the bloom's format (FUN_006709b0).
 constexpr vk::Extent2D SkySize{256, 128};
-// The bloom's targets, of the game's size (a quarter of its 1920 x 1080) whatever the scene's, so
-// its blurs spread as far across the screen as the game's.
-constexpr vk::Extent2D BloomSize{480, 270};
+// The scene's size until a frame names the game's: the game's own.
+constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 
 // Where a pipeline draws: the scene with its mask and depth, the scene's alpha and depth alone, a
 // shadow cascade, a bloom target, the window, or the sky's target without depth; then over the
 // scene after its opaque draws: the sky behind its depth, the fog blended over without depth, the
 // scene's alpha faded by the source's alpha, or colour blended over with depth tested, not
-// written; the screen's target after the anti-aliasing, the scene's depth tested; the
-// anti-aliasing's source or the screen's target (both post_pass's format), from the composite, or
-// the screen's target from the anti-aliasing; the window from the screen's target.
+// written; the finished scene after the anti-aliasing, the scene's depth tested; the
+// anti-aliasing's source or the finished scene (both post_pass's format), from the composite; the
+// finished scene from the anti-aliasing, or the screen's target from the finished scene; the window
+// from the screen's target.
 enum class Pass {
     Scene,
     SceneAlpha,
@@ -251,16 +253,20 @@ private:
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordBlank(vk::CommandBuffer cmd, u32 slot_index);
     void ClearToBlack(vk::CommandBuffer cmd, vk::Image image);
+    void ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent);
     void CopyScene(vk::CommandBuffer cmd);
     void CopyHeldFrame(vk::CommandBuffer cmd);
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
-    void RecordAntiAliasing(vk::CommandBuffer cmd);
+    void RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
+                        vk::Pipeline pipeline, vk::DescriptorSet source);
     void RecordPresent(vk::CommandBuffer cmd, u32 image);
+    void DestroyTargets();
+    bool CreateHeldFrame();
     bool Recreate();
     void WriteRingDescriptors();
     bool GrowRing(const Scene::Capacities& wanted);
     vk::Framebuffer Framebuffer(u32 image);
-    void Frame(const SceneRing::Packet& packet);
+    bool Frame(const SceneRing::Packet& packet);
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, const SceneRing::Packet& packet);
     void ReadTimes(u32 slot_index);
     void Report();
@@ -275,6 +281,11 @@ private:
     u64 max_storage_range = 0;
     bool ring_full_logged = false;
     std::unique_ptr<Swapchain> swapchain;
+    // The size of the game's back buffer, and the scene's: the same, or without room for it no more
+    // lines than DefaultSceneExtent's; the part of the window that shows the picture.
+    vk::Extent2D game_extent = DefaultSceneExtent;
+    vk::Extent2D scene_extent = DefaultSceneExtent;
+    vk::Rect2D picture;
     Image depth;
     // The scene's targets and their framebuffer, the pass that draws the scene into them; after
     // its opaque draws, the pass of the fog over its colour, and the pass over its colour with its
@@ -292,8 +303,8 @@ private:
     // clouds, keeping the depth to be read; then on from the blend back.
     vk::RenderPass overlay_first_pass;
     vk::RenderPass overlay_second_pass;
-    // The effects after the anti-aliasing (Scene::LateEffects): over the screen's target, the
-    // scene's depth tested.
+    // The effects after the anti-aliasing (Scene::LateEffects): over the finished scene, its depth
+    // tested.
     vk::RenderPass late_pass;
     vk::Framebuffer late_framebuffer;
     vk::RenderPass composite_pass;
@@ -340,16 +351,23 @@ private:
     vk::PipelineLayout composite_layout;
     vk::Pipeline composite;
     // The anti-aliasing (FUN_00650cb0): the composite into its source, its pass and framebuffer,
-    // the set that reads it filtered, and the pipeline from it into the window.
+    // the set that reads it filtered, and the pipeline from it into the finished scene.
     vk::Pipeline composite_post;
     Image post_target;
     vk::RenderPass post_pass;
     vk::Framebuffer post_framebuffer;
     vk::DescriptorSet anti_aliasing_set;
     vk::Pipeline anti_aliasing;
-    // The screen's target, sRGB as the game's back buffer: the composite or the anti-aliasing
-    // writes it (post_pass), the 2D pass draws over it (Screen::LoadPass), and the present
-    // pipeline reads it through its set into the window.
+    // The finished scene, which the composite or the anti-aliasing writes (post_pass): the screen's
+    // target, or a target of its own when the picture has another size, which the scale pipeline
+    // reads through its set into the screen's.
+    Image finished_target;
+    vk::Framebuffer finished_framebuffer;
+    vk::DescriptorSet scale_set;
+    vk::Pipeline scale;
+    // The screen's target, of the picture's size and sRGB as the game's back buffer: the 2D pass
+    // draws over the scene in it (Screen::LoadPass), and the present pipeline reads it through its
+    // set into the window.
     Image screen_target;
     // The last frame the game captured (Scene::Header::capture) as the screen's target held it
     // before the 2D pass, which the 2D pass draws from (Scene::ScreenTextureHeld), black before
@@ -634,8 +652,8 @@ bool Thread::CreateRenderPass() {
     split[0].finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
     split[1].finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
     stone_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
-    // The screen's target as the anti-aliasing or the composite left it, and the scene's depth as
-    // the pass over the scene left it.
+    // The finished scene as the anti-aliasing or the composite left it, and its depth as the pass
+    // over the scene left it.
     split = overlay_attachments;
     split[0].format = PostFormat;
     split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
@@ -1324,9 +1342,9 @@ bool Thread::CreateBloom() {
         d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
             .value;
     const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler,
-                                      static_cast<u32>(post_sets.size()) + 2};
+                                      static_cast<u32>(post_sets.size()) + 3};
     post_pool = d.device
-                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 2,
+                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 3,
                                            .poolSizeCount = 1,
                                            .pPoolSizes = &size},
                                           nullptr, dl)
@@ -1438,9 +1456,11 @@ bool Thread::CreateComposite() {
                                     vk::PrimitiveTopology::eTriangleList, Pass::Post);
     anti_aliasing = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
                                    vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
-    present = CreatePipeline(GRR_COMPOSITE_VERT, GRR_PRESENT_FRAG, no_input,
+    scale = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
+                           vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
+    present = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_FRAG, no_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Present);
-    const std::array post_layouts{post_set_layout, post_set_layout};
+    const std::array post_layouts{post_set_layout, post_set_layout, post_set_layout};
     const auto [set_result, sets_post] = d.device.allocateDescriptorSets(
         {.descriptorPool = post_pool,
          .descriptorSetCount = static_cast<u32>(post_layouts.size()),
@@ -1451,7 +1471,8 @@ bool Thread::CreateComposite() {
     }
     anti_aliasing_set = sets_post[0];
     present_set = sets_post[1];
-    return composite && composite_post && anti_aliasing && present;
+    scale_set = sets_post[2];
+    return composite && composite_post && anti_aliasing && scale && present;
 }
 
 // The passes of the sky's target, one that draws over what it holds and one that clears it to
@@ -1887,9 +1908,50 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     }
 }
 
-// The scene's targets at the window's size, their framebuffer, and the composite's view of them.
+// The part of the window that shows a picture: all of it when their shapes are within a hundredth
+// of each other, else the largest of the picture's shape, in the middle.
+vk::Rect2D FitPicture(vk::Extent2D picture, vk::Extent2D window) {
+    vk::Extent2D size = window;
+    const u64 wide = u64{window.width} * picture.height;
+    const u64 tall = u64{window.height} * picture.width;
+    if (wide * 100 > tall * 101) {
+        size.width = std::max(static_cast<u32>(tall / picture.height), 1u);
+    } else if (tall * 100 > wide * 101) {
+        size.height = std::max(static_cast<u32>(wide / picture.width), 1u);
+    }
+    return {{static_cast<s32>((window.width - size.width) / 2),
+             static_cast<s32>((window.height - size.height) / 2)},
+            size};
+}
+
+// The held frame at the picture's size, in place of the one of another size, with the GPU idle.
+bool Thread::CreateHeldFrame() {
+    const Image image =
+        memory->CreateImage(PostFormat, picture.extent,
+                            vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+                            vk::ImageAspectFlagBits::eColor);
+    if (!image.image) {
+        return false;
+    }
+    memory->Destroy(held_frame);
+    held_frame = image;
+    held_frame_valid = false;
+    Screen::SetHeldFrame(held_frame.view);
+    return true;
+}
+
+// The scene's targets at the scene's size, the screen's at the picture's, their framebuffers, and
+// the composite's view of them.
 bool Thread::CreateTargets() {
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = scene_extent;
+    // Some GPUs' images and framebuffers end short of an 8K picture's width.
+    const vk::PhysicalDeviceLimits limits = d.gpu.getProperties(d.dispatch).limits;
+    if (std::max(extent.width, extent.height) >
+        std::min({limits.maxImageDimension2D, limits.maxFramebufferWidth,
+                  limits.maxFramebufferHeight})) {
+        return false;
+    }
+    picture = FitPicture(extent, swapchain->Extent());
     // The sky pass reads the scene's depth.
     depth = memory->CreateImage(DepthFormat, extent,
                                 vk::ImageUsageFlagBits::eDepthStencilAttachment |
@@ -1924,12 +1986,14 @@ bool Thread::CreateTargets() {
                               },
                               nullptr, d.dispatch)
                           .value;
-    // The bloom's targets: the game's width, then its width and height.
-    const vk::Extent2D across{BloomSize.width, extent.height};
+    // The bloom's targets: the blur's width, then its width and height.
+    const vk::Extent2D quarter{std::max(Scene::BlurHeight * extent.width / extent.height, 1u),
+                               Scene::BlurHeight};
+    const vk::Extent2D across{quarter.width, extent.height};
     bloom_across = memory->CreateImage(BloomFormat, across, usage, vk::ImageAspectFlagBits::eColor);
-    bloom = memory->CreateImage(BloomFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
+    bloom = memory->CreateImage(BloomFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
     bloom_blurred =
-        memory->CreateImage(BloomFormat, BloomSize, usage, vk::ImageAspectFlagBits::eColor);
+        memory->CreateImage(BloomFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
     if (!depth.image || !scene_colour.image || !scene_copy.image || !scene_mask.image ||
         !bloom_across.image || !bloom.image || !bloom_blurred.image) {
         return false;
@@ -1952,36 +2016,48 @@ bool Thread::CreateTargets() {
                                },
                                nullptr, d.dispatch)
                            .value;
-    screen_target =
-        memory->CreateImage(PostFormat, extent, usage | vk::ImageUsageFlagBits::eTransferSrc,
-                            vk::ImageAspectFlagBits::eColor);
-    held_frame = memory->CreateImage(
-        PostFormat, extent, vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
-        vk::ImageAspectFlagBits::eColor);
-    held_frame_valid = false;
-    if (!screen_target.image || !held_frame.image) {
+    screen_target = memory->CreateImage(PostFormat, picture.extent,
+                                        usage | vk::ImageUsageFlagBits::eTransferSrc,
+                                        vk::ImageAspectFlagBits::eColor);
+    if (!screen_target.image || (!held_frame.image && !CreateHeldFrame()) ||
+        !Screen::CreateMask(extent)) {
         return false;
     }
-    Screen::SetHeldFrame(held_frame.view);
-    const auto screen_framebuffer_for = [&](vk::RenderPass pass) {
+    vk::ImageView finished = screen_target.view;
+    if (picture.extent != extent) {
+        finished_target =
+            memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
+        if (!finished_target.image) {
+            return false;
+        }
+        finished = finished_target.view;
+    }
+    const auto framebuffer_for = [&](vk::RenderPass pass, vk::ImageView view, vk::Extent2D size) {
         return d.device
             .createFramebuffer(
                 {
                     .renderPass = pass,
                     .attachmentCount = 1,
-                    .pAttachments = &screen_target.view,
-                    .width = extent.width,
-                    .height = extent.height,
+                    .pAttachments = &view,
+                    .width = size.width,
+                    .height = size.height,
                     .layers = 1,
                 },
                 nullptr, d.dispatch)
             .value;
     };
-    screen_framebuffer = screen_framebuffer_for(post_pass);
-    screen_load_framebuffer = screen_framebuffer_for(Screen::LoadPass());
+    finished_framebuffer = framebuffer_for(post_pass, finished, extent);
+    screen_framebuffer = framebuffer_for(post_pass, screen_target.view, picture.extent);
+    screen_load_framebuffer =
+        framebuffer_for(Screen::LoadPass(), screen_target.view, picture.extent);
     const vk::DescriptorImageInfo post_info{
         .sampler = bloom_sampler,
         .imageView = post_target.view,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    const vk::DescriptorImageInfo finished_info{
+        .sampler = bloom_sampler,
+        .imageView = finished,
         .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
     };
     const vk::DescriptorImageInfo screen_info{
@@ -1996,6 +2072,13 @@ bool Thread::CreateTargets() {
             .descriptorCount = 1,
             .descriptorType = vk::DescriptorType::eCombinedImageSampler,
             .pImageInfo = &post_info,
+        },
+        vk::WriteDescriptorSet{
+            .dstSet = scale_set,
+            .dstBinding = 0,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .pImageInfo = &finished_info,
         },
         vk::WriteDescriptorSet{
             .dstSet = present_set,
@@ -2100,7 +2183,7 @@ bool Thread::CreateTargets() {
                                   },
                                   nullptr, d.dispatch)
                               .value;
-    const std::array late_views{screen_target.view, depth.view};
+    const std::array late_views{finished, depth.view};
     late_framebuffer = d.device
                            .createFramebuffer(
                                {
@@ -2140,7 +2223,7 @@ bool Thread::CreateTargets() {
     d.device.updateDescriptorSets(sky_write, {}, d.dispatch);
     const std::array images{
         vk::DescriptorImageInfo{
-            .sampler = target_sampler,
+            .sampler = bloom_sampler,
             .imageView = scene_colour.view,
             .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
         },
@@ -2389,28 +2472,14 @@ void Thread::RecordDelay(vk::CommandBuffer cmd, u32 iterations) {
                         vk::PipelineStageFlagBits::eAllCommands, {}, barrier, {}, {}, dl);
 }
 
-bool Thread::Recreate() {
-    const Window::Size size = Window::PixelSize();
-    if (size.width == 0 || size.height == 0) {
-        return false;
-    }
-    if (d.device.waitIdle(d.dispatch) != vk::Result::eSuccess) {
-        return false;
-    }
-    for (const vk::Framebuffer framebuffer : framebuffers) {
-        d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
-    }
-    framebuffers.clear();
-    d.device.destroyFramebuffer(scene_framebuffer, nullptr, d.dispatch);
-    d.device.destroyFramebuffer(fog_framebuffer, nullptr, d.dispatch);
-    d.device.destroyFramebuffer(overlay_framebuffer, nullptr, d.dispatch);
-    d.device.destroyFramebuffer(late_framebuffer, nullptr, d.dispatch);
-    d.device.destroyFramebuffer(sky_framebuffer, nullptr, d.dispatch);
-    d.device.destroyFramebuffer(post_framebuffer, nullptr, d.dispatch);
-    d.device.destroyFramebuffer(screen_framebuffer, nullptr, d.dispatch);
-    d.device.destroyFramebuffer(screen_load_framebuffer, nullptr, d.dispatch);
-    for (const vk::Framebuffer framebuffer : bloom_framebuffers) {
-        d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
+void Thread::DestroyTargets() {
+    for (vk::Framebuffer* const framebuffer :
+         {&scene_framebuffer, &fog_framebuffer, &overlay_framebuffer, &late_framebuffer,
+          &sky_framebuffer, &post_framebuffer, &finished_framebuffer, &screen_framebuffer,
+          &screen_load_framebuffer, &bloom_framebuffers[0], &bloom_framebuffers[1],
+          &bloom_framebuffers[2]}) {
+        d.device.destroyFramebuffer(*framebuffer, nullptr, d.dispatch);
+        *framebuffer = nullptr;
     }
     Ssao::DestroyTargets();
     Dof::DestroyTargets();
@@ -2423,9 +2492,42 @@ bool Thread::Recreate() {
     memory->Destroy(bloom);
     memory->Destroy(bloom_blurred);
     memory->Destroy(post_target);
+    memory->Destroy(finished_target);
     memory->Destroy(screen_target);
-    memory->Destroy(held_frame);
-    return swapchain->Create(size.width, size.height) && CreateTargets();
+}
+
+// Makes the swapchain and the targets again for the window's size and the game's. False without a
+// window to draw into, or without room for the targets, which the next frame tries again.
+bool Thread::Recreate() {
+    const Window::Size size = Window::PixelSize();
+    if (size.width == 0 || size.height == 0) {
+        return false;
+    }
+    if (d.device.waitIdle(d.dispatch) != vk::Result::eSuccess) {
+        return false;
+    }
+    for (const vk::Framebuffer framebuffer : framebuffers) {
+        d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
+    }
+    framebuffers.clear();
+    DestroyTargets();
+    if (!swapchain->Create(size.width, size.height)) {
+        return false;
+    }
+    if (!CreateTargets()) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no room for the scene's images at {}x{}",
+                  scene_extent.width, scene_extent.height);
+        DestroyTargets();
+        const u32 lines = std::min(game_extent.height, DefaultSceneExtent.height);
+        scene_extent = {std::max(lines * game_extent.width / game_extent.height, 1u), lines};
+        if (!CreateTargets()) {
+            DestroyTargets();
+            return false;
+        }
+    }
+    LOG_INFO(Render_Vulkan, "GRRport: the scene is drawn at {}x{} and shown at {}x{}",
+             scene_extent.width, scene_extent.height, picture.extent.width, picture.extent.height);
+    return true;
 }
 
 vk::Framebuffer Thread::Framebuffer(u32 image) {
@@ -2533,7 +2635,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                            const Constants& constants) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = scene_extent;
     const vk::Viewport viewport{
         .y = static_cast<float>(extent.height),
         .width = static_cast<float>(extent.width),
@@ -2696,7 +2798,7 @@ void Thread::DrawEffects(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     }
 }
 
-// The effects after the anti-aliasing (FUN_006768a0) over the screen's target.
+// The effects after the anti-aliasing (FUN_006768a0) over the finished scene.
 void Thread::RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                         const Constants& constants) {
     const auto& dl = d.dispatch;
@@ -2705,7 +2807,7 @@ void Thread::RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     if (commands.count == 0) {
         return;
     }
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = scene_extent;
     cmd.beginRenderPass(
         {
             .renderPass = late_pass,
@@ -2757,7 +2859,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
         RecordBlank(cmd, slot_index);
     }
     Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
-                   swapchain->Extent());
+                   picture.extent);
     // The emulator's ImGui windows (prompts, notices) over the window, as GR2fork's would be.
     ImGuiRelay::UpdateGrr(cmd, frame, completed);
     RecordPresent(cmd, image);
@@ -2769,7 +2871,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
 }
 
 // The 3D frame: its shadows, the sky's target, the scene, the passes over it, the bloom and the
-// composite into the screen's target.
+// composite, into the screen's target.
 void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
@@ -2778,7 +2880,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
                            Timestamps * slot_index + 1, dl);
     }
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = scene_extent;
     const Constants constants{.matrix = header.clip_to_world, .eye = header.eye};
     if (!sky_cleared) {
         RecordSkyTarget(cmd, packet, constants);
@@ -2887,7 +2989,10 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     RecordBloom(cmd, slot_index, packet);
     RecordComposite(cmd, packet);
     RecordLate(cmd, packet, constants);
-    if (header.capture != 0) {
+    if (finished_target.image) {
+        RecordFiltered(cmd, screen_framebuffer, picture.extent, scale, scale_set);
+    }
+    if (header.capture != 0 && held_frame.extent == picture.extent) {
         CopyHeldFrame(cmd);
     }
 }
@@ -2950,7 +3055,7 @@ void Thread::CopyScene(vk::CommandBuffer cmd) {
                             vk::PipelineStageFlagBits::eFragmentShader,
                         vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, before, dl);
     const vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = scene_extent;
     const auto corner = [](u32 width, u32 height) {
         return vk::Offset3D{static_cast<s32>(width), static_cast<s32>(height), 1};
     };
@@ -3020,7 +3125,7 @@ void Thread::CopyHeldFrame(vk::CommandBuffer cmd) {
                             vk::PipelineStageFlagBits::eFragmentShader,
                         vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, before, dl);
     const vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = picture.extent;
     cmd.copyImage(screen_target.image, vk::ImageLayout::eTransferSrcOptimal, held_frame.image,
                   vk::ImageLayout::eTransferDstOptimal,
                   vk::ImageCopy{.srcSubresource = layers,
@@ -3054,6 +3159,17 @@ void Thread::CopyHeldFrame(vk::CommandBuffer cmd) {
                         {}, {}, {}, after, dl);
 }
 
+// Inside a render pass of extent: its colour black.
+void Thread::ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent) {
+    const vk::ClearAttachment clear{
+        .aspectMask = vk::ImageAspectFlagBits::eColor,
+        .colorAttachment = 0,
+        .clearValue = vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{0, 0, 0, 1}}},
+    };
+    cmd.clearAttachments(clear, vk::ClearRect{.rect = {.extent = extent}, .layerCount = 1},
+                         d.dispatch);
+}
+
 // A frame of the 2D pass alone: the screen's target black under it.
 void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index) {
     const auto& dl = d.dispatch;
@@ -3061,7 +3177,7 @@ void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
                            Timestamps * slot_index + 1, dl);
     }
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = picture.extent;
     cmd.beginRenderPass(
         {
             .renderPass = post_pass,
@@ -3069,12 +3185,7 @@ void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index) {
             .renderArea = {.extent = extent},
         },
         vk::SubpassContents::eInline, dl);
-    const vk::ClearAttachment clear{
-        .aspectMask = vk::ImageAspectFlagBits::eColor,
-        .colorAttachment = 0,
-        .clearValue = vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{0, 0, 0, 1}}},
-    };
-    cmd.clearAttachments(clear, vk::ClearRect{.rect = {.extent = extent}, .layerCount = 1}, dl);
+    ClearAttachment(cmd, extent);
     cmd.endRenderPass(dl);
 }
 
@@ -3089,13 +3200,18 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
             .renderArea = {.extent = extent},
         },
         vk::SubpassContents::eInline, dl);
+    if (picture.extent != extent) {
+        ClearAttachment(cmd, extent);
+    }
     const vk::Viewport viewport{
-        .width = static_cast<float>(extent.width),
-        .height = static_cast<float>(extent.height),
+        .x = static_cast<float>(picture.offset.x),
+        .y = static_cast<float>(picture.offset.y),
+        .width = static_cast<float>(picture.extent.width),
+        .height = static_cast<float>(picture.extent.height),
         .maxDepth = 1.0f,
     };
     cmd.setViewport(0, viewport, dl);
-    cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
+    cmd.setScissor(0, picture, dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, present, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, present_set, {}, dl);
     cmd.draw(3, 1, 0, 0, dl);
@@ -3136,11 +3252,11 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     pass(0, bloom_across, bloom_down, 0,
          {.scale = {exposure, exposure, exposure, exposure},
           .step = {1, 0},
-          .span = static_cast<float>(scene_colour.extent.width) / BloomSize.width});
+          .span = static_cast<float>(scene_colour.extent.width) / bloom.extent.width});
     pass(1, bloom, bloom_down, 1,
          {.scale = {1.0f, 1.0f, 1.0f, 1.0f},
           .step = {0, 1},
-          .span = static_cast<float>(scene_colour.extent.height) / BloomSize.height});
+          .span = static_cast<float>(scene_colour.extent.height) / bloom.extent.height});
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
     Exposure::Record(cmd, slot_index, header.exposure_result);
     for (u32 i = 0; i < header.bloom_blurs; i++) {
@@ -3150,15 +3266,15 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
 }
 
 // The composite (FUN_00672380): the scene, its ink contours, bloom, exposure, tone and correction,
-// into the screen's target, or into the anti-aliasing's source when the frame runs it.
+// into the finished scene, or into the anti-aliasing's source when the frame runs it.
 void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
-    const vk::Extent2D extent = swapchain->Extent();
+    const vk::Extent2D extent = scene_extent;
     const bool post = packet.header->post_aa != 0;
     cmd.beginRenderPass(
         {
             .renderPass = post_pass,
-            .framebuffer = post ? post_framebuffer : screen_framebuffer,
+            .framebuffer = post ? post_framebuffer : finished_framebuffer,
             .renderArea = {.extent = extent},
         },
         vk::SubpassContents::eInline, dl);
@@ -3176,18 +3292,18 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
     if (post) {
-        RecordAntiAliasing(cmd);
+        RecordFiltered(cmd, finished_framebuffer, extent, anti_aliasing, anti_aliasing_set);
     }
 }
 
-// The anti-aliasing (FUN_00650cb0) from its source into the screen's target.
-void Thread::RecordAntiAliasing(vk::CommandBuffer cmd) {
+// The anti-aliasing (FUN_00650cb0) or the scale: source over a framebuffer of extent.
+void Thread::RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
+                            vk::Pipeline pipeline, vk::DescriptorSet source) {
     const auto& dl = d.dispatch;
-    const vk::Extent2D extent = swapchain->Extent();
     cmd.beginRenderPass(
         {
             .renderPass = post_pass,
-            .framebuffer = screen_framebuffer,
+            .framebuffer = framebuffer,
             .renderArea = {.extent = extent},
         },
         vk::SubpassContents::eInline, dl);
@@ -3198,9 +3314,8 @@ void Thread::RecordAntiAliasing(vk::CommandBuffer cmd) {
     };
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, anti_aliasing, dl);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, anti_aliasing_set, {},
-                           dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, source, {}, dl);
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
 }
@@ -3222,7 +3337,8 @@ void Thread::ReadTimes(u32 slot_index) {
     }
 }
 
-void Thread::Frame(const SceneRing::Packet& packet) {
+// False when the window took no picture: the packet's slot is still held.
+bool Thread::Frame(const SceneRing::Packet& packet) {
     const auto start = std::chrono::steady_clock::now();
     const auto& dl = d.dispatch;
     const u32 slot_index = next_slot;
@@ -3239,16 +3355,25 @@ void Thread::Frame(const SceneRing::Packet& packet) {
 
     const Window::Size size = Window::PixelSize();
     const vk::Extent2D extent = swapchain->Extent();
-    const bool resized = size.width != extent.width || size.height != extent.height;
+    const auto [width, height] = packet.header->screen_size;
+    if (width != 0 && height != 0 && vk::Extent2D{width, height} != game_extent) {
+        game_extent = scene_extent = vk::Extent2D{width, height};
+    }
+    const bool resized =
+        depth.extent != scene_extent || size.width != extent.width || size.height != extent.height;
     u32 image = 0;
     if (size.width == 0 || size.height == 0 || (resized && !Recreate())) {
-        SceneRing::Release(packet.slot);
-        return;
+        return false;
+    }
+    // A change of the picture's size leaves the held frame as it is until the next capture: the
+    // game captures once, and a menu or a comic shows it for minutes.
+    if (packet.header->capture != 0 && held_frame.extent != picture.extent &&
+        d.device.waitIdle(dl) == vk::Result::eSuccess) {
+        CreateHeldFrame();
     }
     if (!swapchain->Acquire(slot.acquired, image)) {
         Recreate();
-        SceneRing::Release(packet.slot);
-        return;
+        return false;
     }
     (void)d.device.resetFences(slot.done, dl);
     frame++;
@@ -3269,7 +3394,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
         LOG_ERROR(Render_Vulkan, "GRRport: the renderer's submit failed: {}",
                   vk::to_string(result));
         SceneRing::Release(packet.slot);
-        return;
+        return true;
     }
     slot.scene = packet.slot;
     slot.frame = frame;
@@ -3285,6 +3410,7 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     commands = packet.header->commands;
     cpu += std::chrono::steady_clock::now() - start;
     frames++;
+    return true;
 }
 
 void Thread::Report() {
@@ -3355,7 +3481,15 @@ void Thread::Run() {
             SceneRing::Release(packet.slot);
             continue;
         }
-        Frame(packet);
+        // The game captures a frame once: that one waits until the window, minimised, is back.
+        bool drawn = Frame(packet);
+        while (!drawn && header.capture != 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            drawn = Frame(packet);
+        }
+        if (!drawn) {
+            SceneRing::Release(packet.slot);
+        }
         GrowRing(wanted);
         if (frames >= ReportFrames) {
             Report();

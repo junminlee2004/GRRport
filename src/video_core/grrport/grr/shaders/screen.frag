@@ -184,7 +184,17 @@ void main() {
         target = clamp(Sample(d, uv), 0.0, 1.0);
         return;
     case PixelTextureGamma: {
-        const vec4 texel = Sample(d, uv);
+        vec2 at = uv;
+        // A movie, 16:9, fills the screen of any shape in the game: here it has bars beside it.
+        const float wide = pc.pixel.y / pc.pixel.x * (9.0 / 16.0);
+        if (d.luma != 0u && abs(wide - 1.0) > 0.01) {
+            at = (uv - 0.5) * vec2(max(wide, 1.0), max(1.0 / wide, 1.0)) + 0.5;
+            if (clamp(at, 0.0, 1.0) != at) {
+                target = vec4(0.0, 0.0, 0.0, 1.0);
+                return;
+            }
+        }
+        const vec4 texel = Sample(d, at);
         target = clamp(vec4(pow(texel.rgb, vec3(2.2)), texel.a), 0.0, 1.0);
         return;
     }
