@@ -318,6 +318,12 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
     if (auth_state != ShadNet::ShadNetState::Ok) {
         LOG_ERROR(NpHandler, "user_id={} authentication failed (state={})", user_id,
                   static_cast<int>(auth_state));
+        if (auth_state == ShadNet::ShadNetState::FailureUsername ||
+            auth_state == ShadNet::ShadNetState::FailurePassword ||
+            auth_state == ShadNet::ShadNetState::FailureToken) {
+            std::lock_guard lock(m_mutex_clients);
+            m_refused.insert(user_id);
+        }
         handle_protocol_mismatch(auth_state);
         client->Stop();
         return false;
@@ -340,6 +346,7 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
         std::lock_guard lock(m_mutex_clients);
         m_np_ids[user_id] = np_id;
         m_clients[user_id] = std::move(client);
+        m_refused.erase(user_id);
     }
 
     FireStateCallback(user_id, NpManager::OrbisNpState::SignedIn);
@@ -538,6 +545,16 @@ bool NpHandler::IsAnySignedIn() const {
         if (client->IsAuthenticated())
             return true;
     return false;
+}
+
+bool NpHandler::NeedsSignIn(s32 user_id) const {
+    const User* const user = UserManagement.GetUserByID(user_id);
+    if (user == nullptr || !user->shadnet_enabled || user->shadnet_npid.empty() ||
+        user->shadnet_password.empty()) {
+        return true;
+    }
+    std::lock_guard lock(m_mutex_clients);
+    return m_refused.contains(user_id);
 }
 
 OrbisNpId NpHandler::GetNpId(s32 user_id) const {

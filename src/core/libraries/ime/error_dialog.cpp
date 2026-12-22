@@ -10,6 +10,8 @@
 #include "common/logging/log.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
+#include "core/libraries/np/np_error.h"
+#include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/system/commondialog.h"
 #include "error_dialog.h"
 #include "imgui/imgui_layer.h"
@@ -71,9 +73,12 @@ public:
         }
         const auto& io = GetIO();
 
+        // GRRport: the font grows with the display's scale (imgui_core.cpp), and so the window.
+        const float scale = std::max(io.FontGlobalScale * 2.0f, 1.0f);
+        const ImVec2 button = BUTTON_SIZE * scale;
         const ImVec2 window_size{
-            std::min(io.DisplaySize.x, 500.0f),
-            std::min(io.DisplaySize.y, 300.0f),
+            std::min(io.DisplaySize.x, 500.0f * scale),
+            std::min(io.DisplaySize.y, 300.0f * scale),
         };
 
         CentralizeNextWindow();
@@ -91,15 +96,14 @@ public:
             const char* begin = &err_message.front();
             const char* end = &err_message.back() + 1;
             SetWindowFontScale(1.3f);
-            DrawCenteredText(begin, end,
-                             GetContentRegionAvail() - ImVec2{0.0f, 15.0f + BUTTON_SIZE.y});
+            DrawCenteredText(begin, end, GetContentRegionAvail() - ImVec2{0.0f, 15.0f + button.y});
             SetWindowFontScale(1.0f);
 
             SetCursorPos({
-                ws.x / 2.0f - BUTTON_SIZE.x / 2.0f,
-                ws.y - 10.0f - BUTTON_SIZE.y,
+                ws.x / 2.0f - button.x / 2.0f,
+                ws.y - 10.0f - button.y,
             });
-            if (Button("OK", BUTTON_SIZE)) {
+            if (Button("OK", button)) {
                 Finish();
             }
             if (first_render) {
@@ -158,7 +162,16 @@ Error PS4_SYSV_ABI sceErrorDialogOpen(const Param* param) {
     LOG_DEBUG(Lib_ErrorDialog, "called param->errorCode = {:#x}", err);
     ASSERT(param->size == sizeof(Param));
 
-    const std::string err_message = fmt::format("An error has occurred. \nCode: {:#X}", err);
+    // GRRport: the game ends an offline challenge with this code.
+    std::string cause;
+    if (param->errorCode == ORBIS_NP_ERROR_SIGNED_OUT) {
+        cause = "(Online connection could not be established)\n";
+        if (Np::NpHandler::GetInstance().NeedsSignIn(param->userId)) {
+            cause += "Please sign in with your online credentials\n";
+        }
+    }
+    const std::string err_message =
+        fmt::format("An error has occurred. \n{}Code: {:#X}", cause, err);
     g_status = Status::RUNNING;
     g_dialog_ui = ErrorDialogUi{&g_status, err_message};
     return Error::OK;

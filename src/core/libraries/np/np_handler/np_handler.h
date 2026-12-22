@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -91,6 +92,10 @@ public:
 
     /// True if any user is currently signed in
     bool IsAnySignedIn() const;
+
+    // GRRport: True if this user has no shadNet account entered or the server refused it, and not
+    // when only the connection is missing.
+    bool NeedsSignIn(s32 user_id) const;
 
     // Set the Appear-Offline preference for all signed-in users (and future logins). While
     // enabled, shadNet handles the user as offline for everyone else. Call from the UI/config.
@@ -447,6 +452,7 @@ private:
     // Per-user client map
     mutable std::mutex m_mutex_clients;
     std::map<s32, std::shared_ptr<ShadNet::ShadNetClient>> m_clients;
+    std::set<s32> m_refused; // GRRport: the users whose last sign-in the server refused.
     // Per-user NP ID built once from shadnet_npid after login.
     std::map<s32, OrbisNpId> m_np_ids;
 
