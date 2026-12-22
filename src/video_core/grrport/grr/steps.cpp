@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <string_view>
 #include <vector>
 
 #include <xbyak/xbyak.h>
@@ -27,6 +28,8 @@ constexpr u64 CodeBase = 0x400000;
 // 60 Hz ticks, 1 at 60 fps.
 constexpr u64 Ticks = 0x27b7f04;
 constexpr u64 FrameTicks = 0x27b7f24;
+// The clock gives a frame 50 ms at most.
+constexpr u32 MaxTicks = 3;
 
 // FUN_005eb2e0(fps) sets the game's frame time, once a frame. The patch puts its clock there, by
 // a jump.
@@ -237,18 +240,18 @@ constexpr auto Places = std::to_array<Read>({
     {0x14640d0, {Scale::Keep, 0.425f}},         {0x14640d4, {Scale::Keep, 0.85f}},
     {0x14643b0, {Scale::Step, 0.01f}},          {0x14645b0, {Scale::Step, 0.01f}},
     {0x14645b4, {Scale::Step, 0.01f}},          {0x19e8370, {Scale::Blend, 0.03f}},
-    {0x19e8378, {Scale::Blend, 0.04f}},
+    {0x19e8378, {Scale::Blend, 0.04f}},         {0x1441be0, {Scale::Blend, 0.45f}},
 });
 
 // A byte of the code that steps a frame counter, and the byte that makes it keep its value: an
-// increment, decrement or subtraction becomes a test, an offset of 1 becomes 0, a store becomes a
-// load, a branch around a decrement or a roll of the dice is always taken, and a time that must
-// pass is out of reach. The sample rings of a touch take two bytes each, a jump over the new
-// sample. So do the two crowds' switches on what Kat does: they leave out her attack, which lasts
-// many frames and has each person near it roll the dice. And so do their people who run away, who
-// have a chance of 3% in each frame to break off with another animation (0x749092, 0x7ee88c). One
-// who waits for company (0x7eba02) goes on after 256 frames: two branches to those counts, which
-// start at 0, lead past them.
+// increment, decrement or subtraction becomes a test, an offset of 1 or -1 the frame's ticks (all
+// of these counts are compared by order, so that a step of 2 misses no end), a branch around a
+// decrement or a roll of the dice is always taken, and a time that must pass is out of reach. The
+// sample rings of a touch take two bytes each, a jump over the new sample. So do the two crowds'
+// switches on what Kat does: they leave out her attack, which lasts many frames and has each person
+// near it roll the dice. And so do their people who run away, who have a chance of 3% in each frame
+// to break off with another animation (0x749092, 0x7ee88c). One who waits for company (0x7eba02)
+// goes on after 256 frames: two branches to those counts, which start at 0, lead past them.
 struct Counter {
     u32 address;
     u8 running;
@@ -256,30 +259,112 @@ struct Counter {
 };
 constexpr auto Counters = std::to_array<Counter>({
     {0x597a3e, 0x29, 0x85},  {0x5d1169, 0x29, 0x85},  {0x5da936, 0x7e, 0xeb},
-    {0x5e07ac, 0xff, 0x85},  {0x5e3ae1, 0x29, 0x85},  {0x603f1b, 0xff, 0x00},
-    {0x60ba6b, 0xff, 0x85},  {0x610091, 0xff, 0x85},  {0x6100bf, 0xff, 0x85},
-    {0x61d925, 0xff, 0x85},  {0x623b0c, 0xff, 0x85},  {0x64d372, 0xff, 0x85},
-    {0x65722f, 0xff, 0x85},  {0x6a73e8, 0xff, 0x85},  {0x6c92be, 0xff, 0x85},
-    {0x752187, 0xff, 0x85},  {0x759cb3, 0xff, 0x85},  {0x129384e, 0xff, 0x85},
-    {0x129386a, 0xff, 0x85}, {0x129ba57, 0x01, 0x00}, {0x129d5b4, 0x01, 0x00},
-    {0x129e497, 0x01, 0x00}, {0x129e4c9, 0x01, 0x00}, {0x129e501, 0x01, 0x00},
-    {0x129e513, 0x01, 0x00}, {0x129e533, 0x01, 0x00}, {0x129e5a4, 0x01, 0x00},
-    {0x129e5d1, 0x01, 0x00}, {0x12a05b7, 0x84, 0x81}, {0x12a05e9, 0xff, 0x85},
-    {0x12a05fc, 0xff, 0x85}, {0x12a0638, 0xff, 0x85}, {0x12a0693, 0xff, 0x85},
-    {0x12a06b7, 0xff, 0x85}, {0x12a06c4, 0xff, 0x85}, {0x12a06eb, 0x84, 0x81},
-    {0x12a29b6, 0x01, 0x00}, {0x12a8188, 0xff, 0x85}, {0x12a818f, 0xff, 0x85},
-    {0x12a81e3, 0x29, 0x85}, {0x12abaaa, 0x11, 0x10}, {0x12b1e65, 0x11, 0x10},
-    {0x12c8300, 0x11, 0x10}, {0x12c95f9, 0x11, 0x10}, {0x58981a, 0x8b, 0xeb},
-    {0x58981b, 0x83, 0x4c},  {0x5d0c0a, 0x8b, 0xeb},  {0x5d0c0b, 0x83, 0x4c},
-    {0x5d92f1, 0x8b, 0xeb},  {0x5d92f2, 0x83, 0x4c},  {0x51b1d5, 0xff, 0x85},
-    {0x7e3874, 0xfe, 0x84},  {0x6dd74f, 0x86, 0x81},  {0x6f0cfd, 0x00, 0x7f},
-    {0x777244, 0x7f, 0x71},  {0x782db1, 0x8f, 0x81},  {0x12a59a4, 0x75, 0xeb},
-    {0x12a5a70, 0xff, 0x85}, {0x12a5ac1, 0x75, 0xeb}, {0x12a5ac2, 0x02, 0x6e},
-    {0x73d84c, 0x05, 0x00},  {0x73d84e, 0x87, 0x8e},  {0x7e036c, 0x05, 0x00},
-    {0x7e036e, 0x87, 0x8e},  {0x749092, 0x74, 0xeb},  {0x7ee88c, 0x74, 0xeb},
-    {0x7eba02, 0xc7, 0x4c},  {0x7eba03, 0x00, 0x01},  {0x7eba0a, 0xbf, 0x44},
-    {0x7eba0b, 0x00, 0x01},  {0x7ed1dc, 0xff, 0x00},
+    {0x603f1b, 0xff, 0x00},  {0x65722f, 0xff, 0x85},  {0x129ba57, 0x01, 0x00},
+    {0x129d5b4, 0x01, 0x00}, {0x129e497, 0x01, 0x00}, {0x129e4c9, 0x01, 0x00},
+    {0x129e501, 0x01, 0x00}, {0x129e513, 0x01, 0x00}, {0x129e533, 0x01, 0x00},
+    {0x129e5a4, 0x01, 0x00}, {0x129e5d1, 0x01, 0x00}, {0x12a05b7, 0x84, 0x81},
+    {0x12a06eb, 0x84, 0x81}, {0x12a29b6, 0x01, 0x00}, {0x12a8188, 0xff, 0x85},
+    {0x58981a, 0x8b, 0xeb},  {0x58981b, 0x83, 0x4c},  {0x5d0c0a, 0x8b, 0xeb},
+    {0x5d0c0b, 0x83, 0x4c},  {0x5d92f1, 0x8b, 0xeb},  {0x5d92f2, 0x83, 0x4c},
+    {0x6dd74f, 0x86, 0x81},  {0x6f0cfd, 0x00, 0x7f},  {0x777244, 0x7f, 0x71},
+    {0x782db1, 0x8f, 0x81},  {0x12a59a4, 0x75, 0xeb}, {0x7ed1dc, 0xff, 0x00},
+    {0x12a5ac1, 0x75, 0xeb}, {0x12a5ac2, 0x02, 0x6e}, {0x73d84c, 0x05, 0x00},
+    {0x73d84e, 0x87, 0x8e},  {0x7e036c, 0x05, 0x00},  {0x7e036e, 0x87, 0x8e},
+    {0x749092, 0x74, 0xeb},  {0x7ee88c, 0x74, 0xeb},  {0x7eba02, 0xc7, 0x4c},
+    {0x7eba03, 0x00, 0x01},  {0x7eba0a, 0xbf, 0x44},  {0x7eba0b, 0x00, 0x01},
 });
+
+// The code of other frame counters, which moves to a stub: the instruction at step, of size bytes,
+// runs once for each 60 Hz tick of the frame, the rest once. Between the ticks of a frame, end
+// compares a count with its last value, if the game looks for just that value or draws the count.
+struct Repeat {
+    Hooks::Entry site;
+    u8 step;
+    u8 size;
+    std::string_view end;
+};
+constexpr auto Repeats = std::to_array<Repeat>({
+    // The map: its zoom, the name of an area, and how long each part of a double tap takes.
+    {{0x5e07ac, 10, {0xff, 0xc0, 0x41, 0x89, 0x84, 0x24, 0xcc, 0x01}}, 0, 2},
+    {{0x5e3ae1, 9, {0x29, 0xce, 0x41, 0x89, 0xb7, 0xe8, 0x02}}, 0, 2},
+    {{0x5da938, 9, {0xff, 0xc8, 0x41, 0x89, 0x87, 0x54, 0x01}}, 0, 2, "\x85\xc0"},
+    {{0x5d927f, 6, {0x41, 0xff, 0x04, 0x24, 0x84, 0xc0}}, 0, 4},
+    // Held buttons in the gallery, the costumes and four more menus.
+    {{0x6100bf, 6, {0xff, 0xc1, 0x41, 0x89, 0x4d, 0x58}}, 0, 2},
+    {{0x752187, 9, {0xff, 0xc2, 0x41, 0x89, 0x97, 0x88, 0x01}}, 0, 2},
+    {{0x60ba63, 11, {0x48, 0x89, 0x85, 0xf0, 0xf4, 0xff, 0xff, 0x41, 0xff, 0x47, 0x58}},
+     7,
+     4,
+     "\x41\x83\x7f\x58\x0b"},
+    {{0x623b04, 11, {0x48, 0x89, 0x85, 0xf0, 0xf6, 0xff, 0xff, 0x41, 0xff, 0x47, 0x58}},
+     7,
+     4,
+     "\x41\x83\x7f\x58\x0b"},
+    {{0x64d371, 5, {0x41, 0xff, 0x44, 0x24, 0x58}}, 0, 5, "\x41\x83\x7c\x24\x58\x0b"},
+    {{0x759cb3, 8, {0xff, 0x40, 0x58, 0xc5, 0xfa, 0x10, 0x43, 0x70}}, 0, 3, "\x83\x78\x58\x0a"},
+    // The finishing attack's prompt, the pause between contacts, a person's new state.
+    {{0x129384e, 9, {0xff, 0xc8, 0x41, 0x89, 0x85, 0x9c, 0x01}}, 0, 2, "\x85\xc0"},
+    {{0x129386a, 9, {0xff, 0xc1, 0x41, 0x89, 0x8d, 0x9c, 0x01}}, 0, 2, "\x39\xc1"},
+    {{0x51b1d5, 8, {0xff, 0xc8, 0x89, 0x83, 0x14, 0x08}}, 0, 2},
+    {{0x7e3874, 9, {0xfe, 0xc2, 0x41, 0x88, 0x97, 0xf6}}, 0, 2},
+    // The captions: how far a line has faded in or out, of 15, and its waits.
+    {{0x12a05bc, 8, {0xff, 0xc8, 0x89, 0x83, 0xc4}}, 0, 2, "\x85\xc0"},
+    {{0x12a05e9, 8, {0xff, 0xc0, 0x89, 0x83, 0xc4}}, 0, 2, "\x83\xf8\x0f"},
+    {{0x12a05fc, 8, {0xff, 0xc0, 0x89, 0x83, 0xc8}}, 0, 2, "\x83\xf8\x0f"},
+    {{0x12a0638, 8, {0xff, 0xc0, 0x89, 0x83, 0xc8}}, 0, 2, "\x83\xf8\x1e"},
+    {{0x12a0693, 5, {0xff, 0xc6, 0x89, 0x72, 0x08}}, 0, 2, "\x83\xfe\x1e"},
+    {{0x12a06b7, 5, {0xff, 0xc6, 0x89, 0x72, 0x04}}, 0, 2, "\x83\xfe\x0f"},
+    {{0x12a06c4, 5, {0xff, 0xc6, 0x89, 0x72, 0x08}}, 0, 2, "\x83\xfe\x0f"},
+    {{0x12a06f0, 5, {0xff, 0xce, 0x89, 0x72, 0x04}}, 0, 2, "\x85\xf6"},
+    // How long the gem counter stays and its slide, half of the way left a tick (xmm2 is halved and
+    // added), and the steps and the music of a challenge's result.
+    {{0x12a5a6f, 8, {0x41, 0xff, 0x8c, 0x24, 0x5c, 0x01}}, 0, 8},
+    {{0x12a5ad1, 8, {0xc5, 0xea, 0x59, 0xd3, 0xc5, 0xf2, 0x58, 0xca}}, 0, 8},
+    {{0x12a818e, 7, {0x41, 0xff, 0x87, 0xdc}}, 0, 7},
+    {{0x12a81e3, 9, {0x29, 0xc8, 0x41, 0x89, 0x87, 0xe0}}, 0, 2},
+});
+// Counts at fixed addresses: how long a movie has played before it can be skipped, the waits
+// around a movie and before a picture grows in the gallery, and a camera's soft start.
+struct FixedCount {
+    Hooks::Entry site;
+    u64 count;
+    s32 step;
+};
+constexpr auto FixedCounts = std::to_array<FixedCount>({
+    {{0x6a73e8, 6, {0xff, 0x05, 0xee, 0x4d, 0xc5, 0x01}}, 0x22fc1dc, 1},
+    {{0x610091, 6, {0xff, 0x05, 0xe1, 0x14, 0xcd, 0x01}}, 0x22e1578, 1},
+    {{0x61d925, 6, {0xff, 0x0d, 0x69, 0x3c, 0xcc, 0x01}}, 0x22e1594, -1},
+    {{0x6c92be, 8, {0xff, 0xc0, 0x89, 0x05, 0xe6, 0xf5, 0xc3, 0x01}}, 0x23088ac, 1},
+});
+
+// The game's byte, then one for frames of 1, 2 and 3 ticks: the odds of six rolls of the dice, for
+// as many camera shakes and people who stop running as at 60 fps (a new shake drops one that still
+// waits), and three branches on one value of a challenge's count, which take all up to it instead.
+struct ByTicks {
+    u32 address;
+    std::array<u8, MaxTicks + 1> bytes;
+};
+constexpr auto TickBytes = std::to_array<ByTicks>({
+    {0x6dd75e, {6, 6, 5, 4}},
+    {0x6f0d0e, {10, 10, 6, 4}},
+    {0x777243, {3, 3, 6, 8}},
+    {0x782daf, {3, 3, 6, 8}},
+    {0x7490a9, {2, 2, 5, 8}},
+    {0x7ee8a3, {2, 2, 5, 8}},
+    {0x12a8218, {0x85, 0x8f, 0x8f, 0x8f}},
+    {0x12a8bc1, {0x75, 0x7f, 0x7f, 0x7f}},
+    {0x12a8d6e, {0x75, 0x7f, 0x7f, 0x7f}},
+});
+
+// Four texts of questions fade by 0.255 - (alpha - 0.5)^2 a frame: the stores of the new alpha.
+constexpr Hooks::Entry FadeChoice{0x12abaa7, 7, {0xc4, 0xc1, 0x7a, 0x11, 0x44, 0x24, 0x24}};
+constexpr Hooks::Entry FadeQuestion{0x12b1e63, 5, {0xc5, 0xfa, 0x11, 0x43, 0x24}};
+constexpr Hooks::Entry FadeThird{0x12c82fe, 5, {0xc5, 0xfa, 0x11, 0x43, 0x1c}};
+constexpr Hooks::Entry FadeFourth{0x12c95f7, 5, {0xc5, 0xfa, 0x11, 0x43, 0x1c}};
+constexpr u64 FadeMiddle = 0x143ea94;
+constexpr u64 FadeMost = 0x143ea98;
+// The number of gems shown (at rbx) runs to the real one (r15d) by 1 + the way left / 127 a frame.
+constexpr Hooks::Entry GemCount{0x12a59a6, 7, {0x8b, 0x03, 0x89, 0xc1, 0x44, 0x29, 0xf9}};
 
 // FUN_004709a0 draws a text viewer (the credits, the licence), in r14, and first moves its text
 // (+0x90, a double) a step: 10 for a held button, up to 21 for the stick, then the viewer's own
@@ -378,12 +463,13 @@ constexpr u64 SlideTrembled = 0x4a8b6d;
 // left her. The load of that angle.
 constexpr Hooks::Entry RockTurn{0x4dfe28, 9, {0xc4, 0xc1, 0x7a, 0x10, 0x87, 0xa8, 0x03}};
 
-constexpr std::array Sites{ViewerUp,   ViewerDown,    ViewerStick,   ViewerTouch, ViewerKeep,
-                           ViewerStep, ChallengeTime, JumpStep,      CartStop,    RobotSpeed,
-                           ArcPull,    ArcMove,       MissileTurn,   MissileMove, SpinStraight,
-                           SpinHoming, SpinThrown,    ShakeStrength, PersonShake, ObjectShake,
-                           BouncePull, SlideTremble,  ListTouch,     RockTurn};
-constexpr size_t SiteBytes = 2048;
+constexpr std::array Sites{ViewerUp,     ViewerDown,    ViewerStick,   ViewerTouch, ViewerKeep,
+                           ViewerStep,   ChallengeTime, JumpStep,      CartStop,    RobotSpeed,
+                           ArcPull,      ArcMove,       MissileTurn,   MissileMove, SpinStraight,
+                           SpinHoming,   SpinThrown,    ShakeStrength, PersonShake, ObjectShake,
+                           BouncePull,   SlideTremble,  ListTouch,     RockTurn,    FadeChoice,
+                           FadeQuestion, FadeThird,     FadeFourth,    GemCount};
+constexpr size_t SiteBytes = 6144;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
 // the buttons held (+0x7c), pressed (+0x80) and released (+0x84) since the last state, which the
@@ -444,7 +530,7 @@ struct Slot {
 
 u64 g_base = 0;
 std::vector<Slot> g_slots;
-bool g_held = false;
+u32 g_ticks = 1;
 std::array<SpinnerStep, Spinners.size()> g_spinner_steps{};
 HeldStepFunction g_held_step = nullptr;
 
@@ -494,14 +580,18 @@ void PS4_SYSV_ABI OnFrameRate(u32, const Hooks::Arguments*, u64) {
         const float time = slot.ticks ? static_cast<float>(ticks) : t;
         std::fill_n(slot.values, slot.count, Scaled(slot.constant, time));
     }
-    const bool held = ticks == 0;
-    if (held == g_held) {
+    if (ticks == g_ticks) {
         return;
     }
     for (const Counter& counter : Counters) {
-        *At(counter.address) = held ? counter.held : counter.running;
+        const bool offset = counter.held == 0 && (counter.running == 1 || counter.running == 0xff);
+        const u8 running = offset ? static_cast<u8>(counter.running * ticks) : counter.running;
+        *At(counter.address) = ticks == 0 ? counter.held : running;
     }
-    g_held = held;
+    for (const ByTicks& place : TickBytes) {
+        *At(place.address) = place.bytes[std::clamp(ticks, 1u, MaxTicks)];
+    }
+    g_ticks = ticks;
 }
 
 // A read without a new state presses and releases nothing.
@@ -654,7 +744,11 @@ bool IsExpected() {
         return std::memcmp(At(site.address), site.bytes.data(), site.size) == 0;
     };
     if (!std::ranges::all_of(Sites, matches) || !std::ranges::all_of(PadSites, matches) ||
-        !matches(ReadPad) || !std::ranges::all_of(Movers, matches, &Mover::function)) {
+        !matches(ReadPad) || !std::ranges::all_of(Movers, matches, &Mover::function) ||
+        !std::ranges::all_of(Repeats, matches, &Repeat::site) ||
+        !std::ranges::all_of(FixedCounts, matches, &FixedCount::site) ||
+        !std::ranges::all_of(
+            TickBytes, [](const ByTicks& place) { return *At(place.address) == place.bytes[0]; })) {
         return false;
     }
     const auto loads = [](u32 address) {
@@ -732,6 +826,85 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
     replace(ChallengeTime, [&] {
         c.imul(eax, at(Ticks), ChallengeTicks);
         c.vcvtsi2ss(xmm0, xmm0, eax);
+    });
+    const auto count = [](u64 address) {
+        return dword[rip + static_cast<const void*>(At(address))];
+    };
+    // Runs step for each tick of the frame from the one named on. The flags are the last step's, or
+    // those of a count at its end.
+    const auto each_tick = [&c, &count](u32 first, const auto& step, std::string_view end = {}) {
+        Xbyak::Label done;
+        for (u32 tick = MaxTicks; tick >= first; tick--) {
+            Xbyak::Label next;
+            c.cmp(count(Ticks), tick);
+            c.jb(next);
+            step();
+            if (!end.empty() && tick > 1) {
+                c.db(reinterpret_cast<const u8*>(end.data()), end.size());
+                c.je(done, Xbyak::CodeGenerator::T_NEAR);
+            }
+            c.L(next);
+        }
+        c.L(done);
+    };
+    for (const auto& [site, step, size, end] : Repeats) {
+        const u8* const code = At(site.address);
+        replace(site, [&] {
+            const u32 rest = step + size;
+            c.db(code, step);
+            each_tick(1, [&] { c.db(code + step, size); }, end);
+            c.db(code + rest, site.size - rest);
+        });
+    }
+    for (const auto& [site, address, step] : FixedCounts) {
+        replace(site, [&] { each_tick(1, [&] { c.add(count(address), step); }); });
+    }
+    // xmm0 has gone one step from the alpha in memory; without a tick it goes back.
+    const auto fade = [&](const Xbyak::Address& alpha) {
+        Xbyak::Label held;
+        c.cmp(count(Ticks), 0);
+        c.je(held, Xbyak::CodeGenerator::T_NEAR);
+        each_tick(2, [&] {
+            Xbyak::Label falls, stepped;
+            c.vaddss(xmm1, xmm0, at(FadeMiddle));
+            c.vmulss(xmm1, xmm1, xmm1);
+            c.vmovss(xmm2, at(FadeMost));
+            c.vsubss(xmm1, xmm2, xmm1);
+            c.vucomiss(xmm0, alpha);
+            c.jb(falls);
+            c.vaddss(xmm0, xmm0, xmm1);
+            c.jmp(stepped);
+            c.L(falls);
+            c.vsubss(xmm0, xmm0, xmm1);
+            c.L(stepped);
+        });
+        c.vmovss(alpha, xmm0);
+        c.L(held);
+        c.vmovss(xmm0, alpha);
+    };
+    replace(FadeChoice, [&] { fade(ptr[r12 + 0x24]); });
+    replace(FadeQuestion, [&] { fade(ptr[rbx + 0x24]); });
+    replace(FadeThird, [&] { fade(ptr[rbx + 0x1c]); });
+    replace(FadeFourth, [&] { fade(ptr[rbx + 0x1c]); });
+    // All steps but the last, which is the game's.
+    replace(GemCount, [&] {
+        each_tick(2, [&] {
+            Xbyak::Label there;
+            c.mov(eax, r15d);
+            c.sub(eax, ptr[rbx]);
+            c.je(there);
+            c.cdq();
+            c.mov(ecx, edx);
+            c.or_(ecx, 1);
+            c.add(ptr[rbx], ecx);
+            c.mov(ecx, 127);
+            c.idiv(ecx);
+            c.add(ptr[rbx], eax);
+            c.L(there);
+        });
+        c.mov(eax, ptr[rbx]);
+        c.mov(ecx, eax);
+        c.sub(ecx, r15d);
     });
     const auto jump = [&] {
         c.vbroadcastss(xmm2, at(FrameTicks));
@@ -934,7 +1107,8 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     LOG_INFO(Render_Vulkan, "GRRport: {} frame steps follow the frame time",
              Reads.size() + TickReads.size() + Places.size() + Counters.size() + RateReads.size() +
-                 Sites.size() + Movers.size() + Spinners.size() + 2);
+                 Sites.size() + Movers.size() + Spinners.size() + Repeats.size() +
+                 FixedCounts.size() + TickBytes.size() + 2);
 }
 
 } // namespace GrrPort::Grr::Steps
