@@ -248,6 +248,13 @@ static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_tok
                 break;
             }
 
+            // GRRport: under load the game's buffer comes late. A turn without one is lost sound.
+            if (port->last_output_time != 0 && !port->output_cv.wait_for(lock, StallTime, [&] {
+                    return port->output_ready || port->closing;
+                })) {
+                turn = {}; // The game stopped its sound, so there is nothing to make up for.
+            }
+
             if (port->output_ready) {
                 port->impl->Output(port->output_buffer);
                 port->output_ready = false;
@@ -648,6 +655,7 @@ s32 PS4_SYSV_ABI sceAudioOutOutput(s32 handle, void* ptr) {
         if (ptr != nullptr) {
             std::memcpy(port->output_buffer, ptr, port->BufferSize());
             port->output_ready = true;
+            port->output_cv.notify_all();
             samples_sent = port->buffer_frames * port->format_info.num_channels;
         }
     }
@@ -754,6 +762,7 @@ s32 PS4_SYSV_ABI sceAudioOutOutputs(OrbisAudioOutOutputParam* param, u32 num) {
         if (param[i].ptr != nullptr) {
             std::memcpy(ports[i]->output_buffer, param[i].ptr, ports[i]->BufferSize());
             ports[i]->output_ready = true;
+            ports[i]->output_cv.notify_all();
         }
     }
 
