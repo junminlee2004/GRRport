@@ -15,6 +15,7 @@ C[c]=m
 return
 end
 W()
+if b=="sm22_b" and bship_data then bship_data.damage=60*T() end
 local f=b and F[b..":"..i.currentline]
 if f then
 local d,x,j=60*T()-1,{},1

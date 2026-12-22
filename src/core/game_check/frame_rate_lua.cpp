@@ -44,7 +44,7 @@ constexpr std::array Files{
          "src/resources/patches/frame_rate/pacing_data.lua", false},
     File{"/Common/Math.lua", 0x19e8ec0, 3844, 0xfd9bc36ea2edc8cc, 0xa13a0ff3cf6d3dd7,
          "src/resources/patches/frame_rate/pacing_comic.lua", false},
-    File{"/Sandbox/Init.lua", 0x19ea470, 4245, 0xf0912809eea1cd34, 0xdf8667ab18dd5233,
+    File{"/Sandbox/Init.lua", 0x19ea470, 4245, 0xf0912809eea1cd34, 0x0a16b1e948324817,
          "src/resources/patches/frame_rate/pacing_wait.lua", true},
 };
 
