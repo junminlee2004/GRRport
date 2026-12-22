@@ -436,7 +436,7 @@ void Module::LoadModuleToMemory(u32& max_tls_index) {
         }
     }
 #endif
-    GrrPort::Install(base_virtual_addr);
+    GrrPort::Install(base_virtual_addr, name);
 }
 
 void Module::LoadDynamicInfo() {
