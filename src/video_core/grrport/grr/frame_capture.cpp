@@ -605,6 +605,7 @@ std::chrono::nanoseconds g_capture{};
 Scene::Header g_last{};
 // World * ViewProj of the sky drawn last.
 Matrix g_sky_matrix{};
+float g_turned = 0.0f;
 // Since the last report: the most each per-frame room held in a frame, and the most it dropped.
 struct Peaks {
     u32 draws = 0;
@@ -705,16 +706,16 @@ bool Invert(const Matrix& m, Inverse& out) {
     return true;
 }
 
-// Whether b, the sky's World * ViewProj, is of another shot than a, the frame before's: turned or
-// zoomed by over a tenth, about 6 degrees.
-bool OtherShot(const Matrix& a, const Matrix& b) {
+// How far the sky's World * ViewProj b turned or zoomed from a, the frame before's: a tenth is
+// about 6 to 13 degrees.
+float Turned(const Matrix& a, const Matrix& b) {
     float change = 0.0f;
     float size = 0.0f;
     for (u32 i = 0; i < 12; i++) {
         change += std::abs(b[i] - a[i]);
         size += std::abs(b[i]);
     }
-    return change > 0.1f * size;
+    return change / size;
 }
 
 // Whether m = W * ViewProj for an affine W (last column 0, 0, 0, 1), given ViewProj's inverse;
@@ -2571,6 +2572,8 @@ void Capture(u64 packet, u64 renderer) {
         header.scene_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
     }
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
+    const float last_turned = std::exchange(g_turned, 0.0f);
+    u32 sky_items = 0;
     u32 first_vein = 0;
     u32 end_vein = 0;
     u32 first_blended = 0;
@@ -2715,8 +2718,10 @@ void Capture(u64 packet, u64 renderer) {
             header.other_layout++;
             continue;
         }
-        if (category == SkyCategory && header.sky.count == 0) {
-            header.cut = OtherShot(g_sky_matrix, world_view_proj) ? 1 : 0;
+        if (category == SkyCategory && sky_items++ == 0) {
+            // Of a fast turn's frames only the first is a cut: kept, they would all be drawn late.
+            g_turned = Turned(g_sky_matrix, world_view_proj);
+            header.cut = g_turned > std::max(0.1f, std::min(0.5f, 2.0f * last_turned)) ? 1 : 0;
             g_sky_matrix = world_view_proj;
         }
         if (const MeshItemClass* const item_class = FindClass(item)) {
