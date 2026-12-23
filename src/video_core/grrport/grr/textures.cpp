@@ -11,6 +11,7 @@
 #include <mutex>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <xxhash.h>
 
@@ -288,6 +289,7 @@ Image& ImageAt(u32 handle) {
 std::array<vk::Sampler, 4> g_samplers;
 Image g_white;
 bool g_white_cleared = false;
+bool g_left_behind = false;
 vk::DescriptorSetLayout g_detile_set_layout;
 vk::PipelineLayout g_detile_layout;
 std::array<std::array<vk::Pipeline, BlockBits.size()>, TileModes.size()> g_detile{};
@@ -1177,6 +1179,12 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
         ClearWhite(cmd);
     }
 
+    // The frames in flight may sample a texture left behind, still white, by the descriptor its
+    // upload writes.
+    if (std::exchange(g_left_behind, false)) {
+        (void)g_device->queue.waitIdle(g_device->dispatch);
+    }
+
     std::erase_if(g_old_sets, [completed](const OldSet& old) {
         if (completed < old.frame) {
             return false;
@@ -1211,6 +1219,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
                 break;
             }
         }
+        g_left_behind = !g_jobs.empty();
     }
     if (jobs.empty()) {
         return;
@@ -1233,6 +1242,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
                 g_job_bytes += job->data.size();
                 g_jobs.push_front(std::move(*job));
             }
+            g_left_behind = true;
             return;
         }
         g_memory->Destroy(slot.staging);
