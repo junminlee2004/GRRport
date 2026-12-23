@@ -459,6 +459,14 @@ constexpr u32 PersonShakeTime = 0x132c;
 constexpr u32 ObjectShakeTime = 0xe4;
 constexpr s32 TickTime = 75000 / 60;
 
+// FUN_008955e0 gives the trail of a particle (rdi + rsi) a new point in each frame, or in each of
+// so many (+0x162, at most 100), and draws the last few: at 1000 fps the streaks of the wind and of
+// kicks were 17 times shorter. The code that counts the frames (+0x164, from -1) and moves on the
+// newest point (+0x166). It now counts TrailTick for the time of a 60 fps frame.
+constexpr float TrailTick = 512.0f;
+constexpr Hooks::Entry TrailPoint{0x89564d, 8, {0x66, 0x8b, 0x84, 0x37, 0x64, 0x01}};
+constexpr u64 TrailPointBytes = 0x36;
+
 // FUN_004a4d70 lets Kat (r12) tremble while she slides: each frame it sends her pose off to a new
 // random place, 0.05 s away. The start and the end of that code, left out between two ticks: 1000
 // new places a second cancel out.
@@ -486,7 +494,7 @@ constexpr std::array Sites{ViewerUp,     ViewerDown,    ViewerStick,   ViewerTou
                            ArcPull,      ArcMove,       MissileTurn,   MissileMove, SpinStraight,
                            SpinHoming,   SpinThrown,    ShakeStrength, PersonShake, ObjectShake,
                            BouncePull,   SlideTremble,  ListTouch,     RockTurn,    FadeChoice,
-                           FadeQuestion, FadeThird,     FadeFourth,    GemCount};
+                           FadeQuestion, FadeThird,     FadeFourth,    GemCount,    TrailPoint};
 constexpr size_t SiteBytes = 6144;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -973,6 +981,32 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
     };
     replace(PersonShake, [&] { shake(PersonShakeTime); });
     replace(ObjectShake, [&] { shake(ObjectShakeTime); });
+    const auto trail = [&] {
+        Xbyak::Label held;
+        c.vmovss(xmm0, at(FrameTicks));
+        c.vminss(xmm0, xmm0, at(One));
+        c.mov(eax, std::bit_cast<u32>(TrailTick));
+        c.vmovd(xmm1, eax);
+        c.vmulss(xmm0, xmm0, xmm1);
+        c.vcvtss2si(eax, xmm0);
+        c.add(ax, ptr[rdi + rsi + 0x164]);
+        c.movzx(eax, ax);
+        // The first point is due after one frame.
+        c.movzx(r8d, word[rdi + rsi + 0x166]);
+        c.movzx(edx, word[rdi + rsi + 0x162]);
+        c.mov(r10d, 1);
+        c.test(r8d, r8d);
+        c.cmove(edx, r10d);
+        c.imul(edx, edx, static_cast<int>(TrailTick));
+        c.cmp(eax, edx);
+        c.jb(held);
+        c.sub(eax, edx);
+        c.inc(r8d);
+        c.mov(ptr[rdi + rsi + 0x166], r8w);
+        c.L(held);
+        c.mov(ptr[rdi + rsi + 0x164], ax);
+    };
+    replace(TrailPoint, trail, TrailPointBytes);
     const auto drop = [&] {
         Xbyak::Label later;
         c.vmovss(xmm1, at(FrameTicks));
