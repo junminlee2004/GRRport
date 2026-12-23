@@ -97,6 +97,7 @@ struct Read {
 // The instructions that read a constant other code shares, the ones of equal constants adjacent:
 // each is c5, two bytes, a rip relative operand, then the displacement. The two of pi make radians
 // of a random turn: of a rock that Raven holds, and of the place where a jellyfish circles Yunica.
+// 0x68848e also serves the script function applyImpulseAndTorque, which no script calls.
 constexpr auto Reads = std::to_array<Read>({
     {0x4e01d6, {Scale::Step, 3.1415927f}},    {0x4f171a, {Scale::Step, 3.1415927f}},
     {0x7143ad, {Scale::Step, 0.0015707964f}}, {0x4a77ab, {Scale::Step, 0.002f}},
@@ -200,6 +201,8 @@ constexpr auto Reads = std::to_array<Read>({
     {0x49695c, {Scale::Lag, 1.0f, 0.65f}},    {0x5e1516, {Scale::Glide, 1.0f, 0.85f}},
     {0x496974, {Scale::Roll, 1.0f, 0.9f}},    {0x128e51a, {Scale::Glide, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
+    {0x6c2a16, {Scale::Step, -3.0f}},         {0x6c2e6a, {Scale::Step, -5.0f}},
+    {0x68848e, {Scale::Step, 0.033333335f}},
 });
 
 // As Reads, by the 60 Hz ticks that ended in the frame: FUN_004a2670 shakes the camera by random
