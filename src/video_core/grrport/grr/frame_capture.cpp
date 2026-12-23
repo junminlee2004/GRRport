@@ -486,8 +486,8 @@ constexpr u32 PrepassCategory = 0x42;
 // of the effect lists like 0x1f's.
 constexpr std::array<u32, 15> UndrawnCategories{0x07, 0x17, 0x19, 0x1f, 0x23, 0x32, 0x37, 0x39,
                                                 0x3a, 0x3b, 0x3c, 0x3e, 0x40, 0x43, 0x45};
-// The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes only
-// how much they face the camera, which the renderer keeps to alpha and depth. The clouds
+// The background's stand-ins (G_BG_Dummy, drawn by FUN_012d3e20): their pixel shader writes
+// how much they face the camera into every channel. The clouds
 // (G_BG_Cloud, drawn by FUN_006769c0 after the sky when the frame packet's +0x4c68 is set),
 // blended over the scene. The sky (G_BG_Sky): the bloom pass draws it into a target of its own
 // (FUN_00670e20, its render target set +0x1030), which the sky pass lays behind the scene or
@@ -1079,7 +1079,6 @@ void WriteCommand(Output& out, const MeshRange& range, u32 first_draw) {
 void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category) {
     Scene::Header& header = out.header;
     if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
-        (category == DummyCategory && !Extend(header.dummies, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
         (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
         (category == GStoneCategory && !Extend(header.stones, header.commands)) ||
@@ -2867,16 +2866,16 @@ void Report(u64 packet) {
         LOG_INFO(Render_Vulkan,
                  "GRRport: look: composite variant {:#x}, {} bloom blurs, anti-aliasing {}; "
                  "exposure {} x {}; "
-                 "light constants {}; {} sky commands to the sky's target, {} stand-in commands "
-                 "to alpha and depth, {} cloud commands blended, {} scattered; {} cloud items "
+                 "light constants {}; {} sky commands to the sky's target, "
+                 "{} cloud commands blended, {} scattered; {} cloud items "
                  "left out with the clouds off, {} items of a category no pass draws; effects "
                  "drawn after the clouds {}, the transparents {}, the distortion {} and the "
                  "composite {}, {} left out",
                  g_last.composite, g_last.bloom_blurs, g_last.post_aa != 0 ? "on" : "off",
                  g_last.exposure[0], g_last.exposure[1], g_last.no_light != 0 ? "missing" : "read",
-                 g_last.sky.count, g_last.dummies.count, g_last.clouds.count,
-                 g_last.scattered_commands, g_last.clouds_off, g_last.undrawn,
-                 g_last.effects[0].count, g_last.effects[1].count, g_last.effects[2].count,
+                 g_last.sky.count, g_last.clouds.count, g_last.scattered_commands,
+                 g_last.clouds_off, g_last.undrawn, g_last.effects[0].count,
+                 g_last.effects[1].count, g_last.effects[2].count,
                  g_last.effects[Scene::LateEffects].count, g_last.lost_effects);
         const auto& s = g_sky;
         LOG_INFO(Render_Vulkan,

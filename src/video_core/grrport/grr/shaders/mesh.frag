@@ -568,6 +568,12 @@ void Shade() {
         normal = normalize(normal + lean.x * world_tangent + lean.y * world_binormal);
     }
     const float facing = max(dot(normal, normalize(to_eye)), 0.0);
+    // G_BG_Dummy: how far it faces the eye, in the colour as in the alpha.
+    if (stand_in) {
+        colour = vec4(facing);
+        character = 0.0;
+        return;
+    }
     const vec3 surface = texture_index == 0u
                              ? mix(vec3(0.8), CategoryColour(flags & CategoryBits), 0.35)
                              : base.rgb;

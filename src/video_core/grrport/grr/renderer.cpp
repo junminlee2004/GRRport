@@ -96,7 +96,7 @@ constexpr vk::Extent2D SkySize{256, 128};
 // The scene's size until a frame names the game's: the game's own.
 constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 
-// Where a pipeline draws: the scene with its mask and depth, the scene's alpha and depth alone, a
+// Where a pipeline draws: the scene with its mask and depth, a
 // shadow cascade, a bloom target, the window, or the sky's target without depth; then over the
 // scene after its opaque draws: the sky behind its depth, the fog blended over without depth, the
 // scene's alpha faded by the source's alpha, or colour blended over with depth tested, not
@@ -106,7 +106,6 @@ constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 // from the screen's target.
 enum class Pass {
     Scene,
-    SceneAlpha,
     Shadow,
     Bloom,
     Composite,
@@ -395,9 +394,7 @@ private:
     // geometry stage where the device has one, which leaves out and splits their triangles as the
     // game's does.
     vk::Pipeline split_meshes;
-    // The background's stand-ins, into alpha and depth; the clouds, blended over after the sky
-    // (Scene::Header).
-    vk::Pipeline dummies;
+    // The clouds, blended over after the sky (Scene::Header).
     vk::Pipeline clouds;
     // The occluders (Scene::Header::occluders), into depth alone.
     vk::Pipeline occluders;
@@ -859,7 +856,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const bool shadow = target == Pass::Shadow;
     // The scene's pass, its colour, mask and depth; the fog's pass, its colour; the pass over it,
     // its colour and depth read only; the sky pass's full-screen draws in the last two.
-    const bool scene = target == Pass::Scene || target == Pass::SceneAlpha;
+    const bool scene = target == Pass::Scene;
     const bool fog = target == Pass::SkyFog || target == Pass::SkyContour;
     const bool overlay = target == Pass::SkyBehind || target == Pass::Over;
     const bool sky = fog || target == Pass::SkyBehind;
@@ -885,10 +882,6 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                           vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
     };
-    // The scene's colour and mask, its alpha alone, the window's colour, or no colour.
-    const vk::PipelineColorBlendAttachmentState write_alpha{
-        .colorWriteMask = vk::ColorComponentFlagBits::eA,
-    };
     const vk::PipelineColorBlendAttachmentState write_none{};
     // The colour over the scene by its alpha, the scene's alpha kept (FUN_006769c0's blend 4, 5,
     // 0, 1).
@@ -913,11 +906,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .alphaBlendOp = vk::BlendOp::eAdd,
         .colorWriteMask = vk::ColorComponentFlagBits::eA,
     };
-    // Without the independentBlend feature both of the scene's targets take the same state: alpha
-    // alone writes nothing to the mask, which has no alpha.
+    // Without the independentBlend feature both of the scene's targets take the same state.
     const bool over = target == Pass::SkyFog || target == Pass::Over;
     const vk::PipelineColorBlendAttachmentState first = states != nullptr            ? states->blend
-                                                        : target == Pass::SceneAlpha ? write_alpha
                                                         : over                       ? blend_over
                                                         : target == Pass::SkyContour ? fade_alpha
                                                                                      : write_all;
@@ -1136,8 +1127,6 @@ bool Thread::CreatePipelines() {
                                         vk::PrimitiveTopology::eTriangleList, Pass::Scene, nullptr,
                                         GRR_CONTOUR_GEOM)
                        : meshes;
-    dummies = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                             vk::PrimitiveTopology::eTriangleList, Pass::SceneAlpha);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
@@ -1154,8 +1143,8 @@ bool Thread::CreatePipelines() {
     };
     shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
-    if (!lines || !meshes || !split_meshes || !dummies || !clouds || !occluders || !shadows ||
-        !CreateBloom() || !CreateComposite() || !CreateSky()) {
+    if (!lines || !meshes || !split_meshes || !clouds || !occluders || !shadows || !CreateBloom() ||
+        !CreateComposite() || !CreateSky()) {
         return false;
     }
     sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -2956,17 +2945,16 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
         }
         // The commands in order but the sky's, the clouds' and the distortion items', which passes
-        // of their own draw; the background's stand-ins into alpha and depth alone.
+        // of their own draw.
         struct Apart {
             Scene::CommandRange range;
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        std::array<Apart, 16 + Distortions * Scene::EffectDepthModes> apart{{
+        std::array<Apart, 15 + Distortions * Scene::EffectDepthModes> apart{{
             {occluder_commands, {}},
             {Within(header, header.stones), {}},
             {Within(header, header.sky), {}},
-            {Within(header, header.dummies), dummies},
             {Within(header, header.clouds), {}},
             {Within(header, header.blended), {}},
             {Within(header, header.glasses), {}},
@@ -2980,7 +2968,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.characters[1]), split_meshes},
             {Within(header, header.characters[2]), split_meshes},
         }};
-        size_t next_apart = 16;
+        size_t next_apart = 15;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};
