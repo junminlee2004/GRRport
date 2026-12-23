@@ -43,10 +43,12 @@ constexpr u64 FrameRate = 0x19e8438;
 // push on broken pieces, the speeds of two volleys of a nevi (0x790705, 0x791640), the steps, 300
 // at most, of the search for where a boss's segment lies on its path (0x4b88e9), and those of the
 // sums of how far a blow will carry three kinds of nevi, who stay where they are when no floor is
-// there (0x798c99, 0x7a2630, 0x7c3afc). They read a 60 of the game's instead, or its 1/60.
-constexpr auto RateReads = std::to_array<u32>(
-    {0x4b49f8, 0x4b62e1, 0x4bdde0, 0x4d51f6, 0x5152b0, 0x6b09a1, 0x79a3a2, 0x7a15b0, 0x7a9a44,
-     0x7b4359, 0x7bb1ff, 0x7c33a7, 0x790705, 0x791640, 0x4b88e9, 0x798c99, 0x7a2630, 0x7c3afc});
+// there (0x798c99, 0x7a2630, 0x7c3afc), and how fast a thing must be to break what it hits
+// (0x6ae261). They read a 60 of the game's instead, or its 1/60.
+constexpr auto RateReads =
+    std::to_array<u32>({0x4b49f8, 0x4b62e1, 0x4bdde0, 0x4d51f6, 0x5152b0, 0x6b09a1, 0x79a3a2,
+                        0x7a15b0, 0x7a9a44, 0x7b4359, 0x7bb1ff, 0x7c33a7, 0x790705, 0x791640,
+                        0x4b88e9, 0x798c99, 0x7a2630, 0x7c3afc, 0x6ae261});
 constexpr std::array<u8, 2> LoadAddress{0x48, 0x8d};
 constexpr u32 LoadOperand = 3;
 constexpr u32 LoadBytes = 7;
