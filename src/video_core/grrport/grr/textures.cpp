@@ -742,7 +742,7 @@ bool MakeSet(const Device& d, u32 count, vk::DescriptorPool& pool, vk::Descripto
     const auto& dl = d.dispatch;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, count},
-        vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 1},
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampler, static_cast<u32>(g_samplers.size())},
     };
     pool = d.device
                .createDescriptorPool(
@@ -1132,8 +1132,11 @@ bool GrowSet(u32 descriptor, u64 frame) {
         return false;
     }
     const std::array copies{
-        vk::CopyDescriptorSet{
-            .srcSet = g_set, .srcBinding = 1, .dstSet = set, .dstBinding = 1, .descriptorCount = 1},
+        vk::CopyDescriptorSet{.srcSet = g_set,
+                              .srcBinding = 1,
+                              .dstSet = set,
+                              .dstBinding = 1,
+                              .descriptorCount = static_cast<u32>(g_samplers.size())},
         vk::CopyDescriptorSet{.srcSet = g_set,
                               .srcBinding = 2,
                               .dstSet = set,
