@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 #include <xbyak/xbyak.h>
 
@@ -192,6 +193,15 @@ constexpr float EdgePull = 0.985f;
 constexpr float OuterCorners = 0.07f;
 // Half of the layer the menus are laid out on, in its units.
 constexpr std::array<float, 2> HalfLayer{4.8f, 2.72f};
+// The title's art, the only flat quads this much wider than the screen; how far from the middle its
+// narrowest layers reach, and the frame around them, which grows with the page behind the credits.
+constexpr float WidePicture = 1.2f;
+constexpr std::array<float, 2> HalfArt{1.235f, 1.08f};
+constexpr float HalfFrame = 0.9125f;
+// The title's buttons wait past the game's edge, their middles and their labels' left of the first;
+// those that slide in start from -1.15. After one the second counts: the icon on it is drawn next.
+constexpr float ButtonsWait = -1.19f;
+constexpr float IconWaits = -1.02f;
 constexpr u32 QuadIndices = 6;
 // What follows an object of the scene is placed in the 2D layer through the scene's camera, which
 // spans the whole screen. FUN_00591360, 01292bb0, 012a2130 and 012ad020 (marks of goals and of
@@ -257,6 +267,15 @@ u32 g_back_buffer = 0;
 u64 g_mask = 0;
 // What the 2D layer shrinks by around the screen's middle, along x and y, to keep its 16:9 shape.
 std::array<float, 2> g_fit{1.0f, 1.0f};
+// How far this frame is with the title: its art came; the page's border came; a button that waits
+// was left out.
+enum class Title { No, Art, Page, Buttons } g_title = Title::No;
+// The matrices of the title's art in this frame and where they went.
+struct Art {
+    u32 constants;
+    std::array<float, 16> rows;
+};
+std::vector<Art> g_art;
 // What TargetCamera's matrix is multiplied by, across its rows.
 float* g_target_scale = nullptr;
 // The programs met, by object: the name they had and what they are.
@@ -418,9 +437,11 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
     const bool held = draw.texture == Scene::ScreenTextureHeld;
     const bool flat = m[3] == 0.0f && m[7] == 0.0f && m[11] == 0.0f && m[15] > 0.0f;
     bool covers = false;
+    bool wide = false;
+    float page = 0.0f;
     std::array<float, 2> low{};
     std::array<float, 2> high{};
-    if (frame && flat) {
+    if (flat && (frame || count == QuadIndices || g_title >= Title::Page)) {
         const auto corner = [&](u32 i) {
             const u32 v = indices == 0 ? i
                           : (draw.programs & Scene::ScreenIndex32) != 0
@@ -434,8 +455,9 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
             low = {std::min(low[0], at[0]), std::min(low[1], at[1])};
             high = {std::max(high[0], at[0]), std::max(high[1], at[1])};
         }
-        covers = low[axis] <= -EdgeReach && high[axis] >= EdgeReach;
-        if (draw.texture != 0 && !held && low[1 - axis] < 0.5f && high[1 - axis] > -0.5f) {
+        wide = low[0] < -WidePicture && high[0] > WidePicture;
+        covers = frame && low[axis] <= -EdgeReach && high[axis] >= EdgeReach;
+        if (frame && draw.texture != 0 && !held && low[1 - axis] < 0.5f && high[1 - axis] > -0.5f) {
             const std::array middle{(low[0] + high[0]) / 2, (low[1] + high[1]) / 2};
             const auto side = [&](const auto& from, const auto& to) {
                 return (to[0] - from[0]) * (middle[1] - from[1]) -
@@ -451,10 +473,28 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
                     std::minmax({side(at[0], at[1]), side(at[1], at[2]), side(at[2], at[0])});
                 covers = least < -1e-6f && most > 1e-6f;
             }
+            page = covers ? zoom : 0.0f;
             if (covers && (low[axis] >= 1.0f || high[axis] <= -1.0f)) {
                 g_header->screen_inside = 1;
                 covers = false;
             }
+        }
+        if (wide && !frame) {
+            g_title = Title::Art;
+        } else if (covers && page != 0.0f) {
+            // The art reaches the edge of the page's frame or the screen's: the last page's counts.
+            const float reach = std::min(HalfFrame * page, 1.0f / fit);
+            const float growth = std::max(1.0f, reach / HalfArt[axis]);
+            for (Art art : g_art) {
+                for (u32 row = 0; row < 4; row++) {
+                    art.rows[row * 4] *= growth;
+                    art.rows[row * 4 + 1] *= growth;
+                }
+                Write(art.constants, art.rows.data(), sizeof(art.rows));
+            }
+            g_title = g_title == Title::Art && axis == 0 ? Title::Page : Title::No;
+        } else if (covers && g_title != Title::Page) {
+            g_title = Title::No;
         }
     }
     if (covers) {
@@ -472,6 +512,13 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
         for (u32 row = 0; row < 4; row++) {
             m[row * 4 + axis] *= fit;
         }
+        const float waits = g_title == Title::Buttons ? IconWaits : ButtonsWait;
+        if (g_title == Title::Art && flat) {
+            std::copy_n(m.begin(), 16, g_art.emplace_back(draw.vertex_constants).rows.begin());
+        } else if (g_title >= Title::Page && low[0] + high[0] < 2 * waits) {
+            g_title = Title::Buttons;
+            std::fill_n(m.begin(), 15, 0.0f);
+        }
         if (held) {
             // Constants 20 to 25 turn, move and scale the texture coordinates (screen.vert).
             const float u = axis == 0 ? fit : 1.0f;
@@ -485,7 +532,7 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
         }
     }
     Write(draw.vertex_constants, m.data(), std::min<u64>(block.bytes, sizeof(m)));
-    return flat && !covers;
+    return flat && !covers && !wide;
 }
 
 // Writes the draw the device is making into the slot, or says why it is left out.
@@ -1126,6 +1173,8 @@ void Begin(u8* slot, Scene::Header& header) {
                : std::array{std::min(1.0f / wide, 1.0f), std::min(wide, 1.0f)});
     g_slot = slot;
     g_header = &header;
+    g_title = Title::No;
+    g_art.clear();
     g_active = true;
     g_passes++;
 }
