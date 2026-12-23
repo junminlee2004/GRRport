@@ -22,6 +22,7 @@
 #include "imgui_internal.h"
 #include "sdl_window.h"
 #include "texture_manager.h"
+#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/imgui_relay.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 
@@ -75,7 +76,10 @@ void Initialize(const ::Vulkan::Instance& instance, const Frontend::WindowSDL& w
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
-    io.DisplaySize = ImVec2((float)window.GetWidth(), (float)window.GetHeight());
+    // For GRRport's own renderer the windows keep one canvas, which it scales with the picture.
+    io.DisplaySize = GrrPort::EmulatedGpu::Wanted()
+                         ? ImVec2((float)window.GetWidth(), (float)window.GetHeight())
+                         : ImVec2(1280.0f, 720.0f);
     PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f); // Makes the window edges rounded
 
     auto path = config_path.u8string();
@@ -143,7 +147,8 @@ void Initialize(const ::Vulkan::Instance& instance, const Frontend::WindowSDL& w
     ImFormatString(label, IM_ARRAYSIZE(label), "WindowOverViewport_%08X", GetMainViewport()->ID);
     dock_id = ImHashStr(label);
 
-    if (const auto dpi = SDL_GetWindowDisplayScale(window.GetSDLWindow()); dpi > 0.0f) {
+    if (const auto dpi = SDL_GetWindowDisplayScale(window.GetSDLWindow());
+        dpi > 0.0f && GrrPort::EmulatedGpu::Wanted()) {
         GetIO().FontGlobalScale *= dpi;
     }
 
@@ -151,7 +156,9 @@ void Initialize(const ::Vulkan::Instance& instance, const Frontend::WindowSDL& w
 }
 
 void OnResize() {
-    Sdl::OnResize();
+    if (GrrPort::EmulatedGpu::Wanted()) {
+        Sdl::OnResize();
+    }
 }
 
 void OnSurfaceFormatChange(vk::Format surface_format) {

@@ -225,7 +225,7 @@ void InvitationPromptUI::Draw() {
         }
 
         ImGui::Spacing();
-        ImGui::TextDisabled(g_focused ? "D-Pad: select   Cross: confirm   Circle/Esc: back to game"
+        ImGui::TextDisabled(g_focused ? "D-Pad: select   Cross: confirm   Circle/Esc: back"
                                       : "Hold Share/Back to respond, or click");
     }
     ImGui::End();
