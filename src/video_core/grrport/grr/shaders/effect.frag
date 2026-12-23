@@ -5,8 +5,8 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
 
-// Kat's veins (G_CH_Vein_fso, DrawVein; rows as Scene::VeinRows): where the scene's mask holds a
-// character, the stand-in for the game's stencil test for Kat, the texture's colour at the second
+// Kat's veins (G_CH_Vein_fso, DrawVein; rows as Scene::VeinRows): where the scene's mask holds
+// Kat's mark (an enemy's veins: an enemy's), the texture's colour at the second
 // coordinates times the colour scale and the texture's alpha at the mesh's coordinates; alpha 1.
 // The smoke effect's (G_EF_Smoke_*_Blend0_fso, DrawSmoke; rows as Scene::SmokeRows): the texture
 // at the first coordinates, offset by the normal map's xy (2 n - 1) times its strength (Normal),

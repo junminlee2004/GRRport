@@ -59,7 +59,7 @@ static_assert(sizeof(Draw) == 128);
 /// (GlowRows). A leaf (G_BG_Leaf_PT_*_fso). A leaf or character that takes the point lights (its PL
 /// program). A character with a reflection (G_CH_Main_2_ReflectionM / ReflectionA): its second
 /// texture mixed in, or added (ReflectionRows). A smoke effect (G_EF_Smoke, with DrawEffect), whose
-/// 8 bits hold its programs' bits (bit 0 Skin, 1 Fresnel, 2 Normal, 3 AS, 4 Line) and whose pixel
+/// 8 bits hold its programs' bits (bit 0 Skin, 1 Normal, 2 Fresnel, 3 AS, 4 Line) and whose pixel
 /// rows are SmokeRows. Kat's veins (G_CH_Vein, with DrawEffect), whose pixel rows are VeinRows. A
 /// leaf the wind bends (G_BG_Leaf_*_Wind_vso):
 /// contour_plane holds the wind's direction in the mesh's space and its strength, the contour's
