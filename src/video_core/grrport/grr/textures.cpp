@@ -7,12 +7,14 @@
 #include <bit>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <queue>
 #include <xxhash.h>
 
 #include "common/logging/log.h"
@@ -232,7 +234,8 @@ u32 g_max_descriptors = FirstDescriptors;
 
 // Guards the handles, the jobs, the unloaded handles and the counters below.
 std::mutex g_mutex;
-std::vector<u32> g_free;
+// The lowest goes first: below FirstDescriptors a queued texture already has a descriptor.
+std::priority_queue<u32, std::vector<u32>, std::greater<>> g_free;
 u32 g_unused = 0;
 std::deque<Job> g_jobs;
 u64 g_job_bytes = 0;
@@ -350,11 +353,11 @@ void Register(u64 texture) {
     if (g_free.empty()) {
         job.handle = g_unused++;
     } else {
-        job.handle = g_free.back();
-        g_free.pop_back();
+        job.handle = g_free.top();
+        g_free.pop();
     }
     if (!g_table.Insert(Entry(serial, job.handle))) {
-        g_free.push_back(job.handle);
+        g_free.push(job.handle);
         g_counts.collisions++;
         return;
     }
@@ -436,8 +439,8 @@ u32 Copy(const Layout& layout, u64 data, bool first = false) {
     if (g_free.empty()) {
         job.handle = g_unused++;
     } else {
-        job.handle = g_free.back();
-        g_free.pop_back();
+        job.handle = g_free.top();
+        g_free.pop();
     }
     for (u32 i = 0; i < CopySerialTries; i++) {
         const u32 serial = g_next_copy;
@@ -450,7 +453,7 @@ u32 Copy(const Layout& layout, u64 data, bool first = false) {
             return serial;
         }
     }
-    g_free.push_back(job.handle);
+    g_free.push(job.handle);
     g_counts.collisions++;
     return 0;
 }
@@ -586,7 +589,7 @@ void Retire(u64 frame, u64 completed) {
         }
         image = {};
         std::scoped_lock lock{g_mutex};
-        g_free.push_back(r.handle);
+        g_free.push(r.handle);
         return true;
     });
 }
