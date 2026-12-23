@@ -623,6 +623,8 @@ struct Header {
     u32 screen_words = 0;
     u32 lost_screen_draws = 0;
     u32 screen_only = 0;
+    /// The 2D pass draws the captured frame (ScreenTextureHeld).
+    u32 screen_held = 0;
     /// The size of the game's back buffer, which its render resolution sets; 0 before it has one.
     std::array<u16, 2> screen_size{};
     /// The sky pass's switches (SkyPass, SkyFog); cloud items left out, the frame's clouds off;

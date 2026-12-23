@@ -252,7 +252,7 @@ private:
                     const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
-    void RecordBlank(vk::CommandBuffer cmd, u32 slot_index);
+    void RecordBlank(vk::CommandBuffer cmd, u32 slot_index, bool keep);
     void ClearToBlack(vk::CommandBuffer cmd, vk::Image image);
     void ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent);
     void CopyScene(vk::CommandBuffer cmd);
@@ -291,6 +291,8 @@ private:
     vk::Rect2D picture;
     // Whether the screen's target holds a picture.
     bool screen_drawn = false;
+    // Whether the last frame drawn showed the 3D scene, live or captured.
+    bool scene_drawn = false;
     // How many of the frames so far showed it again: no meshes and textures were used or freed.
     u64 repeats = 0;
     Image depth;
@@ -2877,8 +2879,9 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     if (header.screen_only == 0) {
         RecordScene(cmd, slot_index, packet);
     } else {
-        RecordBlank(cmd, slot_index);
+        RecordBlank(cmd, slot_index, screen_drawn && scene_drawn && header.screen_held == 0);
     }
+    scene_drawn = header.screen_only == 0 || header.screen_held != 0;
     Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
                    picture.extent);
     // The emulator's ImGui windows (prompts, notices) over the window, as GR2fork's would be.
@@ -3201,12 +3204,17 @@ void Thread::ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent) {
                          d.dispatch);
 }
 
-// A frame of the 2D pass alone: the screen's target black under it.
-void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index) {
+// A frame of the 2D pass alone. The game clears nothing for it: the first one after a scene or its
+// captured frame, as at a teleport's end, keeps that under it. Later ones have black, which a page
+// may leave free.
+void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index, bool keep) {
     const auto& dl = d.dispatch;
     if (timestamps) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
                            Timestamps * slot_index + 1, dl);
+    }
+    if (keep) {
+        return;
     }
     const vk::Extent2D extent = picture.extent;
     cmd.beginRenderPass(

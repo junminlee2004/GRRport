@@ -819,6 +819,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     if (queued != 0) {
         header.queued_screen_draws++;
     }
+    header.screen_held |= texture == Scene::ScreenTextureHeld;
     const u32 n = header.screen_draws++;
     std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
     std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
