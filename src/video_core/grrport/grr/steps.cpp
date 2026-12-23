@@ -192,6 +192,7 @@ constexpr auto Reads = std::to_array<Read>({
     {0x5e0807, {Scale::Blend, 0.5f}},         {0x5e1372, {Scale::Blend, 0.5f}},
     {0x5e1452, {Scale::Blend, 0.5f}},         {0x128e48b, {Scale::Blend, 0.5f}},
     {0x79cafd, {Scale::Blend, 0.5f}},         {0x79cb0d, {Scale::Blend, 0.5f}},
+    {0x4a246b, {Scale::Blend, 0.5f}},         {0x4a2413, {Scale::Keep, 0.5f}},
     {0x4a2080, {Scale::Blend, 0.8f}},         {0x4a2088, {Scale::Blend, 0.8f}},
     {0x4a97a1, {Scale::Blend, 0.8f}},         {0x4a97ad, {Scale::Blend, 0.8f}},
     {0x4b831a, {Scale::Divide, 2.0f}},        {0x4c3cc3, {Scale::Divide, 2.0f}},
@@ -491,12 +492,21 @@ constexpr std::array ThrownPushes{Hooks::Entry{0x4e78a0, 5, LoadPush},
 constexpr u64 HomingPush = 0x4e87e2;
 constexpr u64 PacedBall = 0x1acc7f0;
 
-constexpr std::array Sites{ViewerUp,     ViewerDown,    ViewerStick,   ViewerTouch, ViewerKeep,
-                           ViewerStep,   ChallengeTime, JumpStep,      CartStop,    RobotSpeed,
-                           ArcPull,      ArcMove,       MissileTurn,   MissileMove, SpinStraight,
-                           SpinHoming,   SpinThrown,    ShakeStrength, PersonShake, ObjectShake,
-                           BouncePull,   SlideTremble,  ListTouch,     RockTurn,    FadeChoice,
-                           FadeQuestion, FadeThird,     FadeFourth,    GemCount,    TrailPoint};
+// FUN_004a14c0, the camera of the special attack, turns its aim at the target half of the way to
+// the goal in each frame: at 1000 fps it was there at once. The jump to the plain mix, which the
+// game takes for small turns: every turn takes it now, as the sum is scaled to length 1 anyway,
+// with the frame's shares of the goal (xmm0) and of the last aim (xmm1), which two of Reads load.
+constexpr Hooks::Entry AimMix{0x4a23d9, 6, {0x0f, 0x86, 0x8c, 0x00, 0x00, 0x00}};
+constexpr u64 AimMixBytes = 0x9e;
+constexpr u32 GoalShare = 0x4a246b;
+constexpr u32 LastShare = 0x4a2413;
+
+constexpr std::array Sites{
+    ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,   ViewerStep,  ChallengeTime,
+    JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,      MissileTurn, MissileMove,
+    SpinStraight, SpinHoming, SpinThrown,  ShakeStrength, PersonShake,  ObjectShake, BouncePull,
+    SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
+    GemCount,     TrailPoint, AimMix};
 constexpr size_t SiteBytes = 6144;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -1009,6 +1019,11 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.mov(ptr[rdi + rsi + 0x164], ax);
     };
     replace(TrailPoint, trail, TrailPointBytes);
+    const auto aim = [&] {
+        c.vmovss(xmm0, ptr[rip + static_cast<const void*>(Operand({GoalShare}))]);
+        c.vmovss(xmm1, ptr[rip + static_cast<const void*>(Operand({LastShare}))]);
+    };
+    replace(AimMix, aim, AimMixBytes);
     const auto drop = [&] {
         Xbyak::Label later;
         c.vmovss(xmm1, at(FrameTicks));
