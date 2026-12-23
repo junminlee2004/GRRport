@@ -8,7 +8,9 @@
 #include <fmt/format.h>
 #include <imgui.h>
 
+#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/frame_stats.h"
+#include "video_core/grrport/grr/renderer.h"
 
 namespace GrrPort::FrameStats {
 
@@ -56,7 +58,8 @@ void Draw(float presented_fps) {
         line += fmt::format(" | CPU FPS {:.0f}", values.game_fps);
     }
     if (!values.drawing) {
-        line += fmt::format(" | GRRport off, GR2fork {}", values.fork ? "on" : "off");
+        line += fmt::format(" | GRRport {}, GR2fork {}", Grr::Renderer::Wanted() ? "on" : "off",
+                            EmulatedGpu::On() ? "on" : "off");
     } else {
         if (values.gpu_ms > 0.0) {
             line += fmt::format(" | GPU FPS {:.0f}", 1000.0 / values.gpu_ms);
