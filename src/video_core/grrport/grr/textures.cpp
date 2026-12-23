@@ -19,6 +19,7 @@
 #include "video_core/amdgpu/resource.h"
 #include "video_core/amdgpu/tiling.h"
 #include "video_core/grrport/grr/device.h"
+#include "video_core/grrport/grr/scene_ring.h"
 #include "video_core/grrport/grr/serial_table.h"
 #include "video_core/grrport/grr/shaders/grr_detile_macro_128_comp.h"
 #include "video_core/grrport/grr/shaders/grr_detile_macro_32_comp.h"
@@ -555,10 +556,10 @@ void Retire(u64 frame, u64 completed) {
         std::scoped_lock lock{g_mutex};
         unloaded.swap(g_unloaded);
     }
-    // The scene this frame draws was taken before the unload; the one the capture was writing
-    // during it is drawn by the next frame at the latest.
+    // The scenes captured before the unload are this frame's and at most those of the ring's other
+    // slots, drawn one a frame.
     for (const u32 handle : unloaded) {
-        g_retiring.push_back({handle, frame + 1});
+        g_retiring.push_back({handle, frame + SceneRing::Slots - 1});
     }
     std::erase_if(g_retiring, [completed](const Retiring& r) {
         if (completed < r.frame) {
@@ -582,7 +583,7 @@ void Retire(u64 frame, u64 completed) {
 void Drop(const Job& job, u64 frame) {
     std::scoped_lock lock{g_mutex};
     if (g_table.Exchange(Entry(job.serial, job.handle), 0)) {
-        g_retiring.push_back({job.handle, frame});
+        g_retiring.push_back({job.handle, frame + SceneRing::Slots - 1});
     }
 }
 

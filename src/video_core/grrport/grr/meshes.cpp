@@ -18,6 +18,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/meshes.h"
+#include "video_core/grrport/grr/scene_ring.h"
 #include "video_core/grrport/grr/serial_table.h"
 #include "video_core/grrport/hooks.h"
 
@@ -736,10 +737,10 @@ void Retire(u64 frame, u64 completed) {
         std::scoped_lock lock{g_mutex};
         unloaded.swap(g_unloaded);
     }
-    // The scene this frame draws was taken before the unload; the one the capture was writing
-    // during it is drawn by the next frame at the latest.
+    // The scenes captured before the unload are this frame's and at most those of the ring's other
+    // slots, drawn one a frame.
     for (const u32 handle : unloaded) {
-        g_retiring.push_back({handle, frame + 1});
+        g_retiring.push_back({handle, frame + SceneRing::Slots - 1});
     }
     std::erase_if(g_retiring, [completed](const Retiring& r) {
         if (completed < r.frame) {
