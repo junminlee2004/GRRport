@@ -122,7 +122,8 @@ using Matrix = std::array<Vec, 4>;
 VAddr g_base = 0;
 StepFunction g_root_step = nullptr;
 std::array<ApplyFunction, Applies.size()> g_applies{};
-using PostureFunction = void PS4_SYSV_ABI (*)(u64 posture);
+// Whether the springs bend the body: its caller drops their weight to 0 when they do not.
+using PostureFunction = bool PS4_SYSV_ABI (*)(u64 posture);
 PostureFunction g_posture = nullptr;
 // A posture's points at the last tick and their speeds over the ticks before, in units a second.
 struct PostureClock {
@@ -339,11 +340,10 @@ Vec ModelToWorld(u64 model, const Vec& point) {
     return place;
 }
 
-void PS4_SYSV_ABI OnPosture(u64 posture) {
+bool PS4_SYSV_ABI OnPosture(u64 posture) {
     const u64 model = Read<u64>(posture + PostureModel);
     if (model == 0) {
-        g_posture(posture);
-        return;
+        return g_posture(posture);
     }
     std::array<Vec, PostureSides> now;
     for (u32 side = 0; side < PostureSides; side++) {
@@ -389,7 +389,7 @@ void PS4_SYSV_ABI OnPosture(u64 posture) {
     if (calm) {
         std::memcpy(reinterpret_cast<void*>(posture + PostureSpeed), &ShakeSpeed, sizeof(speed));
     }
-    g_posture(posture);
+    const bool bends = g_posture(posture);
     if (calm) {
         std::memcpy(reinterpret_cast<void*>(posture + PostureSpeed), &speed, sizeof(speed));
     }
@@ -407,6 +407,7 @@ void PS4_SYSV_ABI OnPosture(u64 posture) {
     }
     clock.tracking = took;
     clock.has_speed = took && clock.has_speed;
+    return bends;
 }
 } // namespace
 
