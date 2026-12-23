@@ -69,6 +69,11 @@ enum class Scale : u8 {
     Pull,
     // As Pull, for a term the frame's time scales too.
     PullTime,
+    // As Push and Pull, for the speed of a lifted touch, its way per frame or, above 60 fps, tick.
+    Glide,
+    Roll,
+    // As Push, for a speed that is the way left to a target, half of which a 60 fps frame goes.
+    Lag,
     // Random numbers added in each frame: value * sqrt(t), as the sum of t of them grows.
     Noise,
 };
@@ -77,7 +82,7 @@ struct Constant {
     Scale scale;
     // At 60 fps.
     float value;
-    // Push, Pull, PullTime: the share of the speed a 60 fps frame keeps.
+    // Push to Lag: the share of the speed a 60 fps frame keeps.
     float keep = 0.0f;
 
     bool operator==(const Constant&) const = default;
@@ -191,8 +196,8 @@ constexpr auto Reads = std::to_array<Read>({
     {0x4b831a, {Scale::Divide, 2.0f}},        {0x4c3cc3, {Scale::Divide, 2.0f}},
     {0x6f09d2, {Scale::Push, 0.4f, 0.95f}},   {0x6f09da, {Scale::Push, 0.4f, 0.95f}},
     {0x6c25b7, {Scale::Push, 10.0f, 0.8f}},   {0x6c25bf, {Scale::Push, 10.0f, 0.8f}},
-    {0x49695c, {Scale::Push, 1.0f, 0.65f}},   {0x5e1516, {Scale::Push, 1.0f, 0.85f}},
-    {0x496974, {Scale::Push, 1.0f, 0.9f}},    {0x128e51a, {Scale::Push, -272.0f, 0.85f}},
+    {0x49695c, {Scale::Lag, 1.0f, 0.65f}},    {0x5e1516, {Scale::Glide, 1.0f, 0.85f}},
+    {0x496974, {Scale::Roll, 1.0f, 0.9f}},    {0x128e51a, {Scale::Glide, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
 });
 
@@ -564,6 +569,12 @@ float Scaled(const Constant& constant, float t) {
         return value * ((1.0f - kept) / kept) / ((1.0f - keep) / keep);
     case Scale::PullTime:
         return value * ((1.0f - kept) / kept) / ((1.0f - keep) / keep) / t;
+    case Scale::Glide:
+        return Scaled({Scale::Push, value, keep}, t) / std::max(t, 1.0f);
+    case Scale::Roll:
+        return Scaled({Scale::Pull, value, keep}, t) / std::max(t, 1.0f);
+    case Scale::Lag:
+        return Scaled({Scale::Push, value, keep}, t) * (1.0f - std::pow(0.5f, t)) / (0.5f * t);
     case Scale::Noise:
         return value * std::sqrt(t);
     }
