@@ -212,6 +212,9 @@ constexpr std::array<u64, 4> MarkerScales{0x143bb50, 0x143ce10, 0x143d1a0, 0x143
 constexpr float MarkerScale = 0.01f;
 constexpr u64 SceneCamera = 0x665f70;
 constexpr Hooks::Entry TargetCamera{0x12918e8, 5, {0xe8, 0x83, 0x46, 0x3d, 0xff}};
+// FUN_006bd0e0 places a point of the scene on 960x544 pixels, by which the targets near the
+// reticle are found; here it halves the point's x, in half screens from the middle.
+constexpr Hooks::Entry TargetPixel{0x6bd1d9, 8, {0xc5, 0xf2, 0x59, 0xca, 0xc5, 0xf2, 0x58, 0xca}};
 // FUN_005ac8e0 skips texts outside of these limits, -1 and 1, before the layer shrinks.
 // FUN_005b39a0 skips meshes by two loads of its own pair, which it needs elsewhere too: the
 // distances from the loads' ends to that one, and to this.
@@ -1147,6 +1150,15 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     c.jmp(at(TargetCamera.address + TargetCamera.size), Xbyak::CodeGenerator::T_NEAR);
     if (!ok(Hooks::Replace(module_base, TargetCamera, c, capacity, stub))) {
         LOG_ERROR(Render_Vulkan, "GRRport: the rings at targets are not the expected code");
+    }
+    const u8* const pixel = c.getCurr();
+    c.vmulss(xmm1, xmm1, ptr[rip + g_target_scale]);
+    c.vdivss(xmm1, xmm1, ptr[rip + (g_target_scale + 1)]);
+    c.vmulss(xmm1, xmm1, xmm2);
+    c.vaddss(xmm1, xmm1, xmm2);
+    c.jmp(at(TargetPixel.address + TargetPixel.size), Xbyak::CodeGenerator::T_NEAR);
+    if (!ok(Hooks::Replace(module_base, TargetPixel, c, capacity, pixel))) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the search for targets is not the expected code");
     }
     for (const LimitLoad& load : LimitLoads) {
         const u64 distance = module_base + load.distance - ImageBase;
