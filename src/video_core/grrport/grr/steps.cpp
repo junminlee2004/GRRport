@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -462,6 +463,33 @@ constexpr u32 PersonShakeTime = 0x132c;
 constexpr u32 ObjectShakeTime = 0xe4;
 constexpr s32 TickTime = 75000 / 60;
 
+// FUN_00423a60 moves the clock of a model's curves (75000 a second) by the frame's time. A curve
+// can hold how many of an effect of the model run: often 1 at one key and 0 at the next. A 60 fps
+// frame meets each key, most others pass it by and no effect starts: at 240 fps Kat fell without
+// the streaks of the wind. The clock of such curves now moves on by whole ticks of 60 Hz and meets
+// each key from 30 fps up; the time left over waits at ClockLeft.
+constexpr Hooks::Entry MoveCurves{
+    0x423a60, 9, {0x55, 0x48, 0x89, 0xe5, 0x53, 0x48, 0x83, 0xec, 0x38}};
+constexpr s32 KeyTime = 2 * TickTime;
+constexpr u64 PlayerModel = 0x20;
+constexpr u64 PlayerClock = 0x30;
+constexpr u64 PlayerTargets = 0x40;
+constexpr u64 TargetBytes = 0x20;
+constexpr u64 TargetObject = 0x10;
+constexpr u64 ModelEffectCount = 0x78;
+constexpr u64 ModelEffects = 0x7c;
+constexpr u64 ModelLists = 0x90;
+constexpr u64 ClockCurveSet = 0x80;
+constexpr u64 CurveSetData = 0x18;
+constexpr u64 CurveCount = 0x12;
+constexpr u64 ClockTime = 0x90;
+constexpr u64 ClockMoves = 0x96;
+// 1 once the clock was started, which the game compares with 0 alone.
+constexpr u64 ClockStarted = 0x9a;
+constexpr u64 ClockCurvesOn = 0x9c;
+// The object's last two bytes, which the game leaves alone.
+constexpr u64 ClockLeft = 0x9e;
+
 // FUN_008955e0 gives the trail of a particle (rdi + rsi) a new point in each frame, or in each of
 // so many (+0x162, at most 100), and draws the last few: at 1000 fps the streaks of the wind and of
 // kicks were 17 times shorter. The code that counts the frames (+0x164, from -1) and moves on the
@@ -741,6 +769,65 @@ void PS4_SYSV_ABI OnTurnShot(u32 offset, const Hooks::Registers* registers, u64)
                              ReadAt<float>(FrameTicks));
 }
 
+// The clock of a model's curves about to move by the frame's time (xmm0): see MoveCurves.
+void PS4_SYSV_ABI OnMoveCurves(u32, const Hooks::Registers* registers, u64) {
+    const auto read = []<typename T>(u64 address, T) {
+        return *reinterpret_cast<const T*>(address);
+    };
+    const u64 player = registers->rdi;
+    const u64 model = read(player + PlayerModel, u64{});
+    const u64 clock = read(player + PlayerClock, u64{});
+    const u32 effect_count = read(model + ModelEffectCount, u32{});
+    const float seconds = std::bit_cast<float>(static_cast<u32>(registers->xmm0));
+    if (effect_count == 0 || read(clock + ClockCurvesOn, u8{}) == 0 ||
+        read(clock + ClockMoves, u8{}) == 0 || !(seconds > 0.0f)) {
+        return;
+    }
+    const std::span effects{reinterpret_cast<const u64*>(read(model + ModelLists, u64{}) +
+                                                         read(model + ModelEffects, s32{})),
+                            effect_count};
+    const u64 curves = read(read(clock + ClockCurveSet, u64{}) + CurveSetData, u64{});
+    const u64 targets = read(player + PlayerTargets, u64{});
+    bool drives_effect = false;
+    for (u32 i = 0; i < read(curves + CurveCount, u16{}); i++) {
+        const u64 object = read(targets + i * TargetBytes + TargetObject, u64{});
+        drives_effect |= std::ranges::find(effects, object) != effects.end();
+    }
+    if (!drives_effect) {
+        return;
+    }
+    auto& time = *reinterpret_cast<s32*>(clock + ClockTime);
+    auto& started = *reinterpret_cast<u8*>(clock + ClockStarted);
+    auto& left = *reinterpret_cast<u16*>(clock + ClockLeft);
+    // The time that the game is about to add, here and to the joints' clock.
+    const s32 moved = static_cast<s32>(seconds * 3000.0f * 25.0f);
+    // A loop, or a start at the frame's time, can leave the clock off a tick.
+    s32 ahead = moved + time % TickTime;
+    s32 from = time - time % TickTime;
+    if (started == 1) {
+        started = 2;
+        // A start on a key has yet to show it.
+        if (from != 0 && from % KeyTime == 0) {
+            from -= TickTime;
+            ahead += TickTime;
+        }
+        // Half a tick more, so that no tick at 60 frames a second comes a frame late.
+        ahead = std::max(ahead + TickTime / 2, TickTime);
+    } else {
+        ahead += left;
+    }
+    s32 ticks = ahead / TickTime;
+    const s32 to_key = (KeyTime - from % KeyTime) / TickTime;
+    if (ticks > to_key && ahead < (to_key + 3) * TickTime) {
+        ticks = to_key;
+    } else if (ticks > 1 && (from + ticks * TickTime) % KeyTime != 0) {
+        // Below 30 frames a second there are more keys than frames.
+        ticks--;
+    }
+    left = static_cast<u16>(ahead - ticks * TickTime);
+    time = from + ticks * TickTime - moved;
+}
+
 // What runs before the functions that move something once a frame.
 struct Mover {
     Hooks::Entry function;
@@ -750,6 +837,7 @@ struct Mover {
 };
 constexpr auto Movers = std::to_array<Mover>({
     {MoveCart, &OnMoveCart},
+    {MoveCurves, &OnMoveCurves},
     {MoveMissile, &OnMoveMissile},
     {TurnStraight, &OnTurnShot, 0x260},
     {TurnHoming, &OnTurnShot, 0x280},
