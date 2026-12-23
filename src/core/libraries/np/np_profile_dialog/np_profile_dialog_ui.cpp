@@ -167,15 +167,18 @@ void NpProfileDialogUi::Draw() {
 
     SetNextWindowPos({0, 0});
     SetNextWindowSize(io.DisplaySize);
-    PushStyleColor(ImGuiCol_WindowBg, AlphaScale(COL_OVERLAY, open_alpha));
-    PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
     Begin("##NpProfileDialogOverlay", nullptr,
           ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings |
               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
-              ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing);
+              ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoFocusOnAppearing |
+              ImGuiWindowFlags_NoBackground);
+    // GRRport: past the canvas too, for a picture of another shape.
+    const ImVec2 back_min = {-io.DisplaySize.x, -io.DisplaySize.y};
+    const ImVec2 back_max = {io.DisplaySize.x * 2.0f, io.DisplaySize.y * 2.0f};
+    GetWindowDrawList()->PushClipRect(back_min, back_max);
+    GetWindowDrawList()->AddRectFilled(back_min, back_max, AlphaScale(COL_OVERLAY, open_alpha));
+    GetWindowDrawList()->PopClipRect();
     End();
-    PopStyleVar();
-    PopStyleColor();
 
     SetNextWindowPos(card_min);
     SetNextWindowSize({CARD_WIDTH, CARD_HEIGHT});
