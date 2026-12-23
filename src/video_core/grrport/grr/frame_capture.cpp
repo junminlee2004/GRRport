@@ -293,9 +293,11 @@ constexpr u32 EffectTex = 2;
 constexpr u32 EffectDepthShift = 5;
 // The nevi's eye ring (gp_sy_cor01_eff to 13), an effect the game draws untested (depth mode 1)
 // and so through walls; GRRport tests its depth (mode 3) instead. Known by its texture, whose name
-// hash (gp_m_rig07) leads the texture's entry, 8 bytes before the pointer at the item's +0x78.
+// hash (gp_m_rig07) leads the texture's entry, 8 bytes before the pointer at the item's +0x78. It
+// stands in the eyeball's middle and is tested as at its front, EyeRingForward times its scale on.
 constexpr u64 EffectTexture = 0x78;
 constexpr u32 EyeRingTexture = 0xefb6ec22;
+constexpr float EyeRingForward = 1.25f;
 constexpr std::array<u32, 5> EffectVertexRows{4, 5, 7, 8, 9};
 constexpr u32 EffectVertexBytes = 10 * 16;
 // The deform effect's class (G_EF_Deform, FUN_01252c00, category 0x37; Scene::DrawDeform): its
@@ -1848,6 +1850,12 @@ void SortEffects(std::span<EffectEntry> entries) {
     std::ranges::stable_sort(entries, std::ranges::greater{}, &EffectEntry::depth);
 }
 
+bool IsEyeRing(u64 item) {
+    const u64 texture = Read<u64>(item + EffectTexture);
+    return Read<u8>(item + EffectPrograms) >> EffectDepthShift == 1 && texture != 0 &&
+           Read<u32>(texture - 8) == EyeRingTexture;
+}
+
 // A draw and a command for an effect material item of list l with its pixel rows
 // (Scene::EffectRows, SmokeRows or DeformRows), and the smoke's normal map in slot 2 after it
 // (normal_map); false when its class is another, or its constants, mesh, normal map or room are
@@ -1878,7 +1886,7 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
         return false;
     }
     const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
-    const Matrix world_view_proj = Read<Matrix>(address);
+    Matrix world_view_proj = Read<Matrix>(address);
     std::array<float, 3> position;
     MeshRange range;
     if (!IsWorldViewProj(world_view_proj, inverse, position)) {
@@ -1891,6 +1899,15 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     }
     if (!FindMeshRange(item, header, range)) {
         return false;
+    }
+    if (!smoke && !deform && world_view_proj[15] > 0.0f && IsEyeRing(item)) {
+        // Closer along the line of sight, z alone changes, by a share of its value at the eye.
+        const Matrix world = Multiply(world_view_proj, inverse);
+        const float forward = EyeRingForward * std::hypot(world[0], world[1], world[2]);
+        const Matrix& m = header.view_proj;
+        const auto& eye = header.eye;
+        world_view_proj[14] += (eye[0] * m[2] + eye[1] * m[6] + eye[2] * m[10] + m[14]) * forward /
+                               std::max(world_view_proj[15] - forward, forward);
     }
     const u32 row_count = smoke ? Scene::SmokeRows : deform ? Scene::DeformRows : Scene::EffectRows;
     if (header.pixel_rows + row_count > out.room.pixel_rows) {
@@ -2468,9 +2485,7 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
                               : deform ? (Read<u8>(item + DeformPrograms) >> DeformDepthShift) %
                                              Scene::EffectDepthModes
                                        : Read<u8>(item + EffectPrograms) >> EffectDepthShift;
-            const u64 texture = smoke || deform ? 0 : Read<u64>(item + EffectTexture);
-            const bool eye_ring =
-                depth == 1 && texture != 0 && Read<u32>(texture - 8) == EyeRingTexture;
+            const bool eye_ring = !smoke && !deform && IsEyeRing(item);
             header.effect_states[command - header.queue_commands] =
                 static_cast<u8>(blend * Scene::EffectDepthModes + (eye_ring ? 3 : depth));
         }
