@@ -17,6 +17,7 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#include "video_core/grrport/grr/clock.h"
 #include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/hooks.h"
 
@@ -24,13 +25,8 @@ namespace GrrPort::Grr::Sway {
 
 namespace {
 
-// Addresses are GoldHEN patch addresses: the executable's first segment at 0x400000.
-constexpr u64 CodeBase = 0x400000;
-
-// The frame rate patch's clock: the 60 Hz ticks that ended in the frame, then the share of a tick
-// that has passed since the last one.
-constexpr u64 Ticks = 0x27b7f04;
-constexpr u64 TickShare = 0x27b7f08;
+using Clock::Ticks;
+using Clock::TickShare;
 
 // FUN_006a28c0(root) runs a root's objects' steps, then keeps its world matrix as the stepped one.
 constexpr Hooks::Entry RootStep{0x6a28c0, 6, Hooks::FramePrologueR14};
@@ -159,7 +155,7 @@ std::unordered_map<u64, StepNodes> g_nodes;
 constexpr size_t MaxRoots = 4096;
 
 u8* At(u64 address) {
-    return reinterpret_cast<u8*>(g_base + address - CodeBase);
+    return reinterpret_cast<u8*>(g_base + address - Hooks::CodeBase);
 }
 
 template <typename T>
@@ -217,9 +213,9 @@ Vec ToWorld(const Matrix& matrix, const Vec& local) {
 }
 
 void PS4_SYSV_ABI OnRootStep(u64 root) {
-    const u32 ticks = Read<u32>(g_base + Ticks - CodeBase);
+    const u32 ticks = Read<u32>(g_base + Ticks - Hooks::CodeBase);
     if (ticks != 0) {
-        g_stepped_share.store(Read<float>(g_base + TickShare - CodeBase),
+        g_stepped_share.store(Read<float>(g_base + TickShare - Hooks::CodeBase),
                               std::memory_order_relaxed);
     }
     for (u32 tick = ticks; tick > 0; tick--) {
@@ -264,7 +260,7 @@ void PS4_SYSV_ABI OnApply(u64 object, u64 bones) {
         return;
     }
     const Matrix world = ReadMatrix(root + RootWorld);
-    const float share = std::clamp(Read<float>(g_base + TickShare - CodeBase) -
+    const float share = std::clamp(Read<float>(g_base + TickShare - Hooks::CodeBase) -
                                        g_stepped_share.load(std::memory_order_relaxed),
                                    0.0f, 1.0f);
     const u32 columns = Read<u32>(object + nodes.columns) * nodes.per_column;
@@ -350,8 +346,8 @@ bool PS4_SYSV_ABI OnPosture(u64 posture) {
         now[side] =
             ModelToWorld(model, Read<Vec>(posture + PosturePoint + side * PostureSideStride));
     }
-    const float frame_time = Read<float>(g_base + FrameTime - CodeBase);
-    const u32 ticks = Read<u32>(g_base + Ticks - CodeBase);
+    const float frame_time = Read<float>(g_base + FrameTime - Hooks::CodeBase);
+    const u32 ticks = Read<u32>(g_base + Ticks - Hooks::CodeBase);
     std::scoped_lock lock{g_posture_mutex};
     if (g_posture_clocks.size() >= MaxRoots && !g_posture_clocks.contains(posture)) {
         g_posture_clocks.clear();

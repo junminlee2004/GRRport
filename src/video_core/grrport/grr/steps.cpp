@@ -14,6 +14,7 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#include "video_core/grrport/grr/clock.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/hooks.h"
 
@@ -21,13 +22,8 @@ namespace GrrPort::Grr::Steps {
 
 namespace {
 
-// Addresses are GoldHEN patch addresses: the executable's first segment at 0x400000.
-constexpr u64 CodeBase = 0x400000;
-
-// The frame rate patch's clock: the 60 Hz ticks that ended in the frame, and the frame's time in
-// 60 Hz ticks, 1 at 60 fps.
-constexpr u64 Ticks = 0x27b7f04;
-constexpr u64 FrameTicks = 0x27b7f24;
+using Clock::FrameTicks;
+using Clock::Ticks;
 // The clock gives a frame 50 ms at most.
 constexpr u32 MaxTicks = 3;
 
@@ -567,7 +563,7 @@ std::array<SpinnerStep, Spinners.size()> g_spinner_steps{};
 HeldStepFunction g_held_step = nullptr;
 
 u8* At(u64 address) {
-    return reinterpret_cast<u8*>(g_base + address - CodeBase);
+    return reinterpret_cast<u8*>(g_base + address - Hooks::CodeBase);
 }
 
 template <typename T>

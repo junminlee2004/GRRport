@@ -20,6 +20,9 @@ class CodeGenerator;
 // of its buffer, which a rel32 jump from the executable reaches.
 namespace GrrPort::Hooks {
 
+/// Addresses are GoldHEN patch addresses: the executable's first segment at 0x400000.
+inline constexpr u64 CodeBase = 0x400000;
+
 /// A function entry: its GoldHEN address and the instructions that cover its first 5 bytes,
 /// which address nothing relative to rip.
 struct Entry {

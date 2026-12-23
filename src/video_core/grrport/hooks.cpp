@@ -12,8 +12,6 @@ namespace GrrPort::Hooks {
 
 namespace {
 
-// Addresses are GoldHEN patch addresses: the executable's first segment at 0x400000.
-constexpr u64 CodeBase = 0x400000;
 constexpr u32 JmpSize = 5;
 constexpr u8 ReturnOpcode = 0xc3;
 // The longest stub and trampoline.

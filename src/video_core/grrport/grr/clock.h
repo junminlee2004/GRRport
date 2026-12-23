@@ -16,6 +16,12 @@ class CodeGenerator;
 // its sound, and at a high frame rate the game made up for those 50 ms with a jerk.
 namespace GrrPort::Grr::Clock {
 
+/// The frame rate patch's clock: the 60 Hz ticks that ended in the frame, the share of a tick that
+/// has passed since the last one, and the frame's time in 60 Hz ticks, 1 at 60 fps.
+inline constexpr u64 Ticks = 0x27b7f04;
+inline constexpr u64 TickShare = 0x27b7f08;
+inline constexpr u64 FrameTicks = 0x27b7f24;
+
 /// When the executable loads. Its stub goes to c, within capacity bytes.
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 

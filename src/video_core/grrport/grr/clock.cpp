@@ -18,9 +18,6 @@ namespace GrrPort::Grr::Clock {
 
 namespace {
 
-// Addresses are GoldHEN patch addresses: the executable's first segment at 0x400000.
-constexpr u64 CodeBase = 0x400000;
-
 // FUN_004007e0 counts the frame that ends, once a frame, from the process time (us) at which it
 // began.
 constexpr Hooks::Entry CountFrame{0x4007e0, 6, Hooks::FramePrologue};
@@ -32,7 +29,7 @@ std::chrono::nanoseconds g_stalled{};
 void PS4_SYSV_ABI OnCountFrame(u32, const Hooks::Registers*, u64) {
     const std::chrono::nanoseconds stalled = Libraries::AudioOut::StalledTime();
     const std::chrono::nanoseconds lost = stalled - std::exchange(g_stalled, stalled);
-    void* const at = reinterpret_cast<void*>(g_base + FrameStart - CodeBase);
+    void* const at = reinterpret_cast<void*>(g_base + FrameStart - Hooks::CodeBase);
     u64 start;
     std::memcpy(&start, at, sizeof(start));
     if (lost.count() == 0 || start == 0) {
