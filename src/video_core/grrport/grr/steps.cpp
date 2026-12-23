@@ -186,6 +186,7 @@ constexpr auto Reads = std::to_array<Read>({
     {0x5db673, {Scale::Blend, 0.2f}},         {0x4aa3f1, {Scale::Blend, 0.25f}},
     {0x1286945, {Scale::Blend, 0.25f}},       {0x1286a0d, {Scale::Blend, 0.25f}},
     {0x129a265, {Scale::Blend, 0.25f}},       {0x129a32d, {Scale::Blend, 0.25f}},
+    {0x6d432c, {Scale::Blend, 0.3f}},         {0x6d434e, {Scale::Blend, 0.3f}},
     {0x5db99f, {Scale::Blend, 0.3f}},         {0x5dbae7, {Scale::Blend, 0.3f}},
     {0x5dbbee, {Scale::Blend, 0.3f}},         {0x6eca08, {Scale::Blend, 0.3f}},
     {0x6eca10, {Scale::Blend, 0.3f}},         {0x6ecb52, {Scale::Blend, 0.3f}},
@@ -204,7 +205,7 @@ constexpr auto Reads = std::to_array<Read>({
     {0x496974, {Scale::Roll, 1.0f, 0.9f}},    {0x128e51a, {Scale::Glide, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
     {0x6c2a16, {Scale::Step, -3.0f}},         {0x6c2e6a, {Scale::Step, -5.0f}},
-    {0x68848e, {Scale::Step, 0.033333335f}},
+    {0x68848e, {Scale::Step, 0.033333335f}},  {0x6d68c1, {Scale::Divide, -25.0f}},
 });
 
 // As Reads, by the 60 Hz ticks that ended in the frame: FUN_004a2670 shakes the camera by random
