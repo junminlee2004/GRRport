@@ -413,6 +413,9 @@ static bool WritePng(const std::filesystem::path& path, const std::span<const u8
     return stbi_write_png_to_func(callback, &file, width, height, 4, rgba.data(), 0);
 }
 
+static void SaveScreenshots(const std::vector<std::filesystem::path>& paths,
+                            const std::vector<u8>& rgba, u32 width, u32 height);
+
 static void SavePendingScreenshot(const ScreenshotReadback& readback) {
     if (readback.paths.empty()) {
         return;
@@ -423,13 +426,19 @@ static void SavePendingScreenshot(const ScreenshotReadback& readback) {
         return;
     }
 
-    const auto& primary_path = readback.paths.front();
-    if (!WritePng(primary_path, rgba, readback.width, readback.height)) {
-        LOG_ERROR(Render_Vulkan, "Failed saving screenshot to {}", primary_path.string());
+    SaveScreenshots(readback.paths, rgba, readback.width, readback.height);
+}
+
+static void SaveScreenshots(const std::vector<std::filesystem::path>& paths,
+                            const std::vector<u8>& rgba, u32 width, u32 height) {
+    const auto& primary_path = paths.front();
+    if (!WritePng(primary_path, rgba, width, height)) {
+        LOG_ERROR(Render_Vulkan, "Failed saving screenshot to {}",
+                  Common::FS::PathToUTF8String(primary_path));
         return;
     }
 
-    LOG_INFO(Render_Vulkan, "Saved screenshot: {}", primary_path.string());
+    LOG_INFO(Render_Vulkan, "Saved screenshot: {}", Common::FS::PathToUTF8String(primary_path));
 
     std::ifstream file(primary_path, std::ios::binary);
     std::vector<u8> imgdata;
@@ -437,31 +446,34 @@ static void SavePendingScreenshot(const ScreenshotReadback& readback) {
         imgdata =
             std::vector<u8>(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
-    shadNotifications::QueueNotification("Saved screenshot:\n" + primary_path.string(), 3.0f,
-                                         shadNotifications::position::BottomRight, imgdata);
+    shadNotifications::QueueNotification("Saved screenshot:\n" +
+                                             Common::FS::PathToUTF8String(primary_path),
+                                         3.0f, shadNotifications::position::BottomRight, imgdata);
 
-    for (size_t i = 1; i < readback.paths.size(); ++i) {
-        const auto& path = readback.paths[i];
+    for (size_t i = 1; i < paths.size(); ++i) {
+        const auto& path = paths[i];
         std::error_code ec{};
         std::filesystem::copy_file(primary_path, path, std::filesystem::copy_options::none, ec);
         if (ec) {
             // Fallback for platforms/filesystems where copy_file can fail for transient
             // reasons.
-            if (!WritePng(path, rgba, readback.width, readback.height)) {
-                LOG_ERROR(Render_Vulkan, "Failed saving screenshot to {}", path.string());
+            if (!WritePng(path, rgba, width, height)) {
+                LOG_ERROR(Render_Vulkan, "Failed saving screenshot to {}",
+                          Common::FS::PathToUTF8String(path));
                 continue;
             }
         }
 
-        LOG_INFO(Render_Vulkan, "Saved screenshot: {}", path.string());
+        LOG_INFO(Render_Vulkan, "Saved screenshot: {}", Common::FS::PathToUTF8String(path));
         std::ifstream file(path, std::ios::binary);
         std::vector<u8> imgdata;
         if (file) {
             imgdata = std::vector<u8>(std::istreambuf_iterator<char>(file),
                                       std::istreambuf_iterator<char>());
         }
-        shadNotifications::QueueNotification("Saved screenshot:\n" + path.string(), 3.0f,
-                                             shadNotifications::position::BottomRight, imgdata);
+        shadNotifications::QueueNotification(
+            "Saved screenshot:\n" + Common::FS::PathToUTF8String(path), 3.0f,
+            shadNotifications::position::BottomRight, imgdata);
     }
 }
 
@@ -1195,3 +1207,11 @@ void Presenter::SetExpectedGameSize(s32 width, s32 height) {
 }
 
 } // namespace Vulkan
+
+void VideoCore::SaveScreenshot(std::vector<u8> rgba, u32 width, u32 height) {
+    for (size_t alpha = 3; alpha < rgba.size(); alpha += 4) {
+        rgba[alpha] = 0xff;
+    }
+    Vulkan::SaveScreenshots(Vulkan::BuildScreenshotPaths(Vulkan::ScreenshotKind::GameOnly, 1), rgba,
+                            width, height);
+}

@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 #include "common/types.h"
 
 namespace VideoCore {
@@ -49,5 +50,8 @@ u32 ConsumeWithOverlaysScreenshotRequests();
 
 /// Atomically consumes and returns pending screenshot request counters.
 ScreenshotRequests ConsumeScreenshotRequests();
+
+/// Any thread: saves the game's picture, 8 bits a channel, as a PNG, and shows it in a notice.
+void SaveScreenshot(std::vector<u8> rgba, u32 width, u32 height);
 
 } // namespace VideoCore

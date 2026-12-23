@@ -57,6 +57,7 @@
 #include "video_core/grrport/overlays.h"
 #include "video_core/grrport/swapchain.h"
 #include "video_core/grrport/window.h"
+#include "video_core/renderdoc.h"
 
 namespace GrrPort::Grr::Renderer {
 
@@ -259,6 +260,7 @@ private:
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
                         vk::Pipeline pipeline, vk::DescriptorSet source);
+    void RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index);
     void RecordPresent(vk::CommandBuffer cmd, u32 image);
     void DestroyTargets();
     bool CreateHeldFrame();
@@ -433,6 +435,10 @@ private:
     vk::QueryPool timestamps;
     std::array<Slot, MaxSlots> slots{};
     u32 slot_count = DefaultSlots;
+    // The screenshot being copied: its pixels, their size and the slot that copies them.
+    Buffer screenshot;
+    vk::Extent2D screenshot_extent;
+    u32 screenshot_slot = MaxSlots;
     // GRRPORT_SERIAL: the queue drains after every frame, so nothing overlaps.
     bool serial = false;
     // GRRPORT_DEBUG_LINES: the grid on y = 0 and a cross at each item the renderer does not draw.
@@ -2862,6 +2868,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
                    picture.extent);
     // The emulator's ImGui windows (prompts, notices) over the window, as GR2fork's would be.
     ImGuiRelay::UpdateGrr(cmd, frame, completed);
+    RecordScreenshot(cmd, slot_index);
     RecordPresent(cmd, image);
     if (timestamps) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
@@ -3189,6 +3196,60 @@ void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index) {
     cmd.endRenderPass(dl);
 }
 
+// Copies the game's picture, without this port's windows, when a screenshot is asked for.
+void Thread::RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index) {
+    if (screenshot_slot != MaxSlots) {
+        return;
+    }
+    const auto [game_only, with_overlays] = VideoCore::ConsumeScreenshotRequests();
+    if (game_only + with_overlays == 0) {
+        return;
+    }
+    const vk::Extent2D extent = screen_target.extent;
+    const u64 bytes = extent.width * extent.height * 4ull;
+    if (screenshot.size < bytes) {
+        memory->Destroy(screenshot);
+        screenshot =
+            memory->CreateBuffer(bytes, vk::BufferUsageFlagBits::eTransferDst, Placement::Readback);
+        if (screenshot.mapped == nullptr) {
+            LOG_ERROR(Render_Vulkan, "GRRport: no memory for a screenshot of {}x{}", extent.width,
+                      extent.height);
+            return;
+        }
+    }
+    const auto& dl = d.dispatch;
+    vk::ImageMemoryBarrier barrier{
+        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+        .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+        .image = screen_target.image,
+        .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                        vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, barrier, dl);
+    cmd.copyImageToBuffer(screen_target.image, vk::ImageLayout::eTransferSrcOptimal,
+                          screenshot.buffer,
+                          vk::BufferImageCopy{
+                              .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                              .imageExtent = {extent.width, extent.height, 1},
+                          },
+                          dl);
+    std::swap(barrier.oldLayout, barrier.newLayout);
+    barrier.srcAccessMask = {};
+    barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+    const vk::MemoryBarrier read{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eHostRead,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eFragmentShader |
+                            vk::PipelineStageFlagBits::eHost,
+                        {}, read, {}, barrier, dl);
+    screenshot_extent = extent;
+    screenshot_slot = slot_index;
+}
+
 // The screen's target into the window, encoded as sRGB.
 void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
     const auto& dl = d.dispatch;
@@ -3349,6 +3410,12 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     if (slot.scene != SceneRing::Slots) {
         SceneRing::Release(slot.scene);
         slot.scene = SceneRing::Slots;
+    }
+    if (screenshot_slot == slot_index) {
+        screenshot_slot = MaxSlots;
+        const auto [width, height] = screenshot_extent;
+        std::vector<u8> pixels(screenshot.mapped, screenshot.mapped + width * height * 4ull);
+        std::thread(&VideoCore::SaveScreenshot, std::move(pixels), width, height).detach();
     }
     ReadTimes(slot_index);
     Exposure::Complete(slot_index);
