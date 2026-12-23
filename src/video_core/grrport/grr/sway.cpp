@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -25,8 +24,8 @@ namespace GrrPort::Grr::Sway {
 
 namespace {
 
+using Clock::FrameTicks;
 using Clock::Ticks;
-using Clock::TickShare;
 
 // FUN_006a28c0(root) runs a root's objects' steps, then keeps its world matrix as the stepped one.
 constexpr Hooks::Entry RootStep{0x6a28c0, 6, Hooks::FramePrologueR14};
@@ -62,7 +61,7 @@ constexpr std::array<Nodes, Applies.size()> Layouts{
 // The share of a speed that a tick moves a node by.
 constexpr float TickTime = 0.5f;
 
-// An object's root; the root's flags, the ticks left before it may reset, and its world matrix and
+// An object's root; the root's flags, the steps left before it may reset, and its world matrix and
 // stepped matrix: x, y, z rows, then the origin.
 constexpr u32 ObjectRoot = 0x20;
 constexpr u32 RootFlags = 0x30;
@@ -132,13 +131,14 @@ struct PostureClock {
 };
 std::mutex g_posture_mutex;
 std::unordered_map<u64, PostureClock> g_posture_clocks;
-// The tick share when the steps last ran.
-std::atomic<float> g_stepped_share{0.0f};
 // Each root's stepped matrix before its last step, the world its nodes' last moves started in, and
-// its count of steps; a reset counts two, as its nodes start over.
+// its count of steps; a reset counts two, as its nodes start over. Then the ticks that its next
+// step has gathered: now, and in the frame of the last step.
 struct RootSteps {
     Matrix before;
     u32 steps = 0;
+    float gathered = 0.0f;
+    float stepped = 0.0f;
 };
 std::mutex g_before_mutex;
 std::unordered_map<u64, RootSteps> g_before;
@@ -152,7 +152,7 @@ struct StepNodes {
 };
 std::mutex g_nodes_mutex;
 std::unordered_map<u64, StepNodes> g_nodes;
-// Roots come and go: past this many, the table starts over, and each root misses one tick.
+// Roots come and go: past this many, the table starts over, and each root steps at once.
 constexpr size_t MaxRoots = 4096;
 
 u8* At(u64 address) {
@@ -214,21 +214,34 @@ Vec ToWorld(const Matrix& matrix, const Vec& local) {
 }
 
 void PS4_SYSV_ABI OnRootStep(u64 root) {
-    const u32 ticks = Read<u32>(g_base + Ticks - Hooks::CodeBase);
-    if (ticks != 0) {
-        g_stepped_share.store(Read<float>(g_base + TickShare - Hooks::CodeBase),
-                              std::memory_order_relaxed);
+    const float time = Read<float>(g_base + FrameTicks - Hooks::CodeBase);
+    u32 ticks;
+    {
+        std::scoped_lock lock{g_before_mutex};
+        if (g_before.size() >= MaxRoots && !g_before.contains(root)) {
+            g_before.clear();
+        }
+        const auto [at, is_new] = g_before.try_emplace(root);
+        RootSteps& steps = at->second;
+        // A reset does not wait for a tick: until it ran, the hair hung as the animation has it.
+        // The next step comes a whole tick later, or the hair swings another way after a cut than
+        // at 60 fps. Half a frame more keeps the count of frames in a tick apart from the rounding.
+        const bool resets = (Read<u32>(root + RootFlags) & 2) != 0;
+        steps.gathered =
+            is_new || resets ? 1.0f + std::min(time, 1.0f) / 2.0f : steps.gathered + time;
+        ticks = static_cast<u32>(steps.gathered);
+        steps.gathered -= static_cast<float>(ticks);
+        if (ticks != 0) {
+            steps.stepped = steps.gathered;
+        }
     }
-    for (u32 tick = ticks; tick > 0; tick--) {
+    for (; ticks > 0; ticks--) {
         // A reset steps the nodes from rest in the frame's world.
         const bool reset =
             Read<s32>(root + RootResetDelay) < 2 && (Read<u32>(root + RootFlags) & 2) != 0;
         const Matrix before = ReadMatrix(root + (reset ? RootWorld : RootSteppedWorld));
         {
             std::scoped_lock lock{g_before_mutex};
-            if (g_before.size() >= MaxRoots && !g_before.contains(root)) {
-                g_before.clear();
-            }
             RootSteps& steps = g_before[root];
             steps.before = before;
             steps.steps += reset ? 2 : 1;
@@ -261,9 +274,7 @@ void PS4_SYSV_ABI OnApply(u64 object, u64 bones) {
         return;
     }
     const Matrix world = ReadMatrix(root + RootWorld);
-    const float share = std::clamp(Read<float>(g_base + TickShare - Hooks::CodeBase) -
-                                       g_stepped_share.load(std::memory_order_relaxed),
-                                   0.0f, 1.0f);
+    const float share = std::clamp(root_steps->gathered - root_steps->stepped, 0.0f, 1.0f);
     const u32 columns = Read<u32>(object + nodes.columns) * nodes.per_column;
     const u32 count = columns * (nodes.rows != 0 ? Read<u32>(object + nodes.rows) : 1);
     const u64 positions = Read<u64>(object + nodes.positions);
