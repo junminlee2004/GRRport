@@ -37,6 +37,7 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 layout(set = 1, binding = 4) uniform texture2D scene_mask;
 // The scene's colour at half its size, as the frame's copy left it.
 layout(set = 1, binding = 5) uniform texture2D scene_copy;
+#include "scene_copy.glsl"
 
 layout(location = 0) in vec3 mesh_position;
 layout(location = 1) in vec2 uv;
@@ -135,12 +136,6 @@ void DrawVein(uint first, bool enemy) {
         discard;
     }
     target = vec4(rgb * pixel_rows.rows[first].rgb * alpha, 1.0);
-}
-
-// The scene's copy at a place on the screen, the edge's texels past it.
-vec3 Copy(vec2 at) {
-    const vec2 edge = 0.5 / vec2(textureSize(sampler2D(scene_copy, samplers[0]), 0));
-    return textureLod(sampler2D(scene_copy, samplers[0]), clamp(at, edge, 1.0 - edge), 0.0).rgb;
 }
 
 // A push at place, a share of the screen, that goes as far across for as far down as on the game's

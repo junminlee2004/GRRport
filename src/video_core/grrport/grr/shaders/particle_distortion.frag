@@ -16,6 +16,7 @@ layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 1, binding = 2) uniform sampler samplers[4];
 // The scene's colour at half its size, as the frame's copy left it.
 layout(set = 1, binding = 3) uniform texture2D scene_copy;
+#include "scene_copy.glsl"
 
 layout(location = 0) in vec2 uv;
 layout(location = 1) in vec4 colour;
@@ -35,8 +36,5 @@ void main() {
     // As far across as down at every shape.
     const vec2 push = (16.0 / 9.0) * colour.r *
                       vec2(size.y / size.x * (2.0 * map.r - 1.0), 1.0 - 2.0 * map.g);
-    const vec2 edge = 0.5 / size;
-    const vec2 at = clamp(gl_FragCoord.xy / (2.0 * size) + push, edge, 1.0 - edge);
-    const vec3 rgb = textureLod(sampler2D(scene_copy, samplers[SamplerClamp]), at, 0.0).rgb;
-    target = vec4(rgb, map.a * colour.a);
+    target = vec4(Copy(gl_FragCoord.xy / (2.0 * size) + push), map.a * colour.a);
 }

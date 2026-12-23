@@ -46,6 +46,7 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 } pixel_rows;
 // The scene's colour at half its size as the frame before copied it (renderer.cpp, CopyScene).
 layout(set = 1, binding = 5) uniform texture2D scene_copy;
+#include "scene_copy.glsl"
 
 // The world position less the eye's.
 layout(location = 0) in vec3 from_eye;
@@ -385,8 +386,7 @@ vec4 GStone(bool blended) {
     const float shape = (16.0 / 9.0) * scene_size.y / scene_size.x;
     const vec2 at =
         gl_FragCoord.xy / scene_size + m1.z * shape * vec2(shape, 1.0) * (turned.xy + m0.x * lean);
-    // Clamped on both axes: a lean past the screen's edge reads the edge, not the other side.
-    const vec3 copy = min(textureLod(sampler2D(scene_copy, samplers[3]), at, 0.0).rgb, 10.0);
+    const vec3 copy = min(Copy(at), 10.0);
     const vec3 from_sun = frame.light[5].xyz;
     const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
     const float towards = max(dot(mirrored, view), 0.0);
