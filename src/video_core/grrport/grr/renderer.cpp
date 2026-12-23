@@ -260,11 +260,12 @@ private:
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
                         vk::Pipeline pipeline, vk::DescriptorSet source);
+    void RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image);
     void RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index);
     void RecordPresent(vk::CommandBuffer cmd, u32 image);
     void DestroyTargets();
     bool CreateHeldFrame();
-    bool Recreate();
+    bool Recreate(bool keep_picture);
     void WriteRingDescriptors();
     bool GrowRing(const Scene::Capacities& wanted);
     vk::Framebuffer Framebuffer(u32 image);
@@ -288,6 +289,10 @@ private:
     vk::Extent2D game_extent = DefaultSceneExtent;
     vk::Extent2D scene_extent = DefaultSceneExtent;
     vk::Rect2D picture;
+    // Whether the screen's target holds a picture.
+    bool screen_drawn = false;
+    // How many of the frames so far showed it again: no meshes and textures were used or freed.
+    u64 repeats = 0;
     Image depth;
     // The scene's targets and their framebuffer, the pass that draws the scene into them; after
     // its opaque draws, the pass of the fog over its colour, and the pass over its colour with its
@@ -2500,11 +2505,13 @@ void Thread::DestroyTargets() {
     memory->Destroy(post_target);
     memory->Destroy(finished_target);
     memory->Destroy(screen_target);
+    screen_drawn = false;
 }
 
-// Makes the swapchain and the targets again for the window's size and the game's. False without a
-// window to draw into, or without room for the targets, which the next frame tries again.
-bool Thread::Recreate() {
+// Makes the swapchain and the targets again for the window's size and the game's, or without the
+// targets, to keep the picture they hold. False without a window to draw into, or without room for
+// the targets, which the next frame tries again.
+bool Thread::Recreate(bool keep_picture) {
     const Window::Size size = Window::PixelSize();
     if (size.width == 0 || size.height == 0) {
         return false;
@@ -2516,9 +2523,15 @@ bool Thread::Recreate() {
         d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
     }
     framebuffers.clear();
-    DestroyTargets();
+    if (!keep_picture) {
+        DestroyTargets();
+    }
     if (!swapchain->Create(size.width, size.height)) {
         return false;
+    }
+    if (keep_picture) {
+        picture = FitPicture(scene_extent, swapchain->Extent());
+        return true;
     }
     if (!CreateTargets()) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the scene's images at {}x{}",
@@ -2848,8 +2861,10 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     if (delay_iterations != 0) {
         RecordDelay(cmd, delay_iterations);
     }
-    Meshes::Upload(cmd, slot_index, frame, completed);
-    Textures::Upload(cmd, slot_index, frame, completed,
+    const u64 drawn = frame - repeats;
+    const u64 done = std::max(completed, repeats) - repeats;
+    Meshes::Upload(cmd, slot_index, drawn, done);
+    Textures::Upload(cmd, slot_index, drawn, done,
                      Screen::Queued(header, ring.mapped + packet.offset));
     if (!held_frame_valid) {
         ClearToBlack(cmd, held_frame.image);
@@ -2875,6 +2890,15 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
                            Timestamps * slot_index + 2, dl);
     }
     (void)cmd.end(dl);
+}
+
+// The picture on screen again, under the overlays of now.
+void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image) {
+    (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, d.dispatch);
+    ImGuiRelay::UpdateGrr(cmd, frame, completed);
+    RecordScreenshot(cmd, slot_index);
+    RecordPresent(cmd, image);
+    (void)cmd.end(d.dispatch);
 }
 
 // The 3D frame: its shadows, the sky's target, the scene, the passes over it, the bloom and the
@@ -3398,8 +3422,13 @@ void Thread::ReadTimes(u32 slot_index) {
     }
 }
 
-// False when the window took no picture: the packet's slot is still held.
+// Draws the packet, or without one shows the last picture again. False when the window took no
+// picture: the packet's slot is still held.
 bool Thread::Frame(const SceneRing::Packet& packet) {
+    const bool again = packet.header == nullptr;
+    if (again && !screen_drawn) {
+        return false;
+    }
     const auto start = std::chrono::steady_clock::now();
     const auto& dl = d.dispatch;
     const u32 slot_index = next_slot;
@@ -3422,29 +3451,36 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
 
     const Window::Size size = Window::PixelSize();
     const vk::Extent2D extent = swapchain->Extent();
-    const auto [width, height] = packet.header->screen_size;
+    const auto [width, height] = again ? std::array<u16, 2>{} : packet.header->screen_size;
     if (width != 0 && height != 0 && vk::Extent2D{width, height} != game_extent) {
         game_extent = scene_extent = vk::Extent2D{width, height};
     }
     const bool resized =
-        depth.extent != scene_extent || size.width != extent.width || size.height != extent.height;
+        size.width != extent.width || size.height != extent.height ||
+        (!again && (depth.extent != scene_extent || screen_target.extent != picture.extent));
     u32 image = 0;
-    if (size.width == 0 || size.height == 0 || (resized && !Recreate())) {
+    if (size.width == 0 || size.height == 0 || (resized && !Recreate(again))) {
         return false;
     }
     // A change of the picture's size leaves the held frame as it is until the next capture: the
     // game captures once, and a menu or a comic shows it for minutes.
-    if (packet.header->capture != 0 && held_frame.extent != picture.extent &&
+    if (!again && packet.header->capture != 0 && held_frame.extent != picture.extent &&
         d.device.waitIdle(dl) == vk::Result::eSuccess) {
         CreateHeldFrame();
     }
     if (!swapchain->Acquire(slot.acquired, image)) {
-        Recreate();
+        Recreate(true);
         return false;
     }
     (void)d.device.resetFences(slot.done, dl);
     frame++;
-    Record(slot.cmd, slot_index, image, packet);
+    if (again) {
+        repeats++;
+        RecordAgain(slot.cmd, slot_index, image);
+    } else {
+        Record(slot.cmd, slot_index, image, packet);
+        screen_drawn = true;
+    }
     const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
     const vk::Semaphore rendered = swapchain->Rendered(image);
     const vk::SubmitInfo submit{
@@ -3460,17 +3496,22 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "GRRport: the renderer's submit failed: {}",
                   vk::to_string(result));
-        SceneRing::Release(packet.slot);
+        if (!again) {
+            SceneRing::Release(packet.slot);
+        }
         return true;
     }
     slot.scene = packet.slot;
     slot.frame = frame;
-    slot.timed = static_cast<bool>(timestamps);
+    slot.timed = timestamps && !again;
     if (!swapchain->Present(image)) {
-        Recreate();
+        Recreate(true);
     }
     if (serial) {
         (void)d.queue.waitIdle(dl);
+    }
+    if (again) {
+        return true;
     }
     markers = packet.header->markers;
     draws = packet.header->draws;
@@ -3534,6 +3575,8 @@ void Thread::Run() {
     for (;;) {
         SceneRing::Packet packet;
         if (!SceneRing::Take(seen, packet)) {
+            // Paused with F9 the game publishes nothing.
+            Frame({.slot = SceneRing::Slots});
             continue;
         }
         not_drawn += packet.frame - seen - 1;

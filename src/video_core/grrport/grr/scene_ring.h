@@ -41,8 +41,11 @@ struct Packet {
 };
 
 /// Render thread: waits for a frame newer than seen, then takes the oldest kept one or else the
-/// newest, and frees the older ones. False when none was left to take.
-bool Take(u64 seen, Packet& packet);
+/// newest, and frees the older ones. False when none was left to take, as after Nudge.
+bool Take(u64& seen, Packet& packet);
+
+/// Any thread: ends the wait of a Take without a new frame.
+void Nudge();
 
 /// Render thread: the GPU no longer reads slot.
 void Release(u32 slot);

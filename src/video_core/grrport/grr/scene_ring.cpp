@@ -37,6 +37,8 @@ std::atomic<u32> g_taken{0};
 u8* g_cpu = nullptr;
 Scene::Layout g_layout{};
 std::atomic<u64> g_published{0};
+// Set in g_published by Nudge, until Take sees it.
+constexpr u64 Nudged = 1ull << 63;
 std::atomic<u64> g_skipped{0};
 // The slot the draw thread is writing; only the draw thread touches it.
 u32 g_writing = Slots;
@@ -118,8 +120,14 @@ void Publish(u64 frame, const Scene::Header& header) {
     g_published.notify_one();
 }
 
-bool Take(u64 seen, Packet& packet) {
+void Nudge() {
+    g_published.fetch_or(Nudged, std::memory_order_relaxed);
+    g_published.notify_one();
+}
+
+bool Take(u64& seen, Packet& packet) {
     g_published.wait(seen, std::memory_order_acquire);
+    const u64 published = g_published.fetch_and(~Nudged, std::memory_order_acquire) & ~Nudged;
     const u32 ring = g_offered.load(std::memory_order_relaxed);
     // The draw thread may overwrite the slot picked here before it is taken: pick again then.
     for (;;) {
@@ -148,6 +156,7 @@ bool Take(u64 seen, Packet& packet) {
             }
         }
         if (newest == Slots) {
+            seen = published;
             return false;
         }
         if (kept != Slots) {

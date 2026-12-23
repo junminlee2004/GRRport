@@ -12,6 +12,7 @@
 #include "core/libraries/videoout/videoout_error.h"
 #include "imgui/renderer/imgui_core.h"
 #include "video_core/amdgpu/liverpool.h"
+#include "video_core/grrport/grr/scene_ring.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 
 extern std::unique_ptr<Vulkan::Presenter> presenter;
@@ -361,6 +362,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
 
         if (DebugState.IsGuestThreadsPaused()) {
             DrawLastFrame();
+            GrrPort::Grr::SceneRing::Nudge();
             timer.End();
             continue;
         }
