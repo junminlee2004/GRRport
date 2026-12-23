@@ -215,6 +215,22 @@ constexpr Hooks::Entry TargetCamera{0x12918e8, 5, {0xe8, 0x83, 0x46, 0x3d, 0xff}
 // FUN_006bd0e0 places a point of the scene on 960x544 pixels, by which the targets near the
 // reticle are found; here it halves the point's x, in half screens from the middle.
 constexpr Hooks::Entry TargetPixel{0x6bd1d9, 8, {0xc5, 0xf2, 0x59, 0xca, 0xc5, 0xf2, 0x58, 0xca}};
+// FUN_00560680 reads a cutscene's effects from its script: their count and list in the cutscene,
+// an effect's place, its name and its model in the list. These are sheets held before the camera,
+// just as wide as 16:9: dark corners, gradients, blurs and flashes. They always face it, so the
+// game draws them with the size of their model's one node, not with that of the effect's matrix.
+constexpr Hooks::Entry DemoEffects{0x560680, 6, Hooks::FramePrologue};
+constexpr u64 DemoEffectCount = 0x2a0;
+constexpr u64 DemoEffectList = 0x2a8;
+constexpr u64 DemoEffectBytes = 0x110;
+constexpr u64 DemoEffectPlace = 0x70;
+constexpr u64 DemoEffectName = 0x80;
+constexpr u64 DemoEffectModel = 0xc0;
+constexpr u64 ModelPalettes = 0x2c;
+constexpr u64 ModelData = 0x90;
+constexpr u64 PaletteNodes = 0x30;
+constexpr std::array<std::string_view, 4> DemoSheets{"gp_m_parts_4corners", "gp_m_parts_gradation",
+                                                     "gp_m_parts_blur_", "gp_m_parts_flash"};
 // FUN_005ac8e0 skips texts outside of these limits, -1 and 1, before the layer shrinks.
 // FUN_005b39a0 skips meshes by two loads of its own pair, which it needs elsewhere too: the
 // distances from the loads' ends to that one, and to this.
@@ -306,6 +322,26 @@ std::string ReadName(u64 name) {
         text += c;
     }
     return text;
+}
+
+// After a cutscene's effects are read.
+void PS4_SYSV_ABI OnDemoEffects(u32, const Hooks::Arguments* arguments, u64) {
+    const u64 list = Read<u64>(arguments->rdi + DemoEffectList);
+    const s32 count = list != 0 ? Read<s32>(arguments->rdi + DemoEffectCount) : 0;
+    for (s32 i = 0; i < count; i++) {
+        const u64 effect = list + i * DemoEffectBytes;
+        const std::string name = ReadName(effect + DemoEffectName);
+        if (std::ranges::any_of(DemoSheets, [&](auto sheet) { return name.starts_with(sheet); })) {
+            const auto widen = [](u64 x) { *reinterpret_cast<float*>(x) *= g_target_scale[0]; };
+            widen(effect + DemoEffectPlace);
+            const u64 handle = Read<u64>(effect + DemoEffectModel);
+            if (const u64 model = handle != 0 ? Read<u64>(handle) : 0; model != 0) {
+                const u64 palettes =
+                    Read<u64>(model + ModelData) + Read<s32>(model + ModelPalettes);
+                widen(Read<u64>(Read<u64>(palettes) + PaletteNodes));
+            }
+        }
+    }
 }
 
 // The id of a program object, by its name: its index in VertexPrograms, or its PixelProgram id.
@@ -1159,6 +1195,9 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     c.jmp(at(TargetPixel.address + TargetPixel.size), Xbyak::CodeGenerator::T_NEAR);
     if (!ok(Hooks::Replace(module_base, TargetPixel, c, capacity, pixel))) {
         LOG_ERROR(Render_Vulkan, "GRRport: the search for targets is not the expected code");
+    }
+    if (!ok(Hooks::ObserveReturn(module_base, DemoEffects, c, capacity, &OnDemoEffects, 0))) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the cutscenes' effects are not the expected code");
     }
     for (const LimitLoad& load : LimitLoads) {
         const u64 distance = module_base + load.distance - ImageBase;
