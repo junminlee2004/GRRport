@@ -19,10 +19,21 @@ void SetSource(vk::ImageView view);
 
 /// Render thread, outside a render pass, once the bloom's quarter target holds the frame's down
 /// sample and before anything writes it again: the measure into slot's result, which Complete
-/// writes to target in the game's memory (0: nowhere).
-void Record(vk::CommandBuffer cmd, u32 slot, u64 target);
+/// writes to target in the game's memory (0: nowhere). frame: the ring's number of the frame,
+/// drawn with exposure.
+void Record(vk::CommandBuffer cmd, u32 slot, u64 target, u64 frame, float exposure);
 
 /// Render thread, once slot's frame is done.
 void Complete(u32 slot);
+
+/// A frame's mean and max luma.
+struct Measure {
+    u64 frame = 0;
+    float mean = 0.0f;
+    float max = 0.0f;
+};
+
+/// The measure of frame, or of the last one before it that has one.
+Measure At(u64 frame);
 
 } // namespace GrrPort::Grr::Exposure

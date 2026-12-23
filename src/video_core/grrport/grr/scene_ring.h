@@ -11,9 +11,9 @@
 // frame is skipped. The render thread offers a larger ring when a frame needs more room; the draw
 // thread takes it up at its next frame, and of the frames written in an earlier ring only those
 // the game captures are taken. A frame the game captures (Scene::Header::capture), which the comics
-// show behind their panels, or that draws the next shot's sky (Scene::Header::cut) is kept: it is
-// taken before newer frames, and not overwritten, but for a cut one by a captured one. When no slot
-// is free, a captured frame overwrites even the only one waiting.
+// show behind their panels, or one at a cut (Scene::Header::cut) is kept: it is taken before newer
+// frames, and not overwritten, but for a cut one by a captured one. When no slot is free, a
+// captured frame overwrites even the only one waiting.
 namespace GrrPort::Grr::SceneRing {
 
 // The renderer's frames in flight (at most 3) each hold one; one more is written, one waits.

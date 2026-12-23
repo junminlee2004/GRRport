@@ -3339,7 +3339,7 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
           .step = {0, 1},
           .span = static_cast<float>(scene_colour.extent.height) / bloom.extent.height});
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
-    Exposure::Record(cmd, slot_index, header.exposure_result);
+    Exposure::Record(cmd, slot_index, header.exposure_result, packet.frame, header.exposure[0]);
     for (u32 i = 0; i < header.bloom_blurs; i++) {
         pass(2, bloom_blurred, bloom_blur, 2, {.step = {1, 0}});
         pass(1, bloom, bloom_blur, 3, {.step = {0, 1}});
@@ -3443,7 +3443,14 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         std::thread(&VideoCore::SaveScreenshot, std::move(pixels), width, height).detach();
     }
     ReadTimes(slot_index);
-    Exposure::Complete(slot_index);
+    // The later frame's too if it is done, after this one's: the game waits for them.
+    for (u32 i = 0; i < slot_count; i++) {
+        const u32 other = (slot_index + i) % slot_count;
+        if (d.device.getFenceStatus(slots[other].done, dl) != vk::Result::eSuccess) {
+            break;
+        }
+        Exposure::Complete(other);
+    }
 
     const Window::Size size = Window::PixelSize();
     const vk::Extent2D extent = swapchain->Extent();

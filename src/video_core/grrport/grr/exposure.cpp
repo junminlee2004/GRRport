@@ -4,6 +4,9 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <mutex>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "common/logging/log.h"
@@ -28,8 +31,12 @@ vk::DescriptorSet g_set;
 vk::PipelineLayout g_layout;
 vk::Pipeline g_pipeline;
 Buffer g_results;
-// Where each slot's result goes in the game's memory, 0 for nowhere.
-std::vector<u64> g_targets;
+// Where each slot's result goes in the game's memory, 0 for nowhere, its frame and exposure.
+std::vector<std::tuple<u64, u64, float>> g_targets;
+// The last measures, by their count.
+std::mutex g_measures_mutex;
+std::array<Measure, 64> g_measures;
+u64 g_measure_count = 0;
 
 } // namespace
 
@@ -37,7 +44,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     g_device = &device;
     g_memory = &memory;
     const auto& dl = device.dispatch;
-    g_targets.assign(slots, 0);
+    g_targets.assign(slots, {});
     g_results = memory.CreateBuffer(slots * ResultBytes, vk::BufferUsageFlagBits::eStorageBuffer,
                                     Placement::Readback);
     // GfxBlit's filter: bilinear, clamped.
@@ -144,9 +151,9 @@ void SetSource(vk::ImageView view) {
         {}, g_device->dispatch);
 }
 
-void Record(vk::CommandBuffer cmd, u32 slot, u64 target) {
+void Record(vk::CommandBuffer cmd, u32 slot, u64 target, u64 frame, float exposure) {
     const auto& dl = g_device->dispatch;
-    g_targets[slot] = target;
+    g_targets[slot] = {target, frame, exposure};
     // After the bloom pass that wrote the source.
     const vk::MemoryBarrier written{
         .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
@@ -174,8 +181,7 @@ void Record(vk::CommandBuffer cmd, u32 slot, u64 target) {
 }
 
 void Complete(u32 slot) {
-    const u64 target = g_targets[slot];
-    g_targets[slot] = 0;
+    const auto [target, frame, exposure] = std::exchange(g_targets[slot], {});
     // GR2fork's GPU emulation writes it itself while it runs.
     if (target == 0 || EmulatedGpu::On()) {
         return;
@@ -184,6 +190,23 @@ void Complete(u32 slot) {
     std::memcpy(&value, g_results.mapped + slot * ResultBytes, sizeof(value));
     // One aligned store, as the GPU's: the game's render thread may read it meanwhile.
     std::atomic_ref<u64>(*reinterpret_cast<u64*>(target)).store(value, std::memory_order_relaxed);
+    // Of the picture over its exposure.
+    std::array<float, 2> result;
+    std::memcpy(&result, &value, sizeof(value));
+    std::scoped_lock lock{g_measures_mutex};
+    g_measures[g_measure_count++ % g_measures.size()] = {frame, result[0] * exposure,
+                                                         result[1] * exposure};
+}
+
+Measure At(u64 frame) {
+    std::scoped_lock lock{g_measures_mutex};
+    Measure found;
+    for (const Measure& measure : g_measures) {
+        if (measure.frame <= frame && measure.frame > found.frame) {
+            found = measure;
+        }
+    }
+    return found;
 }
 
 } // namespace GrrPort::Grr::Exposure

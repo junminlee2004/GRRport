@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,8 @@
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
+#include "video_core/grrport/emulated_gpu.h"
+#include "video_core/grrport/grr/exposure.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/meshes.h"
 #include "video_core/grrport/grr/particles.h"
@@ -134,9 +137,13 @@ constexpr u64 DofFocus = 0x19e833c;
 constexpr u64 DofRange = 0x19e8340;
 // The renderer's exposure factors, which the auto exposure pass sets, and its white.
 constexpr u64 RendererExposure = 0xfd7c;
-// The auto exposure object (FUN_006732b0) and its result target's memory holder (FUN_00673170).
+// The auto exposure object (FUN_006732b0), its result target's memory holder (FUN_00673170) and its
+// count of the frames that take the measure as it is.
 constexpr u64 AutoExposure = 0xab70;
 constexpr u64 ExposureResult = 0x78;
+constexpr u64 ExposureDirect = 0x720;
+// The key the pass scales the mean by.
+constexpr u64 PacketExposureKey = 0x428;
 constexpr u64 RendererWhite = 0xb2a0;
 constexpr u64 ConstantBlock = 0x2c48;
 constexpr u64 OverflowBlock = 0x2c60;
@@ -2840,6 +2847,54 @@ void Report(u64 packet) {
     g_most_keys = {};
 }
 
+// On a cut of 50 m or more the game asks the auto exposure twice, for the cut's first two frames
+// (FUN_0066a710, by FUN_006732a0), to take the next measure as it is; it nears the later ones for
+// seconds. A frame has the last one measured and reads the result at once (FUN_006734a0): at the
+// soonest that of the second frame before it, so the last taken as it is is the cut's first. Here
+// they come later: once that one is there, it is taken with the exposure its frame was drawn with.
+// The game asks from another thread, at times a frame early: the camera tells which frame it is.
+void TakeMeasure(u64 packet, u64 renderer) {
+    static std::array<float, 3> place{};
+    // A request found before its frame; the 3D frames since a cut and the number of the cut's first
+    // frame until its measure is there.
+    static bool asked = false;
+    static u32 since = 0;
+    static u64 cut = 0;
+    if (EmulatedGpu::On()) {
+        return;
+    }
+    const auto last_place =
+        std::exchange(place, Read<std::array<float, 3>>(packet + CameraPosition));
+    const float moved =
+        std::hypot(place[0] - last_place[0], place[1] - last_place[1], place[2] - last_place[2]);
+    std::atomic_ref direct{*reinterpret_cast<u32*>(renderer + AutoExposure + ExposureDirect)};
+    const bool asks = direct.exchange(0) != 0;
+    since++;
+    if (asked || (asks && moved >= 50.0f)) {
+        // This frame finds a measure from before the cut in any case.
+        direct.store(1);
+        g_pending_header.cut = 1;
+        asked = false;
+        since = 0;
+        cut = g_frame + 1;
+        return;
+    }
+    asked = asks && since > 2;
+    const Exposure::Measure last = Exposure::At(~0ULL);
+    if (cut == 0 || last.frame < cut) {
+        return;
+    }
+    // The renderer can lose a frame, though it keeps this one: then a later one's.
+    Exposure::Measure first = Exposure::At(cut);
+    if (first.frame < cut) {
+        first = last;
+    }
+    *reinterpret_cast<float*>(renderer + RendererExposure) = first.max + 0.2f;
+    *reinterpret_cast<float*>(renderer + RendererWhite) =
+        first.mean * Read<float>(packet + PacketExposureKey);
+    cut = 0;
+}
+
 void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
     const u64 packet = registers->rdx;
     if (packet == 0) {
@@ -2853,6 +2908,7 @@ void PS4_SYSV_ABI OnDrawFrame(u32, const Hooks::Registers* registers, u64) {
         g_frames = 0;
         Report(packet);
     }
+    TakeMeasure(packet, registers->rsi);
 }
 
 // The 3D frame's end: the exposure and the white, which the frame's first pass (FUN_006732b0) moved
