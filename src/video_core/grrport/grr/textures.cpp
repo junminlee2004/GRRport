@@ -12,6 +12,7 @@
 #include <mutex>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <queue>
@@ -292,6 +293,9 @@ Image& ImageAt(u32 handle) {
 std::array<vk::Sampler, 4> g_samplers;
 Image g_white;
 bool g_white_cleared = false;
+// The descriptors of queued textures that scenes draw with already, under g_mutex, and whether an
+// upload left one of them behind.
+std::unordered_set<u32> g_awaited;
 bool g_left_behind = false;
 vk::DescriptorSetLayout g_detile_set_layout;
 vk::PipelineLayout g_detile_layout;
@@ -589,6 +593,7 @@ void Retire(u64 frame, u64 completed) {
         }
         image = {};
         std::scoped_lock lock{g_mutex};
+        g_awaited.erase(r.handle + 1);
         g_free.push(r.handle);
         return true;
     });
@@ -975,7 +980,9 @@ u32 FindQueued(u64 texture) {
     const u32 serial = Read<u32>(texture + TextureSerial);
     std::scoped_lock lock{g_mutex};
     const auto it = g_runtime.find(serial);
-    return Queued(it != g_runtime.end() ? it->second.copy : serial);
+    const u32 descriptor = Queued(it != g_runtime.end() ? it->second.copy : serial);
+    g_awaited.insert(descriptor);
+    return descriptor;
 }
 
 u32 FindRuntime(u64 texture, u64 frame) {
@@ -1203,6 +1210,9 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
     u64 staged = 0;
     {
         std::scoped_lock lock{g_mutex};
+        g_awaited.insert(needed.begin(), needed.end());
+        const auto awaited = [](const Job& job) { return g_awaited.contains(job.handle + 1); };
+        std::ranges::stable_partition(g_jobs, awaited);
         // After a stall the frame's movie picture waits behind those of newer frames.
         if (!needed.empty()) {
             std::ranges::stable_partition(g_jobs, [needed](const Job& job) {
@@ -1222,7 +1232,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
                 break;
             }
         }
-        g_left_behind = !g_jobs.empty();
+        g_left_behind = std::ranges::any_of(g_jobs, awaited);
     }
     if (jobs.empty()) {
         return;
