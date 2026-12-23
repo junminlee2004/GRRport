@@ -131,6 +131,7 @@ constexpr auto Reads = std::to_array<Read>({
     {0x77c68c, {Scale::Step, 0.2f}},          {0x6c14f3, {Scale::Step, 1.0f}},
     {0x6c14fd, {Scale::Step, 1.0f}},          {0x12884b6, {Scale::Step, 3.0f}},
     {0x128a359, {Scale::Step, 3.0f}},         {0x12a5dd5, {Scale::Step, 3.0f}},
+    {0x4e0508, {Scale::Step, 5.0f}},          {0x4e0510, {Scale::Step, 5.0f}},
     {0x5d3800, {Scale::Keep, 0.5f}},          {0x5d38a8, {Scale::Keep, 0.5f}},
     {0x5d3950, {Scale::Keep, 0.5f}},          {0x79cae5, {Scale::Keep, 0.5f}},
     {0x79caed, {Scale::Keep, 0.5f}},          {0x5d379b, {Scale::Keep, 0.6f}},
@@ -468,6 +469,18 @@ constexpr u64 SlideTrembled = 0x4a8b6d;
 // left her. The load of that angle.
 constexpr Hooks::Entry RockTurn{0x4dfe28, 9, {0xc4, 0xc1, 0x7a, 0x10, 0x87, 0xa8, 0x03}};
 
+// FUN_004e7820 and FUN_004e85d0 push what Raven and Yunica throw once in each frame, so it flew off
+// faster the more frames there were: a rock took 0.09 s instead of 0.42 s at 1000 fps. The loads of
+// the push (rbx + 0x28). A ball of the kind PacedBall gets its speed anew in each frame while it
+// homes in: there the push is a part of that speed.
+constexpr u32 ThrownPush = 0x28;
+constexpr std::array<u8, 11> LoadPush{0xc5, 0xfa, 0x10, 0x43, ThrownPush};
+constexpr std::array ThrownPushes{Hooks::Entry{0x4e78a0, 5, LoadPush},
+                                  Hooks::Entry{0x4e87e2, 5, LoadPush},
+                                  Hooks::Entry{0x4e8878, 5, LoadPush}};
+constexpr u64 HomingPush = 0x4e87e2;
+constexpr u64 PacedBall = 0x1acc7f0;
+
 constexpr std::array Sites{ViewerUp,     ViewerDown,    ViewerStick,   ViewerTouch, ViewerKeep,
                            ViewerStep,   ChallengeTime, JumpStep,      CartStop,    RobotSpeed,
                            ArcPull,      ArcMove,       MissileTurn,   MissileMove, SpinStraight,
@@ -755,7 +768,8 @@ bool IsExpected() {
         return std::memcmp(At(site.address), site.bytes.data(), site.size) == 0;
     };
     if (!std::ranges::all_of(Sites, matches) || !std::ranges::all_of(PadSites, matches) ||
-        !matches(ReadPad) || !std::ranges::all_of(Movers, matches, &Mover::function) ||
+        !std::ranges::all_of(ThrownPushes, matches) || !matches(ReadPad) ||
+        !std::ranges::all_of(Movers, matches, &Mover::function) ||
         !std::ranges::all_of(Repeats, matches, &Repeat::site) ||
         !std::ranges::all_of(FixedCounts, matches, &FixedCount::site) ||
         !std::ranges::all_of(
@@ -1015,6 +1029,19 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vsubss(xmm0, xmm0, xmm1);
         c.vmulss(xmm0, xmm0, at(FrameTicks));
     });
+    for (const Hooks::Entry& load : ThrownPushes) {
+        replace(load, [&] {
+            Xbyak::Label paced;
+            c.vmovss(xmm0, ptr[rbx + ThrownPush]);
+            if (load.address == HomingPush) {
+                c.mov(rax, reinterpret_cast<u64>(At(PacedBall)));
+                c.cmp(ptr[rbx], rax);
+                c.je(paced);
+            }
+            c.vmulss(xmm0, xmm0, at(FrameTicks));
+            c.L(paced);
+        });
+    }
     const auto pull = [&] {
         c.vbroadcastss(xmm4, at(FrameTicks));
         c.vmulps(xmm0, xmm4, ptr[rbx + 0x250]);
@@ -1129,8 +1156,8 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     LOG_INFO(Render_Vulkan, "GRRport: {} frame steps follow the frame time",
              Reads.size() + TickReads.size() + Places.size() + Counters.size() + RateReads.size() +
-                 Sites.size() + Movers.size() + Spinners.size() + Repeats.size() +
-                 FixedCounts.size() + TickBytes.size() + 2);
+                 Sites.size() + ThrownPushes.size() + Movers.size() + Spinners.size() +
+                 Repeats.size() + FixedCounts.size() + TickBytes.size() + 2);
 }
 
 } // namespace GrrPort::Grr::Steps
