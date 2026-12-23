@@ -368,6 +368,13 @@ void Unload(u32 serial) {
         return;
     }
     g_unloaded.push_back(static_cast<u32>(value & HandleMask) - 1);
+    // While the window is minimised no upload takes the jobs of the copies made each frame.
+    if (serial >= CopySerials) {
+        std::erase_if(g_jobs, [serial](const Job& job) {
+            g_job_bytes -= job.serial == serial ? job.data.size() : 0;
+            return job.serial == serial;
+        });
+    }
 }
 
 // Stops sampling the texture the game is freeing, and its copies.
@@ -468,6 +475,9 @@ struct MovieFrame {
     u32 luma;
     u32 crop;
 };
+// So many of a movie's frames wait only while nothing is drawn, as in a minimised window. The one
+// in the middle goes then: a scene that waits shows one of the first or of the last.
+constexpr size_t MostMovieFrames = 16;
 // The textures that show a movie, by their serial: the picture of its player's target, whose owner
 // is the serial of the player's chroma plane, and the stills taken of it, which have none. Each
 // shows its newest resident frame: its frames, oldest first, are that one and the later ones.
@@ -1037,9 +1047,6 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
         return Describe(sharp, layout) == Kind::Converted ? Copy(layout, sharp.Address(), true)
                                                           : 0u;
     };
-    // The last queued uploads first (Copy): chroma's before luma's.
-    const u32 luma_copy = copy(luma);
-    auto frame = std::make_shared<MovieFrame>(copy(chroma), luma_copy, crop);
     const u32 owner = Read<u32>(chroma + TextureSerial);
     const u32 serial = Read<u32>(picture + TextureSerial);
     std::scoped_lock lock{g_picture_mutex};
@@ -1050,6 +1057,12 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
     Picture& shown = g_pictures[serial];
     shown.owner = owner;
     shown.Show();
+    if (shown.frames.size() >= MostMovieFrames) {
+        shown.frames.erase(shown.frames.begin() + MostMovieFrames / 2);
+    }
+    // The last queued uploads first (Copy): chroma's before luma's.
+    const u32 luma_copy = copy(luma);
+    auto frame = std::make_shared<MovieFrame>(copy(chroma), luma_copy, crop);
     if (frame->chroma != 0 && frame->luma != 0) {
         shown.frames.push_back(std::move(frame));
     }
