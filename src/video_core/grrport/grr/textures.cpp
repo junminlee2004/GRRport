@@ -903,7 +903,9 @@ void ClearWhite(vk::CommandBuffer cmd) {
     barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
     barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
-                        vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier, dl);
+                        vk::PipelineStageFlagBits::eVertexShader |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+                        {}, {}, {}, barrier, dl);
 }
 
 // An upload recorded this frame: its job, its image, and where its linear data lies.
@@ -1335,7 +1337,9 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
         barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     }
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
-                        vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barriers, dl);
+                        vk::PipelineStageFlagBits::eVertexShader |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+                        {}, {}, {}, barriers, dl);
 
     // A texture freed during the upload keeps its image until it is retired.
     u64 bytes = 0;
