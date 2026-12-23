@@ -989,13 +989,24 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.L(tick);
         c.lea(rdi, ptr[r12 + 0xb0]);
     });
-    // The frame's share of the angle within half a turn: whole turns do not show at 60 fps.
+    // The frame's share of the angle within half a turn: whole turns do not show at 60 fps. Raven
+    // lets go 2.5 frames late at any rate, and a held rock turns 20 degrees in a frame at 60 fps:
+    // so the angle gets the part that shorter frames left out. What she caught has none.
     replace(RockTurn, [&] {
         const auto load = [&c](const Xbyak::Xmm& to, float value) {
             c.mov(eax, std::bit_cast<u32>(value));
             c.vmovd(to, eax);
         };
+        Xbyak::Label caught;
         c.vmovss(xmm0, ptr[r15 + 0x3a8]);
+        c.cmp(dword[r15 + 0x3a8], 0);
+        c.je(caught);
+        load(xmm1, 1.0f);
+        c.vsubss(xmm1, xmm1, at(FrameTicks));
+        load(xmm2, 2.5f * 20.0f * std::numbers::pi_v<float> / 180.0f);
+        c.vmulss(xmm1, xmm1, xmm2);
+        c.vaddss(xmm0, xmm0, xmm1);
+        c.L(caught);
         load(xmm1, 0.5f * std::numbers::inv_pi_v<float>);
         c.vmulss(xmm1, xmm1, xmm0);
         c.vroundss(xmm1, xmm1, xmm1, 0);
