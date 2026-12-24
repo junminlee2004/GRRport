@@ -663,6 +663,16 @@ constexpr u64 LegShareBytes = 0x14;
 constexpr Hooks::Entry FieldTurn{0x776f1c, 5, {0xc5, 0xfa, 0x10, 0x40, 0x54}};
 constexpr u64 FieldTurnBytes = 10;
 
+// FUN_004938a0 and FUN_0049f4e0, the cameras of a flight and of a slide, shake by a share of their
+// speed: the way since the last frame over its time. At 1000 fps a single step away from a wall
+// became hundreds of m/s and threw the slide's camera metres off. The calls that take it. A flight
+// starts from the place at hand; FUN_0049e960, the start of a slide (rbx is its camera), leaves the
+// last place (+0x90) at the end of the slide before, so the camera could start far away, at 60 fps
+// too.
+constexpr Hooks::Entry FlightSpeed{0x495bf6, 5, {0xe8, 0x95, 0xba, 0x16, 0x00}};
+constexpr Hooks::Entry SlideSpeed{0x49fdd5, 5, {0xe8, 0xb6, 0x18, 0x16, 0x00}};
+constexpr Hooks::Entry SlideStart{0x49ec84, 10, {0xc7, 0x83, 0x4c, 0x01}};
+
 constexpr std::array Sites{
     ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,   ViewerStep,  ChallengeTime,
     JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,      MissileTurn, MissileMove,
@@ -670,7 +680,7 @@ constexpr std::array Sites{
     SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
     GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,     ClawHoming,  SidePush,
     CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,     HeldViewMix, ViewPush,
-    LegShare,     FieldTurn};
+    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart};
 constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -1553,6 +1563,39 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vaddss(xmm0, xmm0, ptr[rax + 0x54]);
     };
     replace(FieldTurn, turn_field, FieldTurnBytes);
+    // Over a 60 Hz tick: the last place, at rdi, takes the frame's share of the way to the new one.
+    const auto view_speed = [&] {
+        Xbyak::Label on_the_way;
+        c.vmovss(xmm1, at(FrameTicks));
+        c.vminss(xmm2, xmm1, at(One));
+        c.vshufps(xmm2, xmm2, xmm2, 0);
+        c.vmovaps(xmm3, ptr[rsi]);
+        c.vmovups(xmm4, ptr[rdi]);
+        c.vsubps(xmm0, xmm3, xmm4);
+        c.vmulps(xmm0, xmm0, xmm2);
+        c.vaddps(xmm2, xmm4, xmm0);
+        c.vcmpneqps(xmm5, xmm2, xmm4);
+        c.vmovmskps(eax, xmm5);
+        c.test(eax, 7);
+        c.jnz(on_the_way);
+        c.vmovaps(xmm2, xmm3);
+        c.L(on_the_way);
+        c.vblendps(xmm2, xmm2, xmm4, 8);
+        c.vmovups(ptr[rdi], xmm2);
+        c.vmulss(xmm1, xmm1, at(Half));
+        c.vshufps(xmm1, xmm1, xmm1, 0);
+        c.vdivps(xmm0, xmm0, xmm1);
+        c.vmovaps(ptr[rdx], xmm0);
+        c.vdpps(xmm0, xmm0, xmm0, 0x71);
+        c.vsqrtss(xmm0, xmm0, xmm0);
+    };
+    replace(FlightSpeed, view_speed);
+    replace(SlideSpeed, view_speed);
+    replace(SlideStart, [&] {
+        c.mov(dword[rbx + 0x14c], 0);
+        c.vmovups(xmm0, ptr[rbx + 0x20]);
+        c.vmovups(ptr[rbx + 0x90], xmm0);
+    });
     const auto view_push = slot(1, {Scale::Push, 1.0f, 0.5f});
     replace(ViewPush, [&] {
         c.vmovss(xmm4, view_push);
