@@ -298,13 +298,15 @@ constexpr auto Ways = std::to_array<Way>({
     {0x772b59, Operand::RBX, 1, Operand::RAX, 0, {Scale::Late, 1.0f, Slows}},
     {0x7709d6, Operand::R13, 0, Operand::RAX, 0, {Scale::Early, 1.0f, 0.95f}},
     {0x7709d6, Operand::R13, 0, Operand::R13, 0x33d0, {Scale::Fall, 1.0f}, 0x50},
-    // Her combo, counter and jump kick, the stasis field in flight, the black hole.
+    // Her combo, counter and jump kick, the stasis field in flight, the black hole, the typhoon.
     {0x768050, Operand::RBX, 1, Operand::R12, 0x50, {Scale::Late, 1.0f, 0.85f}},
     {0x7692a8, Operand::RBX, 1, Operand::R12, 0x30, {Scale::Late, 1.0f, 0.85f}},
     {0x76d472, Operand::RBX, 0, Operand::RCX, 0x30, {Scale::Late, 1.0f, 0.85f}},
     {0x77730d, Operand::R13, 0, Operand::R13, 0x920, {Scale::Late, 1.0f, 0.9f}},
     {0x77730d, Operand::R13, 0, Operand::RAX, 0x10, {Scale::Late, 1.0f, 0.95f}},
     {0x6f0a94, Operand::R12, 0, Operand::R12, 0x920, {Scale::Late, 1.0f, 0.95f}},
+    {0x782e8e, Operand::R14, 3, Operand::R14, 0x920, {Scale::Late, 1.0f, 0.92f}},
+    {0x782e8e, Operand::R14, 3, Operand::RAX, 0, {Scale::Late, 1.0f, 0.9f}},
     // A nevi that is thrown back, and its hop; three bosses; the spider's leap.
     {0x78789e, Operand::R15, 0, Operand::RBX, 0x30, {Scale::Late, 1.0f, Slows}},
     {0x78789e, Operand::R15, 0, Operand::RBX, 0x50, {Scale::Fall, 27.0f}},
@@ -1102,12 +1104,13 @@ void PS4_SYSV_ABI OnMovePerson(u32, const Hooks::Registers* registers, u64) {
     if (person == 0 || person != g_rest_of) {
         return;
     }
-    g_rest_of = 0;
     auto& speed = *reinterpret_cast<Speed*>(person + PersonSpeed);
+    // The speed of a blow moves her instead, then keeps 0.92 of itself.
     if (*reinterpret_cast<const u32*>(person + BlowTime) != 0 &&
         speed == *reinterpret_cast<const Speed*>(person + BlowSpeed)) {
-        return;
+        SetRest(person, speed, Scaled({Scale::Late, 1.0f, 0.92f}, ReadAt<float>(FrameTicks)));
     }
+    g_rest_of = 0;
     for (size_t i = 0; i < speed.size(); i++) {
         speed[i] += g_rest[i];
     }
