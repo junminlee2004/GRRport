@@ -432,6 +432,8 @@ constexpr auto FixedCounts = std::to_array<FixedCount>({
 // The game's byte, then one for frames of 1, 2 and 3 ticks: the odds of six rolls of the dice, for
 // as many camera shakes and people who stop running as at 60 fps (a new shake drops one that still
 // waits), and three branches on one value of a challenge's count, which take all up to it instead.
+// The last 14 make whole 1/75000 s of a frame's seconds for animations and other clocks: rounded
+// (vcvtss2si), not cut, as that lost half of one in each frame, 0.7% at 1000 fps.
 struct ByTicks {
     u32 address;
     std::array<u8, MaxTicks + 1> bytes;
@@ -446,6 +448,20 @@ constexpr auto TickBytes = std::to_array<ByTicks>({
     {0x12a8218, {0x85, 0x8f, 0x8f, 0x8f}},
     {0x12a8bc1, {0x75, 0x7f, 0x7f, 0x7f}},
     {0x12a8d6e, {0x75, 0x7f, 0x7f, 0x7f}},
+    {0x423a96, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x4ad227, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x51b007, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x529772, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x54dd92, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x561dda, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x572499, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x572807, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x6c6eb7, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x6cb227, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x713074, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x717391, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x727532, {0x2c, 0x2d, 0x2d, 0x2d}},
+    {0x730d0e, {0x2c, 0x2d, 0x2d, 0x2d}},
 });
 
 // Four texts of questions fade by 0.255 - (alpha - 0.5)^2 a frame: the stores of the new alpha.
@@ -685,6 +701,20 @@ constexpr Hooks::Entry FlightSpeed{0x495bf6, 5, {0xe8, 0x95, 0xba, 0x16, 0x00}};
 constexpr Hooks::Entry SlideSpeed{0x49fdd5, 5, {0xe8, 0xb6, 0x18, 0x16, 0x00}};
 constexpr Hooks::Entry SlideStart{0x49ec84, 10, {0xc7, 0x83, 0x4c, 0x01}};
 
+// A frame's whole count of 1/75000 s times the speed of an animation (three kinds of players) or of
+// Kat's own clock, cut to a whole count again: 1.3% slower at half speed and 1000 fps, 37 of 37.5.
+// A share that differs from frame to frame (g_phase), added before the cut, keeps the mean.
+constexpr Hooks::Entry JointSpeed{0x693dd7, 8, {0xc5, 0xfa, 0x59, 0x83, 0x00, 0x01, 0x00, 0x00}};
+constexpr Hooks::Entry PoseSpeed{0x697587, 8, {0xc5, 0xfa, 0x59, 0x83, 0xec, 0x00, 0x00, 0x00}};
+constexpr Hooks::Entry MixSpeed{
+    0x6978da, 9, {0xc4, 0xc1, 0x7a, 0x59, 0x86, 0xec, 0x00, 0x00, 0x00}};
+constexpr Hooks::Entry KatSpeed{0x7807f2, 8, {0xc5, 0xfa, 0x59, 0x82, 0x7c, 0x02, 0x00, 0x00}};
+
+// FUN_00767bf0 takes a ground attack's clock from the frame's seconds times its speed, Kat's pose
+// from the whole count times the same speed (PoseSpeed): both from the count, or they part.
+constexpr Hooks::Entry AttackClock{0x768289, 5, {0xc5, 0xfa, 0x59, 0x01, 0xc5}};
+constexpr u64 AttackClockBytes = 20;
+constexpr u64 FrameCount = 0x19e843c;
 // How long the stick is held in the rankings.
 constexpr Hooks::Entry RankingHold{
     0x6493de, 10, {0x4c, 0x8d, 0x35, 0xb7, 0x05, 0xca, 0x01, 0x41, 0xff, 0x06}};
@@ -697,7 +727,8 @@ constexpr std::array Sites{
     SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
     GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,     ClawHoming,  SidePush,
     CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,     HeldViewMix, ViewPush,
-    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart,   RankingHold};
+    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart,   JointSpeed,  PoseSpeed,
+    MixSpeed,     KatSpeed,   RankingHold, AttackClock};
 constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -778,6 +809,7 @@ struct Slot {
 
 u64 g_base = 0;
 std::vector<Slot> g_slots;
+float* g_phase = nullptr;
 u32 g_ticks = 1;
 std::array<SpinnerStep, Spinners.size()> g_spinner_steps{};
 HeldStepFunction g_held_step = nullptr;
@@ -849,6 +881,10 @@ void PS4_SYSV_ABI OnFrameRate(u32, const Hooks::Arguments*, u64) {
         return;
     }
     const u32 ticks = ReadAt<u32>(Ticks);
+    // Steps of the golden ratio spread evenly. A 60 fps frame cuts as the game does.
+    static float phase = 0.0f;
+    phase = std::fmod(phase + std::numbers::phi_v<float>, 1.0f);
+    *g_phase = t < 1.0f ? 0.999f * phase : 0.0f;
     for (const Slot& slot : g_slots) {
         const float time = slot.ticks ? static_cast<float>(ticks) : t;
         std::fill_n(slot.values, slot.count, Scaled(slot.constant, time));
@@ -1001,7 +1037,7 @@ void PS4_SYSV_ABI OnMoveCurves(u32, const Hooks::Registers* registers, u64) {
     auto& started = *reinterpret_cast<u8*>(clock + ClockStarted);
     auto& left = *reinterpret_cast<u16*>(clock + ClockLeft);
     // The time that the game is about to add, here and to the joints' clock.
-    const s32 moved = static_cast<s32>(seconds * 3000.0f * 25.0f);
+    const s32 moved = std::lrint(seconds * 3000.0f * 25.0f);
     // A loop, or a start at the frame's time, can leave the clock off a tick.
     s32 ahead = moved + time % TickTime;
     s32 from = time - time % TickTime;
@@ -1615,6 +1651,22 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vmovups(xmm0, ptr[rbx + 0x20]);
         c.vmovups(ptr[rbx + 0x90], xmm0);
     });
+    g_phase = reinterpret_cast<float*>(const_cast<u8*>(c.getCurr()));
+    c.dd(0);
+    const auto at_speed = [&](const Xbyak::Operand& speed) {
+        c.vmulss(xmm0, xmm0, speed);
+        c.vaddss(xmm0, xmm0, ptr[rip + static_cast<const void*>(g_phase)]);
+        c.vroundss(xmm0, xmm0, xmm0, 1);
+    };
+    replace(JointSpeed, [&] { at_speed(ptr[rbx + 0x100]); });
+    replace(PoseSpeed, [&] { at_speed(ptr[rbx + 0xec]); });
+    replace(MixSpeed, [&] { at_speed(ptr[r14 + 0xec]); });
+    replace(KatSpeed, [&] { at_speed(ptr[rdx + 0x27c]); });
+    const auto attack = [&] {
+        c.vcvtsi2ss(xmm1, xmm1, count(FrameCount));
+        at_speed(xmm1);
+    };
+    replace(AttackClock, attack, AttackClockBytes);
     replace(RankingHold, [&] {
         c.mov(eax, count(Ticks));
         c.lea(r14, at(RankingHeld));
