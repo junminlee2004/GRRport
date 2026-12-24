@@ -25,6 +25,7 @@ namespace {
 
 using Clock::FrameTicks;
 using Clock::Ticks;
+using Xbyak::Operand;
 // The clock gives a frame 50 ms at most.
 constexpr u32 MaxTicks = 3;
 
@@ -75,13 +76,28 @@ enum class Scale : u8 {
     Lag,
     // Random numbers added in each frame: value * sqrt(t), as the sum of t of them grows.
     Noise,
+    // As Push, for a term the frame's time scales too.
+    PushTime,
+    // Multiplies the frame's time where a 60 fps frame's belongs: value / t.
+    Rate,
+    // Multiplies a push over the frame's time in one frame alone: what it adds there stays.
+    Once,
+    // The rest of the way of 60 fps, for Ways. Of a speed that moves something, then keeps a share
+    // of itself (as Push), or first keeps it, then moves; and of one that a pull of value a second
+    // changes before it moves something.
+    Late,
+    Early,
+    Fall,
 };
+
+// What 1/60 s leaves of a speed that keeps 0.8 of itself in 1/30 s.
+constexpr float Slows = 0.8944272f;
 
 struct Constant {
     Scale scale;
     // At 60 fps.
     float value;
-    // Push to Lag: the share of the speed a 60 fps frame keeps.
+    // Push to Lag, PushTime, Late, Early: the share of the speed a 60 fps frame keeps.
     float keep = 0.0f;
 
     bool operator==(const Constant&) const = default;
@@ -224,7 +240,9 @@ constexpr u32 DisplacementOffset = 4;
 
 // Constants only these steps read: operands in the code, and tables. They move the debris of a
 // special attack, the camera of another one, a cat, what the stasis field throws, Kat's feet, the
-// noise of a town, and people: out of view, in talks, fading and dropped.
+// noise of a town, and people: out of view, in talks, fading and dropped. The last six: how fast
+// the camera follows a fall, the push at the end of a drift and the one to the side in a slide, and
+// how the last boss is thrown back and turns.
 constexpr auto Places = std::to_array<Read>({
     {0x142b354, {Scale::Step, 1.5f}},           {0x142b410, {Scale::Step, 1.5f}},
     {0x142b414, {Scale::Step, 1.5f}},           {0x142c3cc, {Scale::Step, 0.03f}},
@@ -251,7 +269,62 @@ constexpr auto Places = std::to_array<Read>({
     {0x14643b0, {Scale::Step, 0.01f}},          {0x14645b0, {Scale::Step, 0.01f}},
     {0x14645b4, {Scale::Step, 0.01f}},          {0x19e8370, {Scale::Blend, 0.03f}},
     {0x19e8378, {Scale::Blend, 0.04f}},         {0x1441be0, {Scale::Blend, 0.45f}},
+    {0x142bff8, {Scale::Rate, 30.0f}},          {0x142c8c4, {Scale::Once, 5.0f}},
+    {0x1461d10, {Scale::Rate, 30.0f}},          {0x1461f84, {Scale::Step, 0.03490659f}},
+    {0x1461f88, {Scale::Step, -0.03490659f}},
 });
+
+// A state's step makes a person's speed (+0x200), which then moves the body: the way is the sum of
+// the frames' speeds. Where the speed changes, that of a 60 fps frame's start or end is not its
+// mean, so in shorter frames blows threw 5% less far and Kat's lunges fell 7% short. The steps
+// where that shows: after the store of the speed's height comes the rest of the way of 60 fps, made
+// from the speed at base + part, or from the direction of a pull there and its strength at rax +
+// strength. Those of one store are adjacent.
+struct Way {
+    u32 store;
+    // The person, the register of the height, which is free then, and the base.
+    Operand::Code person;
+    u8 height;
+    Operand::Code base;
+    s32 part;
+    Constant rest;
+    s32 strength = 0;
+};
+constexpr auto Ways = std::to_array<Way>({
+    // Kat: hit, and thrown (with her pull along her up).
+    {0x772b59, Operand::RBX, 1, Operand::RAX, 0, {Scale::Late, 1.0f, Slows}},
+    {0x7709d6, Operand::R13, 0, Operand::RAX, 0, {Scale::Early, 1.0f, 0.95f}},
+    {0x7709d6, Operand::R13, 0, Operand::R13, 0x33d0, {Scale::Fall, 1.0f}, 0x50},
+    // Her combo, counter and jump kick, the stasis field in flight, the black hole.
+    {0x768050, Operand::RBX, 1, Operand::R12, 0x50, {Scale::Late, 1.0f, 0.85f}},
+    {0x7692a8, Operand::RBX, 1, Operand::R12, 0x30, {Scale::Late, 1.0f, 0.85f}},
+    {0x76d472, Operand::RBX, 0, Operand::RCX, 0x30, {Scale::Late, 1.0f, 0.85f}},
+    {0x77730d, Operand::R13, 0, Operand::R13, 0x920, {Scale::Late, 1.0f, 0.9f}},
+    {0x77730d, Operand::R13, 0, Operand::RAX, 0x10, {Scale::Late, 1.0f, 0.95f}},
+    {0x6f0a94, Operand::R12, 0, Operand::R12, 0x920, {Scale::Late, 1.0f, 0.95f}},
+    // A nevi that is thrown back, and its hop; three bosses; the spider's leap.
+    {0x78789e, Operand::R15, 0, Operand::RBX, 0x30, {Scale::Late, 1.0f, Slows}},
+    {0x78789e, Operand::R15, 0, Operand::RBX, 0x50, {Scale::Fall, 27.0f}},
+    {0x799111, Operand::R14, 0, Operand::RBX, 0x10, {Scale::Late, 1.0f, Slows}},
+    {0x7a28cd, Operand::R15, 0, Operand::RBX, 0x10, {Scale::Late, 1.0f, Slows}},
+    {0x7c3d15, Operand::RBX, 0, Operand::R15, 0x10, {Scale::Late, 0.5f, Slows}},
+    {0x7a4012, Operand::R15, 1, Operand::R14, 0x20, {Scale::Fall, -1.0f}},
+});
+constexpr s32 PersonSpeed = 0x200;
+
+// vmovss [person + 0x208], height.
+constexpr Hooks::Entry HeightStore(const Way& way) {
+    const u8 height = static_cast<u8>(way.height << 3);
+    const u8 person = way.person & 7;
+    const u8 mode = static_cast<u8>(0x80 | height | person);
+    if (way.person < Operand::R8) {
+        return {way.store, 8, {0xc5, 0xfa, 0x11, mode, 0x08, 0x02}};
+    }
+    if (way.person == Operand::R12) {
+        return {way.store, 10, {0xc4, 0xc1, 0x7a, 0x11, mode, 0x24, 0x08, 0x02}};
+    }
+    return {way.store, 9, {0xc4, 0xc1, 0x7a, 0x11, mode, 0x08, 0x02}};
+}
 
 // A byte of the code that steps a frame counter, and the byte that makes it keep its value: an
 // increment, decrement or subtraction becomes a test, an offset of 1 or -1 the frame's ticks (all
@@ -419,11 +492,17 @@ constexpr Hooks::Entry RobotSpeed{0x7318f0, 8, {0xc5, 0xfa, 0x11, 0x87, 0xe0, 0x
 
 // FUN_00771650 lets Kat (rbx), thrown to the ground, bounce and fall again: each step takes 1 m/s
 // along her up (+0x33d0) from her speed, the pull of 60 fps. The instructions that make that step,
-// in xmm0 and xmm1. Her state (+8) counts the time since the bounce (+0x24).
+// in xmm0 and xmm1.
 constexpr Hooks::Entry BouncePull{0x7716c5, 8, {0xc5, 0xf8, 0x59, 0x05, 0x63, 0xa1, 0xce, 0x00}};
 constexpr u64 BouncePullBytes = 24;
-constexpr u32 PlayerState = 8;
-constexpr u32 BounceTime = 0x24;
+// Its last bounce comes after that step: at 60 fps she moves by the whole speed of the bounce for a
+// tick before the next pull. The call of FUN_00771ac0, which bounces her or lets her lie, and its
+// jump. She is in the air while her footing is 2.
+constexpr Hooks::Entry LastBounce{0x771822, 5, {0x31, 0xf6, 0x48, 0x89, 0xdf}};
+constexpr u64 LastBounceBytes = 72;
+constexpr u64 BounceKat = 0x771ac0;
+constexpr u32 Footing = 0x8c8;
+constexpr u32 PersonUp = 0x33d0;
 constexpr u32 UpHeight = 0x33d8;
 
 // The strength of the shake of FUN_004a2670 is how far Kat moved in the frame (xmm4, xmm5).
@@ -529,13 +608,54 @@ constexpr u64 AimMixBytes = 0x9e;
 constexpr u32 GoalShare = 0x4a246b;
 constexpr u32 LastShare = 0x4a2413;
 
+// FUN_0076a690, the gravity kick, and FUN_00783e00, the Spiralling Claw, turn Kat's fall toward the
+// target by a share of the way in each frame. Where each limits that share to 1 (in xmm3, xmm7) and
+// clears the register it is compared with. FUN_005eb320(value, time, unit) is a Blend.
+constexpr Hooks::Entry KickHoming{0x76b03b, 8, {0xc5, 0xfa, 0x5d, 0xcb, 0xc5, 0xf8, 0x57, 0xc0}};
+constexpr Hooks::Entry ClawHoming{0x78447a, 8, {0xc5, 0xf2, 0x5d, 0xd7, 0xc5, 0xf0, 0x57, 0xc9}};
+constexpr u64 BlendShare = 0x5eb320;
+
+// The kick turns Kat to the new direction within 0.25 s less that share, that of 60 fps (in xmm5).
+// The code that makes this time, in xmm2.
+constexpr Hooks::Entry KickTurn{0x76b1f6, 8, {0xc5, 0xfa, 0x10, 0x15, 0x5a, 0xff, 0xce, 0x00}};
+constexpr u64 KickTurnBytes = 12;
+constexpr u64 KickTurnTime = 0x145b158;
+
+// FUN_004a9e70 steers a slide to the side: its speed, which keeps 0.8 in 1/30 s before the stick
+// (rbp - 0x80) pushes it, was 5% lower at 1000 fps.
+constexpr Hooks::Entry SidePush{0x4aaa17, 5, {0xc5, 0xf9, 0x6f, 0x4d, 0x80}};
+
+// FUN_00498b90 turns the camera by the right stick, up and to the side: each frame the stick pushes
+// the turn by a strength (rbp - 0x60, - 0x68) times half the frame's ticks, and the turn keeps a
+// share (rbp - 0x80, xmm0) made from half that strength: at 1000 fps a stick held part of the way
+// turned the camera 15% slower. The code that makes the pushes, in xmm2 and xmm1.
+constexpr Hooks::Entry CameraPush{0x498f17, 5, {0xc5, 0xfa, 0x10, 0x4d, 0xa0}};
+constexpr u64 CameraPushBytes = 26;
+constexpr u64 Half = 0x142bf6c;
+
+// FUN_004a4d70 ends a slide: its speed (at rbx) keeps 0.86 in 1/30 s and FUN_004a9e70 still pushes
+// it, toward a steady speed that was 4% lower at 1000 fps: the skid ended 5% short. The call.
+constexpr Hooks::Entry SkidPush{0x4a7ee0, 8, {0xc5, 0xfa, 0x10, 0x05, 0x48, 0x48, 0xf8, 0x00}};
+constexpr u64 SkidPushBytes = 16;
+constexpr u64 PushSlide = 0x4a9e70;
+
+// FUN_0077fd40 lets the speed of a landing (in xmm0) fade as Kat starts to run, after it was taken
+// to move her: as Ways. The code that takes it.
+constexpr Hooks::Entry RunSlide{0x780816, 5, {0xc5, 0xf8, 0x29, 0x45, 0xb0}};
+constexpr u64 RunSlideBytes = 16;
+
+// FUN_004e6bf0 pushes Yunica's drones toward their goal by the frame's time (at rax), and the
+// physics then slows them by 5 times that time: their top speed was 8% higher at 1000 fps.
+constexpr Hooks::Entry DronePush{0x4e6dcc, 9, {0xc5, 0xfa, 0x10, 0x10, 0xc5, 0xf9, 0x70, 0xda}};
+
 constexpr std::array Sites{
     ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,   ViewerStep,  ChallengeTime,
     JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,      MissileTurn, MissileMove,
     SpinStraight, SpinHoming, SpinThrown,  ShakeStrength, PersonShake,  ObjectShake, BouncePull,
     SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
-    GemCount,     TrailPoint, AimMix};
-constexpr size_t SiteBytes = 6144;
+    GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,     ClawHoming,  SidePush,
+    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush};
+constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
 // the buttons held (+0x7c), pressed (+0x80) and released (+0x84) since the last state, which the
@@ -585,7 +705,26 @@ constexpr float ThrownShare = 0.8f;
 using HeldPlace = std::array<double, 2>;
 using HeldStepFunction = HeldPlace PS4_SYSV_ABI (*)(u64 record, u64 field);
 
-// Where a constant is read: one float, or two for the instructions that take pairs.
+// FUN_006e4880 adds the pull of a frame (xmm0, its height in xmm1) to the lasting speed (+0x920) of
+// Kat, within her limits, as she jumps, falls or shifts; that speed then moves her, by the step of
+// FUN_006d2260 for her body, whose person is at +0x2a0. In shorter frames she jumped 3% higher.
+constexpr Hooks::Entry PullKat{0x6e4880, 8, {0xc5, 0xfa, 0x7e, 0xa7, 0x20, 0x09}};
+constexpr Hooks::Entry MovePerson{0x6d2260, 6, Hooks::FramePrologue};
+constexpr u64 LastingSpeed = 0x920;
+constexpr u64 BodyPerson = 0x2a0;
+// For some time after a blow in the air a speed of its own moves her instead.
+constexpr u64 BlowSpeed = 0x2700;
+constexpr u64 BlowTime = 0x2758;
+using Speed = std::array<float, 3>;
+using PullFunction = void PS4_SYSV_ABI (*)(double pull, float height, float fall_limit,
+                                           float side_limit, u64 kat);
+
+// FUN_006e5400 slows Kat's landing slide, after that speed was taken to move her: as Ways, but the
+// share kept depends on the stick.
+constexpr Hooks::Entry SlowKat{0x6e5400, 6, Hooks::FramePrologueR14};
+using SlowFunction = u32 PS4_SYSV_ABI (*)(float keep, float most, u64 kat, Speed& speed);
+
+// Where a constant is read: one float, two for the instructions that take pairs, or four.
 struct Slot {
     float* values;
     u32 count;
@@ -599,6 +738,11 @@ std::vector<Slot> g_slots;
 u32 g_ticks = 1;
 std::array<SpinnerStep, Spinners.size()> g_spinner_steps{};
 HeldStepFunction g_held_step = nullptr;
+PullFunction g_pull_kat = nullptr;
+SlowFunction g_slow_kat = nullptr;
+// What the steps leave out of Kat's way in this frame, as a speed.
+u64 g_rest_of = 0;
+Speed g_rest{};
 
 u8* At(u64 address) {
     return reinterpret_cast<u8*>(g_base + address - Hooks::CodeBase);
@@ -638,6 +782,18 @@ float Scaled(const Constant& constant, float t) {
         return Scaled({Scale::Push, value, keep}, t) * (1.0f - std::pow(0.5f, t)) / (0.5f * t);
     case Scale::Noise:
         return value * std::sqrt(t);
+    case Scale::PushTime:
+        return Scaled({Scale::Push, value, keep}, t) / t;
+    case Scale::Rate:
+        return value / t;
+    case Scale::Once:
+        return 1.0f + (value - 1.0f) / t;
+    case Scale::Late:
+        return Scaled({Scale::PushTime, value, keep}, t) - value;
+    case Scale::Early:
+        return Scaled({Scale::PullTime, value, keep}, t) - value;
+    case Scale::Fall:
+        return value * (1.0f - t) / 120.0f;
     }
     return value;
 }
@@ -828,6 +984,54 @@ void PS4_SYSV_ABI OnMoveCurves(u32, const Hooks::Registers* registers, u64) {
     time = from + ticks * TickTime - moved;
 }
 
+void SetRest(u64 kat, const Speed& speed, float share) {
+    g_rest = {speed[0] * share, speed[1] * share, speed[2] * share};
+    g_rest_of = kat;
+}
+
+void PS4_SYSV_ABI OnPullKat(double pull, float height, float fall_limit, float side_limit,
+                            u64 kat) {
+    const auto& speed = *reinterpret_cast<const Speed*>(kat + LastingSpeed);
+    const Speed before = speed;
+    g_pull_kat(pull, height, fall_limit, side_limit, kat);
+    const auto [x, y] = std::bit_cast<std::array<float, 2>>(pull);
+    const Speed change{speed[0] - before[0], speed[1] - before[1], speed[2] - before[2]};
+    // A limit can take far more of the speed at once: that is no pull.
+    const bool pulled =
+        std::hypot(change[0], change[1], change[2]) <= 1.01f * std::hypot(x, y, height);
+    const float t = ReadAt<float>(FrameTicks);
+    SetRest(kat, change, pulled && t > 0.0f ? 0.5f * (1.0f - t) / t : 0.0f);
+}
+
+u32 PS4_SYSV_ABI OnSlowKat(float keep, float most, u64 kat, Speed& speed) {
+    const Speed before = speed;
+    const u32 result = g_slow_kat(keep, most, kat, speed);
+    const float fast = std::hypot(before[0], before[1], before[2]);
+    const float t = ReadAt<float>(FrameTicks);
+    // Its other caller slows the lasting speed, by a share that does not show.
+    if (fast > 0.0f && t > 0.0f && reinterpret_cast<u64>(&speed) != kat + LastingSpeed) {
+        const float kept = std::hypot(speed[0], speed[1], speed[2]) / fast;
+        SetRest(kat, before, Scaled({Scale::Late, 1.0f, std::pow(kept, 1.0f / t)}, t));
+    }
+    return result;
+}
+
+void PS4_SYSV_ABI OnMovePerson(u32, const Hooks::Registers* registers, u64) {
+    const u64 person = *reinterpret_cast<const u64*>(registers->rdi + BodyPerson);
+    if (person == 0 || person != g_rest_of) {
+        return;
+    }
+    g_rest_of = 0;
+    auto& speed = *reinterpret_cast<Speed*>(person + PersonSpeed);
+    if (*reinterpret_cast<const u32*>(person + BlowTime) != 0 &&
+        speed == *reinterpret_cast<const Speed*>(person + BlowSpeed)) {
+        return;
+    }
+    for (size_t i = 0; i < speed.size(); i++) {
+        speed[i] += g_rest[i];
+    }
+}
+
 // What runs before the functions that move something once a frame.
 struct Mover {
     Hooks::Entry function;
@@ -839,6 +1043,7 @@ constexpr auto Movers = std::to_array<Mover>({
     {MoveCart, &OnMoveCart},
     {MoveCurves, &OnMoveCurves},
     {MoveMissile, &OnMoveMissile},
+    {MovePerson, &OnMovePerson},
     {TurnStraight, &OnTurnShot, 0x260},
     {TurnHoming, &OnTurnShot, 0x280},
     {TurnThrown, &OnTurnShot, 0x260},
@@ -876,7 +1081,8 @@ bool IsExpected() {
         return std::memcmp(At(site.address), site.bytes.data(), site.size) == 0;
     };
     if (!std::ranges::all_of(Sites, matches) || !std::ranges::all_of(PadSites, matches) ||
-        !std::ranges::all_of(ThrownPushes, matches) || !matches(ReadPad) ||
+        !std::ranges::all_of(ThrownPushes, matches) || !matches(ReadPad) || !matches(PullKat) ||
+        !matches(SlowKat) || !std::ranges::all_of(Ways, matches, &HeightStore) ||
         !std::ranges::all_of(Movers, matches, &Mover::function) ||
         !std::ranges::all_of(Repeats, matches, &Repeat::site) ||
         !std::ranges::all_of(FixedCounts, matches, &FixedCount::site) ||
@@ -1113,27 +1319,30 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
     };
     replace(AimMix, aim, AimMixBytes);
     const auto drop = [&] {
-        Xbyak::Label later;
-        c.vmovss(xmm1, at(FrameTicks));
-        c.mov(rax, ptr[rbx + PlayerState]);
-        c.cmp(dword[rax + BounceTime], 0);
-        c.jne(later);
-        // At 60 fps she loses 1 m/s before she moves, and half a step's pull in each step: she
-        // rises as if she started 1.5 m/s slower. The first step takes 1 + (1 - t) / 2.
-        c.vmovss(xmm2, at(One));
-        c.vsubss(xmm1, xmm2, xmm1);
-        c.mov(eax, std::bit_cast<u32>(0.5f));
-        c.vmovd(xmm3, eax);
-        c.vmulss(xmm1, xmm1, xmm3);
-        c.vaddss(xmm1, xmm1, xmm2);
-        c.L(later);
         c.vxorps(xmm2, xmm2, xmm2);
-        c.vsubss(xmm1, xmm2, xmm1);
+        c.vsubss(xmm1, xmm2, at(FrameTicks));
         c.vpshufd(xmm2, xmm1, 0);
         c.vmulps(xmm0, xmm0, xmm2);
         c.vmulss(xmm1, xmm1, ptr[rbx + UpHeight]);
     };
     replace(BouncePull, drop, BouncePullBytes);
+    const auto bounce = [&] {
+        Xbyak::Label lies;
+        c.xor_(esi, esi);
+        c.mov(rdi, rbx);
+        c.call(At(BounceKat));
+        c.cmp(dword[rbx + Footing], 2);
+        c.jne(lies);
+        c.vmovss(xmm0, at(One));
+        c.vsubss(xmm0, xmm0, at(FrameTicks));
+        c.vpshufd(xmm0, xmm0, 0);
+        c.vmulps(xmm0, xmm0, ptr[rbx + PersonUp]);
+        c.vaddps(xmm0, xmm0, ptr[rbx + LastingSpeed]);
+        c.vmovq(ptr[rbx + LastingSpeed], xmm0);
+        c.vextractps(ptr[rbx + LastingSpeed + 8], xmm0, 2);
+        c.L(lies);
+    };
+    replace(LastBounce, bounce, LastBounceBytes);
     replace(SlideTremble, [&] {
         Xbyak::Label tick;
         c.cmp(dword[rip + static_cast<const void*>(At(Ticks))], 0);
@@ -1142,14 +1351,14 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.L(tick);
         c.lea(rdi, ptr[r12 + 0xb0]);
     });
+    const auto load = [&c](const Xbyak::Xmm& to, float value) {
+        c.mov(eax, std::bit_cast<u32>(value));
+        c.vmovd(to, eax);
+    };
     // The frame's share of the angle within half a turn: whole turns do not show at 60 fps. Raven
     // lets go 2.5 frames late at any rate, and a held rock turns 20 degrees in a frame at 60 fps:
     // so the angle gets the part that shorter frames left out. What she caught has none.
     replace(RockTurn, [&] {
-        const auto load = [&c](const Xbyak::Xmm& to, float value) {
-            c.mov(eax, std::bit_cast<u32>(value));
-            c.vmovd(to, eax);
-        };
         Xbyak::Label caught;
         c.vmovss(xmm0, ptr[r15 + 0x3a8]);
         c.cmp(dword[r15 + 0x3a8], 0);
@@ -1212,8 +1421,136 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vmovups(xmm1, ptr[rip + static_cast<const void*>(turn)]);
         c.vmovq(xmm2, ptr[rip + static_cast<const void*>(turn + 2 * sizeof(float))]);
     };
-    for (const Hooks::Entry& load : {SpinStraight, SpinHoming, SpinThrown}) {
-        replace(load, spin, SpinBytes);
+    for (const Hooks::Entry& site : {SpinStraight, SpinHoming, SpinThrown}) {
+        replace(site, spin, SpinBytes);
+    }
+    const auto blend = [&] {
+        c.vmovss(xmm1, at(FrameSeconds));
+        c.vmovss(xmm2, at(Sixtieth));
+        c.call(At(BlendShare));
+    };
+    const auto slot = [&c](u32 count, const Constant& constant) {
+        const auto values = reinterpret_cast<float*>(const_cast<u8*>(c.getCurr()));
+        c.dq(0);
+        c.dq(0);
+        g_slots.push_back({values, count, constant});
+        return ptr[rip + static_cast<const void*>(values)];
+    };
+    const u8* const kick_share = c.getCurr();
+    c.dd(0);
+    replace(KickHoming, [&] {
+        c.vminss(xmm0, xmm0, xmm3);
+        c.vmovss(ptr[rip + static_cast<const void*>(kick_share)], xmm0);
+        blend();
+        c.vmovaps(xmm1, xmm0);
+        c.vxorps(xmm0, xmm0, xmm0);
+    });
+    const auto turn_kick = [&] {
+        c.vmovss(xmm2, at(KickTurnTime));
+        c.vsubss(xmm2, xmm2, ptr[rip + static_cast<const void*>(kick_share)]);
+    };
+    replace(KickTurn, turn_kick, KickTurnBytes);
+    const auto side = slot(1, {Scale::PushTime, 1.0f, Slows});
+    replace(SidePush, [&] {
+        c.vmovss(xmm1, ptr[rbp - 0x80]);
+        c.vmulss(xmm1, xmm1, side);
+    });
+    const auto skid_rest = slot(4, {Scale::Late, 1.0f, 0.9273618f});
+    const auto skid = [&] {
+        c.sub(rsp, 16);
+        c.vmovups(xmm0, ptr[rbx]);
+        c.vmovups(ptr[rsp], xmm0);
+        c.vmovss(xmm0, at(One));
+        c.mov(rdi, r12);
+        c.call(At(PushSlide));
+        c.vmovups(xmm0, ptr[rbx]);
+        c.vsubps(xmm1, xmm0, ptr[rsp]);
+        c.vmulps(xmm1, xmm1, skid_rest);
+        c.vaddps(xmm0, xmm0, xmm1);
+        c.vmovq(ptr[rbx], xmm0);
+        c.vextractps(ptr[rbx + 8], xmm0, 2);
+        c.add(rsp, 16);
+    };
+    replace(SkidPush, skid, SkidPushBytes);
+    const auto run_slide = slot(4, {Scale::PushTime, 1.0f, Slows});
+    const auto slide = [&] {
+        c.vmulps(xmm0, xmm0, run_slide);
+        c.vmovaps(ptr[rbp - 0x50], xmm0);
+        c.vextractps(ptr[rbp - 0x54], xmm0, 2);
+    };
+    replace(RunSlide, slide, RunSlideBytes);
+    // The way to the target, xmm4 and xmm5, and its length, xmm0, are still needed.
+    replace(ClawHoming, [&] {
+        c.sub(rsp, 48);
+        c.vmovups(ptr[rsp], xmm0);
+        c.vmovups(ptr[rsp + 16], xmm4);
+        c.vmovups(ptr[rsp + 32], xmm5);
+        c.vminss(xmm0, xmm1, xmm7);
+        blend();
+        c.vmovaps(xmm2, xmm0);
+        c.vmovups(xmm0, ptr[rsp]);
+        c.vmovups(xmm4, ptr[rsp + 16]);
+        c.vmovups(xmm5, ptr[rsp + 32]);
+        c.add(rsp, 48);
+        c.vmovss(xmm7, at(One));
+        c.vxorps(xmm1, xmm1, xmm1);
+    });
+    // As Push: half a tick's push * (1 - the share kept in the frame) / (1 - the one in a tick).
+    const auto turn_camera = [&] {
+        const auto push = [&](const Xbyak::Xmm& to, const Xbyak::Operand& kept,
+                              const Xbyak::Address& strength) {
+            c.vsqrtss(xmm3, xmm3, xmm3);
+            c.vsubss(xmm3, xmm4, xmm3);
+            c.vsubss(to, xmm4, kept);
+            c.vdivss(to, to, xmm3);
+            c.vmulss(to, to, at(Half));
+            c.vmulss(to, to, strength);
+        };
+        c.vmovss(xmm4, at(One));
+        c.mov(rax, ptr[rbx + 0x18]);
+        c.vmovss(xmm3, at(Half));
+        c.vmulss(xmm3, xmm3, ptr[rax]);
+        push(xmm2, ptr[rbp - 0x80], ptr[rbp - 0x60]);
+        c.vmovss(xmm3, ptr[rbp - 0x6c]);
+        push(xmm1, xmm0, ptr[rbp - 0x68]);
+    };
+    replace(CameraPush, turn_camera, CameraPushBytes);
+    replace(DronePush, [&] {
+        c.vmovss(xmm2, ptr[rax]);
+        load(xmm3, 5.0f);
+        c.vmulss(xmm3, xmm3, xmm2);
+        c.vmovss(xmm4, at(One));
+        c.vsubss(xmm3, xmm4, xmm3);
+        load(xmm4, 1.0f - 5.0f / 60.0f);
+        c.vdivss(xmm3, xmm4, xmm3);
+        c.vmulss(xmm2, xmm2, xmm3);
+        c.vpshufd(xmm3, xmm2, 0);
+    });
+    std::vector<Xbyak::Address> rests;
+    for (const Way& way : Ways) {
+        rests.push_back(slot(4, way.rest));
+    }
+    for (size_t i = 0; i < Ways.size();) {
+        const Hooks::Entry store = HeightStore(Ways[i]);
+        replace(store, [&] {
+            c.db(At(store.address), store.size);
+            for (; i < Ways.size() && Ways[i].store == store.address; i++) {
+                const Way& way = Ways[i];
+                const Xbyak::Xmm rest(way.height);
+                const Xbyak::Reg64 person(way.person);
+                const auto part = ptr[Xbyak::Reg64(way.base) + way.part];
+                if (way.strength != 0) {
+                    c.vbroadcastss(rest, ptr[rax + way.strength]);
+                    c.vmulps(rest, rest, part);
+                } else {
+                    c.vmovups(rest, part);
+                }
+                c.vmulps(rest, rest, rests[i]);
+                c.vaddps(rest, rest, ptr[person + PersonSpeed]);
+                c.vmovq(ptr[person + PersonSpeed], rest);
+                c.vextractps(ptr[person + PersonSpeed + 8], rest, 2);
+            }
+        });
     }
 }
 
@@ -1285,6 +1622,20 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
                       "GRRport: the step of turning objects is not the expected code");
         }
     }
+    const void* pull_kat = nullptr;
+    if (Hooks::Replace(module_base, PullKat, c, capacity, reinterpret_cast<const void*>(&OnPullKat),
+                       &pull_kat) == Hooks::Result::Hooked) {
+        g_pull_kat = reinterpret_cast<PullFunction>(const_cast<void*>(pull_kat));
+    } else {
+        LOG_ERROR(Render_Vulkan, "GRRport: the step of Kat's pull is not the expected code");
+    }
+    const void* slow_kat = nullptr;
+    if (Hooks::Replace(module_base, SlowKat, c, capacity, reinterpret_cast<const void*>(&OnSlowKat),
+                       &slow_kat) == Hooks::Result::Hooked) {
+        g_slow_kat = reinterpret_cast<SlowFunction>(const_cast<void*>(slow_kat));
+    } else {
+        LOG_ERROR(Render_Vulkan, "GRRport: the step of Kat's landing is not the expected code");
+    }
     const void* held_step = nullptr;
     if (Hooks::Replace(module_base, HeldStep, c, capacity,
                        reinterpret_cast<const void*>(&OnHeldStep),
@@ -1296,7 +1647,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     LOG_INFO(Render_Vulkan, "GRRport: {} frame steps follow the frame time",
              Reads.size() + TickReads.size() + Places.size() + Counters.size() + RateReads.size() +
                  Sites.size() + ThrownPushes.size() + Movers.size() + Spinners.size() +
-                 Repeats.size() + FixedCounts.size() + TickBytes.size() + 2);
+                 Repeats.size() + FixedCounts.size() + TickBytes.size() + Ways.size() + 3);
 }
 
 } // namespace GrrPort::Grr::Steps
