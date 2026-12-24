@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -152,6 +153,67 @@ void InstallFios(VAddr library) {
     g_fios_take_op = ReplaceFar(library + FiosTakeOpAddress, FiosTakeOpCode, &OnFiosTakeOp, stubs);
 }
 
+// GRR's menu pictures stand in a growing array without a lock. The game's thread walks it each
+// frame of a menu while the loader of the next menu adds to it, so the walk could go on through an
+// array that the loader had just moved and freed: a crash while the title loads.
+constexpr Hooks::Entry AddPicture{0x40d1c0, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry WalkPictures{0x40d360, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry DropPictures{0x40d320, 7, {0x48, 0x8d, 0x0d, 0x49, 0x61, 0xe9, 0x01}};
+constexpr u64 PicturesAddress = 0x22a3470;
+
+// The array starts with an allocator, then the first picture and the end.
+struct Pictures {
+    u64 allocator;
+    u32** begin;
+    u32** end;
+};
+
+std::mutex g_pictures_mutex;
+const Pictures* g_pictures = nullptr;
+using AddPictureFunction = void* PS4_SYSV_ABI (*)(const void*, u32);
+using WalkPicturesFunction = void PS4_SYSV_ABI (*)();
+AddPictureFunction g_add_picture = nullptr;
+WalkPicturesFunction g_walk_pictures = nullptr;
+
+void* PS4_SYSV_ABI OnAddPicture(const void* name, u32 kind) {
+    std::scoped_lock lock{g_pictures_mutex};
+    return g_add_picture(name, kind);
+}
+
+void PS4_SYSV_ABI OnWalkPictures() {
+    std::scoped_lock lock{g_pictures_mutex};
+    g_walk_pictures();
+}
+
+// The function itself, as its entry reads relative to rip and can't be copied: every picture that
+// isn't idle gets the mark to go.
+void PS4_SYSV_ABI OnDropPictures() {
+    std::scoped_lock lock{g_pictures_mutex};
+    for (u32** picture = g_pictures->begin; picture != g_pictures->end; ++picture) {
+        if ((*picture)[0] != 0) {
+            (*picture)[1] |= 2;
+        }
+    }
+}
+
+void InstallPictures(VAddr module_base, Xbyak::CodeGenerator& c) {
+    g_pictures = reinterpret_cast<const Pictures*>(module_base + PicturesAddress - Hooks::CodeBase);
+    const void* add = nullptr;
+    const void* walk = nullptr;
+    if (Hooks::Replace(module_base, AddPicture, c, StubAreaSize,
+                       reinterpret_cast<const void*>(&OnAddPicture),
+                       &add) != Hooks::Result::Hooked ||
+        Hooks::Replace(module_base, WalkPictures, c, StubAreaSize,
+                       reinterpret_cast<const void*>(&OnWalkPictures),
+                       &walk) != Hooks::Result::Hooked ||
+        Hooks::Replace(module_base, DropPictures, c, StubAreaSize,
+                       reinterpret_cast<const void*>(&OnDropPictures)) != Hooks::Result::Hooked) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the menu pictures are not the expected code");
+    }
+    g_add_picture = reinterpret_cast<AddPictureFunction>(const_cast<void*>(add));
+    g_walk_pictures = reinterpret_cast<WalkPicturesFunction>(const_cast<void*>(walk));
+}
+
 } // namespace
 
 void Install(VAddr module_base, std::string_view name) {
@@ -179,6 +241,7 @@ void Install(VAddr module_base, std::string_view name) {
         // InstallFios writes them once the library is loaded.
         g_fios_stubs = c.getCurr<u8*>();
         c.nop(FiosStubBytes);
+        InstallPictures(module_base, c);
         Grr::FrameCapture::Install(module_base, c, StubAreaSize);
         Grr::Sway::Install(module_base, c, StubAreaSize);
         Grr::Steps::Install(module_base, c, StubAreaSize);
