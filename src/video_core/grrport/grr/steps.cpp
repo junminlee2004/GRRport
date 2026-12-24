@@ -41,12 +41,13 @@ constexpr u64 FrameRate = 0x19e8438;
 // push on broken pieces, the speeds of two volleys of a nevi (0x790705, 0x791640), the steps, 300
 // at most, of the search for where a boss's segment lies on its path (0x4b88e9), and those of the
 // sums of how far a blow will carry three kinds of nevi, who stay where they are when no floor is
-// there (0x798c99, 0x7a2630, 0x7c3afc), and how fast a thing must be to break what it hits
-// (0x6ae261). They read a 60 of the game's instead, or its 1/60.
+// there (0x798c99, 0x7a2630, 0x7c3afc), how fast a thing must be to break what it hits (0x6ae261),
+// and how far Kat leans into a turn, by the way left to it (0x6e3dd7). They read a 60 of the game's
+// instead, or its 1/60.
 constexpr auto RateReads =
     std::to_array<u32>({0x4b49f8, 0x4b62e1, 0x4bdde0, 0x4d51f6, 0x5152b0, 0x6b09a1, 0x79a3a2,
                         0x7a15b0, 0x7a9a44, 0x7b4359, 0x7bb1ff, 0x7c33a7, 0x790705, 0x791640,
-                        0x4b88e9, 0x798c99, 0x7a2630, 0x7c3afc, 0x6ae261});
+                        0x4b88e9, 0x798c99, 0x7a2630, 0x7c3afc, 0x6ae261, 0x6e3dd7});
 constexpr std::array<u8, 2> LoadAddress{0x48, 0x8d};
 constexpr u32 LoadOperand = 3;
 constexpr u32 LoadBytes = 7;
@@ -57,6 +58,8 @@ constexpr u64 Sixtieth = 0x1441c10;
 enum class Scale : u8 {
     // Added in each frame: value * t.
     Step,
+    // The square of a way in one frame: value * t * t.
+    Square,
     // The share of a value each frame keeps: value ^ t.
     Keep,
     // The share of the way to a target each frame goes: 1 - (1 - value) ^ t.
@@ -217,6 +220,7 @@ constexpr auto Reads = std::to_array<Read>({
     {0x496974, {Scale::Roll, 1.0f, 0.9f}},    {0x128e51a, {Scale::Glide, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
     {0x6c2a16, {Scale::Step, -3.0f}},         {0x6c2e6a, {Scale::Step, -5.0f}},
+    {0x510320, {Scale::Square, 0.01f}},
 });
 
 // As Reads, by the 60 Hz ticks that ended in the frame: FUN_004a2670 shakes the camera by random
@@ -788,6 +792,8 @@ float Scaled(const Constant& constant, float t) {
     switch (constant.scale) {
     case Scale::Step:
         return value * t;
+    case Scale::Square:
+        return value * t * t;
     case Scale::Keep:
         return std::pow(value, t);
     case Scale::Blend:
