@@ -142,10 +142,10 @@ constexpr auto Reads = std::to_array<Read>({
     {0x7defd5, {Scale::Step, 0.15f}},         {0x5bdccc, {Scale::Step, 0.3f}},
     {0x61173c, {Scale::Step, 0.01f}},         {0x5bdb82, {Scale::Step, 0.01f}},
     {0x5bdef4, {Scale::Step, 0.01f}},         {0x77c721, {Scale::Step, -0.16f}},
-    {0x6d68c1, {Scale::Rate, -25.0f}},        {0x6c18af, {Scale::Step, -0.2f}},
+    {0x48e995, {Scale::Push, 0.1f, 0.5f}},    {0x6c18af, {Scale::Step, -0.2f}},
     {0x6dd604, {Scale::Step, -0.2f}},         {0x6c18b7, {Scale::Step, -0.2f}},
     {0x77c68c, {Scale::Step, 0.2f}},          {0x6c14f3, {Scale::Step, 1.0f}},
-    {0x6c14fd, {Scale::Step, 1.0f}},          {0x6c2e6a, {Scale::Step, -5.0f}},
+    {0x6c14fd, {Scale::Step, 1.0f}},          {0x6d68c1, {Scale::Rate, -25.0f}},
     {0x4e0508, {Scale::Step, 5.0f}},          {0x4e0510, {Scale::Step, 5.0f}},
     {0x5d3800, {Scale::Keep, 0.5f}},          {0x5d38a8, {Scale::Keep, 0.5f}},
     {0x5d3950, {Scale::Keep, 0.5f}},          {0x79cae5, {Scale::Keep, 0.5f}},
@@ -216,7 +216,7 @@ constexpr auto Reads = std::to_array<Read>({
     {0x49695c, {Scale::Lag, 1.0f, 0.65f}},    {0x5e1516, {Scale::Glide, 1.0f, 0.85f}},
     {0x496974, {Scale::Roll, 1.0f, 0.9f}},    {0x128e51a, {Scale::Glide, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
-    {0x6c2a16, {Scale::Step, -3.0f}},
+    {0x6c2a16, {Scale::Step, -3.0f}},         {0x6c2e6a, {Scale::Step, -5.0f}},
 });
 
 // As Reads, by the 60 Hz ticks that ended in the frame: FUN_004a2670 shakes the camera by random
@@ -604,6 +604,14 @@ constexpr Hooks::Entry AimMix{0x4a23d9, 6, {0x0f, 0x86, 0x8c, 0x00, 0x00, 0x00}}
 constexpr u64 AimMixBytes = 0x9e;
 constexpr u32 GoalShare = 0x4a246b;
 constexpr u32 LastShare = 0x4a2413;
+// So does FUN_0048dff0, the first-person view.
+constexpr Hooks::Entry HeldViewMix{0x48f5f2, 6, {0x0f, 0x86, 0x96, 0x00, 0x00, 0x00}};
+constexpr u64 HeldViewMixBytes = 0xa8;
+
+// It turns that view by the right stick, up and to the side (rbp - 0x140, - 0xd0), plus half of
+// the last frame's turn (r14 + 0x140, + 0x144): at 1000 fps a quick push turned it 19% less.
+// Where it takes the first half; one of Reads is the least turn up that counts.
+constexpr Hooks::Entry ViewPush{0x48e939, 9, {0xc4, 0xc1, 0x2a, 0x59, 0xa6, 0x40, 0x01}};
 
 // FUN_0076a690, the gravity kick, and FUN_00783e00, the Spiralling Claw, turn Kat's fall toward the
 // target by a share of the way in each frame. Where each limits that share to 1 (in xmm3, xmm7) and
@@ -661,7 +669,8 @@ constexpr std::array Sites{
     SpinStraight, SpinHoming, SpinThrown,  ShakeStrength, PersonShake,  ObjectShake, BouncePull,
     SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
     GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,     ClawHoming,  SidePush,
-    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,     LegShare,    FieldTurn};
+    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,     HeldViewMix, ViewPush,
+    LegShare,     FieldTurn};
 constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -1325,6 +1334,7 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vmovss(xmm1, ptr[rip + static_cast<const void*>(Operand({LastShare}))]);
     };
     replace(AimMix, aim, AimMixBytes);
+    replace(HeldViewMix, aim, HeldViewMixBytes);
     const auto drop = [&] {
         c.vxorps(xmm2, xmm2, xmm2);
         c.vsubss(xmm1, xmm2, at(FrameTicks));
@@ -1543,6 +1553,21 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vaddss(xmm0, xmm0, ptr[rax + 0x54]);
     };
     replace(FieldTurn, turn_field, FieldTurnBytes);
+    const auto view_push = slot(1, {Scale::Push, 1.0f, 0.5f});
+    replace(ViewPush, [&] {
+        c.vmovss(xmm4, view_push);
+        load(xmm5, 2.0f);
+        c.vsubss(xmm5, xmm5, xmm4);
+        const auto scale = [&](const Xbyak::Address& turn, const Xbyak::Xmm& by) {
+            c.vmulss(xmm6, by, turn);
+            c.vmovss(turn, xmm6);
+        };
+        scale(ptr[rbp - 0x140], xmm4);
+        scale(ptr[rbp - 0xd0], xmm4);
+        scale(ptr[r14 + 0x140], xmm5);
+        scale(ptr[r14 + 0x144], xmm5);
+        c.db(At(ViewPush.address), ViewPush.size);
+    });
     replace(DronePush, [&] {
         c.vmovss(xmm2, ptr[rax]);
         load(xmm3, 5.0f);
