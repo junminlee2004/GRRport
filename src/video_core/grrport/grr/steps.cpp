@@ -123,7 +123,7 @@ constexpr auto Reads = std::to_array<Read>({
     {0x636567, {Scale::Step, -0.02f}},        {0x636597, {Scale::Step, -0.02f}},
     {0x73f961, {Scale::Step, -0.02f}},        {0x5a81b7, {Scale::Step, 0.02f}},
     {0x5a81ec, {Scale::Step, 0.02f}},         {0x5a821c, {Scale::Step, 0.02f}},
-    {0x5d3685, {Scale::Step, 0.02f}},         {0x5d3bfb, {Scale::Step, 0.02f}},
+    {0x5d3685, {Scale::Step, 0.02f}},         {0x68848e, {Scale::Step, 0.033333335f}},
     {0x636528, {Scale::Step, 0.02f}},         {0x63655d, {Scale::Step, 0.02f}},
     {0x63658d, {Scale::Step, 0.02f}},         {0x6c8fe3, {Scale::Step, 0.02f}},
     {0x6c8ffe, {Scale::Step, 0.02f}},         {0x6c92d3, {Scale::Step, 0.02f}},
@@ -141,12 +141,11 @@ constexpr auto Reads = std::to_array<Read>({
     {0x789304, {Scale::Step, 0.1f}},          {0x6e9bd5, {Scale::Step, 0.1f}},
     {0x7defd5, {Scale::Step, 0.15f}},         {0x5bdccc, {Scale::Step, 0.3f}},
     {0x61173c, {Scale::Step, 0.01f}},         {0x5bdb82, {Scale::Step, 0.01f}},
-    {0x77c721, {Scale::Step, -0.16f}},        {0x776835, {Scale::Step, -0.12f}},
-    {0x77683d, {Scale::Step, 0.12f}},         {0x6c18af, {Scale::Step, -0.2f}},
+    {0x5bdef4, {Scale::Step, 0.01f}},         {0x77c721, {Scale::Step, -0.16f}},
+    {0x6d68c1, {Scale::Rate, -25.0f}},        {0x6c18af, {Scale::Step, -0.2f}},
     {0x6dd604, {Scale::Step, -0.2f}},         {0x6c18b7, {Scale::Step, -0.2f}},
     {0x77c68c, {Scale::Step, 0.2f}},          {0x6c14f3, {Scale::Step, 1.0f}},
-    {0x6c14fd, {Scale::Step, 1.0f}},          {0x12884b6, {Scale::Step, 3.0f}},
-    {0x128a359, {Scale::Step, 3.0f}},         {0x12a5dd5, {Scale::Step, 3.0f}},
+    {0x6c14fd, {Scale::Step, 1.0f}},          {0x6c2e6a, {Scale::Step, -5.0f}},
     {0x4e0508, {Scale::Step, 5.0f}},          {0x4e0510, {Scale::Step, 5.0f}},
     {0x5d3800, {Scale::Keep, 0.5f}},          {0x5d38a8, {Scale::Keep, 0.5f}},
     {0x5d3950, {Scale::Keep, 0.5f}},          {0x79cae5, {Scale::Keep, 0.5f}},
@@ -211,15 +210,13 @@ constexpr auto Reads = std::to_array<Read>({
     {0x79cafd, {Scale::Blend, 0.5f}},         {0x79cb0d, {Scale::Blend, 0.5f}},
     {0x4a246b, {Scale::Blend, 0.5f}},         {0x4a2413, {Scale::Keep, 0.5f}},
     {0x4a2080, {Scale::Blend, 0.8f}},         {0x4a2088, {Scale::Blend, 0.8f}},
-    {0x4a97a1, {Scale::Blend, 0.8f}},         {0x4a97ad, {Scale::Blend, 0.8f}},
     {0x4b831a, {Scale::Divide, 2.0f}},        {0x4c3cc3, {Scale::Divide, 2.0f}},
-    {0x6f09d2, {Scale::Push, 0.4f, 0.95f}},   {0x6f09da, {Scale::Push, 0.4f, 0.95f}},
+    {0x6f09d2, {Scale::Step, 0.4f}},          {0x6f09da, {Scale::Step, 0.4f}},
     {0x6c25b7, {Scale::Push, 10.0f, 0.8f}},   {0x6c25bf, {Scale::Push, 10.0f, 0.8f}},
     {0x49695c, {Scale::Lag, 1.0f, 0.65f}},    {0x5e1516, {Scale::Glide, 1.0f, 0.85f}},
     {0x496974, {Scale::Roll, 1.0f, 0.9f}},    {0x128e51a, {Scale::Glide, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
-    {0x6c2a16, {Scale::Step, -3.0f}},         {0x6c2e6a, {Scale::Step, -5.0f}},
-    {0x68848e, {Scale::Step, 0.033333335f}},  {0x6d68c1, {Scale::Divide, -25.0f}},
+    {0x6c2a16, {Scale::Step, -3.0f}},
 });
 
 // As Reads, by the 60 Hz ticks that ended in the frame: FUN_004a2670 shakes the camera by random
@@ -648,13 +645,23 @@ constexpr u64 RunSlideBytes = 16;
 // physics then slows them by 5 times that time: their top speed was 8% higher at 1000 fps.
 constexpr Hooks::Entry DronePush{0x4e6dcc, 9, {0xc5, 0xfa, 0x10, 0x10, 0xc5, 0xf9, 0x70, 0xda}};
 
+// FUN_004a94e0 moves Kat's legs as she changes sides in a slide: 0.8 of the way in one frame, then
+// after a wait (+0xe8 of what r13 + 8 points to) 0.8 of the rest in each. The code that takes 0.8.
+constexpr Hooks::Entry LegShare{0x4a97a1, 8, {0xc5, 0xf8, 0x28, 0x25, 0xd7, 0x2e, 0xf8, 0x00}};
+constexpr u64 LegShareBytes = 0x14;
+
+// FUN_00776dd0 turns the stasis field (+0x54 at rax) in each frame by a step (+0x58) that is drawn
+// at random as the field opens.
+constexpr Hooks::Entry FieldTurn{0x776f1c, 5, {0xc5, 0xfa, 0x10, 0x40, 0x54}};
+constexpr u64 FieldTurnBytes = 10;
+
 constexpr std::array Sites{
     ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,   ViewerStep,  ChallengeTime,
     JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,      MissileTurn, MissileMove,
     SpinStraight, SpinHoming, SpinThrown,  ShakeStrength, PersonShake,  ObjectShake, BouncePull,
     SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
     GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,     ClawHoming,  SidePush,
-    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush};
+    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,     LegShare,    FieldTurn};
 constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -1515,6 +1522,27 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         push(xmm1, xmm0, ptr[rbp - 0x68]);
     };
     replace(CameraPush, turn_camera, CameraPushBytes);
+    const auto leg_share = slot(4, {Scale::Blend, 0.8f});
+    const auto legs = [&] {
+        Xbyak::Label each_frame;
+        c.vmovups(xmm4, leg_share);
+        c.mov(rcx, ptr[r13 + 8]);
+        c.cmp(dword[rcx + 0xe8], 0);
+        c.je(each_frame);
+        c.mov(ecx, std::bit_cast<u32>(0.8f));
+        c.vmovd(xmm4, ecx);
+        c.vshufps(xmm4, xmm4, xmm4, 0);
+        c.L(each_frame);
+        c.vmovaps(xmm5, xmm4);
+        c.vmulps(xmm2, xmm2, xmm4);
+    };
+    replace(LegShare, legs, LegShareBytes);
+    const auto turn_field = [&] {
+        c.vmovss(xmm0, ptr[rax + 0x58]);
+        c.vmulss(xmm0, xmm0, at(FrameTicks));
+        c.vaddss(xmm0, xmm0, ptr[rax + 0x54]);
+    };
+    replace(FieldTurn, turn_field, FieldTurnBytes);
     replace(DronePush, [&] {
         c.vmovss(xmm2, ptr[rax]);
         load(xmm3, 5.0f);
