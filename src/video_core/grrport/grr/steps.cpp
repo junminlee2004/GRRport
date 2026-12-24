@@ -219,7 +219,9 @@ constexpr auto Reads = std::to_array<Read>({
     {0x49695c, {Scale::Lag, 1.0f, 0.65f}},    {0x5e1516, {Scale::Glide, 1.0f, 0.85f}},
     {0x496974, {Scale::Roll, 1.0f, 0.9f}},    {0x128e51a, {Scale::Glide, -272.0f, 0.85f}},
     {0x6d7de5, {Scale::Pull, -1.8f, 0.6f}},   {0x6d7dd9, {Scale::PullTime, -0.6f, 0.6f}},
-    {0x6c2a16, {Scale::Step, -3.0f}},         {0x6c2e6a, {Scale::Step, -5.0f}},
+    {0x6c2a16, {Scale::Step, -3.0f}},         {0x63b96d, {Scale::Step, -3.0f}},
+    {0x63b99b, {Scale::Step, -3.0f}},         {0x640d07, {Scale::Step, -3.0f}},
+    {0x6c2e6a, {Scale::Step, -5.0f}},         {0x63d6e6, {Scale::Step, 3.0f}},
     {0x510320, {Scale::Square, 0.01f}},
 });
 
@@ -335,7 +337,8 @@ constexpr Hooks::Entry HeightStore(const Way& way) {
 // switches on what Kat does: they leave out her attack, which lasts many frames and has each person
 // near it roll the dice. And so do their people who run away, who have a chance of 3% in each frame
 // to break off with another animation (0x749092, 0x7ee88c). One who waits for company (0x7eba02)
-// goes on after 256 frames: two branches to those counts, which start at 0, lead past them.
+// goes on after 256 frames: two branches to those counts, which start at 0, lead past them. The
+// last two: how long a menu keeps a picture out of view, and when the lines of its tabs appear.
 struct Counter {
     u32 address;
     u8 running;
@@ -356,6 +359,7 @@ constexpr auto Counters = std::to_array<Counter>({
     {0x73d84e, 0x87, 0x8e},  {0x7e036c, 0x05, 0x00},  {0x7e036e, 0x87, 0x8e},
     {0x749092, 0x74, 0xeb},  {0x7ee88c, 0x74, 0xeb},  {0x7eba02, 0xc7, 0x4c},
     {0x7eba03, 0x00, 0x01},  {0x7eba0a, 0xbf, 0x44},  {0x7eba0b, 0x00, 0x01},
+    {0x40d379, 0xff, 0x85},  {0x6054c0, 0xff, 0x85},
 });
 
 // The code of other frame counters, which moves to a stub: the instruction at step, of size bytes,
@@ -373,6 +377,8 @@ constexpr auto Repeats = std::to_array<Repeat>({
     {{0x5e3ae1, 9, {0x29, 0xce, 0x41, 0x89, 0xb7, 0xe8, 0x02}}, 0, 2},
     {{0x5da938, 9, {0xff, 0xc8, 0x41, 0x89, 0x87, 0x54, 0x01}}, 0, 2, "\x85\xc0"},
     {{0x5d927f, 6, {0x41, 0xff, 0x04, 0x24, 0x84, 0xc0}}, 0, 4},
+    // The stick on the map: how long it is held for the next icon.
+    {{0x632bc1, 5, {0xff, 0xc0, 0x45, 0x31, 0xed}}, 0, 2},
     // Held buttons in the gallery, the costumes and four more menus.
     {{0x6100bf, 6, {0xff, 0xc1, 0x41, 0x89, 0x4d, 0x58}}, 0, 2},
     {{0x752187, 9, {0xff, 0xc2, 0x41, 0x89, 0x97, 0x88, 0x01}}, 0, 2},
@@ -677,6 +683,11 @@ constexpr Hooks::Entry FlightSpeed{0x495bf6, 5, {0xe8, 0x95, 0xba, 0x16, 0x00}};
 constexpr Hooks::Entry SlideSpeed{0x49fdd5, 5, {0xe8, 0xb6, 0x18, 0x16, 0x00}};
 constexpr Hooks::Entry SlideStart{0x49ec84, 10, {0xc7, 0x83, 0x4c, 0x01}};
 
+// How long the stick is held in the rankings.
+constexpr Hooks::Entry RankingHold{
+    0x6493de, 10, {0x4c, 0x8d, 0x35, 0xb7, 0x05, 0xca, 0x01, 0x41, 0xff, 0x06}};
+constexpr u64 RankingHeld = 0x22e999c;
+
 constexpr std::array Sites{
     ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,   ViewerStep,  ChallengeTime,
     JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,      MissileTurn, MissileMove,
@@ -684,7 +695,7 @@ constexpr std::array Sites{
     SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
     GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,     ClawHoming,  SidePush,
     CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,     HeldViewMix, ViewPush,
-    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart};
+    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart,   RankingHold};
 constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -1601,6 +1612,11 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.mov(dword[rbx + 0x14c], 0);
         c.vmovups(xmm0, ptr[rbx + 0x20]);
         c.vmovups(ptr[rbx + 0x90], xmm0);
+    });
+    replace(RankingHold, [&] {
+        c.mov(eax, count(Ticks));
+        c.lea(r14, at(RankingHeld));
+        c.add(dword[r14], eax);
     });
     const auto view_push = slot(1, {Scale::Push, 1.0f, 0.5f});
     replace(ViewPush, [&] {
