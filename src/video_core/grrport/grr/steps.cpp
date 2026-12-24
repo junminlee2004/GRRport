@@ -412,6 +412,8 @@ constexpr auto Repeats = std::to_array<Repeat>({
     {{0x12a5ad1, 8, {0xc5, 0xea, 0x59, 0xd3, 0xc5, 0xf2, 0x58, 0xca}}, 0, 8},
     {{0x12a818e, 7, {0x41, 0xff, 0x87, 0xdc}}, 0, 7},
     {{0x12a81e3, 9, {0x29, 0xc8, 0x41, 0x89, 0x87, 0xe0}}, 0, 2},
+    // How long the beam of the boss Nushi stays short.
+    {{0x12699ed, 7, {0x41, 0xff, 0x85, 0x60, 0x01}}, 0, 7},
 });
 // Counts at fixed addresses: how long a movie has played before it can be skipped, the waits
 // around a movie and before a picture grows in the gallery, and a camera's soft start.
