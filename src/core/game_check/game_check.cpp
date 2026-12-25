@@ -252,6 +252,10 @@ std::optional<Game> Find() {
             if (game && chosen != EmulatorSettings.GetGameDirectory()) {
                 EmulatorSettings.SetGameDirectory(chosen);
                 EmulatorSettings.Save();
+            } else if (!game && chosen == EmulatorSettings.GetGameDirectory()) {
+                // They drop one that fails: the launcher, which could change it, does not open.
+                EmulatorSettings.SetGameDirectory({});
+                EmulatorSettings.Save();
             }
             return game;
         }
