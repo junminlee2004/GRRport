@@ -6,6 +6,8 @@
 target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/clock.cpp
     ${CMAKE_CURRENT_LIST_DIR}/clock.h
+    ${CMAKE_CURRENT_LIST_DIR}/comics.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/comics.h
     ${CMAKE_CURRENT_LIST_DIR}/cull.cpp
     ${CMAKE_CURRENT_LIST_DIR}/cull.h
     ${CMAKE_CURRENT_LIST_DIR}/device.cpp

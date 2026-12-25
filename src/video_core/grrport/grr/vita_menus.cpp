@@ -5,15 +5,20 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <span>
 #include <string_view>
 #include <utility>
 
 #include "common/logging/log.h"
 #include "common/singleton.h"
+#include "core/prompt_packs/prompt_packs.h"
 #include "input/controller.h"
+#include "video_core/grrport/grr/comics.h"
 #include "video_core/grrport/grr/menu_mouse.h"
+#include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/grr/scripts.h"
 #include "video_core/grrport/grr/settings_page.h"
+#include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/grr/vita_menus.h"
 #include "video_core/grrport/hooks.h"
 
@@ -40,6 +45,9 @@ constexpr u64 MenuStyle = 0x19e82c8;
 // How many questions wait for an answer.
 constexpr u64 Questions = 0x2308f50;
 
+// Not 0 while the game does not let the touch pad open the select menu.
+constexpr u64 NoSelect = 0x22d6615;
+
 // The pad the menus read: the buttons pressed since the last frame.
 constexpr u64 ActivePlayer = 0x22a34e4;
 constexpr u64 PlayerUsers = 0x22ef900;
@@ -47,6 +55,7 @@ constexpr u64 PlayerBytes = 0x260;
 constexpr u64 PadState = 0x40f490;
 constexpr u64 PadPressed = 0x4;
 constexpr u32 ButtonTriangle = 0x1000;
+constexpr u32 ButtonR1 = 0x800;
 constexpr u32 ButtonTouchPad = 0x100000;
 // The number of the bit of the button that goes back.
 constexpr u64 CancelButton = 0x19e83bc;
@@ -57,7 +66,25 @@ constexpr std::string_view NoTouch = "if use_no_touch_implementation == 1 then";
 constexpr std::string_view Touch =
     "if use_no_touch_implementation == 1 then "
     "ComicDemo:setUserInteract(gcd.name, false, false, false, false) "
-    "if gcd.touch_name == \"\" then gcd.touch_name = owner end";
+    "if gcd.touch_name == \"\" then "
+    "if owner == \"pause2map\" then grrportOpenMap() owner = \"pause2game\" end "
+    "gcd.touch_name = owner end";
+// One more bubble leaves the menu as the one back to the game does, and then the select menu opens.
+// The button font's characters.
+constexpr char SquareIcon = 'g';
+constexpr char R1Icon = 'j';
+constexpr char MapKeyIcon = 'M';
+constexpr const char* PauseComic = "pause";
+constexpr const char* MapBubble = "pause2map";
+constexpr std::string_view MapLabel = "grrport_map_menu";
+constexpr std::string_view MapPrompt = "grrport_map_prompt";
+constexpr std::string_view SetOption = R"(ComicDemo:playAnim(gcd.name, "pause2option", setting))";
+constexpr std::string_view SetMap = R"(ComicDemo:playAnim(gcd.name, "pause2option", setting) )"
+                                    R"(ComicDemo:playAnim(gcd.name, "pause2map", setting))";
+constexpr std::string_view Square2Option = "OnButtonSquare = function()";
+constexpr std::string_view R1ToMap =
+    R"(OnButtonR1 = function() if gcd.touch_name == "" then grrportOpenMap() end )"
+    R"(return gcd.OnBackward() end, OnButtonSquare = function())";
 // The comic looks its buttons' prompts up once, as it loads.
 constexpr std::string_view Circle = R"("Button", "prompt_circle")";
 constexpr std::string_view MenuCircle = R"("Button", "menu_prompt_circle")";
@@ -73,6 +100,12 @@ constexpr std::string_view OpenPause = "ComicDemo:open(gcd.name)";
 constexpr std::string_view PromptsOpenPause =
     R"(GameDatabase:set("ComicDemo", "cancel", "Button", "menu_prompt_circle") )"
     R"(GameDatabase:set("ComicDemo", "reset", "Button", "menu_prompt_triangle") )"
+    R"(GameDatabase:set("ComicDemo", "pause2map", "Label", "grrport_map_menu") )"
+    R"(GameDatabase:set("ComicDemo", "pause2map", "face", "btn02.gxt") )"
+    R"(GameDatabase:set("ComicDemo", "pause2map", "startanim", "btn02") )"
+    R"(GameDatabase:set("ComicDemo", "pause2map", "Button", "grrport_map_prompt") )"
+    R"(GameDatabase:set("ComicDemo", gcd.name, "c02", "pause2map", "in") )"
+    R"(GameDatabase:set("ComicDemo", gcd.name, "c03", "pause2map", "out") )"
     R"(ComicDemo:open(gcd.name))";
 
 // select.lua has no buttons for its tabs. L1 and R1 go around them as a touch on one does, not
@@ -100,6 +133,10 @@ using Clock = std::chrono::steady_clock;
 // The last frame with one of the menus. Without one for so long it is gone.
 constexpr std::chrono::seconds Gone{1};
 std::atomic<Clock::rep> g_last_frame{0};
+// The game's thread: for how many frames more the touch pad is pressed to open the select menu.
+// The first one after the pause menu is gone does it, unless something else is in its way.
+constexpr u32 OpenTries = 120;
+u32 g_open_select = 0;
 
 template <typename T>
 T Read(u64 at) {
@@ -151,18 +188,60 @@ void PlaceFinger(bool allowed) {
     }
 }
 
+// The pause menu's bubble leads to the select menu the way the touch pad does from the game.
+void FollowMap(bool select, bool pause) {
+    const bool asked = PauseMenu::Take(PauseMenu::Request::Map);
+    if (select || pause) {
+        const u64 pressed = Pressed();
+        if (asked) {
+            Set(pressed, ButtonTouchPad);
+        }
+        if (select) {
+            g_open_select = 0;
+        } else if ((Read<u32>(pressed) & ButtonTouchPad) != 0) {
+            Set(pressed, ButtonR1);
+        }
+    } else if (g_open_select != 0) {
+        g_open_select = Load<u8>(NoSelect) != 0 ? 0 : g_open_select - 1;
+        Set(Pressed(), ButtonTouchPad);
+    }
+}
+
+s32 PS4_SYSV_ABI OpenMap(void*) {
+    g_open_select = OpenTries;
+    return 0;
+}
+
+const u8* FindText(std::string_view key, u32 language) {
+    if (key != MapLabel && key != MapPrompt) {
+        return nullptr;
+    }
+    const u8* const like = Texts::Own(key == MapLabel ? "pause2option" : "prompt_square", language);
+    if (like == nullptr) {
+        return nullptr;
+    }
+    Texts::Record record = Texts::Decode(like);
+    if (key == MapLabel) {
+        return Texts::Keep(Texts::Plain(Texts::Say("Map & Menu", language), record));
+    }
+    std::ranges::replace(record.text, SquareIcon, PromptPacks::HasMenuKeys() ? MapKeyIcon : R1Icon);
+    return Texts::Keep(record);
+}
+
 void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     if (Load<u8>(MenuStyle) != 0) {
         return;
     }
     const bool select = ComicOpen("select");
-    const bool open = select || ComicOpen("pause");
+    const bool pause = ComicOpen(PauseComic);
+    const bool open = select || pause;
     g_last_frame.store(open ? Clock::now().time_since_epoch().count() : 0,
                        std::memory_order_relaxed);
     const bool free = open && Load<s32>(Questions) <= 0;
     // The options page may show the port's rows, which take the mouse themselves.
     MenuMouse::Look(free);
     PlaceFinger(free && !SettingsPage::ShowsOwnRows());
+    FollowMap(select, pause);
     if (!free) {
         return;
     }
@@ -207,12 +286,21 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         LOG_ERROR(Input, "GRRport: the PS Vita menus are not the expected code");
         return;
     }
-    Scripts::Change(PauseScript, {{NoTouch, Touch},
-                                  {Circle, MenuCircle},
-                                  {Triangle, MenuTriangle},
-                                  {Cross, MenuCross},
-                                  {Square, MenuSquare},
-                                  {OpenPause, PromptsOpenPause}});
+    Texts::Add(&FindText);
+    Comics::Change(PauseComic, PauseScript, TitleComic::MapChunks,
+                   [](std::span<const TitleComic::Chunk> table, const TitleComic::ReadFile& read) {
+                       return TitleComic::AddMap(table, read, MapBubble);
+                   });
+    Scripts::Change(PauseScript,
+                    {{NoTouch, Touch},
+                     {Circle, MenuCircle},
+                     {Triangle, MenuTriangle},
+                     {Cross, MenuCross},
+                     {Square, MenuSquare},
+                     {SetOption, SetMap},
+                     {Square2Option, R1ToMap},
+                     {OpenPause, PromptsOpenPause}},
+                    {{"grrportOpenMap", &OpenMap}});
     Scripts::Change(SelectScript, {{Forward, TabsForward}});
 }
 

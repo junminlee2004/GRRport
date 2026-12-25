@@ -20,7 +20,8 @@ enum class Page { None, Settings, Map, Other };
 
 /// What a key of the menu's own asks the Settings tab to do, which no button of a pad does: switch
 /// the selected row, set it to its default, or ask whether to leave for the desktop, from any tab.
-enum class Request : u32 { Switch = 1, Default = 2, Desktop = 4 };
+/// Map asks the PS Vita menus for what the pad's touch pad does.
+enum class Request : u32 { Switch = 1, Default = 2, Desktop = 4, Map = 8 };
 
 /// Any thread: what the menu shows. The PS Vita menus are Other.
 Page Shown();

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -32,10 +33,16 @@ constexpr size_t Size = 0;
 constexpr size_t Id = 2;
 
 constexpr size_t NodeParent = 4;
+// The hash of its name, by which animations find it, and its place in the node above it.
+constexpr size_t NodeHash = 5;
+constexpr size_t NodeX = 6;
 constexpr size_t NodeY = 7;
 constexpr size_t NodeChildren = 16;
 // Pairs of a type and a place, then the extensions.
 constexpr size_t NodeChild = 17;
+// {1, 1, "button", the button's name, 2} makes a node without children the place of a button.
+constexpr size_t NodeButton = 20;
+constexpr size_t ButtonNodeWords = 22;
 // {3, count, count of {four hashes, a place, what the place is of}}.
 constexpr u32 TracksExtension = 3;
 constexpr size_t TrackWords = 6;
@@ -100,20 +107,22 @@ public:
                 continue;
             }
             Words& words = chunks.emplace_back(chunk.size / sizeof(u32));
+            const u8* const from = bytes[range].data() + chunk.offset - ranges[range].first;
+            if (chunk.type == Names) {
+                names.assign(reinterpret_cast<const char*>(from), chunk.size);
+                continue;
+            }
             if (chunk.size % sizeof(u32) != 0) {
                 return;
             }
-            std::memcpy(words.data(), bytes[range].data() + chunk.offset - ranges[range].first,
-                        chunk.size);
-            if (chunk.type != Names && (words.size() < 8 || words[Size] != chunk.size)) {
+            std::memcpy(words.data(), from, chunk.size);
+            if (words.size() < 8 || words[Size] != chunk.size) {
                 return;
             }
         }
         if (places[Names].size() != 1 || places[Textures].size() != 1) {
             return;
         }
-        const Words& words = chunks[places[Names][0]];
-        names.assign(reinterpret_cast<const char*>(words.data()), words.size() * sizeof(u32));
         valid = !names.empty() && names.back() == '\0';
     }
 
@@ -130,7 +139,7 @@ public:
         }
         const size_t added =
             nodes.size() + draws.size() + boxes.size() + materials.size() + animations.size();
-        if (added != AddedChunks) {
+        if (added != ExitChunks) {
             return std::nullopt;
         }
 
@@ -193,21 +202,13 @@ public:
         const float gallery_y = Y(gallery->root);
         SetY(gallery->root, gallery_y + (gallery_y - credits_y));
         SetY(credits->root, gallery_y);
-        Words& parent = Get(Node, credits->parent);
-        const std::array child{u32{Node}, nodes.at(credits->root)};
-        parent.insert(parent.begin() + NodeChild + 2 * parent[NodeChildren], child.begin(),
-                      child.end());
-        parent[NodeChildren]++;
-        parent[Size] += sizeof(child);
+        AddChild(credits->parent, nodes.at(credits->root));
 
         Comic comic{.table{table.begin(), table.end()}, .data{}};
         for (const u32 place : {gallery->root, credits->root, credits->parent}) {
             Store(comic, comic.table[places[Node][place]], Get(Node, place));
         }
-        names.resize((names.size() + 3) / 4 * 4);
-        Words name_words(names.size() / sizeof(u32));
-        std::memcpy(name_words.data(), names.data(), names.size());
-        Store(comic, comic.table[places[Names][0]], name_words);
+        StoreNames(comic);
         // A chunk's place among its kind is the order it has in the table.
         std::ranges::sort(copies, {}, [](const std::pair<u32, Words>& copy) {
             return std::pair{copy.first, copy.second[Id]};
@@ -219,7 +220,43 @@ public:
         return comic;
     }
 
+    std::optional<Comic> BuildMap(const char* name) {
+        if (!valid) {
+            return std::nullopt;
+        }
+        u32 like = 0;
+        while (like < places[Node].size() &&
+               (Get(Node, like).size() != ButtonNodeWords || Get(Node, like)[NodeChildren] != 0 ||
+                Name(Get(Node, like)[NodeButton]) != "pause2option")) {
+            like++;
+        }
+        if (!Has(Node, like) || !Has(Node, Get(Node, like)[NodeParent]) ||
+            !HasChildren(Get(Node, Get(Node, like)[NodeParent]))) {
+            return std::nullopt;
+        }
+        const u32 place = static_cast<u32>(places[Node].size());
+        Words node = Get(Node, like);
+        node[Id] = place;
+        // No animation moves it from its place, as they do the others.
+        node[NodeHash] = ~node[NodeHash];
+        node[NodeX] = std::bit_cast<u32>(MapX);
+        node[NodeY] = std::bit_cast<u32>(MapY);
+        node[NodeButton] = AddName(name);
+        AddChild(node[NodeParent], place);
+
+        Comic comic{.table{table.begin(), table.end()}, .data{}};
+        Store(comic, comic.table[places[Node][node[NodeParent]]], Get(Node, node[NodeParent]));
+        StoreNames(comic);
+        comic.table.push_back({.type = Node, .offset = 0, .size = 0, .zero = 0});
+        Store(comic, comic.table.back(), node);
+        return comic;
+    }
+
 private:
+    // Clear of the bubbles beside it, both where Return to Game stands in a mission and where it
+    // stands without Cancel Mission. A bubble is 2.9 wide and 0.6 high, and the row is at -0.36.
+    static constexpr float MapX = 0.1f;
+    static constexpr float MapY = -0.26f;
     static constexpr u32 MaxRead = 1024 * 1024;
     static constexpr u32 MaxOffset = 0x40000000;
 
@@ -277,6 +314,22 @@ private:
         chunk.size = static_cast<u32>(words.size() * sizeof(u32));
         const u8* const bytes = reinterpret_cast<const u8*>(words.data());
         comic.data.insert(comic.data.end(), bytes, bytes + chunk.size);
+    }
+
+    void StoreNames(Comic& comic) {
+        names.resize((names.size() + 3) / 4 * 4);
+        Words words(names.size() / sizeof(u32));
+        std::memcpy(words.data(), names.data(), names.size());
+        Store(comic, comic.table[places[Names][0]], words);
+    }
+
+    void AddChild(u32 node, u32 place) {
+        Words& words = Get(Node, node);
+        const std::array child{u32{Node}, place};
+        words.insert(words.begin() + NodeChild + 2 * words[NodeChildren], child.begin(),
+                     child.end());
+        words[NodeChildren]++;
+        words[Size] += sizeof(child);
     }
 
     std::optional<Button> Find(std::string_view text) {
@@ -428,6 +481,10 @@ std::optional<Comic> AddExit(std::span<const Chunk> table, const ReadFile& read,
         // A chunk of the button belongs to a node outside it.
         return std::nullopt;
     }
+}
+
+std::optional<Comic> AddMap(std::span<const Chunk> table, const ReadFile& read, const char* name) {
+    return Builder{table, read}.BuildMap(name);
 }
 
 } // namespace GrrPort::Grr::TitleComic

@@ -1261,6 +1261,18 @@
       },
       "cap": 520,
       "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "M",
+      "from": "h",
+      "button": "menu_m",
+      "key": {
+        "text": "M"
+      },
+      "cap": 520,
+      "max_width": 704
     }
   ]
 }

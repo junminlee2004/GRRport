@@ -18,6 +18,7 @@
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
 #include "video_core/grrport/grr/clock.h"
+#include "video_core/grrport/grr/comics.h"
 #include "video_core/grrport/grr/field_of_view.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/hud.h"
@@ -241,7 +242,9 @@ void Install(VAddr module_base, std::string_view name) {
         Grr::LoadingTip::Install(module_base, c, StubAreaSize);
         Grr::SettingsPage::Install(module_base, c, StubAreaSize);
         // They ask for changes to scripts, so they come before the scripts.
-        Grr::TitleExit::Install(module_base, c, StubAreaSize);
+        if (Grr::Comics::Install(module_base, c, StubAreaSize)) {
+            Grr::TitleExit::Install();
+        }
         Grr::VitaMenus::Install(module_base, c, StubAreaSize);
         Grr::Scripts::Install(module_base, c, StubAreaSize);
     }

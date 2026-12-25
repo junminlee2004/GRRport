@@ -10,9 +10,10 @@
 
 #include "common/types.h"
 
-// The title screen's comic, title.gcd, with one more button. A comic is a header of 16 bytes with
-// the number of its chunks, the table of the chunks, and the chunks: nodes, draws, texts,
-// materials, animations and others, which name each other by their place among their kind.
+// The title screen's comic, title.gcd, and the PS Vita pause menu's, pause.gcd, with one more
+// button. A comic is a header of 16 bytes with the number of its chunks, the table of the chunks,
+// and the chunks: nodes, draws, texts, materials, animations and others, which name each other by
+// their place among their kind.
 namespace GrrPort::Grr::TitleComic {
 
 /// An entry of the table.
@@ -24,8 +25,9 @@ struct Chunk {
 };
 static_assert(sizeof(Chunk) == 16);
 
-/// The chunks the button adds to the table.
-inline constexpr u32 AddedChunks = 18;
+/// The chunks each button adds to the table.
+inline constexpr u32 ExitChunks = 18;
+inline constexpr u32 MapChunks = 1;
 /// Chunks from this offset up are not in the game's file but in Comic::data.
 inline constexpr u32 DataOffset = 0xc0000000;
 /// A type the game's loader passes over.
@@ -45,5 +47,9 @@ using ReadFile = std::function<void(u8* to, u32 offset, u32 size)>;
 /// "btn05ex" for "btn02cv". Nothing when the file is not built as expected.
 std::optional<Comic> AddExit(std::span<const Chunk> table, const ReadFile& read,
                              const char* text_key, float text_scale);
+
+/// The pause menu's comic with a fifth place for a button, between those of the upper row, where
+/// the game puts one of the name. Nothing when the file is not built as expected.
+std::optional<Comic> AddMap(std::span<const Chunk> table, const ReadFile& read, const char* name);
 
 } // namespace GrrPort::Grr::TitleComic

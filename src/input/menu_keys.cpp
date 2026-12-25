@@ -11,6 +11,7 @@
 
 #include "input/menu_keys.h"
 #include "video_core/grrport/grr/pause_menu.h"
+#include "video_core/grrport/grr/vita_menus.h"
 
 namespace Input::MenuKeys {
 
@@ -77,6 +78,11 @@ std::optional<Action> ActionOf(u32 key) {
         return Action{.request = Request::Default};
     case SDLK_BACKSPACE:
         return Action{SDL_GAMEPAD_BUTTON_NORTH};
+    case SDLK_M:
+        if (!GrrPort::Grr::VitaMenus::Open()) {
+            return std::nullopt;
+        }
+        return Action{.request = Request::Map};
     case SDLK_DELETE:
         return Action{.request = Request::Desktop};
     case SDLK_PAGEUP:
