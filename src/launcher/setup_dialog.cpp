@@ -139,6 +139,20 @@ enum Control : int {
     IdRightMaxLabel,
     IdRightMax,
     IdRightMaxValue,
+    IdLeftTriggerGroup,
+    IdLeftTriggerMinLabel,
+    IdLeftTriggerMin,
+    IdLeftTriggerMinValue,
+    IdLeftTriggerMaxLabel,
+    IdLeftTriggerMax,
+    IdLeftTriggerMaxValue,
+    IdRightTriggerGroup,
+    IdRightTriggerMinLabel,
+    IdRightTriggerMin,
+    IdRightTriggerMinValue,
+    IdRightTriggerMaxLabel,
+    IdRightTriggerMax,
+    IdRightTriggerMaxValue,
     IdTouchSwipe,
     IdTouchSwipeNote,
     IdKeyBindings,
@@ -221,8 +235,10 @@ struct Slider {
     const wchar_t* text;
     int fallback;
     int top;
+    int high = DeadzoneHigh;
 };
 
+// A stick or a trigger.
 struct Stick {
     int group;
     const wchar_t* text;
@@ -250,9 +266,28 @@ constexpr std::array Sticks{
                   15, 306},
            Slider{IdRightMaxLabel, IdRightMax, IdRightMaxValue, L"Max Deadzone (def:127 max:127)",
                   127, 348}}},
+    Stick{IdLeftTriggerGroup,
+          L"Left Trigger Deadzone",
+          "l2",
+          {18, 402, 290, 510},
+          {Slider{IdLeftTriggerMinLabel, IdLeftTriggerMin, IdLeftTriggerMinValue,
+                  L"Min Deadzone (def:1 max:126)", 1, 420, 126},
+           Slider{IdLeftTriggerMaxLabel, IdLeftTriggerMax, IdLeftTriggerMaxValue,
+                  L"Max Deadzone (def:127 max:127)", 127, 462}}},
+    Stick{IdRightTriggerGroup,
+          L"Right Trigger Deadzone",
+          "r2",
+          {300, 402, 577, 510},
+          {Slider{IdRightTriggerMinLabel, IdRightTriggerMin, IdRightTriggerMinValue,
+                  L"Min Deadzone (def:1 max:126)", 1, 420, 126},
+           Slider{IdRightTriggerMaxLabel, IdRightTriggerMax, IdRightTriggerMaxValue,
+                  L"Max Deadzone (def:127 max:127)", 127, 462}}},
 };
 
-// The minimum and maximum deadzone of each stick.
+// The page scrolls down to it.
+constexpr int ControllerPageBottom = 518;
+
+// The minimum and maximum deadzone of each stick and trigger.
 using Deadzones = std::array<std::array<int, 2>, Sticks.size()>;
 
 // The Mouse && Keyboard tab.
@@ -271,6 +306,9 @@ struct Row {
     const wchar_t* text;
     int top;
 };
+
+// How far a wheel notch or a scroll bar arrow scrolls a page.
+constexpr int RowStep = 29;
 
 // Rows 29 to 30 pixels apart, the original's spacing.
 constexpr std::array Rows{
@@ -1165,12 +1203,23 @@ void Build(HWND window, Dialog& dialog) {
     TabCtrl_AdjustRect(tab, FALSE, &page_area);
     for (size_t i = 0; i < PageCount; ++i) {
         dialog.pages[i] = CreateWindowExW(
-            WS_EX_CONTROLPARENT, PageClass, L"", WS_CHILD | (i == DisplayPage ? WS_VISIBLE : 0),
+            WS_EX_CONTROLPARENT, PageClass, L"",
+            WS_CHILD | (i == DisplayPage ? WS_VISIBLE : 0) | (i == ControllerPage ? WS_VSCROLL : 0),
             page_area.left, page_area.top, page_area.right - page_area.left,
             page_area.bottom - page_area.top, tab, nullptr, instance, nullptr);
     }
     const POINT page_origin{Scaled(dialog, TabArea.left) + page_area.left,
                             Scaled(dialog, TabArea.top) + page_area.top};
+
+    // Sets the page's scroll bar to scroll it down to bottom.
+    const auto set_scroll = [&](HWND page, int bottom) {
+        RECT area{};
+        GetClientRect(page, &area);
+        SCROLLINFO scroll{sizeof(scroll), SIF_RANGE | SIF_PAGE};
+        scroll.nMax = Scaled(dialog, bottom) - page_origin.y - 1;
+        scroll.nPage = static_cast<UINT>(area.bottom);
+        SetScrollInfo(page, SB_VERT, &scroll, FALSE);
+    };
 
     const HWND display_page = dialog.pages[DisplayPage];
     std::vector<HWND> page_order;
@@ -1258,11 +1307,12 @@ void Build(HWND window, Dialog& dialog) {
             const HWND bar = add(
                 TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, slider.bar,
                 {left - SliderOverhang, bar_top, right + SliderOverhang, bar_top + SliderHeight});
-            SendMessageW(bar, TBM_SETRANGE, FALSE, MAKELPARAM(DeadzoneLow, DeadzoneHigh));
+            SendMessageW(bar, TBM_SETRANGE, FALSE, MAKELPARAM(DeadzoneLow, slider.high));
             controller_order.push_back(bar);
         }
     }
     KeepTabOrder(controller_order);
+    set_scroll(controller_page, ControllerPageBottom);
 
     const HWND mouse_page = dialog.pages[MousePage];
     const auto add_mouse = [&](const wchar_t* type, const wchar_t* text, DWORD style, int id,
@@ -1577,10 +1627,57 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     }
 }
 
+// Moves the page's controls up by distance pixels, within its scroll bar's range. Pages without a
+// scroll bar stay.
+void ScrollPage(HWND page, int distance) {
+    SCROLLINFO scroll{sizeof(scroll), SIF_ALL};
+    if (!GetScrollInfo(page, SB_VERT, &scroll)) {
+        return;
+    }
+    const int position = std::clamp(scroll.nPos + distance, scroll.nMin,
+                                    scroll.nMax + 1 - static_cast<int>(scroll.nPage));
+    ScrollWindowEx(page, 0, scroll.nPos - position, nullptr, nullptr, nullptr, nullptr,
+                   SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
+    SetScrollPos(page, SB_VERT, position, TRUE);
+}
+
 // The page sits inside the tab control and hands its controls' messages to the dialog. The
-// shadNet links open in the browser.
+// shadNet links open in the browser. A wheel notch or a scroll bar arrow scrolls a page by a row.
 LRESULT CALLBACK PageProc(HWND page, UINT message, WPARAM wparam, LPARAM lparam) {
+    const int row = MulDiv(RowStep, GetDpiForWindow(page), USER_DEFAULT_SCREEN_DPI);
     switch (message) {
+    case WM_MOUSEWHEEL:
+        ScrollPage(page, -MulDiv(GET_WHEEL_DELTA_WPARAM(wparam), row, WHEEL_DELTA));
+        return 0;
+    case WM_VSCROLL: {
+        SCROLLINFO scroll{sizeof(scroll), SIF_ALL};
+        GetScrollInfo(page, SB_VERT, &scroll);
+        const int page_height = static_cast<int>(scroll.nPage);
+        switch (LOWORD(wparam)) {
+        case SB_LINEUP:
+            ScrollPage(page, -row);
+            break;
+        case SB_LINEDOWN:
+            ScrollPage(page, row);
+            break;
+        case SB_PAGEUP:
+            ScrollPage(page, -page_height);
+            break;
+        case SB_PAGEDOWN:
+            ScrollPage(page, page_height);
+            break;
+        case SB_THUMBTRACK:
+            ScrollPage(page, scroll.nTrackPos - scroll.nPos);
+            break;
+        case SB_TOP:
+            ScrollPage(page, -scroll.nPos);
+            break;
+        case SB_BOTTOM:
+            ScrollPage(page, scroll.nMax);
+            break;
+        }
+        return 0;
+    }
     case WM_COMMAND:
     case WM_HSCROLL:
     case WM_CTLCOLORSTATIC:
