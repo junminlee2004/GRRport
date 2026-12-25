@@ -31,6 +31,7 @@
 #include "input/input_mouse.h"
 #include "input/steam_overlay.h"
 #include "sdl_window.h"
+#include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/screenshot.h"
 #include "video_core/grrport/window.h"
 
@@ -146,7 +147,11 @@ void WindowSDL::WaitEvent() {
         return;
     }
 
+    GrrPort::Grr::MenuMouse::Watch(event);
     if (ImGui::Core::ProcessEvent(&event)) {
+        return;
+    }
+    if (GrrPort::Grr::MenuMouse::Take(event)) {
         return;
     }
 

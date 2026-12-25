@@ -26,12 +26,16 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/loading_tip.h
     ${CMAKE_CURRENT_LIST_DIR}/loose_files.cpp
     ${CMAKE_CURRENT_LIST_DIR}/loose_files.h
+    ${CMAKE_CURRENT_LIST_DIR}/menu_mouse.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/menu_mouse.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
     ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.cpp
     ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.h
     ${CMAKE_CURRENT_LIST_DIR}/particles.cpp
     ${CMAKE_CURRENT_LIST_DIR}/particles.h
+    ${CMAKE_CURRENT_LIST_DIR}/pause_menu.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/pause_menu.h
     ${CMAKE_CURRENT_LIST_DIR}/region.cpp
     ${CMAKE_CURRENT_LIST_DIR}/region.h
     ${CMAKE_CURRENT_LIST_DIR}/renderer.cpp

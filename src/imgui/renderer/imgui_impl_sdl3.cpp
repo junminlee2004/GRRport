@@ -12,6 +12,7 @@
 #include "input/controller.h"
 #include "input/input_handler.h"
 #include "sdl_window.h"
+#include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/imgui_relay.h"
 
 // SDL
@@ -631,8 +632,9 @@ static void UpdateMouseCursor() {
 
     s16 cursorState = EmulatorSettings.GetCursorState();
     ImGuiMouseCursor imgui_cursor = ImGui::GetMouseCursor();
+    // GRRport: the pause menu draws a cursor of its own.
     if (io.MouseDrawCursor || imgui_cursor == ImGuiMouseCursor_None ||
-        cursorState == HideCursorState::Always) {
+        GrrPort::Grr::PauseMenu::Open() || cursorState == HideCursorState::Always) {
         // Hide OS mouse cursor if imgui is drawing it or if it wants no cursor
         SDL_HideCursor();
 

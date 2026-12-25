@@ -23,6 +23,7 @@
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/loading_tip.h"
 #include "video_core/grrport/grr/loose_files.h"
+#include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/mouse_camera.h"
 #include "video_core/grrport/grr/region.h"
 #include "video_core/grrport/grr/scripts.h"
@@ -241,6 +242,8 @@ void Install(VAddr module_base, std::string_view name) {
         Grr::Scripts::Install(module_base, c, StubAreaSize);
     }
     Grr::FieldOfView::Install(module_base, c, StubAreaSize);
+    // It observes the pause menu's update from in front of the other hooks.
+    Grr::MenuMouse::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort

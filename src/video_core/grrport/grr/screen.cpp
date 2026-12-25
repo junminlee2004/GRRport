@@ -19,12 +19,14 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
+#include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/shaders/grr_screen_frag.h"
 #include "video_core/grrport/grr/shaders/grr_screen_mask_frag.h"
 #include "video_core/grrport/grr/shaders/grr_screen_vert.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
+#include "video_core/grrport/window.h"
 
 namespace GrrPort::Grr::Screen {
 
@@ -290,6 +292,8 @@ u32 g_back_buffer = 0;
 u64 g_mask = 0;
 // What the 2D layer shrinks by around the screen's middle, along x and y, to keep its 16:9 shape.
 std::array<float, 2> g_fit{1.0f, 1.0f};
+// The game's screen in pixels, for other threads: its width and its height, 2 bytes each.
+std::atomic<u32> g_shape = 0;
 // How far this frame is with the title: its art came; the page's border came; a button that waits
 // was left out.
 enum class Title { No, Art, Page, Buttons } g_title = Title::No;
@@ -643,6 +647,38 @@ void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
         .scrolled = true,
     };
     AddDraw(draw, call);
+}
+
+// Draws triangles, three corners each, on the game's screen of 960 x 540, over all of it.
+void DrawTriangles(const std::vector<Point>& points) {
+    Scene::Header& header = *g_header;
+    std::vector<std::array<float, 7>> vertices;
+    vertices.reserve(points.size());
+    for (const auto& [at, colour] : points) {
+        vertices.push_back({(at[0] / 480.0f - 1.0f) * g_fit[0], (1.0f - at[1] / 270.0f) * g_fit[1],
+                            0.0f, colour[0], colour[1], colour[2], colour[3]});
+    }
+    const u64 bytes = vertices.size() * sizeof(vertices[0]);
+    if (vertices.empty() || header.screen_draws == header.layout.size.screen_draws ||
+        header.screen_words + bytes / 4 > header.layout.size.screen_words) {
+        return;
+    }
+    // BlendControls' SrcAlpha, 1 - SrcAlpha, which leaves the target's alpha to its own factors.
+    constexpr u8 BlendAlpha = 13;
+    static_assert(BlendControls[BlendAlpha] == 0x61000504);
+    constexpr u32 ColourAt = 3;
+    AddDraw(
+        {
+            .programs = Scene::ScreenVertex2DColor | (Scene::ScreenPixelColour << 8),
+            .vertices = Append(reinterpret_cast<u64>(vertices.data()), bytes),
+            .stride = sizeof(vertices[0]) / 4,
+            .attributes = (NoAttribute << 8) | (ColourAt << 16),
+        },
+        {
+            .count = static_cast<u32>(vertices.size()),
+            .target = Scene::ScreenTargetBack,
+            .blend = BlendAlpha,
+        });
 }
 
 // Draws the page's boxes and the texts on them.
@@ -1402,6 +1438,28 @@ void ShowBoxes(float scroll, std::vector<Box> boxes) {
     g_next_page = {scroll, std::move(boxes), Passes};
 }
 
+std::array<float, 2> FromWindow(float x, float y) {
+    const u32 shape = g_shape.load(std::memory_order_relaxed);
+    const Window::Size window = Window::PixelSize();
+    if (shape == 0 || window.width == 0 || window.height == 0) {
+        return {};
+    }
+    // As the renderer fits the picture into the window (FitPicture), and Begin its layer into that.
+    const float aspect = static_cast<float>(shape >> 16) / static_cast<float>(shape & 0xffff);
+    const float width = static_cast<float>(window.width);
+    const float height = static_cast<float>(window.height);
+    const float wider = width / (height * aspect);
+    const float shown_width = wider > 1.01f ? height * aspect : width;
+    const float shown_height = wider < 1.0f / 1.01f ? width / aspect : height;
+    const float layer = std::min(shown_width / LayoutAspect, shown_height);
+    const float wide = aspect / LayoutAspect;
+    const bool fits = std::abs(wide - 1.0f) >= 0.01f;
+    const float layer_width = fits ? layer * LayoutAspect : shown_width;
+    const float layer_height = fits ? layer : shown_height;
+    return {((x - width / 2) / layer_width + 0.5f) * 960.0f,
+            ((y - height / 2) / layer_height + 0.5f) * 540.0f};
+}
+
 void Begin(u8* slot, Scene::Header& header) {
     const u64 graphics = Read<u64>(g_module_base + Graphics - ImageBase);
     if (graphics == 0) {
@@ -1411,6 +1469,8 @@ void Begin(u8* slot, Scene::Header& header) {
     const u64 colour = graphics + BackBuffers + u64{index} * BackBufferBytes + TargetColour;
     g_back_buffer = Read<u32>(colour);
     header.screen_size = Read<std::array<u16, 2>>(colour + ColourSize);
+    g_shape.store((u32{header.screen_size[0]} << 16) | header.screen_size[1],
+                  std::memory_order_relaxed);
     const float wide = header.screen_size[0] / (header.screen_size[1] * LayoutAspect);
     // The patches' 16:9 sizes come in whole steps of 8 pixels.
     SetFit(std::abs(wide - 1.0f) < 0.01f
@@ -1440,6 +1500,7 @@ void End() {
     if (!g_page_drawn) {
         DrawPage();
     }
+    DrawTriangles(MenuMouse::Cursor());
     g_active = false;
     g_peak_draws = std::max(g_peak_draws, g_header->screen_draws);
     g_peak_words = std::max(g_peak_words, g_header->screen_words);

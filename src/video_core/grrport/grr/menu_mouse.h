@@ -1,0 +1,56 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <cstddef>
+#include <vector>
+
+#include "common/types.h"
+#include "video_core/grrport/grr/screen.h"
+
+namespace Xbyak {
+class CodeGenerator;
+}
+
+union SDL_Event;
+
+// The mouse in the game's pause menu. While the menu is open the mouse is free and moves a cursor
+// of the port's own, drawn over the menu. What it does goes to the menu as the pad's buttons, or
+// to the page that asks for it.
+namespace GrrPort::Grr::MenuMouse {
+
+/// The mouse in one update of the menu, on the game's screen of 960 x 540.
+struct State {
+    float x = 0.0f;
+    float y = 0.0f;
+    bool moved = false;
+    /// The left button went down, or is down.
+    bool pressed = false;
+    bool held = false;
+    /// Notches of the wheel, up is more.
+    float wheel = 0.0f;
+};
+
+/// Game's thread, within an update of the menu: the mouse, still while something else plays.
+const State& Now();
+
+/// Any thread: whether the game has updated the menu lately and it is not closing.
+bool MenuOpen();
+
+/// Main thread, for every event: where the mouse is, and whether the player uses it.
+void Watch(const SDL_Event& event);
+
+/// Main thread: takes the mouse's buttons and its wheel while the menu is open. False for an event
+/// the menu leaves to the bindings.
+bool Take(const SDL_Event& event);
+
+/// Game's render thread, as the 2D pass ends: frees the mouse when the menu has opened and holds it
+/// again once it closes. The cursor's triangles, or none.
+std::vector<Screen::Point> Cursor();
+
+/// When the executable loads, after whatever else hooks the menu's update. Its stubs go to c,
+/// within capacity bytes.
+void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
+
+} // namespace GrrPort::Grr::MenuMouse

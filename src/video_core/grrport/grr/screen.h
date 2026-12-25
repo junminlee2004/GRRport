@@ -38,6 +38,15 @@ struct Box {
 void ShowBoxes(float scroll, std::vector<Box> boxes);
 inline constexpr float OwnTextShift = 3000.0f;
 
+/// A corner of a triangle on the game's screen of 960 x 540, and its colour, not premultiplied.
+struct Point {
+    std::array<float, 2> at;
+    std::array<float, 4> colour;
+};
+
+/// Any thread: where on the game's screen of 960 x 540 a pixel of the window lies.
+std::array<float, 2> FromWindow(float x, float y);
+
 /// Render thread: creates the passes, the set and the pipelines; ring holds the scene ring's slots.
 /// Only with hdr can Record draw over_scene.
 bool Create(const Device& device, Memory& memory, bool hdr);
