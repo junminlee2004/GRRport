@@ -52,7 +52,7 @@ std::string ShadNetClient::ExtractBlob(const std::vector<u8>& p, int pos) {
         return {};
     const u32 len = GetLE32(p.data() + pos);
     pos += 4;
-    if (pos + static_cast<int>(len) > static_cast<int>(p.size()))
+    if (len > p.size() - static_cast<size_t>(pos))
         return {};
     return std::string(reinterpret_cast<const char*>(p.data() + pos), len);
 }
@@ -115,7 +115,8 @@ ShadNetState ShadNetClient::WaitForAuthenticated() {
         if (m_authenticated)
             return ShadNetState::Ok;
     }
-    m_sem_authenticated.acquire();
+    if (!m_sem_authenticated.try_acquire_for(std::chrono::milliseconds(SHAD_CONNECT_TIMEOUT_MS)))
+        return ShadNetState::FailureOther;
     return m_authenticated ? ShadNetState::Ok : m_state.load();
 }
 
