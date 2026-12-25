@@ -310,7 +310,9 @@ struct ScreenCall {
     u32 count;
     u8 target;
     u8 blend;
-    u16 inside;
+    u8 inside;
+    /// Only the rows of the menu's page between its header and its caption show it.
+    bool scrolled;
     u32 queued;
 };
 static_assert(sizeof(ScreenCall) == 12);

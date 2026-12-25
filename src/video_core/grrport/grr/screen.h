@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <vector>
 #include "common/types.h"
@@ -26,9 +27,16 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 void Begin(u8* slot, Scene::Header& header);
 void End();
 
-/// Game's thread: draws a scroll bar at the right of the pause menu's Settings tab over the next 2D
-/// passes, its thumb at a page of count.
-void ShowScrollBar(u32 page, u32 count);
+/// A plain rectangle on the game's screen of 960 x 540: left, top, right, bottom, and its colour.
+struct Box {
+    std::array<float, 4> area;
+    std::array<float, 4> colour;
+};
+
+/// Game's thread, each frame: moves the pause menu's page up by scroll of its 540 rows, below its
+/// header, and draws boxes there, under the texts that are placed OwnTextShift to the left.
+void ShowBoxes(float scroll, std::vector<Box> boxes);
+inline constexpr float OwnTextShift = 3000.0f;
 
 /// Render thread: creates the passes, the set and the pipelines; ring holds the scene ring's slots.
 /// Only with hdr can Record draw over_scene.

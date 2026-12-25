@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -312,9 +313,24 @@ std::array<u32, LostReasons> g_lost{};
 // Of the render thread: draws whose texture the frame's upload had no room for.
 std::atomic<u32> g_waiting = 0;
 
-// The Settings tab's scroll bar: its page, their count and the passes it still shows in, a byte
-// each.
-std::atomic<u32> g_scroll_bar = 0;
+// What ShowBoxes asked for, and the passes it still shows in: they run behind the game's frames, so
+// it outlasts one without a call.
+struct Page {
+    float scroll = 0.0f;
+    std::vector<Box> boxes;
+    u32 passes = 0;
+};
+std::mutex g_page_mutex;
+Page g_next_page;
+// This pass's: the page's own draws come first, then its header's, before which the boxes go and
+// room for the texts on them, whose draws come last.
+Page g_page;
+bool g_page_drawn = false;
+u32 g_text_slot = 0;
+u32 g_text_slots = 0;
+constexpr u32 TextSlots = 160;
+// The rows between the header and the caption.
+constexpr std::array<float, 2> PageRows{83.0f, 490.0f};
 u32 g_peak_draws = 0;
 u32 g_peak_words = 0;
 
@@ -580,6 +596,121 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
     return flat && !covers && !wide;
 }
 
+// Draws a plain rectangle, given on the game's screen of 960 x 540.
+void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
+    Scene::Header& header = *g_header;
+    constexpr u32 Corners = 4;
+    // A position and a colour each, as ComicDemo2DColor_vso reads them.
+    std::array<std::array<float, 7>, Corners> vertices;
+    if (header.screen_draws == header.layout.size.screen_draws ||
+        header.screen_words + sizeof(vertices) / 4 > header.layout.size.screen_words) {
+        return;
+    }
+    for (u32 i = 0; i < Corners; i++) {
+        const float x = box[(i & 1) * 2];
+        const float y = box[(i >> 1) * 2 + 1];
+        vertices[i] = {(x / 480.0f - 1.0f) * g_fit[0],
+                       (1.0f - y / 270.0f) * g_fit[1],
+                       0.0f,
+                       colour[0],
+                       colour[1],
+                       colour[2],
+                       colour[3]};
+    }
+    constexpr u32 ColourAt = 3;
+    const Scene::ScreenDraw draw{
+        .programs =
+            Scene::ScreenVertex2DColor | (Scene::ScreenPixelColour << 8) | Scene::ScreenStrip,
+        .vertices = Append(reinterpret_cast<u64>(vertices.data()), sizeof(vertices)),
+        .stride = sizeof(vertices[0]) / 4,
+        .attributes = (NoAttribute << 8) | (ColourAt << 16),
+    };
+    const Scene::ScreenCall call{
+        .count = 3 * (Corners - 2),
+        .target = Scene::ScreenTargetBack,
+        .blend = Scene::ScreenBlendNone,
+        .scrolled = true,
+    };
+    const u32 n = header.screen_draws++;
+    std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
+    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
+}
+
+// Draws the page's boxes and keeps room for the texts on them.
+void DrawPage() {
+    g_page_drawn = true;
+    for (const Box& box : g_page.boxes) {
+        DrawRectangle(box.area, box.colour);
+    }
+    if (g_page.scroll == 0.0f) {
+        return;
+    }
+    Scene::Header& header = *g_header;
+    g_text_slot = header.screen_draws;
+    g_text_slots = std::min(TextSlots, header.layout.size.screen_draws - header.screen_draws);
+    constexpr Scene::ScreenDraw NoDraw{};
+    constexpr Scene::ScreenCall NoCall{.target = Scene::ScreenTargetBack};
+    for (u32 i = 0; i < g_text_slots; i++) {
+        const u32 n = header.screen_draws++;
+        std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(NoDraw), &NoDraw,
+                    sizeof(NoDraw));
+        std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(NoCall), &NoCall,
+                    sizeof(NoCall));
+    }
+}
+
+enum class Part {
+    Other,
+    // Moves with the page.
+    Scrolled,
+    // One of the port's own texts.
+    Text,
+};
+
+// Moves the constants of a draw of the menu's page, which holds more than fits its rows. The
+// page's border and what lies behind it span the screen and stay; the header starts with the
+// line beside the tab's name.
+Part Scroll(std::array<u8, MaxBlockBytes>& constants, u64 vertex_data, u32 vertices, u32 stride) {
+    std::array<float, 16> m;
+    std::memcpy(m.data(), constants.data(), sizeof(m));
+    std::array<float, 2> low{INFINITY, INFINITY};
+    std::array<float, 2> high{-INFINITY, -INFINITY};
+    for (u32 v = 0; v < vertices; v++) {
+        const auto at = Read<std::array<float, 3>>(vertex_data + u64{v} * stride);
+        const float w = at[0] * m[3] + at[1] * m[7] + at[2] * m[11] + m[15];
+        for (u32 axis = 0; axis < 2; axis++) {
+            const float to =
+                (at[0] * m[axis] + at[1] * m[4 + axis] + at[2] * m[8 + axis] + m[12 + axis]) / w;
+            low[axis] = std::min(low[axis], to);
+            high[axis] = std::max(high[axis], to);
+        }
+    }
+    const float left = (low[0] + 1.0f) * 480.0f;
+    const float right = (high[0] + 1.0f) * 480.0f;
+    const float top = (1.0f - high[1]) * 270.0f;
+    const float bottom = (1.0f - low[1]) * 270.0f;
+    const auto move = [&](float x, float y) {
+        for (u32 row = 0; row < 4; row++) {
+            m[row * 4] += x / 480.0f * m[row * 4 + 3];
+            m[row * 4 + 1] += y / 270.0f * m[row * 4 + 3];
+        }
+        std::memcpy(constants.data(), m.data(), sizeof(m));
+    };
+    if (right < -OwnTextShift / 2) {
+        move(OwnTextShift, 0.0f);
+        return Part::Text;
+    }
+    constexpr std::array<float, 2> HeaderLine{45.0f, 92.0f};
+    if (!g_page_drawn && top >= HeaderLine[0] && bottom <= HeaderLine[1] && right - left > 100.0f) {
+        DrawPage();
+    }
+    if (g_page_drawn || (left <= 0.0f && right >= 960.0f)) {
+        return Part::Other;
+    }
+    move(0.0f, g_page.scroll);
+    return Part::Scrolled;
+}
+
 // Writes the draw the device is making into the slot, or says why it is left out.
 Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     Scene::Header& header = *g_header;
@@ -710,7 +841,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         skin_data = indexed ? skin.base : skin.base + u64{first} * SkinBytes;
         bone_data = bone.base;
     }
-    const Block vertex_block = ReadBlock(vertex_program);
+    Block vertex_block = ReadBlock(vertex_program);
     const Block pixel_block = ReadBlock(pixel_program);
     if (vertex_block.bytes > MaxBlockBytes || pixel_block.bytes > MaxBlockBytes ||
         (vertex_block.bytes != 0 && vertex_block.data == 0) ||
@@ -758,6 +889,20 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     // The comic binds its mask in slot 1 for every Masked program, with or without a texture in 0.
     if ((pixel & Masked) != 0 && (g_mask == 0 || SharpAddress(device, 1) != g_mask)) {
         return LostTexture;
+    }
+
+    Part part = Part::Other;
+    std::array<u8, MaxBlockBytes> moved;
+    if (g_page.scroll != 0.0f && vertex >= Scene::ScreenVertex3DMap1Color && !skinned &&
+        vertex_block.bytes >= 64) {
+        std::memcpy(moved.data(), reinterpret_cast<const void*>(vertex_block.data),
+                    vertex_block.bytes);
+        part = Scroll(moved, vertex_data, vertices, stride);
+        vertex_block.data = reinterpret_cast<u64>(moved.data());
+        if (header.screen_draws == header.layout.size.screen_draws) {
+            header.full |= Scene::FullScreenDraws;
+            return LostRoom;
+        }
     }
 
     const u64 skin_bytes = skinned ? u64{vertices} * SkinBytes : 0;
@@ -820,13 +965,20 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .target = static_cast<u8>(target),
         .blend = static_cast<u8>(blend),
         .inside = inside,
+        .scrolled = part != Part::Other,
         .queued = queued,
     };
     if (queued != 0) {
         header.queued_screen_draws++;
     }
     header.screen_held |= texture == Scene::ScreenTextureHeld;
-    const u32 n = header.screen_draws++;
+    u32 n = header.screen_draws;
+    if (part == Part::Text && g_text_slots != 0) {
+        n = g_text_slot++;
+        g_text_slots--;
+    } else {
+        header.screen_draws++;
+    }
     std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
     std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
     return Kept;
@@ -1251,10 +1403,10 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     return true;
 }
 
-void ShowScrollBar(u32 page, u32 count) {
-    // The passes run behind the game's frames, so it outlasts one without a call.
+void ShowBoxes(float scroll, std::vector<Box> boxes) {
     constexpr u32 Passes = 3;
-    g_scroll_bar.store(page | (count << 8) | (Passes << 16), std::memory_order_relaxed);
+    std::scoped_lock lock{g_page_mutex};
+    g_next_page = {scroll, std::move(boxes), Passes};
 }
 
 void Begin(u8* slot, Scene::Header& header) {
@@ -1277,70 +1429,24 @@ void Begin(u8* slot, Scene::Header& header) {
     g_art.clear();
     g_active = true;
     g_passes++;
-}
-
-// Draws a plain rectangle, given on the game's screen of 960 x 540.
-void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
-    Scene::Header& header = *g_header;
-    constexpr u32 Corners = 4;
-    // A position and a colour each, as ComicDemo2DColor_vso reads them.
-    std::array<std::array<float, 7>, Corners> vertices;
-    if (header.screen_draws == header.layout.size.screen_draws ||
-        header.screen_words + sizeof(vertices) / 4 > header.layout.size.screen_words) {
-        return;
+    g_page_drawn = false;
+    g_text_slots = 0;
+    std::scoped_lock lock{g_page_mutex};
+    if (g_next_page.passes != 0) {
+        g_next_page.passes--;
+        g_page = g_next_page;
+    } else {
+        g_page = {};
     }
-    for (u32 i = 0; i < Corners; i++) {
-        const float x = box[(i & 1) * 2];
-        const float y = box[(i >> 1) * 2 + 1];
-        vertices[i] = {(x / 480.0f - 1.0f) * g_fit[0],
-                       (1.0f - y / 270.0f) * g_fit[1],
-                       0.0f,
-                       colour[0],
-                       colour[1],
-                       colour[2],
-                       colour[3]};
-    }
-    constexpr u32 ColourAt = 3;
-    const Scene::ScreenDraw draw{
-        .programs =
-            Scene::ScreenVertex2DColor | (Scene::ScreenPixelColour << 8) | Scene::ScreenStrip,
-        .vertices = Append(reinterpret_cast<u64>(vertices.data()), sizeof(vertices)),
-        .stride = sizeof(vertices[0]) / 4,
-        .attributes = (NoAttribute << 8) | (ColourAt << 16),
-    };
-    const Scene::ScreenCall call{
-        .count = 3 * (Corners - 2),
-        .target = Scene::ScreenTargetBack,
-        .blend = Scene::ScreenBlendNone,
-    };
-    const u32 n = header.screen_draws++;
-    std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
-    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
-}
-
-void DrawScrollBar() {
-    const u32 bar = g_scroll_bar.load(std::memory_order_relaxed);
-    if (bar >> 16 == 0) {
-        return;
-    }
-    g_scroll_bar.store(bar - (1u << 16), std::memory_order_relaxed);
-    // Beside the tab's three panels, in the ink and the paper of its other controls.
-    constexpr std::array<float, 4> Track{614.0f, 88.0f, 621.0f, 486.0f};
-    constexpr std::array<float, 4> Ink{0.0f, 0.0f, 0.0f, 1.0f};
-    constexpr std::array<float, 4> Paper{0.95f, 0.93f, 0.88f, 1.0f};
-    constexpr float Border = 1.5f;
-    const float top = Track[1] + Border;
-    const float page = (Track[3] - Border - top) / static_cast<float>((bar >> 8) & 0xff);
-    const float at = top + page * static_cast<float>(bar & 0xff);
-    DrawRectangle(Track, Ink);
-    DrawRectangle({Track[0] + Border, at, Track[2] - Border, at + page}, Paper);
 }
 
 void End() {
     if (!g_active) {
         return;
     }
-    DrawScrollBar();
+    if (!g_page_drawn) {
+        DrawPage();
+    }
     g_active = false;
     g_peak_draws = std::max(g_peak_draws, g_header->screen_draws);
     g_peak_words = std::max(g_peak_words, g_header->screen_words);
@@ -1546,6 +1652,10 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
             vk::Rect2D{{static_cast<s32>((size.width - middle.width) / 2),
                         static_cast<s32>((size.height - middle.height) / 2)},
                        middle},
+            vk::Rect2D{{0, static_cast<s32>((size.height - middle.height) / 2 +
+                                            middle.height * PageRows[0] / 540.0f)},
+                       {size.width,
+                        static_cast<u32>(middle.height * (PageRows[1] - PageRows[0]) / 540.0f)}},
         };
         u32 area = 0;
         cmd.setScissor(0, areas[0], dl);
@@ -1571,8 +1681,9 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
                 bound = pipeline;
             }
-            if ((call.inside & header.screen_inside) != area) {
-                area = call.inside & header.screen_inside;
+            const u32 shown = call.scrolled ? 2u : u32{call.inside} & header.screen_inside;
+            if (shown != area) {
+                area = shown;
                 cmd.setScissor(0, areas[area], dl);
             }
             cmd.draw(call.count, 1, 0, i, dl);
