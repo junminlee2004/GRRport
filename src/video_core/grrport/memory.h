@@ -108,8 +108,6 @@ private:
     u64 forced_budget = ~u64{0};
     bool integrated = false;
     bool small_budget = false;
-    /// The largest heap.
-    u32 main_heap = 0;
     Budget device_budget{};
 };
 

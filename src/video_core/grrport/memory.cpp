@@ -29,10 +29,6 @@ namespace GrrPort {
 
 namespace {
 
-// Small blocks keep the memory the allocator holds close to what the renderer uses.
-constexpr u64 BlockSize = 32_MB;
-// Device-local allocations at least this large are logged with the code that made them.
-constexpr u64 LoggedBytes = 8_MB;
 // The allocator makes a block in a heap while the heap's budget has room for it, and a block is
 // at least this large and at least the allocation. Without the room every buffer and image gets
 // device memory of its own, and a driver takes only a few thousand of those.
@@ -42,6 +38,10 @@ constexpr u64 LeastBlockRoom = 16_MB;
 constexpr u64 SmallBudget = 2_GB;
 // The window into device memory the CPU writes, a heap of its own, is at most this large.
 constexpr u64 MaxBarHeap = 512_MB;
+// Small blocks keep the memory the allocator holds close to what the renderer uses.
+constexpr u64 BlockSize = 32_MB;
+// Device-local allocations at least this large are logged with the code that made them.
+constexpr u64 LoggedBytes = 8_MB;
 
 void LogLarge(const std::source_location& where, u64 bytes, std::string_view what) {
     if (bytes < LoggedBytes) {
@@ -135,16 +135,6 @@ bool Memory::Create() {
                  "{} MB of RAM",
                  forced_budget >> 20, installed >> 20);
     }
-    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
-    vmaGetMemoryProperties(allocator, &properties);
-    u64 largest = 0;
-    for (u32 i = 0; i < properties->memoryHeapCount; i++) {
-        const VkMemoryHeap& heap = properties->memoryHeaps[i];
-        if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && heap.size > largest) {
-            largest = heap.size;
-            main_heap = i;
-        }
-    }
     Refresh(0);
     small_budget = !integrated && device_budget.budget <= SmallBudget;
     LOG_INFO(Render_Vulkan, "GRRport memory: {} of a budget of {} MB in use at the start",
@@ -227,6 +217,15 @@ void Memory::Refresh(u64 frame) {
     std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
     vmaGetHeapBudgets(allocator, budgets.data());
     device_budget = {};
+    u32 main_heap = 0;
+    u64 largest = 0;
+    for (u32 i = 0; i < properties->memoryHeapCount; i++) {
+        const VkMemoryHeap& heap = properties->memoryHeaps[i];
+        if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && heap.size > largest) {
+            largest = heap.size;
+            main_heap = i;
+        }
+    }
     const VmaBudget& main = budgets[main_heap];
     for (u32 i = 0; i < properties->memoryHeapCount; i++) {
         const VkMemoryHeap& heap = properties->memoryHeaps[i];
