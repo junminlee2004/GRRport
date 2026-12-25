@@ -841,6 +841,15 @@ void ParseInputConfig(const std::string game_id = "") {
         SetMouseToJoystick(2);
         SetMouseMode(MouseMode::Joystick);
     }
+    // The trophy list's inputs came with an update: the player's own bindings keep theirs.
+    const std::vector<BindingConnection> bound = connections;
+    std::erase_if(connections, [&bound](const BindingConnection& c) {
+        return c.output->button == HOTKEY_TROPHY_LIST &&
+               std::ranges::any_of(bound, [&c](const BindingConnection& other) {
+                   return other.output->button != HOTKEY_TROPHY_LIST &&
+                          std::ranges::equal(other.binding.keys, c.binding.keys);
+               });
+    });
     std::sort(connections.begin(), connections.end());
     for (auto& c : connections) {
         LOG_DEBUG(Input, "Binding: {} : {}", c.output->ToString(), c.binding.ToString());
