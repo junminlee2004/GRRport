@@ -139,6 +139,27 @@ override_controller_color = false, 0, 0, 255
 # mouse_default_mode = off
 )";
 }
+
+// GRRport: a file a crash or a power loss left without text holds zeros or nothing. It is kept
+// beside the new one, which gets the default bindings.
+static void SetDamagedConfigAside(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        return;
+    }
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    if (text.find('\0') == std::string::npos && text.find('=') != std::string::npos) {
+        return;
+    }
+    auto aside = file;
+    aside += ".damaged";
+    std::error_code error;
+    std::filesystem::rename(file, aside, error);
+    LOG_WARNING(Input, "The input config {} is damaged, the default bindings replace it{}",
+                Common::FS::PathToUTF8String(file), error ? ": " + error.message() : "");
+}
+
 std::filesystem::path GetInputConfigFile(const std::string& game_id) {
     // Read configuration file of the game, and if it doesn't exist, generate it from default
     // If that doesn't exist either, generate that from getDefaultConfig() and try again
@@ -152,6 +173,8 @@ std::filesystem::path GetInputConfigFile(const std::string& game_id) {
     if (!std::filesystem::exists(config_dir)) {
         std::filesystem::create_directories(config_dir);
     }
+    SetDamagedConfigAside(default_config_file);
+    SetDamagedConfigAside(config_file);
 
     // Check if the default config exists
     if (!std::filesystem::exists(default_config_file)) {
@@ -457,6 +480,11 @@ void ParseInputConfig(const std::string game_id = "") {
     auto ProcessLine = [&]() -> void {
         lineCount++;
 
+        // Notepad can put a byte order mark before the first line.
+        if (lineCount == 1 && line.starts_with("\xEF\xBB\xBF")) {
+            line.erase(0, 3);
+        }
+
         // Strip the ; and whitespace
         line.erase(std::remove_if(line.begin(), line.end(),
                                   [](unsigned char c) { return std::isspace(c); }),
@@ -503,7 +531,7 @@ void ParseInputConfig(const std::string game_id = "") {
         std::size_t output_colon_pos = output_string.find(':');
         if (output_colon_pos != std::string::npos) {
             auto temp = parseInt(output_string.substr(output_colon_pos + 1));
-            if (!temp) {
+            if (!temp || *temp < 1 || *temp > 4) {
                 LOG_WARNING(Input, "Invalid gamepad ID value at line {}: \"{}\"", lineCount, line);
             } else {
                 output_gamepad_id = *temp;
@@ -658,7 +686,7 @@ void ParseInputConfig(const std::string game_id = "") {
             auto inner_deadzone = parseInt(inner_deadzone_str);
             auto outer_deadzone = parseInt(outer_deadzone_str);
 
-            if (!inner_deadzone || !outer_deadzone) {
+            if (!inner_deadzone || !outer_deadzone || *inner_deadzone >= *outer_deadzone) {
                 LOG_WARNING(Input, "Invalid deadzone values at line {}: \"{}\"", lineCount, line);
                 return;
             }
@@ -717,36 +745,43 @@ void ParseInputConfig(const std::string game_id = "") {
             function && !function->output.empty()) {
             output_string = std::string(function->output);
         }
+        // Hotkeys and functions that only earlier versions had.
+        if ((output_string.starts_with("hotkey_") &&
+             !string_to_hotkey_map.contains(output_string)) ||
+            (output_string.starts_with("gr2_") && !string_to_cbutton_map.contains(output_string))) {
+            LOG_DEBUG(Input, "Nothing is named {} any more, skipping line {}.", output_string,
+                      lineCount);
+            return;
+        }
         InputBinding binding = GetBindingFromString(input_string);
         if (binding.IsEmpty()) {
             LOG_WARNING(Input, "Invalid format at line: {}, data: \"{}\", skipping line.",
                         lineCount, line);
             return;
         }
+        // Null for the names that are inputs only.
+        const auto output_of = [&](const ControllerOutput& wanted) -> ControllerOutput* {
+            auto& outputs = output_arrays[std::clamp(output_gamepad_id - 1, 0, 3)].data;
+            const auto it = std::ranges::find(outputs, wanted);
+            return it != outputs.end() ? &*it : nullptr;
+        };
         BindingConnection connection(InputID(), nullptr);
         auto button_it = string_to_cbutton_map.find(output_string);
         auto hotkey_it = string_to_hotkey_map.find(output_string);
         auto axis_it = string_to_axis_map.find(output_string);
         if (button_it != string_to_cbutton_map.end()) {
-            connection = BindingConnection(
-                binding,
-                &*std::ranges::find(output_arrays[std::clamp(output_gamepad_id - 1, 0, 3)].data,
-                                    ControllerOutput(button_it->second)));
+            connection = BindingConnection(binding, output_of(ControllerOutput(button_it->second)));
         } else if (hotkey_it != string_to_hotkey_map.end()) {
-            connection = BindingConnection(
-                binding,
-                &*std::ranges::find(output_arrays[std::clamp(output_gamepad_id - 1, 0, 3)].data,
-                                    ControllerOutput(hotkey_it->second)));
+            connection = BindingConnection(binding, output_of(ControllerOutput(hotkey_it->second)));
         } else if (axis_it != string_to_axis_map.end()) {
             int value_to_set = binding.keys[2].type == InputType::Axis ? 0 : axis_it->second.value;
             connection = BindingConnection(
                 binding,
-                &*std::ranges::find(output_arrays[std::clamp(output_gamepad_id - 1, 0, 3)].data,
-                                    ControllerOutput(SDL_GAMEPAD_BUTTON_INVALID,
-                                                     axis_it->second.axis,
-                                                     axis_it->second.value >= 0)),
+                output_of(ControllerOutput(SDL_GAMEPAD_BUTTON_INVALID, axis_it->second.axis,
+                                           axis_it->second.value >= 0)),
                 value_to_set);
-        } else {
+        }
+        if (connection.output == nullptr) {
             LOG_WARNING(Input, "Invalid format at line: {}, data: \"{}\", skipping line.",
                         lineCount, line);
             return;
