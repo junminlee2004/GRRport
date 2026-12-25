@@ -280,9 +280,12 @@ void EmulateGyro(GameController* controller, u32 interval) {
 void EmulateTouchpad(GameController* controller, u32 interval) {
     float x, y;
     SDL_MouseButtonFlags mouse_buttons = SDL_GetMouseState(&x, &y);
+    // GRRport: the mouse is in the window's units, which are not pixels on a scaled desktop.
+    int width = 1, height = 1;
+    SDL_GetWindowSize(g_window->GetSDLWindow(), &width, &height);
     controller->SetTouchpadState(0, (mouse_buttons & SDL_BUTTON_LMASK) != 0,
-                                 std::clamp(x / g_window->GetWidth(), 0.0f, 1.0f),
-                                 std::clamp(y / g_window->GetHeight(), 0.0f, 1.0f));
+                                 std::clamp(x / width, 0.0f, 1.0f),
+                                 std::clamp(y / height, 0.0f, 1.0f));
     controller->Button(Libraries::Pad::OrbisPadButtonDataOffset::TouchPad,
                        (mouse_buttons & SDL_BUTTON_RMASK) != 0);
 }
