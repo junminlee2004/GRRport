@@ -11,6 +11,7 @@
 #include <string_view>
 #include <nlohmann/json.hpp>
 
+#include "common/logging/log.h"
 #include "common/path_util.h"
 #include "video_core/grrport/settings.h"
 
