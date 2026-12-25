@@ -80,9 +80,10 @@ Error PS4_SYSV_ABI sceSaveDataDialogOpen(const OrbisSaveDataDialogParam* param) 
     g_result = {};
     g_state = SaveDialogState{*param};
     g_status = Status::RUNNING;
-    g_save_dialog_ui = SaveDialogUi(&g_state, &g_status, &g_result);
-    // The mouse picks the dialog's saves and buttons until it finishes.
+    // The mouse picks the dialog's saves and buttons until it finishes, which it can do as soon as
+    // it is made.
     GrrPort::Window::FreeCursor(true);
+    g_save_dialog_ui = SaveDialogUi(&g_state, &g_status, &g_result);
     return Error::OK;
 }
 

@@ -97,19 +97,17 @@ void SDLCALL ShowOnMainThread(void*) {
     StoreSize(width, height);
 }
 
-// Main thread: the mouse's mode before a prompt freed the cursor, while the cursor is free.
-Input::MouseMode g_freed_mode = Input::MouseMode::Off;
-
 // While the cursor is free, the mouse does not turn the camera.
 void SDLCALL FreeCursorOnMainThread(void*) {
-    g_freed_mode = Input::GetMouseMode();
     Input::SetMouseMode(Input::MouseMode::Off);
     SDL_SetWindowRelativeMouseMode(g_window, false);
 }
 
 void SDLCALL HoldCursorOnMainThread(void*) {
-    Input::SetMouseMode(g_freed_mode);
-    SDL_SetWindowRelativeMouseMode(g_window, !Input::IsTouchpadSwipeEnabled());
+    // The hotkeys may have turned touch pad swipes on or off meanwhile.
+    const bool swipe = Input::IsTouchpadSwipeEnabled();
+    Input::SetMouseMode(swipe ? Input::MouseMode::Off : Input::MouseMode::Joystick);
+    SDL_SetWindowRelativeMouseMode(g_window, !swipe);
 }
 
 } // namespace
