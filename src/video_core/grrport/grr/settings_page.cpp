@@ -605,6 +605,10 @@ std::vector<std::string> Lines(const std::string& text, float width) {
         std::string& line = lines.back();
         if (used + wide > width && !line.empty()) {
             std::string rest;
+            // Japanese, Chinese and Thai have few spaces: they break where the line is full.
+            if (bytes >= 3 && after_space > width / 2) {
+                space = std::string::npos;
+            }
             if (space != std::string::npos) {
                 rest = line.substr(space + 1);
                 line.resize(space);
