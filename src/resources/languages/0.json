@@ -15,6 +15,8 @@
     "HUD Gravity Meter": "HUD 重力ゲージ",
     "HUD Health Bar": "HUD 体力ゲージ",
     "HUD Crosshair": "HUD 照準",
+    "Show Trophy Pop-ups": "トロフィーのポップアップを表示",
+    "Disable F12 Screenshot Popup": "F12スクリーンショットのポップアップを無効にする",
     "Enable Motion Controls": "モーションセンサー操作を有効にする",
     "Swap Gyro Yaw/Roll (Handheld)": "ジャイロのヨー/ロールを入れ替える(携帯機)",
     "Invert Gyro Yaw": "ジャイロのヨーを反転する",

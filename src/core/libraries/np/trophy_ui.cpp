@@ -15,6 +15,7 @@
 #include "common/logging/formatter.h"
 #include "common/path_util.h"
 #include "core/emulator_settings.h"
+#include "core/game_check/game_patches.h"
 #include "core/libraries/np/trophy_ui.h"
 
 CMRC_DECLARE(res);
@@ -299,7 +300,8 @@ void AddTrophyToQueue(const std::filesystem::path& trophyIconPath, const std::st
                       const std::string_view& rarity) {
     std::lock_guard<std::mutex> lock(queueMtx);
 
-    if (EmulatorSettings.IsTrophyPopupDisabled()) {
+    if (EmulatorSettings.IsTrophyPopupDisabled() ||
+        !GrrPort::GamePatches::IsEnabled("Show Trophy Pop-ups", "", true)) {
         return;
     } else if (current_trophy_ui.has_value()) {
         current_trophy_ui.reset();

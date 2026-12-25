@@ -15,6 +15,8 @@
     "HUD Gravity Meter": "HUD มาตรวัดแรงโน้มถ่วง",
     "HUD Health Bar": "HUD แถบพลังชีวิต",
     "HUD Crosshair": "HUD เป้าเล็ง",
+    "Show Trophy Pop-ups": "แสดงป๊อปอัปถ้วยรางวัล",
+    "Disable F12 Screenshot Popup": "ปิดป๊อปอัปภาพหน้าจอ F12",
     "Enable Motion Controls": "เปิดใช้การควบคุมด้วยการเคลื่อนไหว",
     "Swap Gyro Yaw/Roll (Handheld)": "สลับ Yaw/Roll ของไจโร (เครื่องพกพา)",
     "Invert Gyro Yaw": "กลับทิศ Yaw ของไจโร",

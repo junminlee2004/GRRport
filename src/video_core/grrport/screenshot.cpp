@@ -14,6 +14,7 @@
 #include "common/io_file.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "core/game_check/game_patches.h"
 #include "imgui/notifications_layer.h"
 #include "video_core/grrport/screenshot.h"
 
@@ -69,6 +70,9 @@ void Save(std::vector<u8> rgba, u32 width, u32 height) {
         return;
     }
     LOG_INFO(Render_Vulkan, "Saved screenshot: {}", name);
+    if (GamePatches::IsEnabled("Disable F12 Screenshot Popup", "", false)) {
+        return;
+    }
     shadNotifications::QueueNotification("Saved screenshot:\n" + name, 3.0f,
                                          shadNotifications::position::BottomRight, std::move(png));
 }
