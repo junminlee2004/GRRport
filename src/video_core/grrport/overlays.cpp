@@ -91,9 +91,11 @@ LONG __stdcall OpenAdapter(AdapterOpen* open) {
 
 #ifdef _WIN32
 void KeepOverlayOffOtherAdapters(u32 vendor, u32 device) {
-    if (g_open != nullptr || GetModuleHandleW(OverlayModule) == nullptr) {
+    static bool tried = false;
+    if (tried || GetModuleHandleW(OverlayModule) == nullptr) {
         return;
     }
+    tried = true;
     const HMODULE win32u = GetModuleHandleW(L"win32u.dll");
     u8* const call =
         win32u != nullptr
