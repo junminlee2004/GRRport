@@ -3776,7 +3776,7 @@ void Thread::Run() {
         }
         // The game captures a frame once: that one waits until the window, minimised, is back.
         bool drawn = Frame(packet);
-        while (!drawn && header.capture != 0) {
+        while (!drawn && !lost && header.capture != 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             drawn = Frame(packet);
         }
