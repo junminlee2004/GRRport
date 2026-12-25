@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <span>
 #include <string_view>
@@ -38,6 +39,37 @@ constexpr u64 OptionsState = 0x1a8;
 constexpr s32 OptionsLoaded = 2;
 constexpr u32 TouchedBack = 1;
 constexpr u32 TouchedReset = 2;
+// void FUN_005dfbd0(map, bool hides): a frame of the map, for which it adds the speed to the zoom.
+constexpr Hooks::Entry UpdateMap{0x5dfbd0, 6, Hooks::FramePrologue};
+constexpr u64 MapState = 0x144;
+constexpr s32 MapReady = 1;
+// Where pins are close together a touch spreads them in a ring: 0 or 3 without one.
+constexpr u64 MapRing = 0x148;
+constexpr u64 MapAsks = 0x150;
+constexpr u64 MapZoomSpeed = 0x178;
+constexpr u64 MapZoom = 0x17c;
+// 0 for the city, 1 for a part of it, more on the way between them.
+constexpr u64 MapLevel = 0x1c8;
+// void FUN_005d2880(missions, bool hides): a frame of the missions, three columns of cards. A
+// column's scroll counts cards.
+constexpr Hooks::Entry UpdateMissions{0x5d2880, 6, Hooks::FramePrologue};
+constexpr u64 MissionsState = 0x54;
+constexpr s32 MissionsReady = 1;
+constexpr u64 MissionsPlaces = 0xc0;
+constexpr u64 MissionsPlaceBytes = 0x30;
+constexpr u64 MissionsSpeeds = 0x1ac;
+constexpr u64 MissionsOpened = 0x400;
+constexpr u32 MissionsColumns = 3;
+// void FUN_005cb0c0(customize): a frame of the list of powers. Its scroll counts half screens.
+constexpr Hooks::Entry UpdateCustomize{0x5cb0c0, 6, Hooks::FramePrologue};
+constexpr u64 CustomizeShows = 0x60;
+constexpr u64 CustomizeAsks = 0x78;
+constexpr u64 CustomizeRowHeight = 0x1e8;
+constexpr u64 CustomizeSpeed = 0x4b4;
+constexpr u64 CustomizeState = 0x4d8;
+constexpr s32 CustomizeReady = 2;
+// Half of the menus' units across the screen, as wide as 960.
+constexpr float HalfWidth = 4.8f;
 // bool FUN_005a0d00(name): whether the comic of that name is open.
 constexpr u64 IsOpen = 0x5a0d00;
 // 0 for the PS Vita's menus.
@@ -137,6 +169,8 @@ std::atomic<Clock::rep> g_last_frame{0};
 // The first one after the pause menu is gone does it, unless something else is in its way.
 constexpr u32 OpenTries = 120;
 u32 g_open_select = 0;
+// Whether the menus take input, and no question over them.
+bool g_free = false;
 
 template <typename T>
 T Read(u64 at) {
@@ -150,9 +184,13 @@ T Load(u64 address) {
     return Read<T>(g_base + address - Hooks::CodeBase);
 }
 
+template <typename T>
+void Write(u64 at, T value) {
+    std::memcpy(reinterpret_cast<void*>(at), &value, sizeof(value));
+}
+
 void Set(u64 at, u32 bits) {
-    bits |= Read<u32>(at);
-    std::memcpy(reinterpret_cast<void*>(at), &bits, sizeof(bits));
+    Write(at, Read<u32>(at) | bits);
 }
 
 // Where the buttons are that were pressed since the last frame.
@@ -229,6 +267,7 @@ const u8* FindText(std::string_view key, u32 language) {
 }
 
 void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
+    g_free = false;
     if (Load<u8>(MenuStyle) != 0) {
         return;
     }
@@ -237,7 +276,7 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     const bool open = select || pause;
     g_last_frame.store(open ? Clock::now().time_since_epoch().count() : 0,
                        std::memory_order_relaxed);
-    const bool free = open && Load<s32>(Questions) <= 0;
+    const bool free = g_free = open && Load<s32>(Questions) <= 0;
     // The options page may show the port's rows, which take the mouse themselves.
     MenuMouse::Look(free);
     PlaceFinger(free && !SettingsPage::ShowsOwnRows());
@@ -269,6 +308,57 @@ void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
+// The wheel makes the map larger or smaller by some 14% a notch.
+void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
+    const u64 map = registers->rdi;
+    if (!g_free || static_cast<u8>(registers->rsi) != 0 || Read<s32>(map + MapState) != MapReady ||
+        Read<u8>(map + MapAsks) != 0 || Read<u32>(map + MapLevel) > 1) {
+        return;
+    }
+    const s32 ring = Read<s32>(map + MapRing);
+    if (ring == 0 || ring == 3) {
+        const float push = 0.05f * MenuMouse::Now().wheel;
+        Write(map + MapZoomSpeed,
+              Read<float>(map + MapZoomSpeed) + push * Read<float>(map + MapZoom));
+    }
+}
+
+// The speed that moves a list by so far: it falls by a tenth a frame, and the list stands once it
+// is below the least one.
+float ListSpeed(float distance, float least) {
+    return distance == 0.0f ? 0.0f : distance / 9.0f + std::copysign(least, distance);
+}
+
+// The wheel moves the column under the mouse by a card a notch.
+void PS4_SYSV_ABI BeforeMissions(u32, const Hooks::Registers* registers, u64) {
+    const u64 page = registers->rdi;
+    if (!g_free || static_cast<u8>(registers->rsi) != 0 ||
+        Read<s32>(page + MissionsState) != MissionsReady || Read<u64>(page + MissionsOpened) != 0) {
+        return;
+    }
+    const MenuMouse::State& mouse = MenuMouse::Now();
+    const auto away = [&](u32 column) {
+        const float x = Read<float>(page + MissionsPlaces + column * MissionsPlaceBytes);
+        return std::abs(x / HalfWidth - (mouse.x / 480.0f - 1.0f));
+    };
+    u32 nearest = 0;
+    for (u32 column = 1; column < MissionsColumns; ++column) {
+        nearest = away(column) < away(nearest) ? column : nearest;
+    }
+    const u64 speed = page + MissionsSpeeds + nearest * sizeof(float);
+    Write(speed, Read<float>(speed) + ListSpeed(-mouse.wheel, 0.02f));
+}
+
+void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
+    const u64 page = registers->rdi;
+    if (!g_free || Read<s32>(page + CustomizeState) != CustomizeReady ||
+        Read<s32>(page + CustomizeShows) != 1 || Read<u8>(page + CustomizeAsks) != 0) {
+        return;
+    }
+    const float distance = -MenuMouse::Now().wheel * Read<float>(page + CustomizeRowHeight);
+    Write(page + CustomizeSpeed, Read<float>(page + CustomizeSpeed) + ListSpeed(distance, 0.01f));
+}
+
 } // namespace
 
 bool Open() {
@@ -282,7 +372,10 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
     };
     if (!ok(Hooks::ObserveEntry(module_base, UpdateComics, c, capacity, &BeforeComics, 0)) ||
-        !ok(Hooks::ObserveEntry(module_base, UpdateOptions, c, capacity, &BeforeOptions, 0))) {
+        !ok(Hooks::ObserveEntry(module_base, UpdateOptions, c, capacity, &BeforeOptions, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, UpdateMap, c, capacity, &BeforeMap, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, UpdateMissions, c, capacity, &BeforeMissions, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, UpdateCustomize, c, capacity, &BeforeCustomize, 0))) {
         LOG_ERROR(Input, "GRRport: the PS Vita menus are not the expected code");
         return;
     }
