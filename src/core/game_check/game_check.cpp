@@ -16,6 +16,7 @@
 #include "core/file_sys/ifile.h"
 #include "core/game_check/game_check.h"
 #include "core/language/language.h"
+#include "core/loader/elf.h"
 
 CMRC_DECLARE(grrport_patches);
 
@@ -108,6 +109,18 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     }
     if (!(update != nullptr && update->Exists("eboot.bin")) && !game->Exists("eboot.bin")) {
         Tell(Say("No eboot.bin found. Your game files may be corrupted."));
+        return std::nullopt;
+    }
+
+    std::unique_ptr<Core::FileSys::IFile> program =
+        update != nullptr ? update->Open("eboot.bin", Common::FS::FileAccessMode::Read) : nullptr;
+    if (program == nullptr) {
+        program = game->Open("eboot.bin", Common::FS::FileAccessMode::Read);
+    }
+    Core::Loader::Elf elf;
+    elf.Open(std::move(program));
+    if (!elf.IsElfFile()) {
+        Tell(Say("{} cannot be opened. Your game files may be corrupted.", "eboot.bin"));
         return std::nullopt;
     }
 

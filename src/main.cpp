@@ -38,7 +38,7 @@
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
     // Narrow paths are UTF-8, so GRRport runs from a folder of any name.
-    std::setlocale(LC_CTYPE, ".UTF8");
+    std::setlocale(LC_CTYPE, "en_US.UTF8");
     GrrPort::Launcher::AttachTerminal();
     SetConsoleOutputCP(CP_UTF8);
 #endif
