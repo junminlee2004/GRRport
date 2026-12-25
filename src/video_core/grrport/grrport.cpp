@@ -25,6 +25,7 @@
 #include "video_core/grrport/grr/loose_files.h"
 #include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/mouse_camera.h"
+#include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/grr/region.h"
 #include "video_core/grrport/grr/scripts.h"
 #include "video_core/grrport/grr/settings_page.h"
@@ -234,6 +235,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Hud::Install(module_base, c, StubAreaSize);
     Grr::MouseCamera::Install(module_base, c, StubAreaSize);
     Grr::Shake::Install(module_base, c, StubAreaSize);
+    Grr::PauseMenu::Install(module_base, c, StubAreaSize);
     if (Grr::Texts::Install(module_base, c, StubAreaSize)) {
         Grr::LoadingTip::Install(module_base, c, StubAreaSize);
         Grr::SettingsPage::Install(module_base, c, StubAreaSize);
