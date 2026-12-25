@@ -402,13 +402,16 @@ struct Capacities {
 };
 
 /// Where a slot's records lie for its capacities, in bytes from the slot's start: the markers, the
-/// draws, their commands, the frame's constants, the caster draws, the casters' commands (those of
-/// cascade c from caster_commands + c * cascade_commands_bytes), the bone rows, the pixel rows, the
-/// 2D draws, their calls and data, the particle draws and data; and the slot's size.
+/// draws, their commands, the solid draws' commands again, the frame's constants, the caster draws
+/// (the solid ones' matrices alone, then the others' draws from DrawsOfMatrices of their count on),
+/// the casters' commands (those of cascade c from caster_commands + c * cascade_commands_bytes),
+/// the bone rows, the pixel rows, the 2D draws, their calls and data, the particle draws and data;
+/// and the slot's size.
 struct Layout {
     Capacities size;
     u64 draws;
     u64 commands;
+    u64 solid_commands;
     u64 frame;
     u64 caster_draws;
     u64 caster_commands;
@@ -427,11 +430,18 @@ constexpr u64 Align256(u64 value) {
     return (value + 255) & ~255ull;
 }
 
+/// The Draws that count matrices take the room of.
+constexpr u32 DrawsOfMatrices(u32 count) {
+    constexpr u32 MatrixBytes = sizeof(Draw::world_view_proj);
+    return (count * MatrixBytes + sizeof(Draw) - 1) / sizeof(Draw);
+}
+
 constexpr Layout MakeLayout(const Capacities& c) {
     Layout l{.size = c};
     l.draws = Align256(MaxMarkers * sizeof(Marker));
     l.commands = l.draws + u64{c.draws} * sizeof(Draw);
-    l.frame = Align256(l.commands + u64{c.draws} * sizeof(DrawCommand));
+    l.solid_commands = l.commands + u64{c.draws} * sizeof(DrawCommand);
+    l.frame = Align256(l.solid_commands + u64{c.draws} * sizeof(DrawCommand));
     l.caster_draws = l.frame + 1024;
     l.caster_commands = l.caster_draws + u64{c.casters} * sizeof(Draw);
     l.cascade_commands_bytes = u64{c.casters} * sizeof(DrawCommand);
@@ -459,6 +469,16 @@ struct CommandRange {
     u32 first = 0;
     u32 count = 0;
 };
+
+/// A run of solid commands; main when all are of G_BG_Main's plain or PL programs without a normal
+/// map (mesh.frag's MAIN).
+struct SolidRun {
+    CommandRange range;
+    bool main;
+};
+
+/// Runs of solid commands the scene's pass draws without writing depth; more draw as the rest do.
+inline constexpr u32 MaxSolidRuns = 128;
 
 /// What the render thread reads on the CPU, kept in ordinary memory beside the ring slot.
 struct Header {
@@ -504,9 +524,10 @@ struct Header {
     /// Items drawn once with World * ViewProj that are of a mesh class (drawn by FUN_00670750).
     u32 mesh_items = 0;
     /// Items drawn as several instances: all of them, those of another class or whose instance
-    /// records hold no World and World * ViewProj, and the instances whose two do not agree or
-    /// whose World * ViewProj is not one. Items of the classes whose records the capture knows
-    /// from their vertex programs (the glow and leaf classes), however many instances they draw.
+    /// records hold no World and World * ViewProj, and those past their constants' end, or all of
+    /// an item's when its first one's World * ViewProj is not one. Items of the classes whose
+    /// records the capture knows from their vertex programs (the glow and leaf classes), however
+    /// many instances they draw.
     u32 instanced = 0;
     u32 unknown_instances = 0;
     u32 bad_instances = 0;
@@ -525,6 +546,9 @@ struct Header {
     std::array<std::array<float, 4>, MaxCascades> cascade_crops{};
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
+    /// How many of those are of solid casters, whose depth needs their positions alone. These come
+    /// first, and of their instances the slot holds just World, before the others' draws.
+    std::array<u32, MaxCascades> solid_casters{};
     /// The casters' depth bias by their slope (frame packet +0x2a30; FUN_00674b30 sets it times
     /// 16 as the polygon offset's scale, with an offset of 1).
     float caster_slope_bias = 0.0f;
@@ -582,6 +606,15 @@ struct Header {
     /// 0x23), for which FUN_00673a30 calls the same walk again.
     u32 first_distortion_draws = 1;
     u32 scattered_commands = 0;
+    /// The solid commands, background draws whose program cuts no pixel. Their depth goes before
+    /// the colours: from their own commands, those whose back faces are culled from the front on,
+    /// the others from the back. The scene's pass then draws them in their places, by their runs.
+    u32 culled_solids = 0;
+    u32 other_solids = 0;
+    u32 solid_runs = 0;
+    std::array<SolidRun, MaxSolidRuns> solids{};
+    /// The triangles of the queue's draws.
+    u64 queue_triangles = 0;
     /// The anti-aliasing after the composite (FUN_00650cb0) runs: the game's 0x19e832c is 2.
     u32 post_aa = 0;
     /// The frame ends in the game's capture target (frame packet +0x4c70, set by FUN_00468c20 as a

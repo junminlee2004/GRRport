@@ -13,6 +13,7 @@
 
 #include "common/logging/log.h"
 #include "common/thread.h"
+#include "video_core/grrport/grr/cull.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/dof.h"
 #include "video_core/grrport/grr/exposure.h"
@@ -39,6 +40,8 @@
 #include "video_core/grrport/grr/shaders/grr_enemy_vert.h"
 #include "video_core/grrport/grr/shaders/grr_fxaa_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
+#include "video_core/grrport/grr/shaders/grr_mesh_main_frag.h"
+#include "video_core/grrport/grr/shaders/grr_mesh_main_vert.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_split_vert.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
 #include "video_core/grrport/grr/shaders/grr_picture_vert.h"
@@ -50,6 +53,8 @@
 #include "video_core/grrport/grr/shaders/grr_sky_fog_frag.h"
 #include "video_core/grrport/grr/shaders/grr_sky_frag.h"
 #include "video_core/grrport/grr/shaders/grr_sky_vert.h"
+#include "video_core/grrport/grr/shaders/grr_solid_shadow_vert.h"
+#include "video_core/grrport/grr/shaders/grr_solid_vert.h"
 #include "video_core/grrport/grr/ssao.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/imgui_relay.h"
@@ -105,6 +110,7 @@ constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 // finished scene from the anti-aliasing, or the screen's target from the finished scene; the window
 // from the screen's target.
 enum class Pass {
+    Depth,
     Scene,
     Shadow,
     Bloom,
@@ -240,6 +246,8 @@ private:
                     const Constants& constants);
     void DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                       Scene::CommandRange range);
+    // Those of range among the commands at an offset of the ring.
+    void DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range);
     void RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                          const Constants& constants);
     void RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
@@ -295,13 +303,16 @@ private:
     // How many of the frames so far showed it again: no meshes and textures were used or freed.
     u64 repeats = 0;
     Image depth;
-    // The scene's targets and their framebuffer, the pass that draws the scene into them; after
+    // The scene's targets and their framebuffers, the pass that draws the solid draws' depth and
+    // the one that draws the scene into them; after
     // its opaque draws, the pass of the fog over its colour, and the pass over its colour with its
     // depth tested, and their framebuffers; the pass that composites them into the window, and a
     // framebuffer per swapchain image.
     Image scene_colour;
     Image scene_mask;
+    vk::Framebuffer depth_framebuffer;
     vk::Framebuffer scene_framebuffer;
+    vk::RenderPass depth_pass;
     vk::RenderPass render_pass;
     vk::RenderPass fog_pass;
     vk::Framebuffer fog_framebuffer;
@@ -396,8 +407,11 @@ private:
     vk::Pipeline split_meshes;
     // The clouds, blended over after the sky (Scene::Header).
     vk::Pipeline clouds;
-    // The occluders (Scene::Header::occluders), into depth alone.
-    vk::Pipeline occluders;
+    // The solid draws (Scene::Header::solids): the depth of those culled and of the others, among
+    // them the occluders (Scene::Header::occluders), then their colours, tested against it.
+    std::array<vk::Pipeline, 2> solid_depths{};
+    vk::Pipeline solids;
+    vk::Pipeline main_solids;
     // The enemies' bodies (Scene::Header::enemies): with a geometry stage where the device has
     // one, which splits their triangles as the game's does. Their contour shells
     // (Scene::Header::enemy_contours) with the same programs, the front faces culled.
@@ -423,7 +437,9 @@ private:
     // (EffectPipeline).
     std::array<vk::Pipeline, ListPipelines> effects{};
     std::array<vk::Pipeline, ListPipelines> late_effects{};
+    // The shadow casters, those a texture may cut or a skin bends and the solid ones.
     vk::Pipeline shadows;
+    vk::Pipeline solid_shadows;
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
     Image shadow_map;
@@ -488,11 +504,14 @@ bool Thread::CreateRenderPass() {
             .finalLayout = final_layout,
         };
     };
-    const std::array attachments{
+    std::array attachments{
         target(SceneFormat, vk::ImageLayout::eColorAttachmentOptimal),
         target(MaskFormat, vk::ImageLayout::eShaderReadOnlyOptimal),
         target(DepthFormat, vk::ImageLayout::eDepthStencilReadOnlyOptimal),
     };
+    const vk::AttachmentDescription depth_attachment = attachments[2];
+    attachments[2].loadOp = vk::AttachmentLoadOp::eLoad;
+    attachments[2].initialLayout = depth_attachment.finalLayout;
     const std::array colours{
         vk::AttachmentReference{
             .attachment = 0,
@@ -554,6 +573,29 @@ bool Thread::CreateRenderPass() {
         },
         nullptr, d.dispatch);
     render_pass = pass;
+
+    // Before it the solid draws' depth, which the culling's shaders read too.
+    const vk::AttachmentReference first_depth{
+        .attachment = 0,
+        .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+    };
+    const vk::SubpassDescription depth_subpass{
+        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
+        .pDepthStencilAttachment = &first_depth,
+    };
+    std::array depth_dependencies = dependencies;
+    depth_dependencies[1].dstStageMask |= vk::PipelineStageFlagBits::eComputeShader;
+    const auto [depth_result, first_pass] = d.device.createRenderPass(
+        {
+            .attachmentCount = 1,
+            .pAttachments = &depth_attachment,
+            .subpassCount = 1,
+            .pSubpasses = &depth_subpass,
+            .dependencyCount = static_cast<u32>(depth_dependencies.size()),
+            .pDependencies = depth_dependencies.data(),
+        },
+        nullptr, d.dispatch);
+    depth_pass = first_pass;
 
     // The fog over the scene after its opaque draws: its colour, kept for the pass after. Its depth
     // is read by the shaders alone: as an attachment, the store would write it while they read it.
@@ -754,10 +796,11 @@ bool Thread::CreateRenderPass() {
         },
         nullptr, d.dispatch);
     post_pass = post_render_pass;
-    return result == vk::Result::eSuccess && fog_result == vk::Result::eSuccess &&
-           overlay_result == vk::Result::eSuccess && window_result == vk::Result::eSuccess &&
-           post_result == vk::Result::eSuccess && overlay_first_pass && overlay_second_pass &&
-           overlay_resume_pass && stone_pass && late_pass;
+    return result == vk::Result::eSuccess && depth_result == vk::Result::eSuccess &&
+           fog_result == vk::Result::eSuccess && overlay_result == vk::Result::eSuccess &&
+           window_result == vk::Result::eSuccess && post_result == vk::Result::eSuccess &&
+           overlay_first_pass && overlay_second_pass && overlay_resume_pass && stone_pass &&
+           late_pass;
 }
 
 // A pass that draws one target of the bloom's format, cleared, kept from the frames before (load,
@@ -829,7 +872,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                     std::span<const u32> geometry_code) {
     const auto& dl = d.dispatch;
     const vk::ShaderModule vertex = CreateModule(d, vertex_code);
-    const vk::ShaderModule fragment = CreateModule(d, fragment_code);
+    // Without a fragment stage a pipeline writes depth alone.
+    const vk::ShaderModule fragment =
+        fragment_code.empty() ? vk::ShaderModule{} : CreateModule(d, fragment_code);
     const vk::ShaderModule geometry =
         geometry_code.empty() ? vk::ShaderModule{} : CreateModule(d, geometry_code);
     const BuildNote note{vertex, fragment, geometry};
@@ -856,6 +901,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const bool shadow = target == Pass::Shadow;
     // The scene's pass, its colour, mask and depth; the fog's pass, its colour; the pass over it,
     // its colour and depth read only; the sky pass's full-screen draws in the last two.
+    const bool depth_only = target == Pass::Depth;
     const bool scene = target == Pass::Scene;
     const bool fog = target == Pass::SkyFog || target == Pass::SkyContour;
     const bool overlay = target == Pass::SkyBehind || target == Pass::Over;
@@ -914,7 +960,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                                                                      : write_all;
     const std::array blends{first, scene ? first : write_none};
     const vk::PipelineColorBlendStateCreateInfo blend_state{
-        .attachmentCount = shadow ? 0u : (scene ? 2u : 1u),
+        .attachmentCount = shadow || depth_only ? 0u : (scene ? 2u : 1u),
         .pAttachments = blends.data(),
     };
     const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor,
@@ -924,7 +970,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .pDynamicStates = dynamic.data(),
     };
     const vk::GraphicsPipelineCreateInfo info{
-        .stageCount = geometry ? 3u : 2u,
+        .stageCount = geometry   ? 3u
+                      : fragment ? 2u
+                                 : 1u,
         .pStages = stages.data(),
         .pVertexInputState = &vertex_input,
         .pInputAssemblyState = &assembly,
@@ -940,6 +988,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                   : sky ? sky_layout
                         : layout,
         .renderPass = shadow                      ? shadow_pass
+                      : depth_only                ? depth_pass
                       : scene                     ? render_pass
                       : fog                       ? fog_pass
                       : overlay                   ? overlay_pass
@@ -1008,18 +1057,24 @@ bool Thread::CreatePipelines() {
     lines = CreatePipeline(GRR_DEBUG_VERT, GRR_DEBUG_FRAG, marker_input,
                            vk::PrimitiveTopology::eLineList);
 
-    // The vertices from the mesh buffer, the draws per instance from the scene ring: each
-    // indirect command's first instance is its first draw's index.
+    // The vertices' positions and their other attributes from the mesh buffer, the draws per
+    // instance from the scene ring: each indirect command's first instance is its first draw's
+    // index.
     const std::array mesh_bindings{
         vk::VertexInputBindingDescription{
             .binding = 0,
-            .stride = sizeof(Meshes::Vertex),
+            .stride = sizeof(Meshes::Position),
             .inputRate = vk::VertexInputRate::eVertex,
         },
         vk::VertexInputBindingDescription{
             .binding = 1,
             .stride = sizeof(Scene::Draw),
             .inputRate = vk::VertexInputRate::eInstance,
+        },
+        vk::VertexInputBindingDescription{
+            .binding = 2,
+            .stride = sizeof(Meshes::Vertex),
+            .inputRate = vk::VertexInputRate::eVertex,
         },
     };
     // The position and texture coordinates; World * ViewProj as four rows, then the category, the
@@ -1053,19 +1108,19 @@ bool Thread::CreatePipelines() {
         // Both texture coordinates in one attribute: a device has 16 locations for certain.
         vk::VertexInputAttributeDescription{
             .location = 6,
-            .binding = 0,
+            .binding = 2,
             .format = vk::Format::eR32G32B32A32Sfloat,
             .offset = offsetof(Meshes::Vertex, texcoord),
         },
         vk::VertexInputAttributeDescription{
             .location = 7,
-            .binding = 0,
+            .binding = 2,
             .format = vk::Format::eR8G8B8A8Uint,
             .offset = offsetof(Meshes::Vertex, bones),
         },
         vk::VertexInputAttributeDescription{
             .location = 8,
-            .binding = 0,
+            .binding = 2,
             .format = vk::Format::eR32G32B32A32Sfloat,
             .offset = offsetof(Meshes::Vertex, weights),
         },
@@ -1083,7 +1138,7 @@ bool Thread::CreatePipelines() {
         },
         vk::VertexInputAttributeDescription{
             .location = 11,
-            .binding = 0,
+            .binding = 2,
             .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, normal),
         },
@@ -1095,19 +1150,19 @@ bool Thread::CreatePipelines() {
         },
         vk::VertexInputAttributeDescription{
             .location = 13,
-            .binding = 0,
+            .binding = 2,
             .format = vk::Format::eR8G8B8A8Unorm,
             .offset = offsetof(Meshes::Vertex, colour),
         },
         vk::VertexInputAttributeDescription{
             .location = 14,
-            .binding = 0,
+            .binding = 2,
             .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, tangent),
         },
         vk::VertexInputAttributeDescription{
             .location = 15,
-            .binding = 0,
+            .binding = 2,
             .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, binormal),
         },
@@ -1120,6 +1175,13 @@ bool Thread::CreatePipelines() {
         .vertexAttributeDescriptionCount = static_cast<u32>(mesh_attributes.size()),
         .pVertexAttributeDescriptions = mesh_attributes.data(),
     };
+    // A solid draw's depth (solid.vert) reads the position and the matrix, the first five.
+    const vk::PipelineVertexInputStateCreateInfo solid_input{
+        .vertexBindingDescriptionCount = 2,
+        .pVertexBindingDescriptions = mesh_bindings.data(),
+        .vertexAttributeDescriptionCount = 5,
+        .pVertexAttributeDescriptions = mesh_attributes.data(),
+    };
     meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList);
     split_meshes = d.geometry_shaders
@@ -1130,9 +1192,27 @@ bool Thread::CreatePipelines() {
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
-    const PipelineStates occluder_states{.depth_test = true, .depth_write = true};
-    occluders = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                               vk::PrimitiveTopology::eTriangleList, Pass::Scene, &occluder_states);
+    PipelineStates solid_states{.depth_test = true, .depth_write = true};
+    solid_depths[1] =
+        CreatePipeline(GRR_SOLID_VERT, {}, solid_input, vk::PrimitiveTopology::eTriangleList,
+                       Pass::Depth, &solid_states);
+    solid_states.cull = vk::CullModeFlagBits::eBack;
+    solid_depths[0] =
+        CreatePipeline(GRR_SOLID_VERT, {}, solid_input, vk::PrimitiveTopology::eTriangleList,
+                       Pass::Depth, &solid_states);
+    const PipelineStates solid_colour_states{
+        .blend = {.colorWriteMask =
+                      vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                      vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA},
+        .depth_test = true,
+        .depth_write = false,
+    };
+    solids =
+        CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                       vk::PrimitiveTopology::eTriangleList, Pass::Scene, &solid_colour_states);
+    main_solids =
+        CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_FRAG, mesh_input,
+                       vk::PrimitiveTopology::eTriangleList, Pass::Scene, &solid_colour_states);
     // The casters read World where the meshes read World * ViewProj. The shadow pass culls their
     // back faces (FUN_00674b30: cull value 2 with the game's HiRes shadows, 0x19e82c1, on unless
     // it starts with -lowresshadows), as the scene pass's cull value 2 does.
@@ -1143,7 +1223,16 @@ bool Thread::CreatePipelines() {
     };
     shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
-    if (!lines || !meshes || !split_meshes || !clouds || !occluders || !shadows || !CreateBloom() ||
+    // Of a solid caster the slot holds World alone.
+    auto caster_bindings = mesh_bindings;
+    caster_bindings[1].stride = sizeof(Scene::Draw::world_view_proj);
+    auto caster_input = solid_input;
+    caster_input.pVertexBindingDescriptions = caster_bindings.data();
+    solid_shadows =
+        CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, caster_input,
+                       vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
+    if (!lines || !meshes || !split_meshes || !clouds || !solid_depths[0] || !solid_depths[1] ||
+        !solids || !main_solids || !shadows || !solid_shadows || !CreateBloom() ||
         !CreateComposite() || !CreateSky()) {
         return false;
     }
@@ -1870,8 +1959,9 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     };
     const vk::Rect2D area{.extent = {ShadowSize, ShadowSize}};
     const Scene::Layout& where = header.layout;
-    const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
-    const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + where.caster_draws};
+    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
+    const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.caster_draws,
+                                                Meshes::AttributesOffset()};
     const std::array sets{Textures::Set(), frame_set};
     const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
                                            static_cast<u32>(packet.offset + where.bones),
@@ -1891,7 +1981,6 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 .pClearValues = &clear,
             },
             vk::SubpassContents::eInline, dl);
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, area, dl);
         // The game's polygon offset: an offset of 1 and the frame's scale by the slope.
@@ -1903,9 +1992,13 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         const Constants constants{.matrix = header.light_view_proj, .eye = header.cascade_crops[c]};
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
                           &constants, dl);
-        cmd.drawIndexedIndirect(
-            ring.buffer, packet.offset + where.caster_commands + c * where.cascade_commands_bytes,
-            header.cascade_commands[c], sizeof(Scene::DrawCommand), dl);
+        const u32 solid = header.solid_casters[c];
+        const u64 commands =
+            packet.offset + where.caster_commands + c * where.cascade_commands_bytes;
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_shadows, dl);
+        DrawIndirect(cmd, commands, {0, solid});
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
+        DrawIndirect(cmd, commands, {solid, header.cascade_commands[c] - solid});
         cmd.endRenderPass(dl);
     }
 }
@@ -2002,7 +2095,8 @@ bool Thread::CreateTargets() {
     }
     Exposure::SetSource(bloom.view);
     post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
-    if (!post_target.image || !Ssao::CreateTargets(extent, depth.view) ||
+    if (!post_target.image || !Cull::CreateTargets(extent, depth.view) ||
+        !Ssao::CreateTargets(extent, depth.view) ||
         !Dof::CreateTargets(extent, depth.view, scene_colour.view)) {
         return false;
     }
@@ -2147,6 +2241,18 @@ bool Thread::CreateTargets() {
     };
     d.device.updateDescriptorSets(frame_writes, {}, d.dispatch);
     Particles::BindCopy(scene_copy.view);
+    depth_framebuffer = d.device
+                            .createFramebuffer(
+                                {
+                                    .renderPass = depth_pass,
+                                    .attachmentCount = 1,
+                                    .pAttachments = &depth.view,
+                                    .width = extent.width,
+                                    .height = extent.height,
+                                    .layers = 1,
+                                },
+                                nullptr, d.dispatch)
+                            .value;
     const std::array views{scene_colour.view, scene_mask.view, depth.view};
     scene_framebuffer = d.device
                             .createFramebuffer(
@@ -2264,7 +2370,8 @@ bool Thread::CreateTargets() {
         },
     };
     d.device.updateDescriptorSets(writes, {}, d.dispatch);
-    return scene_framebuffer && fog_framebuffer && overlay_framebuffer && sky_framebuffer;
+    return depth_framebuffer && scene_framebuffer && fog_framebuffer && overlay_framebuffer &&
+           sky_framebuffer;
 }
 
 bool Thread::Init() {
@@ -2299,10 +2406,10 @@ bool Thread::Init() {
         return false;
     }
     // Every pipeline is built before the first frame.
-    if (!CreateRenderPass() || !Ssao::Create(d, *memory, fog_pass) ||
-        !Dof::Create(d, *memory, overlay_pass) || !Particles::Create(d, overlay_pass) ||
-        !ImGuiRelay::StartGrr(d, *memory, composite_pass) || !CreatePipelines() ||
-        !CreateTargets()) {
+    if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
+        !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
+        !Particles::Create(d, overlay_pass) || !ImGuiRelay::StartGrr(d, *memory, composite_pass) ||
+        !CreatePipelines() || !CreateTargets()) {
         return false;
     }
     pool = d.device
@@ -2476,13 +2583,14 @@ void Thread::RecordDelay(vk::CommandBuffer cmd, u32 iterations) {
 
 void Thread::DestroyTargets() {
     for (vk::Framebuffer* const framebuffer :
-         {&scene_framebuffer, &fog_framebuffer, &overlay_framebuffer, &late_framebuffer,
-          &sky_framebuffer, &post_framebuffer, &finished_framebuffer, &screen_framebuffer,
-          &screen_load_framebuffer, &bloom_framebuffers[0], &bloom_framebuffers[1],
-          &bloom_framebuffers[2]}) {
+         {&depth_framebuffer, &scene_framebuffer, &fog_framebuffer, &overlay_framebuffer,
+          &late_framebuffer, &sky_framebuffer, &post_framebuffer, &finished_framebuffer,
+          &screen_framebuffer, &screen_load_framebuffer, &bloom_framebuffers[0],
+          &bloom_framebuffers[1], &bloom_framebuffers[2]}) {
         d.device.destroyFramebuffer(*framebuffer, nullptr, d.dispatch);
         *framebuffer = nullptr;
     }
+    Cull::DestroyTargets();
     Ssao::DestroyTargets();
     Dof::DestroyTargets();
     memory->Destroy(depth);
@@ -2580,8 +2688,9 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                                            static_cast<u32>(packet.offset + where.pixels),
                                            static_cast<u32>(packet.offset + where.draws)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets, dl);
-    const std::array buffers{Meshes::VertexBuffer(), ring.buffer};
-    const std::array<vk::DeviceSize, 2> offsets{0, packet.offset + where.draws};
+    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
+    const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.draws,
+                                                Meshes::AttributesOffset()};
     cmd.bindVertexBuffers(0, buffers, offsets, dl);
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
     cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants), &constants,
@@ -2590,10 +2699,12 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
 
 void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                           Scene::CommandRange range) {
+    DrawIndirect(cmd, packet.offset + packet.header->layout.commands, range);
+}
+
+void Thread::DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range) {
     if (range.count != 0) {
-        cmd.drawIndexedIndirect(ring.buffer,
-                                packet.offset + packet.header->layout.commands +
-                                    range.first * sizeof(Scene::DrawCommand),
+        cmd.drawIndexedIndirect(ring.buffer, commands + range.first * sizeof(Scene::DrawCommand),
                                 range.count, sizeof(Scene::DrawCommand), d.dispatch);
     }
 }
@@ -2908,22 +3019,6 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     if (!sky_cleared) {
         RecordSkyTarget(cmd, packet, constants);
     }
-    // The game's clear colour, alpha 0 as its clear pass writes; no character.
-    const std::array clear{
-        vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{
-            header.clear_colour[0], header.clear_colour[1], header.clear_colour[2], 0.0f}}},
-        vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{}}},
-        vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}},
-    };
-    cmd.beginRenderPass(
-        {
-            .renderPass = render_pass,
-            .framebuffer = scene_framebuffer,
-            .renderArea = {.extent = extent},
-            .clearValueCount = static_cast<u32>(clear.size()),
-            .pClearValues = clear.data(),
-        },
-        vk::SubpassContents::eInline, dl);
     // A viewport of negative height puts clip space's +y at the top, as the game's projection
     // expects.
     const vk::Viewport viewport{
@@ -2932,18 +3027,48 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         .height = -static_cast<float>(extent.height),
         .minDepth = 1.0f,
     };
-    cmd.setViewport(0, viewport, dl);
-    cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
+    const auto begin = [&](vk::RenderPass pass, vk::Framebuffer framebuffer,
+                           std::span<const vk::ClearValue> clear) {
+        cmd.beginRenderPass(
+            {
+                .renderPass = pass,
+                .framebuffer = framebuffer,
+                .renderArea = {.extent = extent},
+                .clearValueCount = static_cast<u32>(clear.size()),
+                .pClearValues = clear.data(),
+            },
+            vk::SubpassContents::eInline, dl);
+        cmd.setViewport(0, viewport, dl);
+        cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
+    };
+    const std::array clear_depth{
+        vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}}};
+    begin(depth_pass, depth_framebuffer, clear_depth);
+    const Scene::CommandRange occluder_commands = Within(header, header.occluders);
+    if (header.commands != 0) {
+        BindMeshes(cmd, packet, constants);
+        // The occluders first (FUN_00673c90), into depth alone; then the solid draws' depth, so
+        // that only the pixels in front take their colours.
+        const u64 solid_commands = packet.offset + header.layout.solid_commands;
+        const u32 first_other = header.layout.size.draws - header.other_solids;
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[1], dl);
+        DrawCommands(cmd, packet, occluder_commands);
+        DrawIndirect(cmd, solid_commands, {first_other, header.other_solids});
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[0], dl);
+        DrawIndirect(cmd, solid_commands, {0, header.culled_solids});
+    }
+    cmd.endRenderPass(dl);
+    Cull::Record(cmd, slot_index, header, ring.buffer, packet.offset);
+    // The game's clear colour, alpha 0 as its clear pass writes; no character.
+    const std::array clear{
+        vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{
+            header.clear_colour[0], header.clear_colour[1], header.clear_colour[2], 0.0f}}},
+        vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{}}},
+    };
+    begin(render_pass, scene_framebuffer, clear);
     if (header.commands != 0) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
         BindMeshes(cmd, packet, constants);
-        // The occluders first (FUN_00673c90), into depth alone.
-        const Scene::CommandRange occluder_commands = Within(header, header.occluders);
-        if (occluder_commands.count != 0) {
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, occluders, dl);
-            DrawCommands(cmd, packet, occluder_commands);
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
-        }
         // The commands in order but the sky's, the clouds' and the distortion items', which passes
         // of their own draw.
         struct Apart {
@@ -2951,7 +3076,8 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        std::array<Apart, 15 + Distortions * Scene::EffectDepthModes> apart{{
+        constexpr size_t Others = 15 + Distortions * Scene::EffectDepthModes;
+        std::array<Apart, Others + Scene::MaxSolidRuns> apart{{
             {occluder_commands, {}},
             {Within(header, header.stones), {}},
             {Within(header, header.sky), {}},
@@ -2973,6 +3099,10 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};
             }
+        }
+        for (u32 i = 0; i < header.solid_runs; i++) {
+            const Scene::SolidRun& run = header.solids[i];
+            apart[next_apart++] = {Within(header, run.range), run.main ? main_solids : solids};
         }
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
         u32 next = 0;

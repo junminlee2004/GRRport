@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -16,6 +17,7 @@
 #include <vector>
 #include <fmt/format.h>
 
+#include "common/alignment.h"
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/meshes.h"
 #include "video_core/grrport/grr/scene_ring.h"
@@ -60,7 +62,6 @@ constexpr u64 MeshSkin = 0x178;
 constexpr u64 SkinBinding = 0x48;
 constexpr u32 WeightSlot = 1;
 constexpr u32 BoneSlot = 7;
-constexpr u64 MeshSerial = 0x170;
 constexpr u64 MeshIndex32 = 0x174;
 // A buffer record: the address, then the size in bytes.
 constexpr u64 RecordBytes = 0x8;
@@ -117,7 +118,11 @@ constexpr u32 Chunks = 1u << 19;
 // The upload budget of one frame; a mesh larger than it is staged alone in a staging buffer grown
 // to its size.
 constexpr u64 StagingBytes = 32_MB;
+// The pools hold a multiple of this many units, so that a cache line's first vertex starts it.
+constexpr u64 PoolUnits = 64;
 constexpr u32 LoggedRejects = 6;
+// The positions before a mesh's own: the least and the most of those its lists draw (cull.comp).
+constexpr u32 BoxVertices = 2;
 
 template <typename T>
 T Read(u64 address) {
@@ -354,6 +359,8 @@ struct Pool {
     vk::BufferUsageFlags usage;
     u64 unit_bytes;
     u64 alignment;
+    // The part of a unit that lies apart: the buffer holds every unit's, then the rest of each.
+    u64 head_bytes = 0;
     Buffer buffer;
     std::vector<Region> regions;
     u64 units = 0;
@@ -380,7 +387,10 @@ struct Retiring {
 };
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
-Pool g_vertices{"vertex", vk::BufferUsageFlagBits::eVertexBuffer, sizeof(Vertex), 1};
+constexpr u64 VertexSize = sizeof(Position) + sizeof(Vertex);
+Pool g_vertices{"vertex",
+                vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eStorageBuffer,
+                VertexSize, 1, sizeof(Position)};
 Pool g_indices{"index", vk::BufferUsageFlagBits::eIndexBuffer, 1, 4};
 // The device's largest buffer, and largest single allocation.
 u64 g_max_buffer_bytes = 0;
@@ -467,7 +477,7 @@ void DropNowhere(u64 mesh, const Skin& skin, std::span<u32> indices) {
 // Copies the positions and indices of the mesh the game just built into a job.
 void Register(u64 mesh) {
     const u64 index_record = Read<u64>(mesh + MeshIndexBuffer);
-    const u32 serial = Read<u32>(mesh + MeshSerial);
+    const u32 serial = Read<u32>(mesh + SerialOffset);
     const bool wide = Read<u32>(mesh + MeshIndex32) != 0;
     if (index_record == 0 || serial == 0 || (Read<u32>(mesh + MeshVertexSlots) & 1) == 0) {
         std::scoped_lock lock{g_mutex};
@@ -502,10 +512,10 @@ void Register(u64 mesh) {
     }
     Job job{
         .serial = serial,
-        .vertices = position.records,
+        .vertices = BoxVertices + position.records,
         .indices = indices,
-        .data = std::vector<u8>(u64{position.records} * sizeof(Vertex) + u64{indices} * 4),
     };
+    job.data.resize(job.vertices * VertexSize + u64{indices} * 4);
     const bool has_texcoord = ((vertex_slots >> TexcoordSlot) & 1) != 0 &&
                               TexcoordFormat(texcoord) && texcoord.records >= position.records;
     const float scale = TexcoordScale(mesh, TexcoordSlot);
@@ -530,10 +540,11 @@ void Register(u64 mesh) {
     bool skinned = has_skin && SkinFormat(skin);
     // Vertices whose skin names no bone; the mesh keeps its skin unless a drawn index names one.
     std::vector<u8> no_skin(skinned ? position.records : 0, 0);
-    u8* out = job.data.data();
+    auto* const positions = reinterpret_cast<Position*>(job.data.data());
+    u8* out = job.data.data() + job.vertices * sizeof(Position) + BoxVertices * sizeof(Vertex);
     for (u32 v = 0; v < position.records; v++) {
+        positions[BoxVertices + v] = ReadPosition(position, v);
         Vertex vertex{
-            .position = ReadPosition(position, v),
             .texcoord = has_texcoord ? ReadTexcoord(texcoord, v, scale) : std::array<float, 2>{},
             .normal = has_normal ? ReadNormal(normal, v) : std::array<u16, 4>{},
             .colour = has_colour ? Read<std::array<u8, 4>>(colour.base + u64{v} * colour.stride)
@@ -553,6 +564,8 @@ void Register(u64 mesh) {
     }
     u32 bad = 0;
     u32 padding = 0;
+    constexpr float Far = std::numeric_limits<float>::max();
+    std::array<Position, BoxVertices> box{Position{Far, Far, Far}, Position{-Far, -Far, -Far}};
     for (u32 i = 0; i < indices; i++) {
         u32 index =
             wide ? Read<u32>(index_address + i * 4ull) : Read<u16>(index_address + i * 2ull);
@@ -563,9 +576,14 @@ void Register(u64 mesh) {
         }
         // A buffer's last records may be padding that no draw reads, its skin anything.
         skinned &= no_skin.empty() || drawn[i] == 0 || no_skin[index] == 0;
+        for (u32 k = 0; k < 3 && drawn[i] != 0; k++) {
+            box[0][k] = std::min(box[0][k], positions[BoxVertices + index][k]);
+            box[1][k] = std::max(box[1][k], positions[BoxVertices + index][k]);
+        }
         std::memcpy(out, &index, 4);
         out += 4;
     }
+    std::ranges::copy(box, positions);
     if (skinned) {
         DropNowhere(mesh, skin,
                     {reinterpret_cast<u32*>(job.data.data() + job.data.size()) - indices, indices});
@@ -616,7 +634,7 @@ void Unregister(u64 mesh) {
     if (Read<u64>(mesh + MeshIndexBuffer) == 0) {
         return;
     }
-    const u32 serial = Read<u32>(mesh + MeshSerial);
+    const u32 serial = Read<u32>(mesh + SerialOffset);
     std::scoped_lock lock{g_mutex};
     const u64 value = g_table.Load(serial);
     if (value == 0 || !g_table.Exchange(value, 0)) {
@@ -670,7 +688,7 @@ void Free(Pool& pool, Place& place) {
 // new one in cmd. False when the device has no buffer or memory that large.
 bool Grow(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame) {
     const auto& dl = g_device->dispatch;
-    const u64 added = std::max(pool.units, units);
+    const u64 added = Common::AlignUp(std::max(pool.units, units), PoolUnits);
     const u64 bytes = (pool.units + added) * pool.unit_bytes;
     Buffer bigger;
     VmaVirtualBlock block = VK_NULL_HANDLE;
@@ -699,8 +717,16 @@ bool Grow(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame) {
     };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
                         {}, before, nullptr, nullptr, dl);
-    cmd.copyBuffer(pool.buffer.buffer, bigger.buffer,
-                   vk::BufferCopy{.size = pool.units * pool.unit_bytes}, dl);
+    const u64 heads = pool.units * pool.head_bytes;
+    const std::array copies{
+        vk::BufferCopy{
+            .srcOffset = heads,
+            .dstOffset = heads + added * pool.head_bytes,
+            .size = pool.units * pool.unit_bytes - heads,
+        },
+        vk::BufferCopy{.size = heads},
+    };
+    cmd.copyBuffer(pool.buffer.buffer, bigger.buffer, heads != 0 ? 2 : 1, copies.data(), dl);
     const vk::MemoryBarrier after{
         .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
         .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
@@ -807,7 +833,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 bool Find(u64 mesh, Resident& resident) {
-    const u64 value = g_table.Load(Read<u32>(mesh + MeshSerial));
+    const u64 value = g_table.Load(Read<u32>(mesh + SerialOffset));
     if ((value & ReadyBit) == 0) {
         return false;
     }
@@ -842,7 +868,8 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     // The vertex pool counts vertices: VMA's alignments are powers of two, a vertex is not.
     bool made = true;
     for (Pool* pool : {&g_vertices, &g_indices}) {
-        pool->units = (pool == &g_vertices ? VertexBytes : IndexBytes) / pool->unit_bytes;
+        pool->units = Common::AlignDown(
+            (pool == &g_vertices ? VertexBytes : IndexBytes) / pool->unit_bytes, PoolUnits);
         pool->buffer = memory.CreateBuffer(pool->units * pool->unit_bytes,
                                            pool->usage | vk::BufferUsageFlagBits::eTransferSrc |
                                                vk::BufferUsageFlagBits::eTransferDst,
@@ -917,7 +944,8 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         if (g_table.Load(job.serial) != Entry(job.serial, job.handle)) {
             continue;
         }
-        const u32 vertex_bytes = job.vertices * static_cast<u32>(sizeof(Vertex));
+        const u32 vertex_bytes = job.vertices * static_cast<u32>(VertexSize);
+        const u32 position_bytes = job.vertices * static_cast<u32>(sizeof(Position));
         const u32 index_bytes = job.indices * 4;
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
         u64 vertex_offset = 0;
@@ -933,12 +961,19 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
             continue;
         }
         std::memcpy(staging.mapped + offset, job.data.data(), job.data.size());
-        const vk::BufferCopy vertex_copy{
-            .srcOffset = offset,
-            .dstOffset = vertex_offset * sizeof(Vertex),
-            .size = vertex_bytes,
+        const std::array vertex_copies{
+            vk::BufferCopy{
+                .srcOffset = offset,
+                .dstOffset = vertex_offset * sizeof(Position),
+                .size = position_bytes,
+            },
+            vk::BufferCopy{
+                .srcOffset = offset + position_bytes,
+                .dstOffset = AttributesOffset() + vertex_offset * sizeof(Vertex),
+                .size = vertex_bytes - position_bytes,
+            },
         };
-        cmd.copyBuffer(staging.buffer, g_vertices.buffer.buffer, vertex_copy, dl);
+        cmd.copyBuffer(staging.buffer, g_vertices.buffer.buffer, vertex_copies, dl);
         const vk::BufferCopy index_copy{
             .srcOffset = offset + vertex_bytes,
             .dstOffset = index_offset,
@@ -948,7 +983,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         offset += job.data.size();
         AllocationAt(job.handle) = allocation;
         ResidentAt(job.handle) = {
-            .first_vertex = static_cast<u32>(vertex_offset),
+            .first_vertex = static_cast<u32>(vertex_offset) + BoxVertices,
             .first_index = static_cast<u32>(index_offset / 4),
             .index_count = job.indices,
             .skinned = job.skinned,
@@ -964,10 +999,13 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
     }
     const vk::MemoryBarrier barrier{
         .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
-        .dstAccessMask = vk::AccessFlagBits::eVertexAttributeRead | vk::AccessFlagBits::eIndexRead,
+        .dstAccessMask = vk::AccessFlagBits::eVertexAttributeRead | vk::AccessFlagBits::eIndexRead |
+                         vk::AccessFlagBits::eShaderRead,
     };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
-                        vk::PipelineStageFlagBits::eVertexInput, {}, barrier, nullptr, nullptr, dl);
+                        vk::PipelineStageFlagBits::eVertexInput |
+                            vk::PipelineStageFlagBits::eComputeShader,
+                        {}, barrier, nullptr, nullptr, dl);
     // A mesh freed during the upload keeps its memory until it is retired.
     std::scoped_lock lock{g_mutex};
     for (const Job* job : uploaded) {
@@ -980,6 +1018,10 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
 
 vk::Buffer VertexBuffer() {
     return g_vertices.buffer.buffer;
+}
+
+vk::DeviceSize AttributesOffset() {
+    return g_vertices.units * g_vertices.head_bytes;
 }
 
 vk::Buffer IndexBuffer() {

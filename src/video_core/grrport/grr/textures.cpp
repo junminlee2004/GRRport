@@ -232,6 +232,8 @@ struct Job {
 SerialTable g_table;
 // The device's most descriptors for the array (FirstDescriptors until Create).
 u32 g_max_descriptors = FirstDescriptors;
+// By handle, whether the texture is opaque (IsOpaque), set before its table entry.
+std::array<std::atomic<bool>, LargestArray> g_opaque{};
 
 // Guards the handles, the jobs, the unloaded handles and the counters below.
 std::mutex g_mutex;
@@ -316,6 +318,57 @@ void LogReject(const char* what, u64 texture, const AmdGpu::Image& sharp) {
              static_cast<u32>(sharp.GetNumberFmt()), static_cast<u32>(sharp.GetTileMode()));
 }
 
+// Whether each texel in data has more than half its alpha. The blocks may lie in any order; padding
+// among them counts too. False for the formats it does not read.
+bool ReadsOpaque(const Layout& layout, std::span<const u8> data) {
+    // Over a half by more than filtering between such texels rounds.
+    constexpr u32 Least = 0x88;
+    if (layout.mapping.a == vk::ComponentSwizzle::eOne) {
+        return true;
+    }
+    if (layout.mapping.a != vk::ComponentSwizzle::eA &&
+        layout.mapping.a != vk::ComponentSwizzle::eIdentity) {
+        return false;
+    }
+    const auto all = [&]<typename T>(auto opaque) {
+        for (size_t at = 0; at + sizeof(T) <= data.size(); at += sizeof(T)) {
+            T block;
+            std::memcpy(&block, &data[at], sizeof(T));
+            if (!opaque(block)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    using Halves = std::array<u64, 2>;
+    switch (layout.format) {
+    case vk::Format::eR8G8B8A8Unorm:
+    case vk::Format::eR8G8B8A8Srgb:
+        return all.operator()<u32>([](u32 texel) { return texel >> 24 >= Least; });
+    case vk::Format::eBc1RgbaUnormBlock:
+    case vk::Format::eBc1RgbaSrgbBlock:
+        // With the first colour at most the second, texels of the value 3 are clear.
+        return all.operator()<u64>([](u64 block) {
+            const u64 codes = block >> 32;
+            return (block & 0xffff) > ((block >> 16) & 0xffff) ||
+                   (codes & (codes >> 1) & 0x55555555) == 0;
+        });
+    case vk::Format::eBc3UnormBlock:
+    case vk::Format::eBc3SrgbBlock:
+        // The alphas between two ends; with the first at most the second the value 6 is 0.
+        return all.operator()<Halves>([](const Halves& block) {
+            const u32 first = block[0] & 0xff;
+            const u32 second = (block[0] >> 8) & 0xff;
+            const u64 codes = block[0] >> 16;
+            // The mask holds the lowest bit of each of the 16 codes.
+            return std::min(first, second) >= Least &&
+                   (first > second || ((codes >> 2) & (codes >> 1) & ~codes & 0x249249249249) == 0);
+        });
+    default:
+        return false;
+    }
+}
+
 // Copies the data of the texture the game just built into a job.
 void Register(u64 texture) {
     const u32 serial = Read<u32>(texture + TextureSerial);
@@ -349,6 +402,7 @@ void Register(u64 texture) {
         .data = std::vector<u8>(layout.size),
     };
     std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
+    const bool opaque = ReadsOpaque(layout, job.data);
     std::scoped_lock lock{g_mutex};
     if (g_free.empty() && g_unused + 1 >= g_max_descriptors) {
         g_counts.no_room++;
@@ -360,6 +414,7 @@ void Register(u64 texture) {
         job.handle = g_free.top();
         g_free.pop();
     }
+    g_opaque[job.handle].store(opaque, std::memory_order_relaxed);
     if (!g_table.Insert(Entry(serial, job.handle))) {
         g_free.push(job.handle);
         g_counts.collisions++;
@@ -435,6 +490,7 @@ u32 Copy(const Layout& layout, u64 data, bool first = false) {
         .data = std::vector<u8>(layout.size),
     };
     std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
+    const bool opaque = ReadsOpaque(layout, job.data);
     std::scoped_lock lock{g_mutex};
     if (g_free.empty() && g_unused + 1 >= g_max_descriptors) {
         g_counts.no_room++;
@@ -446,6 +502,7 @@ u32 Copy(const Layout& layout, u64 data, bool first = false) {
         job.handle = g_free.top();
         g_free.pop();
     }
+    g_opaque[job.handle].store(opaque, std::memory_order_relaxed);
     for (u32 i = 0; i < CopySerialTries; i++) {
         const u32 serial = g_next_copy;
         g_next_copy = g_next_copy == ~0u ? CopySerials : g_next_copy + 1;
@@ -956,6 +1013,10 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 
 u32 Find(u64 texture) {
     return Resident(Read<u32>(texture + TextureSerial));
+}
+
+bool IsOpaque(u32 descriptor) {
+    return g_opaque[descriptor - 1].load(std::memory_order_relaxed);
 }
 
 u32 FindMap(u64 texture, u64 frame) {

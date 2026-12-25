@@ -29,7 +29,8 @@ inline constexpr u32 FirstDescriptors = 1u << 14;
 /// When the executable loads: observes the GNF and run-time texture builds and the texture frees.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
-/// Draw thread: the descriptor of the texture object at texture, or 0 while it is not resident.
+/// Threads that capture a frame: the descriptor of the texture object at texture, or 0 while it is
+/// not resident.
 u32 Find(u64 texture);
 
 /// Draw thread: the same for a texture an item draws with, which the game samples as the texture's
@@ -38,6 +39,10 @@ u32 Find(u64 texture);
 /// default maps are solid colours) is FindRuntime's; one still queued is FindQueued's, white if the
 /// frame's Upload has no room for it. frame counts the scene's frames.
 u32 FindMap(u64 texture, u64 frame);
+
+/// Threads that capture a frame: whether every texel of the texture of descriptor has more than
+/// half its alpha, so that a shadow caster is cut nowhere by it.
+bool IsOpaque(u32 descriptor);
 
 /// Draw thread, for the 2D pass's draws: the descriptor of a texture the game built at run time,
 /// whose data is copied at the first call and again when it has changed, checked at each frame's

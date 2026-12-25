@@ -10,6 +10,7 @@
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/particles.h"
+#include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/shaders/grr_particle_distortion_frag.h"
 #include "video_core/grrport/grr/shaders/grr_particle_frag.h"
 #include "video_core/grrport/grr/shaders/grr_particle_vert.h"
@@ -31,9 +32,8 @@ constexpr u64 DistortionList = 0xa0;
 constexpr u64 DistortionListBefore = 0x80;
 constexpr Hooks::Entry DrawIndexed{0x4142c0, 6, Hooks::FramePrologue};
 constexpr u64 ImageBase = 0x400000;
-// The device's state as Screen reads it: CB_BLEND0_CONTROL, the index buffer object, the vertex
-// binding and its V#s, the texture objects and S#s by slot, the programs.
-constexpr u64 DeviceBlend = 0x180;
+// The device's state as Screen reads it: the index buffer object, the vertex binding and its V#s,
+// the texture objects and S#s by slot, the programs.
 constexpr u64 DeviceIndexBuffer = 0x250;
 constexpr u64 DeviceVertexBinding = 0x258;
 constexpr u64 BindingSharps = 0x18;
@@ -238,7 +238,7 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
     // The distortion blends as FUN_00672ea0 and FUN_00673a30 set it (its pipeline in Create).
     const auto found = g_distortion != 0
                            ? BlendControls.begin()
-                           : std::ranges::find(BlendControls, Read<u32>(device + DeviceBlend));
+                           : std::ranges::find(BlendControls, Screen::BlendControl(device));
     if (found == BlendControls.end()) {
         return LostBlend;
     }

@@ -33,6 +33,8 @@
 // faded in by how squarely it faces, plus the scene's half-size copy at the pixel pushed by the
 // leaned view normal, faded in by how little it faces, plus the sun's highlight; alpha that facing.
 // G_BG_Mblend (0x1a) is lit as G_BG_Main, its texture mixed to a second by a mask, uncut.
+// With MAIN the program serves G_BG_Main's plain and PL draws alone, those that cut nothing and
+// have no normal map (Scene::SolidRun::main): most of the picture, without the others' branches.
 
 #include "textures.glsl"
 
@@ -60,10 +62,18 @@ layout(location = 3) in vec3 world_normal;
 // without) and their count, and a contour shell's cut.
 layout(location = 4) flat in uvec3 pixel;
 // The second texture coordinates, the tangent and binormal as the normal, the vertex's colour.
+#ifdef MAIN
+layout(early_fragment_tests) in;
+const vec2 uv1 = vec2(0.0);
+const vec3 world_tangent = vec3(0.0);
+const vec3 world_binormal = vec3(0.0);
+const vec4 vertex_colour = vec4(0.0);
+#else
 layout(location = 5) in vec2 uv1;
 layout(location = 6) in vec3 world_tangent;
 layout(location = 7) in vec3 world_binormal;
 layout(location = 8) in vec4 vertex_colour;
+#endif
 // The shadow's coordinates, made as the game's vertex and geometry programs make them.
 layout(location = 9) in vec4 shadow_point;
 
@@ -107,8 +117,6 @@ const uint GStoneCategory = 0x30u;
 const uint GStoneBlendCategory = 0x31u;
 const uint EnemyCoreCategory = 0x35u;
 const uint EnemyCoreBlendCategory = 0x36u;
-// G_BG_Occluder's category.
-const uint OccluderCategory = 0x3du;
 const uint LambertCategory = 0x05u;
 const uint GlassesCategory = 0x33u;
 const uint LambertSkinCategory = 0x06u;
@@ -403,12 +411,17 @@ void Shade() {
     }
     const uint texture_index = material.y;
     const uint category = flags & CategoryBits;
-    // An occluder (G_BG_Occluder_fso): a constant, which its pipeline keeps out of the colour.
-    if (category == OccluderCategory) {
-        colour = vec4(0.0, 1.0, 0.0, 0.3);
-        character = 0.0;
-        return;
-    }
+#ifdef MAIN
+    const vec2 at = uv;
+    const vec4 base = texture(Map(texture_index), at);
+    const bool opaque = false;
+    const bool main_material = true;
+    const bool vblend = false;
+    const bool mblend = false;
+    const bool stand_in = false;
+    const uint variant =
+        (flags >> DrawVariantShift) & (0xffu & ~(VariantNormal | VariantDither));
+#else
     // A glow's texture coordinates through its transform (Scene::GlowRows).
     const vec2 at = (flags & DrawTransform) != 0u
                         ? uv.x * PixelRow(pixel.y - 3u, vec4(0.0)).xy +
@@ -531,6 +544,7 @@ void Shade() {
     const uint variant = main_material || vblend || mblend || opaque || stand_in
                              ? (flags >> DrawVariantShift) & 0xffu
                              : 0u;
+#endif
     // A PT character's programs (G_CH_Main_2_*PT_fso) cut under its cut (Scene::Draw), by the
     // texture's alpha times row 5's w; the other characters' cut is 0.
     if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w

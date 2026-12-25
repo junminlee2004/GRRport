@@ -12,10 +12,14 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 #include <fmt/format.h>
+#include <immintrin.h>
 
 #include "common/logging/log.h"
+#include "common/thread.h"
 #include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/exposure.h"
 #include "video_core/grrport/grr/frame_capture.h"
@@ -641,20 +645,27 @@ constexpr double TermRounding = 1e-6;
 
 // Whether product = a * b, with element (r, c) at r * 4 + c.
 bool IsProduct(const Matrix& a, const Matrix& b, const Matrix& product) {
+    const auto absolute = [](__m256d v) { return _mm256_andnot_pd(_mm256_set1_pd(-0.0), v); };
+    const auto row = [](const Matrix& m, u32 r) {
+        return _mm256_cvtps_pd(_mm_loadu_ps(m.data() + r * 4));
+    };
+    const std::array rows{row(b, 0), row(b, 1), row(b, 2), row(b, 3)};
     for (u32 r = 0; r < 4; r++) {
-        for (u32 c = 0; c < 4; c++) {
-            double sum = 0.0;
-            double magnitude = 0.0;
-            for (u32 k = 0; k < 4; k++) {
-                const double term = static_cast<double>(a[r * 4 + k]) * b[k * 4 + c];
-                sum += term;
-                magnitude += std::abs(term);
-            }
-            const double expected = product[r * 4 + c];
-            if (std::abs(sum - expected) >
-                1e-3 * std::max(1.0, std::abs(expected)) + TermRounding * magnitude) {
-                return false;
-            }
+        __m256d sum = _mm256_setzero_pd();
+        __m256d magnitude = _mm256_setzero_pd();
+        for (u32 k = 0; k < 4; k++) {
+            const __m256d term = _mm256_mul_pd(_mm256_set1_pd(a[r * 4 + k]), rows[k]);
+            sum = _mm256_add_pd(sum, term);
+            magnitude = _mm256_add_pd(magnitude, absolute(term));
+        }
+        const __m256d expected = row(product, r);
+        const __m256d room =
+            _mm256_add_pd(_mm256_mul_pd(_mm256_set1_pd(1e-3),
+                                        _mm256_max_pd(absolute(expected), _mm256_set1_pd(1.0))),
+                          _mm256_mul_pd(_mm256_set1_pd(TermRounding), magnitude));
+        const __m256d error = absolute(_mm256_sub_pd(sum, expected));
+        if (_mm256_movemask_pd(_mm256_cmp_pd(error, room, _CMP_GT_OQ)) != 0) {
+            return false;
         }
     }
     return true;
@@ -952,10 +963,13 @@ struct Output {
     Scene::Marker* markers;
     Scene::Draw* draws;
     Scene::DrawCommand* commands;
+    Scene::DrawCommand* solid_commands;
     Scene::Draw* casters;
     Scene::DrawCommand* cascade_commands;
     u8* bone_rows;
     u8* pixel_rows;
+    // The solid casters, captured before the others.
+    u32 solid_casters = 0;
     // The palettes copied this frame: their address and first row.
     std::array<std::pair<u64, u32>, PaletteCache> palettes{};
     u32 palette_count = 0;
@@ -1022,10 +1036,9 @@ PixelConstants CapturePixelConstants(Output& out, u64 item, u64 block, u64 overf
     return {first, count};
 }
 
-void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture,
-             Bones bones = {}, const Extra& extra = {}, PixelConstants pixel = {}) {
-    out.header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
-    const Scene::Draw draw{
+Scene::Draw MakeDraw(const Matrix& world_view_proj, u32 category, u32 texture, Bones bones,
+                     const Extra& extra, PixelConstants pixel) {
+    return {
         .world_view_proj = world_view_proj,
         .category = category | extra.flags,
         .texture = texture,
@@ -1040,6 +1053,12 @@ void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 textu
         .pixel_rows = pixel.count,
         .contour_colour = extra.contour_colour,
     };
+}
+
+void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture,
+             Bones bones = {}, const Extra& extra = {}, PixelConstants pixel = {}) {
+    out.header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
+    const Scene::Draw draw = MakeDraw(world_view_proj, category, texture, bones, extra, pixel);
     std::memcpy(&out.draws[out.header.draws++], &draw, sizeof(draw));
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
 }
@@ -1065,7 +1084,7 @@ const RecordLayout* FindRecordLayout(u64 item) {
 }
 
 // Draws range once per draw from first_draw on.
-void WriteCommand(Output& out, const MeshRange& range, u32 first_draw) {
+Scene::DrawCommand WriteCommand(Output& out, const MeshRange& range, u32 first_draw) {
     const Scene::DrawCommand command{
         .index_count = range.index_count,
         .instance_count = out.header.draws - first_draw,
@@ -1074,10 +1093,32 @@ void WriteCommand(Output& out, const MeshRange& range, u32 first_draw) {
         .first_instance = first_draw,
     };
     std::memcpy(&out.commands[out.header.commands++], &command, sizeof(command));
+    return command;
 }
 
-// As WriteCommand, keeping the commands of the categories drawn apart together.
-void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category) {
+// Whether the pixel program (mesh.frag) of a background draw with these flags cuts no pixel, and
+// its vertex program (mesh.vert) places a mesh without skin by its matrix alone, as it does not a
+// leaf in the wind.
+bool IsSolid(u32 category, u32 flags) {
+    switch (category) {
+    case 0x05:
+    case 0x06:
+        return true;
+    case 0x13:
+    case 0x14:
+    case VblendCategory:
+    case MblendCategory:
+    case 0x28:
+    case 0x29:
+        return (flags & (Scene::DrawWind | VariantDither << Scene::DrawVariantShift)) == 0;
+    default:
+        return false;
+    }
+}
+
+// As WriteCommand, keeping the commands of the categories drawn apart together, and the solid ones
+// also in commands of their own.
+void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category, u32 flags = 0) {
     Scene::Header& header = out.header;
     if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
@@ -1087,7 +1128,23 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
         (category == EnemyCoreCategory && !Extend(header.cores, header.commands))) {
         header.scattered_commands++;
     }
-    WriteCommand(out, range, first_draw);
+    const Scene::DrawCommand command = WriteCommand(out, range, first_draw);
+    header.queue_triangles += u64{command.index_count} / 3 * command.instance_count;
+    if (range.skinned || !IsSolid(category, flags)) {
+        return;
+    }
+    const u32 at = (flags & Scene::DrawCull) != 0 ? header.culled_solids++
+                                                  : out.room.draws - ++header.other_solids;
+    std::memcpy(&out.solid_commands[at], &command, sizeof(command));
+    const bool main = (category == 0x13 || category == 0x14) &&
+                      (flags >> Scene::DrawVariantShift & MainNormal) == 0;
+    if (header.solid_runs != 0 && header.solids[header.solid_runs - 1].main == main &&
+        Extend(header.solids[header.solid_runs - 1].range, header.commands - 1)) {
+        return;
+    }
+    if (header.solid_runs != Scene::MaxSolidRuns) {
+        header.solids[header.solid_runs++] = {{header.commands - 1, 1}, main};
+    }
 }
 
 // Whether the opaque pass (FUN_00673c90) culls the back faces of a category's item: G_BG_Main's
@@ -1121,17 +1178,120 @@ bool CullsBack(u32 category, u32 variant) {
 void CaptureVariant(u64 item, u32 category, Extra& extra);
 
 // The wind a leaf's record (G_BG_Leaf_Wind_vso) or a vegetation caster's
-// (G_BG_LeafShadow_Wind_vso) bends it by: into plane the second row's direction, turned into the
-// mesh's space by the rotation rows of the World at world, and its strength; the first row's terms.
-std::array<float, 4> ReadWind(u64 record, u64 world, std::array<float, 4>& plane) {
+// (G_BG_LeafShadow_Wind_vso) bends it by: into contour_plane the second row's direction, turned
+// into the mesh's space by the rotation rows of the World at world, and its strength; then the
+// first row's terms.
+void ReadWind(u64 record, u64 world, Scene::Draw& draw) {
     const auto wind = Read<std::array<float, 4>>(record + LeafWindRow);
     for (u32 r = 0; r < 3; r++) {
         const auto row = Read<std::array<float, 3>>(world + r * 16ull);
         // In the program's order, for the last bit.
-        plane[r] = row[2] * wind[2] + row[1] * wind[1] + row[0] * wind[0];
+        draw.contour_plane[r] = row[2] * wind[2] + row[1] * wind[1] + row[0] * wind[0];
     }
-    plane[3] = wind[3];
-    return Read<std::array<float, 4>>(record);
+    draw.contour_plane[3] = wind[3];
+    const auto bend = Read<std::array<float, 4>>(record);
+    draw.contour_width = bend[0];
+    draw.contour_range = bend[1];
+    draw.contour_cut = bend[2];
+    draw.fixed_depth = bend[3];
+}
+
+// The draws of an item's instances, alike but for what each one's record gives.
+struct DrawFill {
+    Scene::Draw draw;
+    Scene::Draw* to = nullptr;
+    // LeafSlideRows for each, from the row contour_colour names.
+    u8* slides = nullptr;
+    u64 records = 0;
+    u32 stride = 0;
+    u32 world_view_proj = 0;
+    u32 count = 0;
+};
+
+void Fill(const DrawFill& fill) {
+    constexpr size_t MatrixBytes = sizeof(Matrix);
+    Scene::Draw draw = fill.draw;
+    for (u32 n = 0; n < fill.count; n++) {
+        const u64 record = fill.records + u64{n} * fill.stride;
+        if (fill.slides != nullptr) {
+            draw.contour_colour[0] = fill.draw.contour_colour[0] + n * Scene::LeafSlideRows;
+            std::memcpy(fill.slides + n * Scene::LeafSlideRows * 16ull,
+                        reinterpret_cast<const void*>(record + LeafSlideRow),
+                        Scene::LeafSlideRows * 16);
+        }
+        if ((draw.category & Scene::DrawWind) != 0) {
+            ReadWind(record, record + LeafWorld, draw);
+        }
+        std::memcpy(&fill.to[n], reinterpret_cast<const void*>(record + fill.world_view_proj),
+                    MatrixBytes);
+        std::memcpy(reinterpret_cast<u8*>(&fill.to[n]) + MatrixBytes,
+                    reinterpret_cast<const u8*>(&draw) + MatrixBytes, sizeof(draw) - MatrixBytes);
+    }
+}
+
+// Those of many instances, for the casters' thread and, at the frame's end, the draw thread.
+std::vector<DrawFill> g_fills;
+alignas(64) std::atomic<u32> g_fill_count{};
+alignas(64) std::atomic<u32> g_fills_taken{};
+std::atomic<u32> g_filling{};
+alignas(64) std::atomic<bool> g_fills_open{};
+constexpr u32 FewDraws = 4;
+
+bool FillNext() {
+    u32 place = g_fills_taken.load();
+    if (place >= g_fill_count.load()) {
+        return false;
+    }
+    g_filling++;
+    bool taken = false;
+    while (!taken && place < g_fill_count.load()) {
+        taken = g_fills_taken.compare_exchange_weak(place, place + 1);
+    }
+    if (taken) {
+        Fill(g_fills[place]);
+    }
+    g_filling--;
+    return taken;
+}
+
+void BeginFills(u32 most) {
+    g_fill_count = 0;
+    // The casters' thread may have come to FillNext after the last frame's end.
+    while (g_filling.load() != 0) {
+        _mm_pause();
+    }
+    g_fills_taken = 0;
+    g_fills.resize(std::max<size_t>(g_fills.size(), most));
+    g_fills_open = true;
+}
+
+void EndFills() {
+    while (FillNext()) {
+    }
+    g_fills_open = false;
+    while (g_filling.load() != 0) {
+        _mm_pause();
+    }
+}
+
+void AddDraws(Output& out, DrawFill& fill, u32 category) {
+    Scene::Header& header = out.header;
+    if (const u32 room = out.room.draws - header.draws; fill.count > room) {
+        fill.count = room;
+        header.full |= Scene::FullDraws;
+        header.overflow++;
+    }
+    fill.to = &out.draws[header.draws];
+    header.draws += fill.count;
+    header.skinned_draws += fill.draw.bones != Scene::NoBones ? fill.count : 0;
+    g_drawn[std::min<size_t>(category, Categories - 1)] += fill.count;
+    const u32 place = g_fill_count.load(std::memory_order_relaxed);
+    if (fill.count < FewDraws || place == g_fills.size()) {
+        Fill(fill);
+        return;
+    }
+    g_fills[place] = fill;
+    g_fill_count.store(place + 1, std::memory_order_release);
 }
 
 // A draw per instance of an item whose records layout gives, with its material and bones
@@ -1179,50 +1339,42 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     }
     extra.flags |= CullsBack(category, variant) ? Scene::DrawCull : 0u;
     const u32 first_draw = header.draws;
-    for (u32 n = 0; n < instances; n++) {
-        const u64 at = layout.first + u64{n} * layout.stride + layout.world_view_proj;
-        if (at + sizeof(Matrix) > size) {
-            header.bad_instances += instances - n;
-            break;
-        }
-        if (header.draws == out.room.draws) {
-            header.full |= Scene::FullDraws;
-            header.overflow++;
-            break;
-        }
-        const Matrix world_view_proj = Read<Matrix>(address + at);
-        std::array<float, 3> position;
-        if (!IsWorldViewProj(world_view_proj, inverse, position)) {
-            header.bad_instances++;
-            continue;
-        }
-        Extra instance = extra;
-        const u64 record = address + layout.first + u64{n} * layout.stride;
-        if ((programs & LeafShadowCast) != 0) {
-            if (header.pixel_rows + Scene::LeafSlideRows > out.room.pixel_rows) {
-                header.full |= Scene::FullPixels;
-                header.lost_pixel_constants++;
-            } else {
-                instance.flags |= Scene::LeafSlide << Scene::DrawVariantShift;
-                instance.contour_colour[0] = header.pixel_rows;
-                std::memcpy(out.pixel_rows + header.pixel_rows * 16ull,
-                            reinterpret_cast<const void*>(record + LeafSlideRow),
-                            Scene::LeafSlideRows * 16);
-                header.pixel_rows += Scene::LeafSlideRows;
-            }
-        }
-        if ((programs & LeafWind) != 0) {
-            instance.flags |= Scene::DrawWind;
-            const auto bend = ReadWind(record, record + LeafWorld, instance.contour_plane);
-            instance.contour_width = bend[0];
-            instance.contour_range = bend[1];
-            instance.contour_cut = bend[2];
-            instance.fixed_depth = bend[3];
-        }
-        AddDraw(out, world_view_proj, category, texture, bones, instance, pixel);
+    const u64 records = address + layout.first;
+    const u32 whole = (size - layout.first - layout.world_view_proj - sizeof(Matrix)) /
+                          std::max(layout.stride, 1u) +
+                      1;
+    const u32 count = std::min(instances, whole);
+    header.bad_instances += instances - count;
+    // One tells for all, which one program reads.
+    if (std::array<float, 3> position;
+        !IsWorldViewProj(Read<Matrix>(records + layout.world_view_proj), inverse, position)) {
+        header.bad_instances += count;
+        return;
     }
+    u8* slides = nullptr;
+    if ((programs & LeafShadowCast) != 0) {
+        if (header.pixel_rows + count * Scene::LeafSlideRows > out.room.pixel_rows) {
+            header.full |= Scene::FullPixels;
+            header.lost_pixel_constants += count;
+        } else {
+            extra.flags |= Scene::LeafSlide << Scene::DrawVariantShift;
+            extra.contour_colour[0] = header.pixel_rows;
+            slides = out.pixel_rows + header.pixel_rows * 16ull;
+            header.pixel_rows += count * Scene::LeafSlideRows;
+        }
+    }
+    extra.flags |= (programs & LeafWind) != 0 ? Scene::DrawWind : 0u;
+    DrawFill fill{
+        .draw = MakeDraw({}, category, texture, bones, extra, pixel),
+        .slides = slides,
+        .records = records,
+        .stride = layout.stride,
+        .world_view_proj = layout.world_view_proj,
+        .count = count,
+    };
+    AddDraws(out, fill, category);
     if (header.draws != first_draw) {
-        AddCommand(out, range, first_draw, category);
+        AddCommand(out, range, first_draw, category, extra.flags);
     }
 }
 
@@ -1275,28 +1427,69 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     CaptureVariant(item, category, extra);
     const PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
     const u32 first_draw = header.draws;
-    for (u32 n = 0; n < instances; n++) {
-        if (header.draws == out.room.draws) {
-            header.full |= Scene::FullDraws;
-            header.overflow++;
-            break;
-        }
-        const u64 record = address + u64{n} * stride + offset;
-        const Matrix world_view_proj = Read<Matrix>(record + sizeof(Matrix));
-        if (!IsProduct(Read<Matrix>(record), header.view_proj, world_view_proj)) {
-            header.bad_instances++;
-            continue;
-        }
-        AddDraw(out, world_view_proj, category, texture, {}, extra, pixel);
-    }
+    DrawFill fill{
+        .draw = MakeDraw({}, category, texture, {}, extra, pixel),
+        .records = address + offset,
+        .stride = stride,
+        .world_view_proj = sizeof(Matrix),
+        .count = instances,
+    };
+    AddDraws(out, fill, category);
     if (header.draws != first_draw) {
-        AddCommand(out, range, first_draw, category);
+        AddCommand(out, range, first_draw, category, extra.flags);
     }
 }
 
 bool IsAffine(const Matrix& m) {
     return std::abs(m[3]) < 1e-4f && std::abs(m[7]) < 1e-4f && std::abs(m[11]) < 1e-4f &&
            std::abs(m[15] - 1.0f) < 1e-4f;
+}
+
+bool IsCasterCategory(u32 category) {
+    return category == StaticCasters || category == SkinnedCasters || category == TexturedCasters ||
+           category == TexturedSkinnedCasters || category == VegetationCasters ||
+           category == EnemyCasters;
+}
+
+// The item of key i of the queue.
+u64 ItemOf(u64 keys, u64 items, u32 i) {
+    return items + ((Read<u64>(keys + i * 8ull) >> 32) << 4);
+}
+
+// Other threads wrote the items and what they point to, so each is a wait for the memory unless it
+// is asked for some items ahead of key i.
+void FetchAhead(u64 keys, u64 items, u32 i, u32 count, const std::array<u64, 2>& blocks) {
+    const auto fetch = [](u64 address, u32 lines) {
+        for (u32 line = 0; line < lines; line++) {
+            _mm_prefetch(reinterpret_cast<const char*>(address + line * 64), _MM_HINT_T0);
+        }
+    };
+    if (i + 16 < count) {
+        fetch(ItemOf(keys, items, i + 16), 3);
+    }
+    if (i + 8 < count) {
+        const u64 item = ItemOf(keys, items, i + 8);
+        fetch(Read<u64>(item + ItemDrawObject), 1);
+        const u64 constants = Read<u64>(item + ItemConstants);
+        if (constants != 0 && std::ranges::find(blocks, constants) != blocks.end()) {
+            fetch(Read<u64>(constants) + Read<s32>(item + ItemConstants + 8), 3);
+        }
+    }
+    if (i + 4 < count) {
+        const u64 draw_object = Read<u64>(ItemOf(keys, items, i + 4) + ItemDrawObject);
+        fetch(draw_object != 0 ? Read<u64>(draw_object + DrawMesh) + Meshes::SerialOffset : 0, 1);
+    }
+}
+
+// Adds a caster's command to the cascades its mask names, which hold counts each.
+void AddCasterCommand(const Output& out, const Scene::DrawCommand& command, u32 mask,
+                      std::array<u32, Scene::MaxCascades>& counts) {
+    for (u32 c = 0; c < Scene::MaxCascades; c++) {
+        if (((mask >> c) & 1) != 0) {
+            std::memcpy(&out.cascade_commands[c * out.room.casters + counts[c]++], &command,
+                        sizeof(command));
+        }
+    }
 }
 
 // Draws a shadow caster item into the cascades its mask names, each instance with its World; an
@@ -1331,6 +1524,8 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
     const Bones bones = vegetation ? Bones{} : CaptureBones(out, item, range);
     header.skinned_casters += bones.first != Scene::NoBones ? 1 : 0;
     const u32 first_caster = header.casters;
+    // Their draws lie behind the solid casters' matrices.
+    const u32 behind = out.solid_casters - Scene::DrawsOfMatrices(out.solid_casters);
     for (u32 n = 0; n < instances; n++) {
         if (header.casters == out.room.casters) {
             header.full |= Scene::FullCasters;
@@ -1360,13 +1555,9 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
         if (vegetation && Read<u8>(item + VegetationWind) != 0) {
             const u64 record = address + VegetationHeader + n * stride;
             draw.category |= Scene::DrawWind;
-            const auto bend = ReadWind(record, record + VegetationWorld, draw.contour_plane);
-            draw.contour_width = bend[0];
-            draw.contour_range = bend[1];
-            draw.contour_cut = bend[2];
-            draw.fixed_depth = bend[3];
+            ReadWind(record, record + VegetationWorld, draw);
         }
-        std::memcpy(&out.casters[header.casters++], &draw, sizeof(draw));
+        std::memcpy(&out.casters[header.casters++ - behind], &draw, sizeof(draw));
     }
     if (header.casters == first_caster) {
         header.lost_casters++;
@@ -1377,20 +1568,100 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
         .instance_count = header.casters - first_caster,
         .first_index = range.first_index,
         .vertex_offset = range.vertex_offset,
-        .first_instance = first_caster,
+        .first_instance = first_caster - behind,
     };
-    for (u32 c = 0; c < header.cascades; c++) {
-        if (((mask >> c) & 1) == 0) {
-            continue;
-        }
-        if (header.cascade_commands[c] == out.room.casters) {
-            header.full |= Scene::FullCasters;
-            continue;
-        }
-        Scene::DrawCommand* const commands = out.cascade_commands + c * out.room.casters;
-        std::memcpy(&commands[header.cascade_commands[c]++], &command, sizeof(command));
-    }
+    AddCasterCommand(out, command, mask, header.cascade_commands);
     header.caster_items++;
+}
+
+// The frame's solid casters, which cut no pixel and bend by no bone or wind: their depth needs a
+// World alone. A thread of their own captures them while the draw thread captures the other items;
+// what it leaves (others, by key) the draw thread captures after both.
+struct SolidCasters {
+    Output* out = nullptr;
+    u64 keys = 0;
+    u64 items = 0;
+    std::array<u64, 2> blocks{};
+    u32 cascades = 0;
+    u32 key_count = 0;
+    u32 casters = 0;
+    u32 caster_items = 0;
+    std::array<u32, Scene::MaxCascades> commands{};
+    std::vector<u32> others;
+};
+SolidCasters g_solid_casters;
+enum class CasterWork : u32 { Ready, Taken, Done };
+std::atomic<CasterWork> g_caster_work{CasterWork::Done};
+
+// Whether the item is a solid caster, its draws then added to its cascades.
+bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
+    if (category == VegetationCasters || category == EnemyCasters) {
+        return false;
+    }
+    const Output& out = *c.out;
+    const u32 mask = Read<u32>(item + CasterMask) & ((1u << c.cascades) - 1);
+    const u32 instances = std::max<u32>(Read<u16>(item + ItemInstances), 1);
+    const u64 constants = Read<u64>(item + ItemConstants);
+    const MeshItemClass* const item_class = FindClass(item);
+    MeshRange range;
+    if (mask == 0 || item_class == nullptr || constants == 0 ||
+        std::ranges::find(c.blocks, constants) == c.blocks.end() ||
+        instances * sizeof(Matrix) > Read<u32>(item + ItemConstants + 12) ||
+        c.casters + instances > out.room.casters || FindMeshRange(item, range) != Found::Range ||
+        range.skinned) {
+        return false;
+    }
+    if (const u64 texture = item_class->texture != 0 ? Read<u64>(item + item_class->texture) : 0;
+        texture != 0) {
+        const u32 descriptor = Textures::Find(texture);
+        if (descriptor == 0 || !Textures::IsOpaque(descriptor)) {
+            return false;
+        }
+    }
+    const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
+    const u32 first = c.casters;
+    for (u32 n = 0; n < instances; n++) {
+        const Matrix world = Read<Matrix>(address + n * sizeof(Matrix));
+        if (IsAffine(world)) {
+            std::memcpy(reinterpret_cast<Matrix*>(out.casters) + c.casters++, &world,
+                        sizeof(world));
+        }
+    }
+    if (c.casters == first) {
+        return false;
+    }
+    AddCasterCommand(out,
+                     {
+                         .index_count = range.index_count,
+                         .instance_count = c.casters - first,
+                         .first_index = range.first_index,
+                         .vertex_offset = range.vertex_offset,
+                         .first_instance = first,
+                     },
+                     mask, c.commands);
+    c.caster_items++;
+    return true;
+}
+
+// Captures the frame's solid casters unless the other thread has begun to.
+void CaptureSolidCasters() {
+    if (CasterWork ready = CasterWork::Ready;
+        !g_caster_work.compare_exchange_strong(ready, CasterWork::Taken)) {
+        return;
+    }
+    SolidCasters& c = g_solid_casters;
+    for (u32 i = 0; i < c.key_count; i++) {
+        const u32 category = Read<u8>(c.keys + i * 8ull + 3);
+        if (!IsCasterCategory(category)) {
+            continue;
+        }
+        FetchAhead(c.keys, c.items, i, c.key_count, c.blocks);
+        if (!CaptureSolidCaster(c, ItemOf(c.keys, c.items, i), category)) {
+            c.others.push_back(i);
+        }
+    }
+    g_caster_work = CasterWork::Done;
+    g_caster_work.notify_one();
 }
 
 // The frame's constants, and the light's view-projection and crops of its shadow pass.
@@ -1577,12 +1848,6 @@ void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header)
     c[3] = {Read<float>(packet + SkyBrightness), Read<float>(packet + CharacterTone), curve[0],
             curve[1]};
     g_sky = c;
-}
-
-bool IsCasterCategory(u32 category) {
-    return category == StaticCasters || category == SkinnedCasters || category == TexturedCasters ||
-           category == TexturedSkinnedCasters || category == VegetationCasters ||
-           category == EnemyCasters;
 }
 
 // The frame's point lights, copied into its pixel rows: none when they are not in the frame's
@@ -2467,6 +2732,23 @@ void Capture(u64 packet, u64 renderer) {
     if (!g_checked) {
         g_checked = true;
         g_mesh_items = CheckMeshItems();
+        std::thread([] {
+            Common::SetCurrentThreadName("GRRport:Casters");
+            while (true) {
+                g_caster_work.wait(CasterWork::Taken);
+                g_caster_work.wait(CasterWork::Done);
+                CaptureSolidCasters();
+                for (u32 waits = 0; g_fills_open.load(); waits++) {
+                    if (FillNext()) {
+                        waits = 0;
+                    } else if (waits < 1000) {
+                        _mm_pause();
+                    } else {
+                        std::this_thread::yield();
+                    }
+                }
+            }
+        }).detach();
     }
     PublishPending();
     Scene::Layout layout;
@@ -2507,6 +2789,7 @@ void Capture(u64 packet, u64 renderer) {
         .markers = reinterpret_cast<Scene::Marker*>(slot),
         .draws = reinterpret_cast<Scene::Draw*>(slot + layout.draws),
         .commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.commands),
+        .solid_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.solid_commands),
         .casters = reinterpret_cast<Scene::Draw*>(slot + layout.caster_draws),
         .cascade_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.caster_commands),
         .bone_rows = slot + layout.bones,
@@ -2533,15 +2816,28 @@ void Capture(u64 packet, u64 renderer) {
     u32 end_vein = 0;
     u32 first_blended = 0;
     u32 end_blended = 0;
+    const std::array blocks{block, overflow};
+    g_solid_casters.others.clear();
+    g_solid_casters = {
+        .out = &out,
+        .keys = keys,
+        .items = items,
+        .blocks = blocks,
+        .cascades = header.cascades,
+        .key_count = header.cascades != 0 ? header.keys : 0,
+        .others = std::move(g_solid_casters.others),
+    };
+    BeginFills(header.keys);
+    g_caster_work = CasterWork::Ready;
+    g_caster_work.notify_one();
     for (u32 i = 0; i < header.keys; i++) {
-        const u64 key = Read<u64>(keys + i * 8ull);
-        const u64 item = items + ((key >> 32) << 4);
-        const u32 category = static_cast<u32>(key >> 24) & 0xff;
-        const bool caster = IsCasterCategory(category);
-        if (category == PrepassCategory || (caster && header.cascades == 0)) {
-            header.prepass++;
+        const u32 category = Read<u8>(keys + i * 8ull + 3);
+        if (const bool caster = IsCasterCategory(category); caster || category == PrepassCategory) {
+            header.prepass += caster && header.cascades != 0 ? 0 : 1;
             continue;
         }
+        FetchAhead(keys, items, i, header.keys, blocks);
+        const u64 item = ItemOf(keys, items, i);
         if (category == CloudCategory && !clouds) {
             header.clouds_off++;
             continue;
@@ -2604,10 +2900,6 @@ void Capture(u64 packet, u64 renderer) {
         }
         const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
         const u32 size = Read<u32>(item + ItemConstants + 12);
-        if (caster) {
-            CaptureCaster(out, item, category, address, size, block, overflow);
-            continue;
-        }
         if (category == OccluderCategory) {
             MeshRange range;
             if (header.draws == out.room.draws) {
@@ -2715,7 +3007,7 @@ void Capture(u64 packet, u64 renderer) {
                     split.first = split.count == 0 ? header.commands : split.first;
                     split.count = header.commands - split.first + 1;
                 }
-                AddCommand(out, range, first_draw, category);
+                AddCommand(out, range, first_draw, category, extra.flags);
                 continue;
             }
         }
@@ -2723,8 +3015,26 @@ void Capture(u64 packet, u64 renderer) {
         const Scene::Marker marker{position[0], position[1], position[2], category};
         std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
+    CaptureSolidCasters();
+    g_caster_work.wait(CasterWork::Taken);
+    const SolidCasters& solid = g_solid_casters;
+    out.solid_casters = header.casters = solid.casters;
+    header.caster_items = solid.caster_items;
+    header.solid_casters = header.cascade_commands = solid.commands;
+    for (const u32 i : solid.others) {
+        const u64 item = ItemOf(keys, items, i);
+        const u64 constants = Read<u64>(item + ItemConstants);
+        if (constants == 0 || std::ranges::find(blocks, constants) == blocks.end()) {
+            header.no_constants++;
+            continue;
+        }
+        CaptureCaster(out, item, Read<u8>(keys + i * 8ull + 3),
+                      Read<u64>(constants) + Read<s32>(item + ItemConstants + 8),
+                      Read<u32>(item + ItemConstants + 12), block, overflow);
+    }
     CaptureEffects(out, packet, items, keys, first_blended, end_blended, first_vein, end_vein,
                    inverse, block, overflow);
+    EndFills();
     if (const u64 pattern = Read<u64>(packet + DitherPattern); pattern != 0) {
         frame.dither[0] = Textures::Find(pattern);
     }

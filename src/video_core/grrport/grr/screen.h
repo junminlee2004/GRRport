@@ -53,4 +53,9 @@ std::vector<u32> Queued(const Scene::Header& header, const u8* slot);
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
             vk::Framebuffer framebuffer, vk::Extent2D extent);
 
+/// Draw thread, as a draw of the device wrapper is called: its CB_BLEND0_CONTROL, with the bit for
+/// a separate alpha blend, which the wrapper only sets as it writes the draw's commands
+/// (FUN_00413dd0: when the colour's blend and the alpha's are not the same).
+u32 BlendControl(u64 device);
+
 } // namespace GrrPort::Grr::Screen

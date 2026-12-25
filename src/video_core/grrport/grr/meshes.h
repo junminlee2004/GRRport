@@ -25,16 +25,16 @@ namespace GrrPort::Grr::Meshes {
 inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 
-/// A vertex in the renderer's buffer: the position, the four bones a skinned mesh's vertex follows
-/// and their weights (zeros for other meshes), the first texture coordinates and the
-/// second (the first again for a mesh without them), the normal in half floats (zeros for a mesh
-/// without normals) and the position's fourth value (1 where its format has three; the
-/// characters' contour shells split a triangle's edge only where it is above 0), the colour in
-/// 255ths (white for a mesh without colours, or with colours in a format other than 8_8_8_8 UNORM),
-/// and the tangent and binormal in half floats (zeros for a mesh without them). Indices are 32 bits
-/// each.
+/// A vertex in the renderer's buffer: the position, and apart from it, as a solid draw's depth
+/// needs nothing else, the four bones a skinned mesh's vertex follows and their weights (zeros for
+/// other meshes), the first texture coordinates and the second (the first again for a mesh without
+/// them), the normal in half floats (zeros for a mesh without normals) and the position's fourth
+/// value (1 where its format has three; the characters' contour shells split a triangle's edge only
+/// where it is above 0), the colour in 255ths (white for a mesh without colours, or with colours in
+/// a format other than 8_8_8_8 UNORM), and the tangent and binormal in half floats (zeros for a
+/// mesh without them). Indices are 32 bits each.
+using Position = std::array<float, 3>;
 struct Vertex {
-    std::array<float, 3> position;
     std::array<u8, 4> bones;
     std::array<float, 2> texcoord;
     std::array<float, 2> texcoord1;
@@ -44,7 +44,7 @@ struct Vertex {
     std::array<u16, 4> tangent;
     std::array<u16, 4> binormal;
 };
-static_assert(sizeof(Vertex) == 76);
+static_assert(sizeof(Vertex) == 64);
 
 /// A float as a half float, rounded half up; too small for one, zero; too large, infinity.
 u16 ToHalf(float value);
@@ -58,10 +58,13 @@ struct Resident {
     bool skinned;
 };
 
+/// Where a mesh of the game holds its serial, by which Find finds it.
+inline constexpr u64 SerialOffset = 0x170;
+
 /// When the executable loads: observes the mesh builds and frees.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
-/// Draw thread: where the mesh at mesh lies. False while it is not resident.
+/// Threads that capture a frame: where the mesh at mesh lies. False while it is not resident.
 bool Find(u64 mesh, Resident& resident);
 
 /// Render thread: creates the vertex and index buffers and a staging buffer for each of slots
@@ -74,7 +77,10 @@ bool Create(const Device& device, Memory& memory, u32 slots);
 /// frame draws the scene it took before this call.
 void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed);
 
+/// The buffer of the vertices, every position first, and where the rest of each begins in it. The
+/// two positions before a mesh's first vertex are its box.
 vk::Buffer VertexBuffer();
+vk::DeviceSize AttributesOffset();
 vk::Buffer IndexBuffer();
 
 struct Stats {

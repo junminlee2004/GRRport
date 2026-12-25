@@ -10,7 +10,8 @@
 // G_CH_Contour_Export_Skin_vso). A sky or cloud draw goes at its fixed depth k, as the game's
 // G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it. A leaf may bend
 // in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a character's, its contour shell's or an enemy
-// core's geometry program (contour.geom) also takes the vertex in the mesh's space.
+// core's geometry program (contour.geom) also takes the vertex in the mesh's space. With MAIN the
+// draws are the plain background's alone (Scene::SolidRun::main), whose pixel program reads less.
 
 layout(push_constant) uniform Constants {
     // Scene::Header::clip_to_world, in the game's order: rows load as columns, as the per-draw
@@ -74,10 +75,12 @@ layout(location = 3) out vec3 world_normal;
 // The first row of the draw's pixel constants and their count, and a contour shell's cut.
 layout(location = 4) flat out uvec3 pixel;
 // The second texture coordinates, and the tangent and binormal turned as the normal is.
+#ifndef MAIN
 layout(location = 5) out vec2 uv1;
 layout(location = 6) out vec3 world_tangent;
 layout(location = 7) out vec3 world_binormal;
 layout(location = 8) out vec4 colour;
+#endif
 // The shadow's coordinates (ShadowPoint).
 layout(location = 9) out vec4 shadow_point;
 #ifdef GEOMETRY
@@ -88,6 +91,9 @@ layout(location = 11) out vec4 model_normal;
 layout(location = 12) flat out uint draw_index;
 #endif
 
+// The solid draws' depth and their colours come from two pipelines, which must place them alike.
+invariant gl_Position;
+
 void main() {
     const mat4 world_view_proj =
         mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);
@@ -95,6 +101,7 @@ void main() {
     vec3 normal = vertex_normal.xyz;
     vec3 tangent = vertex_tangent.xyz;
     vec3 binormal = vertex_binormal.xyz;
+#ifndef MAIN
     // A draw of a mesh without skin has no bones (Scene::NoBones).
     if (draw.z != 0xffffffffu) {
         SkinWithFrame(posed, normal, tangent, binormal, bone_index, bone_weight, draw.z, draw.w);
@@ -117,6 +124,7 @@ void main() {
     }
     const vec3 toward = contour_plane.xyz;
     const vec3 corner = vec3(contour_plane.w, uintBitsToFloat(contour.xy));
+#endif
 #ifdef GEOMETRY
     model_position = vec4(posed, vertex_normal.w);
     model_normal = vec4(normal, uintBitsToFloat(contour.w));
@@ -125,9 +133,10 @@ void main() {
     vec4 clip = Transform(world_view_proj, posed);
     from_eye = (pc.clip_to_world * clip).xyz;
     uv = texcoord.xy;
+    vec3 place = pc.eye.xyz + from_eye;
+#ifndef MAIN
     uv1 = texcoord.zw;
     colour = vertex_colour;
-    vec3 place = pc.eye.xyz + from_eye;
     // A character's, as its geometry program (G_CH_Main_2_gso) makes it: slid along its row 12 to
     // the box at row 13.
     if ((draw.x & DrawOpaque) != 0u) {
@@ -139,18 +148,21 @@ void main() {
         place = Slide(place, pixel_rows.rows[draw_pixel.z].xyz,
                       pixel_rows.rows[draw_pixel.z + 1u].xyz);
     }
-    shadow_point = ShadowPoint(place, clip.w);
     world_tangent = (pc.clip_to_world * (world_view_proj * vec4(tangent, 0.0))).xyz;
     world_binormal = (pc.clip_to_world * (world_view_proj * vec4(binormal, 0.0))).xyz;
+#endif
+    shadow_point = ShadowPoint(place, clip.w);
     material = uvec4(draw.xy, draw_pixel.zw);
     pixel = uvec3(draw_pixel.xy, contour.z);
     // World * ViewProj, then the way back from clip space, turns a direction as World does.
     world_normal = dot(normal, normal) > 0.0
                        ? (pc.clip_to_world * (world_view_proj * vec4(normal, 0.0))).xyz
                        : vec3(0.0);
+#ifndef MAIN
     if ((draw.x & DrawFixedDepth) != 0u) {
         clip.z = uintBitsToFloat(contour.w) * clip.w;
     }
+#endif
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = ViewportDepth(clip);
     gl_Position = clip;

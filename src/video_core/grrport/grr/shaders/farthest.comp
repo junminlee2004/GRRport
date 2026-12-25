@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The farthest depth in each tile of the scene's: a group of 8 by 8 tiles, then the three levels
+// above them.
+
+#include "farthest.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D depth;
+
+layout(push_constant) uniform Constants {
+    ivec2 extent;
+} pc;
+
+shared float below[8][8];
+
+void main() {
+    const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    float farthest = 0.0;
+    for (int y = 1; y < TileSize; y += 2) {
+        for (int x = 1; x < TileSize; x += 2) {
+            const vec2 corner = vec2(tile * TileSize + ivec2(x, y)) / vec2(pc.extent);
+            const vec4 four = textureGather(depth, corner);
+            farthest = max(farthest, max(max(four.x, four.y), max(four.z, four.w)));
+        }
+    }
+    const ivec2 tiles = Tiles(pc.extent);
+    tiles_farthest[TileAt(tiles, 0, tile)] = farthest;
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    below[local.y][local.x] = farthest;
+    for (int level = 1; level < Levels; level++) {
+        barrier();
+        const ivec2 at = local >> level;
+        if (at << level == local) {
+            const int step = 1 << (level - 1);
+            farthest =
+                max(max(below[local.y][local.x], below[local.y][local.x + step]),
+                    max(below[local.y + step][local.x], below[local.y + step][local.x + step]));
+            below[local.y][local.x] = farthest;
+            tiles_farthest[TileAt(tiles, level, tile >> level)] = farthest;
+        }
+    }
+}

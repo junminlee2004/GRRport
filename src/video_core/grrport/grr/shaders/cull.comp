@@ -1,0 +1,172 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Leaves out of a command the draws no pixel of which can show, as their mesh's box lies outside
+// the picture or behind the farthest depth of every tile it covers: the depth only gets nearer.
+// The others' records move together in their order, which decides between draws at one depth.
+
+#include "farthest.glsl"
+
+layout(local_size_x = 32) in;
+
+// The meshes' positions; the two before a mesh's first vertex are its box.
+layout(std430, set = 0, binding = 2) readonly buffer Positions {
+    float positions[];
+};
+// Scene::Draw: World * ViewProj, the category and flags with the bones, then the wind.
+const uint DrawRows = 8;
+layout(std430, set = 0, binding = 3) buffer Draws {
+    uvec4 draws[];
+};
+// Scene::DrawCommand.
+const uint CommandWords = 5;
+layout(std430, set = 0, binding = 4) buffer Commands {
+    uint commands[];
+};
+
+layout(push_constant) uniform Constants {
+    ivec2 extent;
+} pc;
+
+// Scene::NoBones, Scene::DrawWind and Scene::CategoryBits.
+const uint NoBones = 0xffffffffu;
+const uint DrawWind = 0x01000000u;
+const uint CategoryBits = 0xffu;
+
+shared uint shown_lanes;
+
+// The background's materials (G_BG_Main, its Vblend, Mblend, leaves, blended items and stand-ins;
+// Lambert), whose vertex programs place a mesh without bones by its matrix, a leaf's after the
+// wind.
+bool Placed(uint category) {
+    switch (category) {
+    case 0x05u:
+    case 0x06u:
+    case 0x13u:
+    case 0x14u:
+    case 0x15u:
+    case 0x16u:
+    case 0x1au:
+    case 0x28u:
+    case 0x29u:
+    case 0x2au:
+    case 0x34u:
+    case 0x41u:
+        return true;
+    default:
+        return false;
+    }
+}
+
+vec3 PositionAt(int vertex) {
+    return vec3(positions[vertex * 3], positions[vertex * 3 + 1], positions[vertex * 3 + 2]);
+}
+
+bool Shown(uvec4 draw[DrawRows], vec3 low, vec3 high) {
+    if (draw[4].z != NoBones || !Placed(draw[4].x & CategoryBits) ||
+        !all(lessThanEqual(low, high))) {
+        return true;
+    }
+    vec3 reach = max(abs(low), abs(high));
+    if ((draw[4].x & DrawWind) != 0u) {
+        // The wind turns a leaf about its mesh's origin (Wind).
+        reach = vec3(length(reach) * 1.001);
+        low = -reach;
+        high = reach;
+    }
+    const mat4 m = mat4(uintBitsToFloat(draw[0]), uintBitsToFloat(draw[1]),
+                        uintBitsToFloat(draw[2]), uintBitsToFloat(draw[3]));
+    // What rounding may move a clip position by, here and in the vertex program: each of its sums
+    // is right to a few 2^-24ths of its terms.
+    const vec4 off =
+        (abs(m[0]) * reach.x + abs(m[1]) * reach.y + abs(m[2]) * reach.z + abs(m[3])) / 1048576.0;
+    vec3 least = vec3(1e30);
+    vec3 most = vec3(-1e30);
+    for (uint corner = 0; corner < 8; corner++) {
+        const vec3 at = mix(low, high, notEqual(uvec3(corner) & uvec3(1, 2, 4), uvec3(0)));
+        const vec4 clip = m * vec4(at, 1.0);
+        const float w = clip.w - off.w;
+        if (!(w > 0.0)) {
+            return true;
+        }
+        // Past the picture's edge the place matters no more.
+        const vec3 place = clip.xyz / clip.w;
+        const vec3 slack = (off.xyz + off.w * min(abs(place), 2.0)) / w;
+        least = min(least, place - slack);
+        most = max(most, place + slack);
+    }
+    // In pixels, y down, with one more around it for the rasterizer's own rounding.
+    const vec2 half_extent = 0.5 * vec2(pc.extent);
+    const vec2 bound = vec2(pc.extent) + 2.0;
+    const ivec2 first = ivec2(
+        clamp(floor(half_extent + half_extent * vec2(least.x, -most.y)) - 1.0, vec2(-2.0), bound));
+    const ivec2 last = ivec2(
+        clamp(floor(half_extent + half_extent * vec2(most.x, -least.y)) + 1.0, vec2(-2.0), bound));
+    if (any(lessThan(last, ivec2(0))) || any(greaterThanEqual(first, pc.extent))) {
+        return false;
+    }
+    const ivec2 from = max(first, ivec2(0)) / TileSize;
+    const ivec2 to = min(last, pc.extent - 1) / TileSize;
+    int level = 0;
+    while (level < Levels - 1 && any(greaterThan((to >> level) - (from >> level), ivec2(2)))) {
+        level++;
+    }
+    const float nearest = least.z * 0.5 + 0.5 - 1.0 / 1048576.0;
+    const ivec2 tiles = Tiles(pc.extent);
+    const int origin = TileAt(tiles, level, ivec2(0));
+    for (int y = from.y >> level; y <= to.y >> level; y++) {
+        for (int x = from.x >> level; x <= to.x >> level; x++) {
+            if (!(nearest > tiles_farthest[origin + y * (tiles.x >> level) + x])) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void main() {
+    const uint command = gl_WorkGroupID.x * CommandWords;
+    const uint count = commands[command + 1];
+    const int mesh = int(commands[command + 3]);
+    const uint first = commands[command + 4];
+    const vec3 low = PositionAt(mesh - 2);
+    const vec3 high = PositionAt(mesh - 1);
+    const uint lane = gl_LocalInvocationIndex;
+    uint kept = 0;
+    for (uint batch = 0; batch < count; batch += gl_WorkGroupSize.x) {
+        const uint i = batch + lane;
+        uvec4 draw[DrawRows];
+        bool shown = false;
+        if (lane == 0) {
+            shown_lanes = 0;
+        }
+        barrier();
+        if (i < count) {
+            for (uint r = 0; r < DrawRows; r++) {
+                draw[r] = draws[(first + i) * DrawRows + r];
+            }
+            shown = Shown(draw, low, high);
+            if (shown) {
+                atomicOr(shown_lanes, 1u << lane);
+            }
+        }
+        memoryBarrierBuffer();
+        barrier();
+        memoryBarrierBuffer();
+        const uint lanes = shown_lanes;
+        const uint to = kept + bitCount(lanes & ((1u << lane) - 1));
+        if (shown && to != i) {
+            for (uint r = 0; r < DrawRows; r++) {
+                draws[(first + to) * DrawRows + r] = draw[r];
+            }
+        }
+        kept += bitCount(lanes);
+        barrier();
+    }
+    if (lane == 0 && kept != count) {
+        commands[command + 1] = kept;
+    }
+}

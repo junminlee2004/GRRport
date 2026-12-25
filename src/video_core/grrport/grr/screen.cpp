@@ -56,6 +56,8 @@ constexpr u64 FrameTexture = 0x22d3b18;
 // when +0xc is set; the vertex binding, its V#s from +0x18; by slot, the texture objects, their
 // T#s and S#s; the programs. Its viewport is always the whole target (FUN_00412260).
 constexpr u64 DeviceBlend = 0x180;
+constexpr u64 DeviceColourBlend = 0x178;
+constexpr u64 DeviceAlphaBlend = 0x17c;
 constexpr u64 DeviceColourTarget = 0x1e0;
 constexpr u64 DeviceColourRegisters = 0x1f0;
 constexpr u64 ColourInfo = 0x10;
@@ -92,6 +94,7 @@ constexpr u32 TriangleStrip = 6;
 // (FUN_005af4d0) and the fades' SrcAlpha, 1 - SrcAlpha. The bit for a separate alpha blend, which
 // keeps the target's alpha, is state of its own, so each comes with it and without.
 constexpr u32 BlendEnable = 1u << 30;
+constexpr u32 SeparateAlpha = 1u << 29;
 constexpr std::array<u32, Scene::ScreenBlends> BlendControls{
     0,          0x61000501, 0x41000501, 0x61000101, 0x41000101, 0x61000200, 0x41000200, 0x61000009,
     0x41000009, 0x61000109, 0x41000109, 0x61000309, 0x41000309, 0x61000504, 0x41000504};
@@ -609,7 +612,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         return LostTarget;
     }
 
-    const u32 control = Read<u32>(device + DeviceBlend);
+    const u32 control = BlendControl(device);
     u32 blend = Scene::ScreenBlendNone;
     if ((control & BlendEnable) != 0) {
         const auto found = std::ranges::find(BlendControls, control);
@@ -1160,6 +1163,12 @@ void ClearMask(vk::CommandBuffer cmd) {
 }
 
 } // namespace
+
+u32 BlendControl(u64 device) {
+    const bool separate =
+        Read<u32>(device + DeviceColourBlend) != Read<u32>(device + DeviceAlphaBlend);
+    return (Read<u32>(device + DeviceBlend) & ~SeparateAlpha) | (separate ? SeparateAlpha : 0);
+}
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_module_base = module_base;

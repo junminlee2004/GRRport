@@ -6,6 +6,8 @@
 target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/clock.cpp
     ${CMAKE_CURRENT_LIST_DIR}/clock.h
+    ${CMAKE_CURRENT_LIST_DIR}/cull.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/cull.h
     ${CMAKE_CURRENT_LIST_DIR}/device.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.h
@@ -76,6 +78,7 @@ grr_add_shader(composite.vert grr_picture_vert UV=1)
 grr_add_shader(composite.frag grr_composite_frag POST=0)
 grr_add_shader(composite.frag grr_composite_post_frag POST=1)
 grr_add_shader(debug.vert grr_debug_vert)
+grr_add_shader(cull.comp grr_cull_comp)
 grr_add_shader(delay.comp grr_delay_comp)
 grr_add_shader(exposure.comp grr_exposure_comp)
 grr_add_shader(effect.vert grr_effect_vert)
@@ -84,12 +87,15 @@ grr_add_shader(enemy.vert grr_enemy_vert)
 grr_add_shader(enemy.vert grr_enemy_split_vert GEOMETRY)
 grr_add_shader(enemy.geom grr_enemy_geom)
 grr_add_shader(enemy.frag grr_enemy_frag)
+grr_add_shader(farthest.comp grr_farthest_comp)
 grr_add_shader(fxaa.frag grr_fxaa_frag)
 grr_add_shader(debug.frag grr_debug_frag)
 grr_add_shader(mesh.vert grr_mesh_vert)
 grr_add_shader(mesh.vert grr_mesh_split_vert GEOMETRY)
+grr_add_shader(mesh.vert grr_mesh_main_vert MAIN)
 grr_add_shader(contour.geom grr_contour_geom)
 grr_add_shader(mesh.frag grr_mesh_frag)
+grr_add_shader(mesh.frag grr_mesh_main_frag MAIN)
 grr_add_shader(imgui.vert grr_imgui_vert)
 grr_add_shader(imgui.frag grr_imgui_frag)
 grr_add_shader(particle.vert grr_particle_vert)
@@ -110,6 +116,8 @@ grr_add_shader(dof.frag grr_dof_across_frag PASS=1)
 grr_add_shader(dof.frag grr_dof_down_frag PASS=2)
 grr_add_shader(dof.frag grr_dof_blur_frag PASS=3)
 grr_add_shader(dof.frag grr_dof_apply_frag PASS=4)
+grr_add_shader(solid.vert grr_solid_vert)
+grr_add_shader(solid.vert grr_solid_shadow_vert SHADOW)
 grr_add_shader(shadow.vert grr_shadow_vert)
 grr_add_shader(shadow.frag grr_shadow_frag)
 # The sky behind the scene at GfxRenderPassSky_vso's depth, 0.9999 in the game's clip space.
