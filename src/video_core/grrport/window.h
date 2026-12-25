@@ -35,6 +35,10 @@ u32 Id();
 /// the monitor it is on.
 void ToggleFullscreen();
 
+/// Any thread: if free is true, shows the cursor and lets it move over the window, where a
+/// prompt's buttons take the mouse; otherwise hides and holds it again for the camera.
+void FreeCursor(bool free);
+
 /// Any thread: shows an error, in the player's language, and then ends the game.
 void Fail(std::string_view english);
 

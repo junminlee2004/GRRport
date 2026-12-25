@@ -15,6 +15,7 @@
 #include "core/libraries/save_data/save_instance.h"
 #include "imgui/imgui_std.h"
 #include "savedatadialog_ui.h"
+#include "video_core/grrport/window.h"
 
 using namespace ImGui;
 using namespace Libraries::CommonDialog;
@@ -378,6 +379,10 @@ void SaveDialogUi::Finish(ButtonId buttonId, Result r) {
         }
     }
     if (status) {
+        // The camera takes the mouse back from the dialog.
+        if (*status == Status::RUNNING) {
+            GrrPort::Window::FreeCursor(false);
+        }
         *status = Status::FINISHED;
     }
     RemoveLayer(this);

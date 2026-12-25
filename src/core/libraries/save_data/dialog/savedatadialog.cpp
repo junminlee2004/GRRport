@@ -9,6 +9,7 @@
 #include "core/libraries/system/commondialog.h"
 #include "savedatadialog.h"
 #include "savedatadialog_ui.h"
+#include "video_core/grrport/window.h"
 
 namespace Libraries::SaveData::Dialog {
 
@@ -80,6 +81,8 @@ Error PS4_SYSV_ABI sceSaveDataDialogOpen(const OrbisSaveDataDialogParam* param) 
     g_state = SaveDialogState{*param};
     g_status = Status::RUNNING;
     g_save_dialog_ui = SaveDialogUi(&g_state, &g_status, &g_result);
+    // The mouse picks the dialog's saves and buttons until it finishes.
+    GrrPort::Window::FreeCursor(true);
     return Error::OK;
 }
 
