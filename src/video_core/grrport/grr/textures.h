@@ -81,6 +81,10 @@ MoviePlanes FindMovie(u64 texture);
 /// and detile buffers for each of slots frame slots.
 bool Create(const Device& device, Memory& memory, u32 slots);
 
+/// Render thread, with the GPU idle: gives the scene's samplers at most samples samples of
+/// anisotropic filtering, none for 0.
+void SetAnisotropy(u32 samples);
+
 /// Render thread, before the frame's draws, outside a render pass: frees the images of the
 /// textures the game freed once frames up to completed no longer sample them, and records into
 /// cmd the conversions of the textures built since, staged in slot's buffers: first the descriptors

@@ -187,6 +187,7 @@
     "Anti-Aliasing": "Anti-aliasing",
     "Texture Streaming": "Streaming de texturi",
     "Auto": "Auto",
-    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck setează și Raport de aspect la 16:10, Rezoluție de redare la 720p (1280 x 800) și VSync la Dezactivat în fila Afișaj, și activează Schimbă girație/ruliu giroscop și Inversează girația giroscopului în fila Controler. Schimbarea unei opțiuni face presetarea Personalizat. Cu Streaming de texturi sub memoria GPU-ului, texturile păstrează mai puține niveluri mip: întâi cele nedesenate de ceva timp, apoi cele mai mari."
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck setează și Raport de aspect la 16:10, Rezoluție de redare la 720p (1280 x 800) și VSync la Dezactivat în fila Afișaj, și activează Schimbă girație/ruliu giroscop și Inversează girația giroscopului în fila Controler. Schimbarea unei opțiuni face presetarea Personalizat. Cu Streaming de texturi sub memoria GPU-ului, texturile păstrează mai puține niveluri mip: întâi cele nedesenate de ceva timp, apoi cele mai mari.",
+    "Anisotropic Filtering": "Filtrare anizotropică"
   }
 }

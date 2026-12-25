@@ -187,6 +187,7 @@
     "Anti-Aliasing": "Kantutjevning",
     "Texture Streaming": "Teksturstrømming",
     "Auto": "Auto",
-    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck setter også Sideforhold til 16:10, Gjengivelsesoppløsning til 720p (1280 x 800) og VSync til Av på fanen Visning, og slår på Bytt gyro-giring/rulling og Inverter gyro-giring på fanen Kontroller. Hvis du endrer et valg, blir forhåndsinnstillingen Egendefinert. Med Teksturstrømming under GPU-ens minne beholder teksturene færre mip-nivåer: først de som ikke er tegnet på en stund, deretter de største."
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck setter også Sideforhold til 16:10, Gjengivelsesoppløsning til 720p (1280 x 800) og VSync til Av på fanen Visning, og slår på Bytt gyro-giring/rulling og Inverter gyro-giring på fanen Kontroller. Hvis du endrer et valg, blir forhåndsinnstillingen Egendefinert. Med Teksturstrømming under GPU-ens minne beholder teksturene færre mip-nivåer: først de som ikke er tegnet på en stund, deretter de største.",
+    "Anisotropic Filtering": "Anisotropisk filtrering"
   }
 }

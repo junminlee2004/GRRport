@@ -33,6 +33,7 @@
 #include "video_core/grrport/grr/shaders/grr_detile_micro_64_comp.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
+#include "video_core/grrport/settings.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/texture_cache/tile.h"
 
@@ -885,6 +886,56 @@ void FillWhite(u32 first, u32 end) {
     g_device->device.updateDescriptorSets(fill, {}, g_device->dispatch);
 }
 
+// Makes the scene's samplers, with at most anisotropy samples of anisotropic filtering, and points
+// the set at them in place of the ones before, with the GPU idle.
+bool MakeSamplers(const Device& d, u32 anisotropy) {
+    const auto& dl = d.dispatch;
+    const auto limits = d.gpu.getProperties(dl).limits;
+    std::array<vk::Sampler, 4> made{};
+    std::array<vk::DescriptorImageInfo, 4> samplers;
+    for (u32 i = 0; i < samplers.size(); i++) {
+        const auto mode = [i](u32 bit) {
+            return (i & bit) != 0 ? vk::SamplerAddressMode::eClampToEdge
+                                  : vk::SamplerAddressMode::eRepeat;
+        };
+        made[i] = d.device
+                      .createSampler(
+                          {
+                              .magFilter = vk::Filter::eLinear,
+                              .minFilter = vk::Filter::eLinear,
+                              .mipmapMode = vk::SamplerMipmapMode::eLinear,
+                              .addressModeU = mode(1),
+                              .addressModeV = mode(2),
+                              .addressModeW = vk::SamplerAddressMode::eRepeat,
+                              .anisotropyEnable = anisotropy != 0,
+                              .maxAnisotropy = std::clamp(static_cast<float>(anisotropy), 1.0f,
+                                                          limits.maxSamplerAnisotropy),
+                              .maxLod = VK_LOD_CLAMP_NONE,
+                          },
+                          nullptr, dl)
+                      .value;
+        if (!made[i]) {
+            for (const vk::Sampler sampler : made) {
+                d.device.destroySampler(sampler, nullptr, dl);
+            }
+            return false;
+        }
+        samplers[i] = {.sampler = made[i]};
+    }
+    for (const vk::Sampler sampler : std::exchange(g_samplers, made)) {
+        d.device.destroySampler(sampler, nullptr, dl);
+    }
+    const vk::WriteDescriptorSet write{
+        .dstSet = g_set,
+        .dstBinding = 1,
+        .descriptorCount = static_cast<u32>(samplers.size()),
+        .descriptorType = vk::DescriptorType::eSampler,
+        .pImageInfo = samplers.data(),
+    };
+    d.device.updateDescriptorSets(write, {}, dl);
+    return true;
+}
+
 bool CreateSet(const Device& d) {
     const auto& dl = d.dispatch;
     const auto properties =
@@ -939,42 +990,7 @@ bool CreateSet(const Device& d) {
         return false;
     }
     g_descriptors = FirstDescriptors;
-    const auto limits = d.gpu.getProperties(dl).limits;
-    std::array<vk::DescriptorImageInfo, 4> samplers;
-    for (u32 i = 0; i < samplers.size(); i++) {
-        const auto mode = [i](u32 bit) {
-            return (i & bit) != 0 ? vk::SamplerAddressMode::eClampToEdge
-                                  : vk::SamplerAddressMode::eRepeat;
-        };
-        g_samplers[i] = d.device
-                            .createSampler(
-                                {
-                                    .magFilter = vk::Filter::eLinear,
-                                    .minFilter = vk::Filter::eLinear,
-                                    .mipmapMode = vk::SamplerMipmapMode::eLinear,
-                                    .addressModeU = mode(1),
-                                    .addressModeV = mode(2),
-                                    .addressModeW = vk::SamplerAddressMode::eRepeat,
-                                    .anisotropyEnable = VK_TRUE,
-                                    .maxAnisotropy = std::min(16.0f, limits.maxSamplerAnisotropy),
-                                    .maxLod = VK_LOD_CLAMP_NONE,
-                                },
-                                nullptr, dl)
-                            .value;
-        if (!g_samplers[i]) {
-            return false;
-        }
-        samplers[i] = {.sampler = g_samplers[i]};
-    }
-    const vk::WriteDescriptorSet write{
-        .dstSet = g_set,
-        .dstBinding = 1,
-        .descriptorCount = static_cast<u32>(samplers.size()),
-        .descriptorType = vk::DescriptorType::eSampler,
-        .pImageInfo = samplers.data(),
-    };
-    d.device.updateDescriptorSets(write, {}, dl);
-    return true;
+    return MakeSamplers(d, Settings::LiveGraphics().anisotropic_filtering);
 }
 
 // Records the clear of the white texture, which every descriptor without a texture shows.
@@ -1177,6 +1193,12 @@ MoviePlanes FindMovie(u64 texture) {
         }
     }
     return {};
+}
+
+void SetAnisotropy(u32 samples) {
+    if (!MakeSamplers(*g_device, samples)) {
+        LOG_WARNING(Render_Vulkan, "GRRport: no samplers of {} anisotropic samples", samples);
+    }
 }
 
 bool Create(const Device& device, Memory& memory, u32 slots) {

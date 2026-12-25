@@ -177,6 +177,8 @@ enum Control : int {
     IdBloom,
     IdAntialiasLabel,
     IdAntialias,
+    IdAnisotropyLabel,
+    IdAnisotropy,
     IdTextureStreamingLabel,
     IdTextureStreaming,
     IdGraphicsNote,
@@ -437,6 +439,8 @@ constexpr GraphicsColumn RightColumn{280, 170, 454, 123};
 // In the order of Settings::Quality.
 constexpr std::array<const wchar_t*, 4> QualityChoices{L"PS4 Original", L"Medium", L"Low", L"Off"};
 constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
+// In the order of Settings::AnisotropyLevels.
+constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x", L"16x"};
 // In MB; 0 for the memory the driver gives.
 constexpr std::array<u32, 9> TextureStreamingSizes{0,    1024, 2048,  3072, 4096,
                                                    6144, 8192, 12288, 16384};
@@ -491,7 +495,16 @@ constexpr std::array GraphicsRows{
     SwitchRow<&Graphics::bloom>(IdBloomLabel, IdBloom, L"Bloom", LeftColumn, 3),
     SwitchRow<&Graphics::antialiasing>(IdAntialiasLabel, IdAntialias, L"Anti-Aliasing", LeftColumn,
                                        4),
-    GraphicsRow{IdTextureStreamingLabel, IdTextureStreaming, L"Texture Streaming", RightColumn, 0,
+    GraphicsRow{IdAnisotropyLabel, IdAnisotropy, L"Anisotropic Filtering", RightColumn, 0,
+                AnisotropyChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::AnisotropyLevels,
+                                   values.graphics.anisotropic_filtering);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.anisotropic_filtering = Settings::AnisotropyLevels[choice];
+                }},
+    GraphicsRow{IdTextureStreamingLabel, IdTextureStreaming, L"Texture Streaming", RightColumn, 1,
                 TextureStreamingChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(TextureStreamingSizes, values.texture_streaming_mb);

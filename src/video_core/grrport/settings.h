@@ -68,6 +68,9 @@ enum class Quality : u32 {
     Off,
 };
 
+/// The choices of Graphics::anisotropic_filtering.
+inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
+
 /// What the renderer draws and how finely. Every one takes effect while the game runs.
 struct Graphics {
     /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024; Off draws none.
@@ -76,6 +79,9 @@ struct Graphics {
     bool depth_of_field{true};
     bool bloom{true};
     bool antialiasing{true};
+    /// The scene's textures' anisotropic filtering, an AnisotropyLevels entry: 0 off, else the
+    /// most samples.
+    u32 anisotropic_filtering{16};
 
     bool operator==(const Graphics&) const = default;
 };
@@ -88,6 +94,7 @@ struct Preset {
     bool depth_of_field;
     bool bloom;
     bool antialiasing;
+    u32 anisotropic_filtering;
     /// The aspect and render size the preset also sets, or empty to leave them.
     std::string_view aspect;
     std::string_view render_size;
@@ -106,19 +113,22 @@ inline constexpr std::array Presets{
            .ambient_occlusion = false,
            .depth_of_field = false,
            .bloom = false,
-           .antialiasing = false},
+           .antialiasing = false,
+           .anisotropic_filtering = 0},
     Preset{.name = "Low",
            .shadows = Quality::Low,
            .ambient_occlusion = false,
            .depth_of_field = false,
            .bloom = true,
-           .antialiasing = false},
+           .antialiasing = false,
+           .anisotropic_filtering = 2},
     Preset{.name = "Steam Deck",
            .shadows = Quality::Low,
            .ambient_occlusion = true,
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = false,
+           .anisotropic_filtering = 4,
            .aspect = "16:10",
            .render_size = "720p",
            .handheld = true},
@@ -127,13 +137,15 @@ inline constexpr std::array Presets{
            .ambient_occlusion = true,
            .depth_of_field = true,
            .bloom = true,
-           .antialiasing = true},
+           .antialiasing = true,
+           .anisotropic_filtering = 8},
     Preset{.name = "PS4 Original",
            .shadows = Quality::Original,
            .ambient_occlusion = true,
            .depth_of_field = true,
            .bloom = true,
-           .antialiasing = true},
+           .antialiasing = true,
+           .anisotropic_filtering = 16},
 };
 
 /// An integrated GPU's share of installed RAM when texture streaming takes the budget itself: the

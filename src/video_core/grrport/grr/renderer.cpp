@@ -510,6 +510,8 @@ private:
     // GRRPORT_GPU_DELAY_US: a dispatch at each frame's start that spins that long, measured once
     // in iterations; its set, layout and pipeline, and the buffer it writes its result to.
     u32 delay_iterations = 0;
+    // The samples of the scene's samplers' anisotropic filtering.
+    u32 anisotropy = Settings::LiveGraphics().anisotropic_filtering;
     vk::DescriptorSetLayout delay_set_layout;
     vk::DescriptorPool delay_pool;
     vk::DescriptorSet delay_set;
@@ -3816,6 +3818,11 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     u32 image = 0;
     if (size.width == 0 || size.height == 0 || (resized && !Recreate(again))) {
         return false;
+    }
+    if (const u32 wanted = Settings::LiveGraphics().anisotropic_filtering;
+        wanted != anisotropy && d.device.waitIdle(dl) == vk::Result::eSuccess) {
+        anisotropy = wanted;
+        Textures::SetAnisotropy(anisotropy);
     }
     // A change of the picture's size leaves the held frame as it is until the next capture: the
     // game captures once, and a menu or a comic shows it for minutes.

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <nlohmann/json.hpp>
@@ -74,6 +75,13 @@ void ReadGraphics(const json& section, Graphics& graphics) {
     graphics.depth_of_field = ReadBool(section, "depth_of_field", graphics.depth_of_field);
     graphics.bloom = ReadBool(section, "bloom", graphics.bloom);
     graphics.antialiasing = ReadBool(section, "antialiasing", graphics.antialiasing);
+    const auto choice = [&](const char* key, std::span<const u32> choices, u32& value) {
+        const u32 stored = ReadU32(section, key, value);
+        if (std::ranges::contains(choices, stored)) {
+            value = stored;
+        }
+    };
+    choice("anisotropic_filtering", AnisotropyLevels, graphics.anisotropic_filtering);
 }
 
 void ReadGame(const json& section, Game& game) {
@@ -173,6 +181,7 @@ json ToJson(const Values& values) {
         {"depth_of_field", graphics.depth_of_field},
         {"bloom", graphics.bloom},
         {"antialiasing", graphics.antialiasing},
+        {"anisotropic_filtering", graphics.anisotropic_filtering},
     };
 }
 
@@ -206,6 +215,7 @@ Values WithPreset(Values values, const Preset& preset) {
     graphics.depth_of_field = preset.depth_of_field;
     graphics.bloom = preset.bloom;
     graphics.antialiasing = preset.antialiasing;
+    graphics.anisotropic_filtering = preset.anisotropic_filtering;
     if (!preset.aspect.empty()) {
         values.game.aspect = preset.aspect;
         values.game.render_size = preset.render_size;
