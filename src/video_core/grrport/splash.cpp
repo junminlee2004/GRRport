@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "common/logging/log.h"
@@ -13,6 +15,7 @@
 #include "common/stb.h"
 #include "common/thread.h"
 #include "core/file_sys/fs.h"
+#include "video_core/grrport/settings.h"
 #include "video_core/grrport/splash.h"
 #include "video_core/grrport/swapchain.h"
 
@@ -61,23 +64,73 @@ vk::ImageBlit Fit(vk::Extent2D picture, vk::Extent2D window) {
     };
 }
 
+// The share of ST 2084's range (hdr.glsl's Pq) that light in units of 10000 nits takes.
+float Pq(float light) {
+    const float p = std::pow(light, 0.1593017578125f);
+    return std::pow((0.8359375f + 18.8515625f * p) / (1.0f + 18.6875f * p), 78.84375f);
+}
+
 vk::Extent2D BarSize(vk::Extent2D window) {
     return {std::max(window.width / 3, 1u), std::max(window.height / 270, 1u)};
 }
 
 } // namespace
 
+Splash::Colours::Colours(const Swapchain& swapchain)
+    : hdr{swapchain.Hdr()}, blue_first{swapchain.Format() == vk::Format::eB8G8R8A8Unorm ||
+                                       swapchain.Format() == vk::Format::eA2R10G10B10UnormPack32} {
+    if (!hdr) {
+        return;
+    }
+    for (size_t i = 0; i < linear.size(); i++) {
+        const float c = static_cast<float>(i) / 255.0f;
+        linear[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    }
+    const u32 paper_white = std::max(Settings::Get().display.hdr_paper_white_nits, 1u);
+    for (size_t i = 0; i < pq.size(); i++) {
+        const float root = static_cast<float>(i) / static_cast<float>(pq.size() - 1);
+        const float light = root * root * static_cast<float>(paper_white) / 10000.0f;
+        pq[i] = static_cast<u16>(std::lround(Pq(light) * 1023.0f));
+    }
+}
+
+u32 Splash::Colours::Word(const u8* rgb, bool swap) const {
+    std::array<u32, 3> c{rgb[0], rgb[1], rgb[2]};
+    if (hdr) {
+        // As hdr.glsl's Hdr10.
+        const float r = linear[c[0]];
+        const float g = linear[c[1]];
+        const float b = linear[c[2]];
+        const auto encode = [this](float light) -> u32 {
+            const float last = static_cast<float>(pq.size() - 1);
+            return pq[static_cast<size_t>(std::min(std::sqrt(light) * last + 0.5f, last))];
+        };
+        c = {encode(0.6274040f * r + 0.3292820f * g + 0.0433136f * b),
+             encode(0.0690970f * r + 0.9195400f * g + 0.0113612f * b),
+             encode(0.0163916f * r + 0.0880132f * g + 0.8955950f * b)};
+    }
+    if (swap) {
+        std::swap(c[0], c[2]);
+    }
+    return hdr ? c[0] | c[1] << 10 | c[2] << 20 | 3u << 30
+               : c[0] | c[1] << 8 | c[2] << 16 | 0xffu << 24;
+}
+
 void Splash::Step() {
     g_steps++;
 }
 
 Splash::Splash(const Device& device, Memory& memory_, Swapchain& swapchain_)
-    : d{device}, memory{memory_}, swapchain{swapchain_} {
+    : d{device}, memory{memory_}, swapchain{swapchain_}, colours{swapchain_} {
     const auto& dl = d.dispatch;
     g_steps = 0;
-    // The picture's and the bar's bytes are colours of the 8-bit sRGB formats alone.
-    if (swapchain.Format() != vk::Format::eB8G8R8A8Unorm &&
-        swapchain.Format() != vk::Format::eR8G8B8A8Unorm) {
+    // The colours are made for the 8-bit sRGB formats and HDR10 alone, and not every GPU blits to
+    // both orders of HDR10.
+    const vk::Format format = swapchain.Format();
+    if ((!swapchain.Hdr() && format != vk::Format::eB8G8R8A8Unorm &&
+         format != vk::Format::eR8G8B8A8Unorm) ||
+        !(d.gpu.getFormatProperties(format, dl).optimalTilingFeatures &
+          vk::FormatFeatureFlagBits::eBlitDst)) {
         return;
     }
     Load();
@@ -89,8 +142,12 @@ Splash::Splash(const Device& device, Memory& memory_, Swapchain& swapchain_)
     if (bar.mapped == nullptr || !pool) {
         return;
     }
-    std::memset(bar.mapped, 0xff, bytes);
-    std::memset(bar.mapped + bytes, 0x50, bytes);
+    constexpr std::array<u8, 3> White{0xff, 0xff, 0xff};
+    constexpr std::array<u8, 3> Grey{0x50, 0x50, 0x50};
+    u32* const words = reinterpret_cast<u32*>(bar.mapped);
+    const u64 count = bytes / BytesPerPixel;
+    std::fill_n(words, count, colours.WindowWord(White.data()));
+    std::fill_n(words + count, count, colours.WindowWord(Grey.data()));
     const vk::CommandBufferAllocateInfo info{
         .commandPool = pool,
         .level = vk::CommandBufferLevel::ePrimary,
@@ -140,9 +197,12 @@ void Splash::Load() {
     const u64 bytes = u64{extent.width} * extent.height * BytesPerPixel;
     pixels = memory.CreateBuffer(bytes, vk::BufferUsageFlagBits::eTransferSrc, Placement::Staging);
     if (pixels.mapped != nullptr) {
-        std::memcpy(pixels.mapped, decoded, bytes);
+        u32* const words = reinterpret_cast<u32*>(pixels.mapped);
+        for (u64 i = 0; i < bytes / BytesPerPixel; i++) {
+            words[i] = colours.PictureWord(decoded + i * BytesPerPixel);
+        }
         // Sampled only because CreateImage makes a view, which a transfer-only image may not have.
-        picture = memory.CreateImage(vk::Format::eR8G8B8A8Unorm, extent,
+        picture = memory.CreateImage(colours.PictureFormat(), extent,
                                      vk::ImageUsageFlagBits::eTransferDst |
                                          vk::ImageUsageFlagBits::eTransferSrc |
                                          vk::ImageUsageFlagBits::eSampled,

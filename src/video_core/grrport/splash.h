@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <thread>
 
@@ -29,6 +30,34 @@ public:
     static void Step();
 
 private:
+    /// Pixels, a word each, that show sRGB colours as the window does: as they are, or in an HDR10
+    /// window with their white at the paper white.
+    class Colours {
+    public:
+        explicit Colours(const Swapchain& swapchain);
+
+        /// The format of the picture, which every GPU blits from with a filter.
+        vk::Format PictureFormat() const {
+            return hdr ? vk::Format::eA2B10G10R10UnormPack32 : vk::Format::eR8G8B8A8Unorm;
+        }
+        u32 PictureWord(const u8* rgb) const {
+            return Word(rgb, false);
+        }
+        /// In the order of the window's images.
+        u32 WindowWord(const u8* rgb) const {
+            return Word(rgb, blue_first);
+        }
+
+    private:
+        u32 Word(const u8* rgb, bool swap) const;
+
+        bool hdr;
+        bool blue_first;
+        std::array<float, 256> linear{};
+        // By the square root of the light, for the dark colours' sake.
+        std::array<u16, 4096> pq{};
+    };
+
     void Load();
     void Run(std::stop_token stop);
     bool Draw(bool first);
@@ -36,6 +65,7 @@ private:
     const Device& d;
     Memory& memory;
     Swapchain& swapchain;
+    const Colours colours;
     Buffer pixels;
     Buffer bar;
     Image picture;
