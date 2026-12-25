@@ -610,7 +610,7 @@ void DrawPage(float scroll, bool bar) {
         float y = card + 16.0f;
         const auto write = [&](const std::string& text, float size) {
             // A text's height in the screen's rows at size 1.
-            constexpr float Em = 21.0f;
+            constexpr float Em = 22.5f;
             for (const std::string& line :
                  Lines(text, (TipRight - TipLeft - 32.0f) / (Em * size))) {
                 DrawText(TipLeft + 16.0f, y, size, Ink, LeftText, line);

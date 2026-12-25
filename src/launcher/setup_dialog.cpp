@@ -324,7 +324,7 @@ constexpr int SliderOverhang = 6;
 constexpr int SliderValueWidth = 36;
 constexpr int DeadzoneLow = 1;
 constexpr int DeadzoneHigh = 127;
-constexpr RECT PadTestButton{300, 402, 577, 425};
+constexpr RECT PadTestButton{300, 622, 577, 645};
 
 struct Toggle {
     int id;
@@ -471,7 +471,7 @@ constexpr std::array<std::pair<const wchar_t*, std::string_view>, 7> PromptChoic
 }};
 
 // The page scrolls down to it.
-constexpr int ControllerPageBottom = 622;
+constexpr int ControllerPageBottom = 653;
 
 // The minimum and maximum deadzone of each stick and trigger.
 using Deadzones = std::array<std::array<int, 2>, Sticks.size()>;
