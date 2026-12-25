@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +43,21 @@ const u8* Keep(const Record& record);
 /// A text in one run, with the look of another.
 Record Plain(std::string text, const Record& like);
 
+/// A button's icon and what it does.
+struct Prompt {
+    std::string icon;
+    std::string label;
+};
+
+/// The prompts of a caption, whose icons and labels take turns in it.
+std::vector<Prompt> PromptsOf(const Record& caption);
+
+/// A caption of these prompts, with the look of another.
+Record Caption(std::span<const Prompt> prompts, const Record& like);
+
+/// The label of an icon in one of the game's captions, or nothing.
+std::string LabelOf(const char* key, std::string_view icon, u32 language);
+
 size_t Characters(std::string_view text);
 
 /// The count characters of text from the first, counted from 0.
@@ -61,6 +77,10 @@ u32 Shown();
 
 /// English text in one of the game's languages.
 std::string Say(std::string_view english, u32 language = Shown());
+
+/// Game's thread, in a page's frame: draws the text of a key on a screen of 960 x 540, about x or
+/// from it as the text's record says.
+void Draw(float x, float y, float size, const std::array<float, 4>& colour, const std::string& key);
 
 /// When the executable loads, before what adds sources is put in place. False if the game's code
 /// is not the expected one: no source is asked then. Its stub goes to c, within capacity bytes.

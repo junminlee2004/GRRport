@@ -185,6 +185,8 @@ char KeyOf(char button) {
         return '3';
     case 'g': // Square
         return '1';
+    case 'i': // L1
+        return 'N';
     case 'j': // R1
         return '9';
     case 'k': // The left stick

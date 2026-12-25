@@ -1273,6 +1273,42 @@
       },
       "cap": 520,
       "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "N",
+      "from": "h",
+      "button": "menu_q",
+      "key": {
+        "text": "Q"
+      },
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "O",
+      "from": "h",
+      "button": "menu_wheel",
+      "key": {
+        "symbol": "mmb"
+      },
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "P",
+      "from": "h",
+      "button": "menu_drag",
+      "key": {
+        "symbol": "lmb"
+      },
+      "cap": 520,
+      "max_width": 704
     }
   ]
 }

@@ -37,6 +37,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using Settings::Values;
+using Texts::Prompt;
 using Texts::Say;
 
 // void FUN_00759ab0(page, int): a frame of the tab, which reads the pad, moves the selection
@@ -78,12 +79,6 @@ constexpr s32 StateSelecting = 1;
 constexpr s32 StateSelected = 2;
 constexpr s32 StateDeselecting = 3;
 
-// void FUN_0046b7f0(float x, float y, style, key): draws a text on a screen of 960 x 544, about x
-// or from it as the text's record says. The style's size and its colour and opacity after it.
-constexpr u64 DrawTextAt = 0x46b7f0;
-constexpr u64 DefaultStyle = 0x22d3d30;
-constexpr size_t StyleBytes = 0x58;
-constexpr size_t StyleSize = 0x28;
 // void FUN_005974d0(name): plays one of the menus' sounds.
 constexpr u64 PlaySound = 0x5974d0;
 
@@ -405,8 +400,6 @@ const std::vector<Row>& OwnRows() {
 }
 
 using PageFrameFunction = void PS4_SYSV_ABI (*)(u64 page, s32 closing);
-using DrawTextFunction = void PS4_SYSV_ABI (*)(float x, float y, const void* style,
-                                               const char* key);
 using AskQuestionFunction = s32 PS4_SYSV_ABI (*)(u64 view, const char* key);
 using DrawQuestionFunction = void PS4_SYSV_ABI (*)(u64 view);
 
@@ -553,14 +546,7 @@ float ListHeight() {
 
 void DrawText(float x, float y, float size, const Colour& colour, std::string_view prefix,
               std::string_view text) {
-    std::array<u8, StyleBytes> style;
-    std::memcpy(style.data(), reinterpret_cast<const void*>(Data(DefaultStyle)), style.size());
-    std::memcpy(style.data() + StyleSize, &size, sizeof(size));
-    std::memcpy(style.data() + StyleSize + sizeof(size), colour.data(), sizeof(colour));
-    const std::string key = std::string(prefix) + std::string(text);
-    // The boxes are laid out on 540 rows, the texts on 544.
-    reinterpret_cast<DrawTextFunction>(Data(DrawTextAt))(
-        x - Screen::OwnTextShift, y * 544.0f / 540.0f, style.data(), key.c_str());
+    Texts::Draw(x - Screen::OwnTextShift, y, size, colour, std::string(prefix) + std::string(text));
 }
 
 void AddFramed(std::vector<Screen::Box>& boxes, std::array<float, 4> area, const Colour& colour) {
@@ -1034,38 +1020,6 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
     }
 }
 
-struct Prompt {
-    std::string icon;
-    std::string label;
-};
-
-// A caption's icons and what they do, which take turns in it.
-std::vector<Prompt> PromptsOf(const Texts::Record& caption) {
-    std::vector<Prompt> prompts;
-    for (size_t i = 0; i + 1 < caption.runs.size(); i += 2) {
-        const auto part = [&](const Texts::Run& run) {
-            const std::string_view text =
-                Texts::Part(caption.text, run.first - 1u, run.last - run.first + 1u);
-            const size_t first = std::min(text.find_first_not_of(' '), text.size());
-            return std::string(text.substr(first, text.find_last_not_of(' ') + 1 - first));
-        };
-        prompts.push_back({part(caption.runs[i]), part(caption.runs[i + 1])});
-    }
-    return prompts;
-}
-
-// The game's word for what the confirming button does in its gallery, where that button is E in
-// the text, or nothing.
-std::string SelectLabel(u32 language) {
-    const u8* const caption = Texts::Own("gallery_screen_controls_cross", language);
-    if (caption == nullptr) {
-        return {};
-    }
-    const std::vector<Prompt> prompts = PromptsOf(Texts::Decode(caption));
-    const auto select = std::ranges::find(prompts, "e", &Prompt::icon);
-    return select != prompts.end() ? select->label : std::string{};
-}
-
 // The caption with the way to the desktop behind the one to the title, and with the menu's own
 // keys where the keyboard's prompts show.
 Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
@@ -1075,7 +1029,7 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
     // one.
     constexpr float MostWidth = 41.0f;
     constexpr float IconWidth = 1.1f;
-    std::vector<Prompt> prompts = PromptsOf(own);
+    std::vector<Prompt> prompts = Texts::PromptsOf(own);
     const auto title = std::ranges::find(prompts, TitleIcon, &Prompt::icon);
     if (title == prompts.end()) {
         return own;
@@ -1090,7 +1044,9 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
                           : prompt.icon == "B"   ? "4"
                                                  : std::string(1, PauseMenu::KeyOf(prompt.icon[0]));
         }
-        if (std::string select = SelectLabel(language); !select.empty()) {
+        // The game's word for what the confirming button does in its gallery.
+        if (std::string select = Texts::LabelOf("gallery_screen_controls_cross", "e", language);
+            !select.empty()) {
             prompts.push_back({std::string(1, PauseMenu::KeyOf(confirm[0])), std::move(select)});
         }
     }
@@ -1123,20 +1079,7 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
     if (wide()) {
         prompts[at + 2].label = Say("Tutorials", language);
     }
-    Texts::Record caption = own;
-    caption.text.clear();
-    caption.runs.clear();
-    const auto add = [&](const std::string& text, const Texts::Run& like) {
-        const size_t first = Texts::Characters(caption.text) + 1;
-        caption.text += text;
-        caption.runs.push_back({static_cast<u16>(first),
-                                static_cast<u16>(Texts::Characters(caption.text)), like.look});
-    };
-    for (const Prompt& prompt : prompts) {
-        add(prompt.icon, own.runs[0]);
-        add(" " + prompt.label + (&prompt != &prompts.back() ? "  " : ""), own.runs[1]);
-    }
-    return caption;
+    return Texts::Caption(prompts, own);
 }
 
 const u8* FindText(std::string_view key, u32 language) {

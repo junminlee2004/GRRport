@@ -43,7 +43,7 @@ std::filesystem::path InputOverrideFile();
 
 /// Whether the prompts are the keyboard's and the button font has the pause menu's own keys, in
 /// characters that the game leaves empty: 0 Escape, 1 and 2, 3 Backspace, 4 Delete, 5 Space, 6
-/// WASD, 7 Page Up, 8 Page Down, 9 E.
+/// WASD, 7 Page Up, 8 Page Down, 9 E, M, N for Q, O the wheel and P the left button of the mouse.
 bool HasMenuKeys();
 
 /// Whether motion sensors may be enabled while the button prompt pack is in use.

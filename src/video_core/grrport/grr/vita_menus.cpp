@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "video_core/grrport/grr/comics.h"
 #include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/pause_menu.h"
+#include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/scripts.h"
 #include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/texts.h"
@@ -185,6 +187,17 @@ constexpr const char* PauseComic = "pause";
 constexpr const char* MapBubble = "pause2map";
 constexpr std::string_view MapLabel = "grrport_map_menu";
 constexpr std::string_view MapPrompt = "grrport_map_prompt";
+// A key that starts so is a row of prompts, each a letter of what follows.
+constexpr std::string_view PromptRow = "grrport_row_";
+constexpr char PromptSelect = 's';
+constexpr char PromptConfirm = 'o';
+constexpr char PromptDrag = 'd';
+constexpr char PromptZoom = 'z';
+constexpr char PromptScroll = 'w';
+constexpr char PromptTabs = 't';
+constexpr char PromptClose = 'c';
+constexpr char WheelIcon = 'O';
+constexpr char DragIcon = 'P';
 constexpr std::string_view SetOption = R"(ComicDemo:playAnim(gcd.name, "pause2option", setting))";
 constexpr std::string_view SetMap = R"(ComicDemo:playAnim(gcd.name, "pause2option", setting) )"
                                     R"(ComicDemo:playAnim(gcd.name, "pause2map", setting))";
@@ -638,7 +651,68 @@ s32 PS4_SYSV_ABI OpenMap(void*) {
     return 0;
 }
 
+// The words are the game's own where one of its captions has them.
+Texts::Prompt PromptOf(char what, u32 language) {
+    constexpr const char* MapCaption = "map_screen_controls_cross";
+    const bool cross = PauseMenu::CrossConfirms();
+    const auto icon = [](char button) { return std::string(1, PauseMenu::KeyOf(button)); };
+    switch (what) {
+    case PromptSelect:
+        return {icon('k'), Texts::LabelOf(MapCaption, "k", language)};
+    case PromptConfirm:
+        return {icon(cross ? 'h' : 'e'), Texts::Say("OK", language)};
+    case PromptDrag:
+        return {std::string(1, DragIcon),
+                Texts::LabelOf("gallery_screen_details_controls_cross", "k", language)};
+    case PromptZoom:
+        return {(PromptPacks::HasMenuKeys() ? std::string(1, WheelIcon) : "") + icon('A') +
+                    icon('B'),
+                Texts::LabelOf(MapCaption, "f", language)};
+    case PromptScroll:
+        return {std::string(1, WheelIcon),
+                Texts::LabelOf("map_screen_log_nonavi_scroll_controls_cross", "B", language)};
+    case PromptTabs:
+        return {icon('i') + icon('j'), Texts::Say("Switch Tab", language)};
+    default:
+        return {icon(cross ? 'e' : 'h'), Texts::LabelOf(MapCaption, "e", language)};
+    }
+}
+
+// Shows what the keys or the pad's buttons do on a page of the select menu, in the empty bar above
+// it. The mouse has no prompts where the pad's show.
+void DrawPrompts(std::string row) {
+    if (HelpOpen()) {
+        return;
+    }
+    if (!PromptPacks::HasMenuKeys()) {
+        std::erase_if(row, [](char what) { return what == PromptDrag || what == PromptScroll; });
+    }
+    // The game draws the bar after its texts. The page's own texts come last, and it takes them
+    // while it is scrolled, here by nothing that shows.
+    Screen::ShowBoxes(0.001f, {}, Screen::Menu::VitaOptions);
+    Texts::Draw(480.0f - Screen::OwnTextShift, 36.0f, 0.75f, {1.0f, 1.0f, 1.0f, 1.0f},
+                std::string(PromptRow) + row);
+}
+
 const u8* FindText(std::string_view key, u32 language) {
+    if (key.starts_with(PromptRow)) {
+        const u8* const caption = Texts::Own("map_screen_controls_cross", language);
+        const u8* const middle = Texts::Own("conf_title", language);
+        if (caption == nullptr || middle == nullptr) {
+            return nullptr;
+        }
+        std::vector<Texts::Prompt> prompts;
+        for (const char what : key.substr(PromptRow.size())) {
+            prompts.push_back(PromptOf(what, language));
+        }
+        Texts::Record like = Texts::Decode(caption);
+        like.layout = Texts::Decode(middle).layout;
+        // A look's first byte is its colour, 0 for the one it is drawn in.
+        for (Texts::Run& run : like.runs) {
+            run.look[0] = 0;
+        }
+        return Texts::Keep(Texts::Caption(prompts, like));
+    }
     if (key != MapLabel && key != MapPrompt) {
         return nullptr;
     }
@@ -883,14 +957,20 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
     last = now;
     const u64 map = registers->rdi;
     if (!g_free || static_cast<u8>(registers->rsi) != 0 || Read<s32>(map + MapState) != MapReady ||
-        Read<u8>(map + MapAsks) != 0 || Read<u32>(map + MapLevel) > 1) {
+        Read<u8>(map + MapAsks) != 0) {
         return;
     }
     const s32 ring = Read<s32>(map + MapRing);
+    const bool plain = Read<u32>(map + MapLevel) <= 1;
+    const bool zooms = plain && (ring == 0 || ring == 3);
+    DrawPrompts(zooms ? "sodztc" : "sotc");
+    if (!plain) {
+        return;
+    }
     if (ring != 1 && !HelpOpen()) {
         AddPins(map, ring == 2);
     }
-    if (ring == 0 || ring == 3) {
+    if (zooms) {
         const u32 held = Read<u32>(Pad());
         const float push = 0.05f * MenuMouse::Now().wheel +
                            0.5f * seconds * ((held & ButtonR2) != 0 ? 1.0f : 0.0f) -
@@ -918,7 +998,12 @@ float ListSpeed(float speed, float distance, float least) {
 void PS4_SYSV_ABI BeforeMissions(u32, const Hooks::Registers* registers, u64) {
     const u64 page = registers->rdi;
     if (!g_free || static_cast<u8>(registers->rsi) != 0 ||
-        Read<s32>(page + MissionsState) != MissionsReady || Read<u64>(page + MissionsOpened) != 0) {
+        Read<s32>(page + MissionsState) != MissionsReady) {
+        return;
+    }
+    const bool opened = Read<u64>(page + MissionsOpened) != 0;
+    DrawPrompts(opened ? "sotc" : "sowtc");
+    if (opened) {
         return;
     }
     if (!HelpOpen()) {
@@ -946,6 +1031,7 @@ void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
         Read<s32>(page + CustomizeShows) != 1 || Read<u8>(page + CustomizeAsks) != 0) {
         return;
     }
+    DrawPrompts("sowtc");
     const float distance = -MenuMouse::Now().wheel * Read<float>(page + CustomizeRowHeight);
     Write(page + CustomizeSpeed, ListSpeed(Read<float>(page + CustomizeSpeed), distance, 0.01f));
     // The row the lock is on comes whole into view. The tabs are left of the rows.

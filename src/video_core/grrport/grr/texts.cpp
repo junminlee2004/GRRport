@@ -27,6 +27,15 @@ constexpr u64 TextsLanguage = 0x20;
 // the text and a zero, then from the next multiple of 4 the runs.
 constexpr size_t RecordHead = 8;
 
+// void FUN_0046b7f0(float x, float y, style, key): draws a text on a screen of 960 x 544. The
+// style's size and its colour and opacity after it.
+constexpr u64 DrawTextAt = 0x46b7f0;
+constexpr u64 DefaultStyle = 0x22d3d30;
+constexpr size_t StyleBytes = 0x58;
+constexpr size_t StyleSize = 0x28;
+
+using DrawTextFunction = void PS4_SYSV_ABI (*)(float x, float y, const void* style,
+                                               const char* key);
 using FindTextFunction = const u8* PS4_SYSV_ABI (*)(u64 texts, const char* key, u32 language);
 
 VAddr g_base = 0;
@@ -116,6 +125,56 @@ Record Plain(std::string text, const Record& like) {
     record.runs = {{1, static_cast<u16>(Characters(record.text)),
                     like.runs.empty() ? std::array<u8, 4>{} : like.runs.back().look}};
     return record;
+}
+
+std::vector<Prompt> PromptsOf(const Record& caption) {
+    std::vector<Prompt> prompts;
+    for (size_t i = 0; i + 1 < caption.runs.size(); i += 2) {
+        const auto part = [&](const Run& run) {
+            const std::string_view text =
+                Part(caption.text, run.first - 1u, run.last - run.first + 1u);
+            const size_t first = std::min(text.find_first_not_of(' '), text.size());
+            return std::string(text.substr(first, text.find_last_not_of(' ') + 1 - first));
+        };
+        prompts.push_back({part(caption.runs[i]), part(caption.runs[i + 1])});
+    }
+    return prompts;
+}
+
+Record Caption(std::span<const Prompt> prompts, const Record& like) {
+    Record caption{.layout = like.layout};
+    const auto add = [&](const std::string& text, const Run& run) {
+        const size_t first = Characters(caption.text) + 1;
+        caption.text += text;
+        caption.runs.push_back(
+            {static_cast<u16>(first), static_cast<u16>(Characters(caption.text)), run.look});
+    };
+    for (const Prompt& prompt : prompts) {
+        add(prompt.icon, like.runs[0]);
+        add(" " + prompt.label + (&prompt != &prompts.back() ? "  " : ""), like.runs[1]);
+    }
+    return caption;
+}
+
+std::string LabelOf(const char* key, std::string_view icon, u32 language) {
+    const u8* const caption = Own(key, language);
+    if (caption == nullptr) {
+        return {};
+    }
+    const std::vector<Prompt> prompts = PromptsOf(Decode(caption));
+    const auto found = std::ranges::find(prompts, icon, &Prompt::icon);
+    return found != prompts.end() ? found->label : std::string{};
+}
+
+void Draw(float x, float y, float size, const std::array<float, 4>& colour,
+          const std::string& key) {
+    const auto at = [](u64 address) { return g_base + address - Hooks::CodeBase; };
+    std::array<u8, StyleBytes> style;
+    std::memcpy(style.data(), reinterpret_cast<const void*>(at(DefaultStyle)), style.size());
+    std::memcpy(style.data() + StyleSize, &size, sizeof(size));
+    std::memcpy(style.data() + StyleSize + sizeof(size), colour.data(), sizeof(colour));
+    reinterpret_cast<DrawTextFunction>(at(DrawTextAt))(x, y * 544.0f / 540.0f, style.data(),
+                                                       key.c_str());
 }
 
 void Add(Source source) {
