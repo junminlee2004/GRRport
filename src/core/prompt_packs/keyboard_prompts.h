@@ -40,8 +40,9 @@ struct PadChanges {
 };
 
 /// Draws labels, by slot button, into the members of the keyboard pack, as slots describes; font
-/// is the game's DIN Round. Buttons without a label show a dash. False when a member could not be
-/// drawn; the members are unusable then.
+/// is the game's DIN Round. Buttons without a label show a dash. A slot's "key" is a label of its
+/// own, whatever is bound, for the pause menu, and "from" a glyph whose key cap an unused one gets.
+/// False when a member could not be drawn; the members are unusable then.
 ///
 /// With pad, members are a pad layout's or the game's own, and only the prompts of the buttons in
 /// pad change: a glyph becomes the one of the button it shows, or a key with the label when the

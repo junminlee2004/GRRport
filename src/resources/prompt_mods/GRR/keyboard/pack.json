@@ -844,6 +844,9 @@
       "member": "gcd/ctrl/tabscene.gcd",
       "offset": 13360,
       "button": "L1",
+      "key": {
+        "text": "Q"
+      },
       "center": [
         62.0,
         30.0
@@ -861,6 +864,9 @@
       "member": "gcd/ctrl/tabscene.gcd",
       "offset": 1546544,
       "button": "R1",
+      "key": {
+        "text": "E"
+      },
       "center": [
         62.0,
         29.5
@@ -878,6 +884,9 @@
       "member": "gcd/ctrl/screengrabscene.gcd",
       "offset": 17168,
       "button": "pad_up",
+      "key": {
+        "symbol": "arrow_up"
+      },
       "center": [
         140.0,
         45.0
@@ -895,6 +904,9 @@
       "member": "gcd/ctrl/screengrabscene.gcd",
       "offset": 17168,
       "button": "pad_left",
+      "key": {
+        "symbol": "arrow_left"
+      },
       "center": [
         111.5,
         77.0
@@ -912,6 +924,9 @@
       "member": "gcd/ctrl/screengrabscene.gcd",
       "offset": 17168,
       "button": "pad_down",
+      "key": {
+        "symbol": "arrow_down"
+      },
       "center": [
         140.0,
         109.0
@@ -1126,6 +1141,126 @@
       "button": "pad_right",
       "cap": 520,
       "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "0",
+      "from": "h",
+      "button": "menu_escape",
+      "key": {
+        "text": "ESC"
+      },
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "1",
+      "from": "h",
+      "button": "menu_1",
+      "key": {
+        "text": "1"
+      },
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "2",
+      "from": "h",
+      "button": "menu_2",
+      "key": {
+        "text": "2"
+      },
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "3",
+      "from": "A",
+      "button": "menu_backspace",
+      "key": {
+        "text": "BKSP"
+      },
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "4",
+      "from": "h",
+      "button": "menu_delete",
+      "key": {
+        "text": "DEL"
+      },
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "5",
+      "from": "h",
+      "button": "menu_space",
+      "key": {
+        "symbol": "space"
+      },
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "6",
+      "from": "k",
+      "button": "menu_move",
+      "key": {
+        "text": "WASD"
+      },
+      "cap": 520,
+      "max_width": 980
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "7",
+      "from": "A",
+      "button": "menu_page_up",
+      "key": {
+        "text": "PGUP"
+      },
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "8",
+      "from": "A",
+      "button": "menu_page_down",
+      "key": {
+        "text": "PGDN"
+      },
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "9",
+      "from": "h",
+      "button": "menu_e",
+      "key": {
+        "text": "E"
+      },
+      "cap": 520,
+      "max_width": 704
     }
   ]
 }

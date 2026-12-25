@@ -125,6 +125,15 @@ public:
     FT_Face face{};
 };
 
+// What a slot shows: its own key, else the one bound to its button.
+Label LabelOf(const nlohmann::json& slot, const std::map<std::string, Label>& labels) {
+    if (const auto key = slot.find("key"); key != slot.end()) {
+        return {key->value("text", ""), key->value("symbol", "")};
+    }
+    const auto found = labels.find(slot.at("button").get<std::string>());
+    return found != labels.end() ? found->second : Dash;
+}
+
 bool IsMouse(const Label& label) {
     static constexpr std::array<std::string_view, 10> Names{
         "mouse",      "lmb",        "rmb",         "mmb",        "wheel_up",
@@ -343,8 +352,10 @@ u32 Checksum(std::span<const u8> bytes) {
     return sum;
 }
 
-// Puts other shapes in a TrueType font's glyphs, by glyph index.
-bool ReplaceGlyphs(std::vector<u8>& font, const std::map<FT_UInt, Shape>& shapes) {
+// Puts other shapes in a TrueType font's glyphs, by glyph index, and gives those in widths the
+// width of another.
+bool ReplaceGlyphs(std::vector<u8>& font, const std::map<FT_UInt, Shape>& shapes,
+                   const std::map<FT_UInt, FT_UInt>& widths) {
     struct Table {
         u32 tag;
         std::vector<u8> bytes;
@@ -395,6 +406,12 @@ bool ReplaceGlyphs(std::vector<u8>& font, const std::map<FT_UInt, Shape>& shapes
         }
         WriteBe(hmtx.data() + glyph * 4 + 2, 2, static_cast<u32>(Bounds(shape->second).xMin));
     }
+    for (const auto& [glyph, from] : widths) {
+        if (glyph >= wide_metrics || from >= wide_metrics) {
+            return false;
+        }
+        WriteBe(hmtx.data() + glyph * 4, 2, ReadBe(hmtx.data() + from * 4, 2));
+    }
     AppendBe(offsets, 2, static_cast<u32>(records.size() / 2));
     glyf = std::move(records);
     loca = std::move(offsets);
@@ -441,6 +458,7 @@ bool ComposeFont(const Font& names, const std::vector<const nlohmann::json*>& sl
                                  static_cast<u8>(slot.at("glyph").get<std::string>()[0]));
     };
     std::map<FT_UInt, Shape> shapes;
+    std::map<FT_UInt, FT_UInt> widths;
     for (const nlohmann::json* slot : slots) {
         const std::string button = slot->at("button").get<std::string>();
         const FT_UInt glyph = glyph_of(*slot);
@@ -463,13 +481,15 @@ bool ComposeFont(const Font& names, const std::vector<const nlohmann::json*>& sl
                 continue;
             }
         }
-        const FT_UInt key_glyph =
-            FT_Get_Char_Index(keys.face, static_cast<u8>(slot->at("glyph").get<std::string>()[0]));
+        const std::string cap = slot->value("from", slot->at("glyph").get<std::string>());
+        const FT_UInt key_glyph = FT_Get_Char_Index(keys.face, static_cast<u8>(cap[0]));
         if (key_glyph == 0 || FT_Load_Glyph(keys.face, key_glyph, LoadFlags) != 0) {
             return false;
         }
-        const auto found = labels.find(button);
-        const Label& label = found != labels.end() ? found->second : Dash;
+        if (slot->contains("from")) {
+            widths[glyph] = key_glyph;
+        }
+        const Label label = LabelOf(*slot, labels);
         Shape shape;
         AppendOutline(shape, keys.face->glyph->outline);
         const FT_BBox key = Bounds(shape);
@@ -487,7 +507,7 @@ bool ComposeFont(const Font& names, const std::vector<const nlohmann::json*>& sl
         shape.insert(shape.end(), cut.begin(), cut.end());
         shapes[glyph] = std::move(shape);
     }
-    return ReplaceGlyphs(member, shapes);
+    return ReplaceGlyphs(member, shapes, widths);
 }
 
 } // namespace
@@ -521,7 +541,6 @@ bool Compose(const nlohmann::json& slots, std::span<const u8> font,
         for (const nlohmann::json& slot : slots) {
             const std::pair key{Common::ToLower(slot.at("archive").get<std::string>()),
                                 Common::ToLower(slot.at("member").get<std::string>())};
-            const auto label = labels.find(slot.at("button").get<std::string>());
             if (slot.contains("glyph")) {
                 glyphs[key].push_back(&slot);
                 continue;
@@ -529,8 +548,12 @@ bool Compose(const nlohmann::json& slots, std::span<const u8> font,
             if (pad != nullptr && !textures.contains({key, slot.at("offset").get<size_t>()})) {
                 continue;
             }
-            if (!PaintLabel(names, label != labels.end() ? label->second : Dash, slot,
-                            members.at(key))) {
+            // With a pad's prompts the menu follows its bindings.
+            nlohmann::json bound = slot;
+            if (pad != nullptr) {
+                bound.erase("key");
+            }
+            if (!PaintLabel(names, LabelOf(bound, labels), slot, members.at(key))) {
                 LOG_ERROR(Loader, "Prompt packs: no key can be drawn on {}", key.second);
                 return false;
             }

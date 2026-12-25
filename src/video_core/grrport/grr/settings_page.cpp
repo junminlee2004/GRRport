@@ -17,6 +17,7 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#include "core/prompt_packs/prompt_packs.h"
 #include "input/input_handler.h"
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/menu_mouse.h"
@@ -975,35 +976,66 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
     DrawPage(g_scroll, active);
 }
 
-// The caption with the way to the desktop behind the one to the title.
+struct Prompt {
+    std::string icon;
+    std::string label;
+};
+
+// A caption's icons and what they do, which take turns in it.
+std::vector<Prompt> PromptsOf(const Texts::Record& caption) {
+    std::vector<Prompt> prompts;
+    for (size_t i = 0; i + 1 < caption.runs.size(); i += 2) {
+        const auto part = [&](const Texts::Run& run) {
+            const std::string_view text =
+                Texts::Part(caption.text, run.first - 1u, run.last - run.first + 1u);
+            const size_t first = std::min(text.find_first_not_of(' '), text.size());
+            return std::string(text.substr(first, text.find_last_not_of(' ') + 1 - first));
+        };
+        prompts.push_back({part(caption.runs[i]), part(caption.runs[i + 1])});
+    }
+    return prompts;
+}
+
+// The game's word for what the confirming button does in its gallery, where that button is E in
+// the text, or nothing.
+std::string SelectLabel(u32 language) {
+    const u8* const caption = Texts::Own("gallery_screen_controls_cross", language);
+    if (caption == nullptr) {
+        return {};
+    }
+    const std::vector<Prompt> prompts = PromptsOf(Texts::Decode(caption));
+    const auto select = std::ranges::find(prompts, "e", &Prompt::icon);
+    return select != prompts.end() ? select->label : std::string{};
+}
+
+// The caption with the way to the desktop behind the one to the title, and with the menu's own
+// keys where the keyboard's prompts show.
 Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
-    struct Prompt {
-        std::string icon;
-        std::string label;
-    };
     constexpr std::string_view TitleIcon = "f";
-    constexpr std::string_view DesktopIcon = "B";
+    const bool keyboard = PromptPacks::HasMenuKeys();
     // The caption ends at the page's right side, and past this width it leaves the left one: in the
     // height of its text, by Width, which is up to an eighth more than the font's own.
     constexpr float MostWidth = 51.0f;
     constexpr float IconWidth = 1.1f;
-    // The icons and what they do take turns.
-    std::vector<Prompt> prompts;
-    for (size_t i = 0; i + 1 < own.runs.size(); i += 2) {
-        const auto part = [&](const Texts::Run& run) {
-            const std::string_view text =
-                Texts::Part(own.text, run.first - 1u, run.last - run.first + 1u);
-            const size_t first = std::min(text.find_first_not_of(' '), text.size());
-            return std::string(text.substr(first, text.find_last_not_of(' ') + 1 - first));
-        };
-        prompts.push_back({part(own.runs[i]), part(own.runs[i + 1])});
-    }
+    std::vector<Prompt> prompts = PromptsOf(own);
     const auto title = std::ranges::find(prompts, TitleIcon, &Prompt::icon);
     if (title == prompts.end()) {
         return own;
     }
     const size_t at = title - prompts.begin();
-    prompts.insert(title + 1, {std::string(DesktopIcon), Say("Exit to Desktop", language)});
+    prompts.insert(title + 1, {"B", Say("Exit to Desktop", language)});
+    if (keyboard) {
+        // On the keyboard 2 sets a row to its default, and what confirms elsewhere switches it.
+        const std::string confirm = PauseMenu::CrossConfirms() ? "h" : "e";
+        for (Prompt& prompt : prompts) {
+            prompt.icon = prompt.icon == confirm ? "2"
+                          : prompt.icon == "B"   ? "4"
+                                                 : std::string(1, PauseMenu::KeyOf(prompt.icon[0]));
+        }
+        if (std::string select = SelectLabel(language); !select.empty()) {
+            prompts.push_back({std::string(1, PauseMenu::KeyOf(confirm[0])), std::move(select)});
+        }
+    }
     const auto wide = [&] {
         float width = 0.0f;
         for (const Prompt& prompt : prompts) {
@@ -1018,8 +1050,13 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
     if (wide()) {
         prompts[at + 1].label = Say("Quit Game", language);
     }
-    if (wide()) {
-        prompts[at].label = Say("Exit to Title", language);
+    if (std::string title_label = Say("Exit to Title", language);
+        wide() && title_label.size() < prompts[at].label.size()) {
+        prompts[at].label = std::move(title_label);
+    }
+    // The last is Select, which goes first when the rest leaves it no room.
+    if (keyboard && wide() && prompts.back().icon != "2") {
+        prompts.pop_back();
     }
     Texts::Record caption = own;
     caption.text.clear();

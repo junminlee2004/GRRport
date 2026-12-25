@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cstring>
 #include <exception>
@@ -948,6 +949,8 @@ bool ApplyPack(const Pack& pack, std::map<std::string, Archive>& archives,
     return true;
 }
 
+std::atomic<bool> g_menu_keys{false};
+
 // The font the keyboard prompts name keys in: the game's own DIN Round.
 constexpr const char* KeyFontArchive = "arc_0_ep_0_0.psarc";
 constexpr const char* KeyFontPath = "font/dinroundoffcpro.ttf";
@@ -1033,7 +1036,13 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
             }
             continue;
         }
-        if (!pack.slots.empty() && !compose(pack, Keyboard::BoundLabels(), members, nullptr)) {
+        if (pack.slots.empty()) {
+            continue;
+        }
+        if (compose(pack, Keyboard::BoundLabels(), members, nullptr)) {
+            g_menu_keys = std::ranges::any_of(
+                pack.slots, [](const nlohmann::json& slot) { return slot.contains("from"); });
+        } else {
             LOG_ERROR(Loader, "Prompt packs: the {} pack is not applied", pack.name);
             // The layout's pack is the first, so every member so far is one of its own.
             members.clear();
@@ -1315,6 +1324,10 @@ std::filesystem::path InputOverrideFile() {
     const Pack* pack = LayoutPack();
     return pack != nullptr && pack->has_input_override ? pack->dir / "input.ini"
                                                        : std::filesystem::path{};
+}
+
+bool HasMenuKeys() {
+    return g_menu_keys;
 }
 
 bool MotionAllowed() {
