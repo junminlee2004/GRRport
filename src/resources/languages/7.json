@@ -65,6 +65,8 @@
     "Left Mouse Button": "Botão esquerdo do rato",
     "Right Mouse Button": "Botão direito do rato",
     "Middle Mouse Button": "Botão do meio do rato",
+    "On Foot Camera": "Câmara a pé",
+    "Gravity Shift Camera": "Câmara na mudança de gravidade",
     "Mouse Back": "Botão recuar do rato",
     "Mouse Forward": "Botão avançar do rato",
     "Press a key or mouse button for\n{0}\n\nNothing changes in {1} s.": "Prima uma tecla ou botão do rato para\n{0}\n\nNada muda em {1} s.",

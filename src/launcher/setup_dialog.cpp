@@ -183,6 +183,20 @@ enum Control : int {
     IdMouseDpiLabel,
     IdMouseDpiValue,
     IdMouseDpi,
+    IdFootGroup,
+    IdFootHorizontalLabel,
+    IdFootHorizontal,
+    IdFootHorizontalValue,
+    IdFootVerticalLabel,
+    IdFootVertical,
+    IdFootVerticalValue,
+    IdShiftGroup,
+    IdShiftHorizontalLabel,
+    IdShiftHorizontal,
+    IdShiftHorizontalValue,
+    IdShiftVerticalLabel,
+    IdShiftVertical,
+    IdShiftVerticalValue,
     IdKeyBindings,
     IdPresetLabel,
     IdPreset,
@@ -440,6 +454,44 @@ constexpr int TouchSwipeTop = 88;
 constexpr int TouchSwipeNoteTop = 108;
 constexpr int MouseDpiTop = 154;
 constexpr RECT KeyBindingsButton{18, 396, 178, 419};
+
+struct Speed {
+    int label;
+    int bar;
+    int value;
+    const wchar_t* text;
+    int top;
+    int (EmulatorSettingsImpl::*get)() const;
+    void (EmulatorSettingsImpl::*set)(const int&, bool);
+};
+
+struct Camera {
+    int group;
+    const wchar_t* text;
+    RECT area;
+    std::array<Speed, 2> speeds;
+};
+
+constexpr std::array Cameras{
+    Camera{IdFootGroup,
+           L"On Foot Camera",
+           {18, 202, 290, 322},
+           {Speed{IdFootHorizontalLabel, IdFootHorizontal, IdFootHorizontalValue,
+                  L"Horizontal Sensitivity", 220, &EmulatorSettingsImpl::GetMouseFootHorizontal,
+                  &EmulatorSettingsImpl::SetMouseFootHorizontal},
+            Speed{IdFootVerticalLabel, IdFootVertical, IdFootVerticalValue, L"Vertical Sensitivity",
+                  268, &EmulatorSettingsImpl::GetMouseFootVertical,
+                  &EmulatorSettingsImpl::SetMouseFootVertical}}},
+    Camera{IdShiftGroup,
+           L"Gravity Shift Camera",
+           {300, 202, 577, 322},
+           {Speed{IdShiftHorizontalLabel, IdShiftHorizontal, IdShiftHorizontalValue,
+                  L"Horizontal Sensitivity", 220, &EmulatorSettingsImpl::GetMouseShiftHorizontal,
+                  &EmulatorSettingsImpl::SetMouseShiftHorizontal},
+            Speed{IdShiftVerticalLabel, IdShiftVertical, IdShiftVerticalValue,
+                  L"Vertical Sensitivity", 268, &EmulatorSettingsImpl::GetMouseShiftVertical,
+                  &EmulatorSettingsImpl::SetMouseShiftVertical}}},
+};
 
 struct Pad {
     std::wstring name;
@@ -1221,6 +1273,11 @@ void ShowMouseDpi(const Dialog& dialog, int value) {
     SetWindowTextW(Item(dialog, IdMouseDpiValue), (std::to_wstring(value) + L"%").c_str());
 }
 
+void ShowMouseSpeed(const Dialog& dialog, const Speed& speed, int value) {
+    SendMessageW(Item(dialog, speed.bar), TBM_SETPOS, TRUE, value);
+    SetWindowTextW(Item(dialog, speed.value), (std::to_wstring(value) + L"%").c_str());
+}
+
 // The number beside a slider follows it.
 void ShowSliderValue(const Dialog& dialog, HWND bar) {
     const LRESULT value = SendMessageW(bar, TBM_GETPOS, 0, 0);
@@ -1233,6 +1290,13 @@ void ShowSliderValue(const Dialog& dialog, HWND bar) {
     }
     if (GetDlgCtrlID(bar) == IdGyroDeadzone) {
         SetWindowTextW(Item(dialog, IdGyroDeadzoneValue), DegreesPerSecond(value).c_str());
+    }
+    for (const Camera& camera : Cameras) {
+        for (const Speed& speed : camera.speeds) {
+            if (speed.bar == GetDlgCtrlID(bar)) {
+                SetWindowTextW(Item(dialog, speed.value), (std::to_wstring(value) + L"%").c_str());
+            }
+        }
     }
     for (const Stick& stick : Sticks) {
         for (const Slider& slider : stick.sliders) {
@@ -1307,13 +1371,20 @@ void ShowPads(Dialog& dialog) {
 }
 
 // The Controller tab shows config.json's controller settings and the deadzones of the input
-// config the game reads, and the Mouse && Keyboard tab config.json's mouse DPI and the input
+// config the game reads, and the Mouse && Keyboard tab config.json's mouse speeds and the input
 // config's touch pad swipe switch. The gamepads are listed when the tab is shown.
 void ShowController(Dialog& dialog) {
     for (const Toggle& toggle : Toggles) {
         Check(dialog, toggle.id, (EmulatorSettings.*toggle.get)());
     }
     ShowMouseDpi(dialog, std::clamp(EmulatorSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi));
+    for (const Camera& camera : Cameras) {
+        for (const Speed& speed : camera.speeds) {
+            ShowMouseSpeed(
+                dialog, speed,
+                std::clamp((EmulatorSettings.*speed.get)(), MinMouseSpeed, MaxMouseSpeed));
+        }
+    }
     ShowGyroDeadzone(dialog, std::clamp(EmulatorSettings.GetGyroDeadzone(), 0, MaxGyroDeadzone));
     dialog.input_config = Input::GetInputConfigFile(
         EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
@@ -1329,7 +1400,7 @@ void ShowController(Dialog& dialog) {
     dialog.default_pad = EmulatorSettings.GetDefaultControllerId();
 }
 
-// Saves the check boxes, the gyro deadzone, the mouse DPI and the default gamepad to config.json
+// Saves the check boxes, the gyro deadzone, the mouse speeds and the default gamepad to config.json
 // and the stick and trigger deadzones and the touch pad swipe switch to the input config. The
 // gamepad picked plays as player 1 in this run.
 void SaveController(HWND window, const Dialog& dialog) {
@@ -1340,6 +1411,12 @@ void SaveController(HWND window, const Dialog& dialog) {
         static_cast<int>(SendMessageW(Item(dialog, IdGyroDeadzone), TBM_GETPOS, 0, 0)), false);
     EmulatorSettings.SetMouseDpi(
         static_cast<int>(SendMessageW(Item(dialog, IdMouseDpi), TBM_GETPOS, 0, 0)), false);
+    for (const Camera& camera : Cameras) {
+        for (const Speed& speed : camera.speeds) {
+            (EmulatorSettings.*speed.set)(
+                static_cast<int>(SendMessageW(Item(dialog, speed.bar), TBM_GETPOS, 0, 0)), false);
+        }
+    }
     EmulatorSettings.SetDefaultControllerId(dialog.default_pad);
     EmulatorSettings.Save();
     const int pad = Selected(Item(dialog, IdActivePad));
@@ -2040,6 +2117,27 @@ void Build(HWND window, Dialog& dialog) {
     SendMessageW(dpi_bar, TBM_SETRANGE, FALSE, MAKELPARAM(MinMouseDpi, MaxMouseDpi));
     SendMessageW(dpi_bar, TBM_SETPAGESIZE, 0, 25);
     mouse_order.push_back(dpi_bar);
+    for (const Camera& camera : Cameras) {
+        mouse_order.push_back(
+            add_mouse(WC_BUTTONW, camera.text, BS_GROUPBOX, camera.group, camera.area));
+        const int left = camera.area.left + GroupInset;
+        const int right = camera.area.right - GroupInset;
+        for (const Speed& speed : camera.speeds) {
+            mouse_order.push_back(
+                add_mouse(WC_STATICW, speed.text, SS_LEFT, speed.label,
+                          {left, speed.top, right - SliderValueWidth, speed.top + InfoHeight}));
+            mouse_order.push_back(
+                add_mouse(WC_STATICW, L"", SS_RIGHT, speed.value,
+                          {right - SliderValueWidth, speed.top, right, speed.top + InfoHeight}));
+            const int bar_top = speed.top + SliderTop;
+            const HWND bar = add_mouse(
+                TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, speed.bar,
+                {left - SliderOverhang, bar_top, right + SliderOverhang, bar_top + SliderHeight});
+            SendMessageW(bar, TBM_SETRANGE, FALSE, MAKELPARAM(MinMouseSpeed, MaxMouseSpeed));
+            SendMessageW(bar, TBM_SETPAGESIZE, 0, 10);
+            mouse_order.push_back(bar);
+        }
+    }
     mouse_order.push_back(add_mouse(WC_BUTTONW, L"Key Bindings...", BS_PUSHBUTTON | WS_TABSTOP,
                                     IdKeyBindings, KeyBindingsButton));
     KeepTabOrder(mouse_order);
@@ -2323,6 +2421,11 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             }
             ShowGyroDeadzone(dialog, InputSettings{}.gyro_deadzone.value);
             ShowMouseDpi(dialog, InputSettings{}.mouse_dpi.value);
+            for (const Camera& camera : Cameras) {
+                for (const Speed& speed : camera.speeds) {
+                    ShowMouseSpeed(dialog, speed, 100);
+                }
+            }
             ShowDeadzones(dialog, DefaultDeadzones());
             ShowPaddles(dialog, {});
             Check(dialog, IdTouchSwipe, false);

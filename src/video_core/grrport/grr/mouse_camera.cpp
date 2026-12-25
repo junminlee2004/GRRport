@@ -10,6 +10,7 @@
 #include <xbyak/xbyak.h>
 
 #include "common/logging/log.h"
+#include "core/emulator_settings.h"
 #include "input/mouse_look.h"
 #include "video_core/grrport/grr/mouse_camera.h"
 #include "video_core/grrport/hooks.h"
@@ -84,6 +85,10 @@ struct Degrees {
     float side;
 };
 
+// The launcher's speeds. The first-person view and the special attack turn as the camera on foot.
+Degrees g_foot{1.0f, 1.0f};
+Degrees g_shift{1.0f, 1.0f};
+
 template <typename T>
 T& At(u64 address) {
     return *reinterpret_cast<T*>(g_base + address - Hooks::CodeBase);
@@ -97,15 +102,15 @@ float FrameDegrees() {
 // The turn the mouse asks for since the last camera update, in the stick's directions. Nothing
 // while the game holds its cameras still: the mouse then moves the stick for whatever else reads
 // it.
-std::optional<Degrees> TakeTurn() {
+std::optional<Degrees> TakeTurn(const Degrees& speeds) {
     const auto [dx, dy] = Input::MouseLook::Take();
     if (!(FrameDegrees() > 0.0f) || ((At<u8>(StickLocks) | At<u8>(StickLocks + 4)) & 0x1f) != 0) {
         Input::MouseLook::LeaveToStick();
         return std::nullopt;
     }
     const float scale = DegreesPerCount * At<float>(Sensitivity);
-    return Degrees{dy * scale * (At<u8>(InvertUp) != 0 ? -1.0f : 1.0f),
-                   dx * scale * (At<u8>(InvertSide) != 0 ? -1.0f : 1.0f)};
+    return Degrees{dy * scale * speeds.up * (At<u8>(InvertUp) != 0 ? -1.0f : 1.0f),
+                   dx * scale * speeds.side * (At<u8>(InvertSide) != 0 ? -1.0f : 1.0f)};
 }
 
 float LimitUp(float degrees) {
@@ -113,7 +118,7 @@ float LimitUp(float degrees) {
 }
 
 void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
-    const std::optional<Degrees> turn = TakeTurn();
+    const std::optional<Degrees> turn = TakeTurn(g_foot);
     if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
         return;
     }
@@ -128,8 +133,8 @@ void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
 
 // Multiplies the orientation by the mouse's turn, as the game does by the stick's. Returns whether
 // the mouse moved.
-bool TurnOrientation(u64 address) {
-    const std::optional<Degrees> turn = TakeTurn();
+bool TurnOrientation(u64 address, const Degrees& speeds) {
+    const std::optional<Degrees> turn = TakeTurn(speeds);
     if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
         return false;
     }
@@ -153,7 +158,7 @@ bool TurnOrientation(u64 address) {
 
 void PS4_SYSV_ABI OnShiftCamera(u32, const Hooks::Registers* registers, u64) {
     const u64 camera = registers->rdi;
-    if (!TurnOrientation(camera + ShiftOrientation)) {
+    if (!TurnOrientation(camera + ShiftOrientation, g_shift)) {
         return;
     }
     *reinterpret_cast<std::array<u32, 4>*>(camera + ShiftOwnTurns) = {};
@@ -164,7 +169,7 @@ void PS4_SYSV_ABI OnShiftCamera(u32, const Hooks::Registers* registers, u64) {
 }
 
 void PS4_SYSV_ABI OnAttackCamera(u32, const Hooks::Registers* registers, u64) {
-    TurnOrientation(registers->rdi + AttackOrientation);
+    TurnOrientation(registers->rdi + AttackOrientation, g_foot);
 }
 
 void PS4_SYSV_ABI OnSlideCamera(u32, const Hooks::Registers*, u64) {
@@ -173,7 +178,7 @@ void PS4_SYSV_ABI OnSlideCamera(u32, const Hooks::Registers*, u64) {
 
 // rate is the game's TurnRate with its direction, narrow the share of it for a narrow view.
 void PS4_SYSV_ABI OnViewTurn(float* half_side, u64 camera, float rate, float narrow) {
-    const std::optional<Degrees> turn = TakeTurn();
+    const std::optional<Degrees> turn = TakeTurn(g_foot);
     if (!turn) {
         return;
     }
@@ -199,6 +204,13 @@ void PS4_SYSV_ABI OnViewEnd(u32, const Hooks::Arguments* arguments, u64) {
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     using namespace Xbyak::util;
     g_base = module_base;
+    const auto speed = [](int percent) {
+        return std::clamp(percent, MinMouseSpeed, MaxMouseSpeed) / 100.0f;
+    };
+    g_foot = {speed(EmulatorSettings.GetMouseFootVertical()),
+              speed(EmulatorSettings.GetMouseFootHorizontal())};
+    g_shift = {speed(EmulatorSettings.GetMouseShiftVertical()),
+               speed(EmulatorSettings.GetMouseShiftHorizontal())};
     constexpr size_t StubBytes = 256;
     constexpr size_t Stubs = 6;
     if (capacity - c.getSize() < Stubs * StubBytes) {
