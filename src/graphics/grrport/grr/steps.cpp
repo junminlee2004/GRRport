@@ -722,10 +722,10 @@ constexpr Hooks::Entry RankingHold{
     0x6493de, 10, {0x4c, 0x8d, 0x35, 0xb7, 0x05, 0xca, 0x01, 0x41, 0xff, 0x06}};
 constexpr u64 RankingHeld = 0x22e999c;
 
-// A step of the scripts' garbage collector for each of their states and frame, in FUN_00528ac0;
-// here in frames with a 60 Hz tick. Their allocations step it too.
-constexpr Hooks::Entry CollectScripts{0x528b9f, 5, {0xe8, 0xdc, 0x25, 0xc3, 0x00}};
-constexpr u64 StepCollector = 0x115b180;
+// A step of the scripts' garbage collector for every fifth of their states, the next ones in each
+// frame: here in frames with a 60 Hz tick. Their allocations step it too.
+constexpr Hooks::Entry CollectScripts{0x53259a, 5, {0xe8, 0x21, 0x65, 0xff, 0xff}};
+constexpr u64 StepCollectors = 0x528ac0;
 
 // Havok gives back up to three free blocks of its pools a frame, in FUN_005323d0 on Main after the
 // physics step, each after a walk over every free cell of a pool. Here three in 1/60 s.
@@ -1675,7 +1675,7 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         Xbyak::Label rest;
         c.cmp(dword[rip + static_cast<const void*>(At(Ticks))], 0);
         c.je(rest);
-        c.call(At(StepCollector));
+        c.call(At(StepCollectors));
         c.L(rest);
     });
     replace(CollectBlocks, [&] {
