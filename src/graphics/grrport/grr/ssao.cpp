@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <span>
 
@@ -260,7 +261,8 @@ Constants FrameConstants(const Scene::Header& header) {
         .sample_terms = {radius, radius * radius, std::pow(radius, -5.0f), header.ssao_bias},
         .scale = {h * header.projection_y * 0.5f, KeyScale,
                   RadiusCap * h / static_cast<float>(Scene::ScreenHeight), 0.0f},
-        .extent = {static_cast<s32>(g_extent.width), static_cast<s32>(g_extent.height)},
+        .extent = {static_cast<s32>(g_extent.width), static_cast<s32>(g_extent.height),
+                   std::bit_cast<s32>(1.0f / w), std::bit_cast<s32>(1.0f / h)},
     };
 }
 
@@ -279,10 +281,11 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
                             .magFilter = vk::Filter::eNearest,
                             .minFilter = vk::Filter::eNearest,
                             .mipmapMode = vk::SamplerMipmapMode::eNearest,
-                            .addressModeU = vk::SamplerAddressMode::eClampToEdge,
-                            .addressModeV = vk::SamplerAddressMode::eClampToEdge,
-                            .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+                            .addressModeU = vk::SamplerAddressMode::eClampToBorder,
+                            .addressModeV = vk::SamplerAddressMode::eClampToBorder,
+                            .addressModeW = vk::SamplerAddressMode::eClampToBorder,
                             .maxLod = VK_LOD_CLAMP_NONE,
+                            .borderColor = vk::BorderColor::eFloatTransparentBlack,
                         },
                         nullptr, dl)
                     .value;

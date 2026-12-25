@@ -101,7 +101,8 @@ static_assert(SceneRing::Slots >= MaxSlots + 2);
 // GRRPORT_GPU_DELAY_US: at most half a second of spinning per frame, under Windows' 2 s GPU
 // timeout.
 constexpr u32 MaxDelayMicroseconds = 500'000;
-// Timestamps per frame: its start, the end of its uploads and shadow passes, and its end.
+// Timestamps per frame: its start, the end of what comes before the scene (uploads, shadows, depth
+// and culling), and its end.
 constexpr u32 Timestamps = 3;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
 constexpr u32 GridVertices = 2 * 2 * 101 + 2 * 3;
@@ -274,6 +275,8 @@ private:
     bool CreateShadows();
     bool SizeShadows(u32 sides);
     void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
+    void RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                      const Constants& constants);
     bool CreatePipelines();
     bool CreateBloom();
     bool CreateComposite();
@@ -612,9 +615,11 @@ bool Thread::CreateRenderPass() {
         target(MaskFormat, vk::ImageLayout::eShaderReadOnlyOptimal),
         target(DepthFormat, vk::ImageLayout::eDepthStencilReadOnlyOptimal),
     };
-    const vk::AttachmentDescription depth_attachment = attachments[2];
+    vk::AttachmentDescription depth_attachment = attachments[2];
+    depth_attachment.initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    depth_attachment.finalLayout = depth_attachment.initialLayout;
     attachments[2].loadOp = vk::AttachmentLoadOp::eLoad;
-    attachments[2].initialLayout = depth_attachment.finalLayout;
+    attachments[2].initialLayout = attachments[2].finalLayout;
     const std::array colours{
         vk::AttachmentReference{
             .attachment = 0,
@@ -677,7 +682,7 @@ bool Thread::CreateRenderPass() {
         nullptr, d.dispatch);
     render_pass = pass;
 
-    // Before it the solid draws' depth, which the culling's shaders read too.
+    // Before it the solid draws' depth, between RecordDepths' barriers.
     const vk::AttachmentReference first_depth{
         .attachment = 0,
         .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
@@ -686,16 +691,12 @@ bool Thread::CreateRenderPass() {
         .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
         .pDepthStencilAttachment = &first_depth,
     };
-    std::array depth_dependencies = dependencies;
-    depth_dependencies[1].dstStageMask |= vk::PipelineStageFlagBits::eComputeShader;
     const auto [depth_result, first_pass] = d.device.createRenderPass(
         {
             .attachmentCount = 1,
             .pAttachments = &depth_attachment,
             .subpassCount = 1,
             .pSubpasses = &depth_subpass,
-            .dependencyCount = static_cast<u32>(depth_dependencies.size()),
-            .pDependencies = depth_dependencies.data(),
         },
         nullptr, d.dispatch);
     depth_pass = first_pass;
@@ -1804,8 +1805,8 @@ bool Thread::CreateShadows() {
         .storeOp = vk::AttachmentStoreOp::eStore,
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
         .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
-        .initialLayout = vk::ImageLayout::eUndefined,
-        .finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        .initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+        .finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
     };
     const vk::AttachmentReference reference{
         .attachment = 0,
@@ -1815,27 +1816,6 @@ bool Thread::CreateShadows() {
         .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
         .pDepthStencilAttachment = &reference,
     };
-    // A layer is written once the previous frame's mesh pass has read it, and read by this frame's
-    // mesh pass once written.
-    const std::array dependencies{
-        vk::SubpassDependency{
-            .srcSubpass = VK_SUBPASS_EXTERNAL,
-            .dstSubpass = 0,
-            .srcStageMask = vk::PipelineStageFlagBits::eFragmentShader,
-            .dstStageMask = vk::PipelineStageFlagBits::eEarlyFragmentTests |
-                            vk::PipelineStageFlagBits::eLateFragmentTests,
-            .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead |
-                             vk::AccessFlagBits::eDepthStencilAttachmentWrite,
-        },
-        vk::SubpassDependency{
-            .srcSubpass = 0,
-            .dstSubpass = VK_SUBPASS_EXTERNAL,
-            .srcStageMask = vk::PipelineStageFlagBits::eLateFragmentTests,
-            .dstStageMask = vk::PipelineStageFlagBits::eFragmentShader,
-            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
-            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
-        },
-    };
     shadow_pass = d.device
                       .createRenderPass(
                           {
@@ -1843,8 +1823,6 @@ bool Thread::CreateShadows() {
                               .pAttachments = &attachment,
                               .subpassCount = 1,
                               .pSubpasses = &subpass,
-                              .dependencyCount = static_cast<u32>(dependencies.size()),
-                              .pDependencies = dependencies.data(),
                           },
                           nullptr, dl)
                       .value;
@@ -2119,82 +2097,6 @@ bool Thread::GrowRing(const Scene::Capacities& wanted) {
              ring.size >> 20, wanted.draws, wanted.casters, wanted.bone_rows, wanted.pixel_rows,
              wanted.screen_draws, wanted.screen_words);
     return true;
-}
-
-// Records the depth of the frame's casters into each cascade the frame's shadow pass draws.
-void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
-    const auto& dl = d.dispatch;
-    const Scene::Header& header = *packet.header;
-    if (!shadow_layout_set) {
-        // Layers no frame drew stay readable by the mesh pass.
-        shadow_layout_set = true;
-        const vk::ImageMemoryBarrier barrier{
-            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
-            .oldLayout = vk::ImageLayout::eUndefined,
-            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-            .image = shadow_map.image,
-            .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, Scene::MaxCascades},
-        };
-        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
-                            vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier, dl);
-    }
-    if (header.cascades == 0) {
-        return;
-    }
-    const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
-    const u32 size = std::min(header.shadow_size, shadow_map.extent.width);
-    const vk::Viewport viewport{
-        .y = static_cast<float>(size),
-        .width = static_cast<float>(size),
-        .height = -static_cast<float>(size),
-        .maxDepth = 1.0f,
-    };
-    // The whole layer clears: a lookup just past the part in use finds light.
-    const vk::Rect2D layer{.extent = shadow_map.extent};
-    const vk::Rect2D area{.extent = {size, size}};
-    const Scene::Layout& where = header.layout;
-    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
-    const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.caster_draws,
-                                                Meshes::AttributesOffset()};
-    const std::array sets{Textures::Set(), frame_set};
-    const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
-                                           static_cast<u32>(packet.offset + where.bones),
-                                           static_cast<u32>(packet.offset + where.pixels),
-                                           static_cast<u32>(packet.offset + where.draws)};
-    for (u32 c = 0; c < header.cascades; c++) {
-        // The mesh pass reads no layer of a cascade without casters.
-        if (header.cascade_commands[c] == 0) {
-            continue;
-        }
-        cmd.beginRenderPass(
-            {
-                .renderPass = shadow_pass,
-                .framebuffer = shadow_framebuffers[c],
-                .renderArea = layer,
-                .clearValueCount = 1,
-                .pClearValues = &clear,
-            },
-            vk::SubpassContents::eInline, dl);
-        cmd.setViewport(0, viewport, dl);
-        cmd.setScissor(0, area, dl);
-        // The game's polygon offset: an offset of 1 and the frame's scale by the slope.
-        cmd.setDepthBias(1.0f, 0.0f, header.caster_slope_bias, dl);
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets,
-                               dl);
-        cmd.bindVertexBuffers(0, buffers, offsets, dl);
-        cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
-        const Constants constants{.matrix = header.light_view_proj, .eye = header.cascade_crops[c]};
-        cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
-                          &constants, dl);
-        const u32 solid = header.solid_casters[c];
-        const u64 commands =
-            packet.offset + where.caster_commands + c * where.cascade_commands_bytes;
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_shadows, dl);
-        DrawIndirect(cmd, commands, {0, solid});
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
-        DrawIndirect(cmd, commands, {solid, header.cascade_commands[c] - solid});
-        cmd.endRenderPass(dl);
-    }
 }
 
 // The part of the window that shows a picture: all of it when their shapes are within a hundredth
@@ -3201,6 +3103,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             Dof::Record(cmd, header);
             begin(overlay_second_pass, overlay_framebuffer);
             Dof::RecordApply(cmd, header);
+            cmd.setViewport(0, viewport, dl);
             if (effect_draws) {
                 BindMeshes(cmd, packet, constants);
             }
@@ -3356,23 +3259,157 @@ void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     (void)cmd.end(d.dispatch);
 }
 
+// Records the depth of the frame's casters into each cascade the frame's shadow pass draws.
+void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
+    const auto& dl = d.dispatch;
+    const Scene::Header& header = *packet.header;
+    const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
+    const u32 size = std::min(header.shadow_size, shadow_map.extent.width);
+    const vk::Viewport viewport{
+        .y = static_cast<float>(size),
+        .width = static_cast<float>(size),
+        .height = -static_cast<float>(size),
+        .maxDepth = 1.0f,
+    };
+    // The whole layer clears: a lookup just past the part in use finds light.
+    const vk::Rect2D layer{.extent = shadow_map.extent};
+    const vk::Rect2D area{.extent = {size, size}};
+    const Scene::Layout& where = header.layout;
+    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
+    const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.caster_draws,
+                                                Meshes::AttributesOffset()};
+    const std::array sets{Textures::Set(), frame_set};
+    const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
+                                           static_cast<u32>(packet.offset + where.bones),
+                                           static_cast<u32>(packet.offset + where.pixels),
+                                           static_cast<u32>(packet.offset + where.draws)};
+    for (u32 c = 0; c < header.cascades; c++) {
+        // The mesh pass reads no layer of a cascade without casters.
+        if (header.cascade_commands[c] == 0) {
+            continue;
+        }
+        cmd.beginRenderPass(
+            {
+                .renderPass = shadow_pass,
+                .framebuffer = shadow_framebuffers[c],
+                .renderArea = layer,
+                .clearValueCount = 1,
+                .pClearValues = &clear,
+            },
+            vk::SubpassContents::eInline, dl);
+        cmd.setViewport(0, viewport, dl);
+        cmd.setScissor(0, area, dl);
+        // The game's polygon offset: an offset of 1 and the frame's scale by the slope.
+        cmd.setDepthBias(1.0f, 0.0f, header.caster_slope_bias, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets,
+                               dl);
+        cmd.bindVertexBuffers(0, buffers, offsets, dl);
+        cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
+        const Constants constants{.matrix = header.light_view_proj, .eye = header.cascade_crops[c]};
+        cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
+                          &constants, dl);
+        const u32 solid = header.solid_casters[c];
+        const u64 commands =
+            packet.offset + where.caster_commands + c * where.cascade_commands_bytes;
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_shadows, dl);
+        DrawIndirect(cmd, commands, {0, solid});
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
+        DrawIndirect(cmd, commands, {solid, header.cascade_commands[c] - solid});
+        cmd.endRenderPass(dl);
+    }
+}
+
+// The depths the scene reads, the shadow maps' and that of its own solid draws: they wait together
+// for the frame before, and their readers for them all, not one for another.
+void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                          const Constants& constants) {
+    const auto& dl = d.dispatch;
+    const Scene::Header& header = *packet.header;
+    if (!shadow_layout_set) {
+        // Layers no frame drew stay readable by the mesh pass.
+        shadow_layout_set = true;
+        const vk::ImageMemoryBarrier barrier{
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            .image = shadow_map.image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, Scene::MaxCascades},
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
+                            vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier, dl);
+    }
+    constexpr vk::PipelineStageFlags tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                                             vk::PipelineStageFlagBits::eLateFragmentTests;
+    constexpr auto write = vk::AccessFlagBits::eDepthStencilAttachmentWrite;
+    std::array<vk::ImageMemoryBarrier, 1 + Scene::MaxCascades> barriers;
+    barriers[0] = {
+        .srcAccessMask = write,
+        .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead | write,
+        .oldLayout = vk::ImageLayout::eUndefined,
+        .newLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+        .image = depth.image,
+        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
+    };
+    u32 count = 1;
+    for (u32 c = 0; c < header.cascades; c++) {
+        if (header.cascade_commands[c] != 0) {
+            barriers[count] = barriers[0];
+            barriers[count].image = shadow_map.image;
+            barriers[count++].subresourceRange.baseArrayLayer = c;
+        }
+    }
+    cmd.pipelineBarrier(tests | vk::PipelineStageFlagBits::eFragmentShader |
+                            vk::PipelineStageFlagBits::eComputeShader,
+                        tests, {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Shadows);
+    RecordShadows(cmd, packet);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Depth);
+    const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
+    const vk::Rect2D area{.extent = scene_extent};
+    cmd.beginRenderPass(
+        {
+            .renderPass = depth_pass,
+            .framebuffer = depth_framebuffer,
+            .renderArea = area,
+            .clearValueCount = 1,
+            .pClearValues = &clear,
+        },
+        vk::SubpassContents::eInline, dl);
+    if (header.commands != 0) {
+        cmd.setViewport(0, SceneViewport(), dl);
+        cmd.setScissor(0, area, dl);
+        BindMeshes(cmd, packet, constants);
+        // The occluders first (FUN_00673c90), into depth alone; then the solid draws' depth, so
+        // that only the pixels in front take their colours.
+        const u64 solid_commands = packet.offset + header.layout.solid_commands;
+        const u32 first_other = header.layout.size.draws - header.other_solids;
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[1], dl);
+        DrawCommands(cmd, packet, Within(header, header.occluders));
+        DrawIndirect(cmd, solid_commands, {first_other, header.other_solids});
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[0], dl);
+        DrawIndirect(cmd, solid_commands, {0, header.culled_solids});
+    }
+    cmd.endRenderPass(dl);
+    for (vk::ImageMemoryBarrier& barrier : std::span{barriers}.first(count)) {
+        barrier.srcAccessMask = write;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        barrier.oldLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    }
+    barriers[0].newLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    cmd.pipelineBarrier(tests,
+                        vk::PipelineStageFlagBits::eFragmentShader |
+                            vk::PipelineStageFlagBits::eComputeShader,
+                        {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
+}
+
 // The 3D frame: its shadows, the sky's target, the scene, the passes over it, the bloom and the
 // composite, into the screen's target.
 void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Shadows);
-    RecordShadows(cmd, packet);
-    if (timestamps) {
-        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
-                           Timestamps * slot_index + 1, dl);
-    }
     const vk::Extent2D extent = scene_extent;
     const Constants constants{.matrix = header.clip_to_world, .eye = header.eye};
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Sky);
-    if (!sky_cleared) {
-        RecordSkyTarget(cmd, packet, constants);
-    }
     if (Motion::Wanted()) {
         camera = Motion::Begin(header);
     }
@@ -3394,26 +3431,17 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     };
-    const std::array clear_depth{
-        vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}}};
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Depth);
-    begin(depth_pass, depth_framebuffer, clear_depth);
-    const Scene::CommandRange occluder_commands = Within(header, header.occluders);
-    if (header.commands != 0) {
-        BindMeshes(cmd, packet, constants);
-        // The occluders first (FUN_00673c90), into depth alone; then the solid draws' depth, so
-        // that only the pixels in front take their colours.
-        const u64 solid_commands = packet.offset + header.layout.solid_commands;
-        const u32 first_other = header.layout.size.draws - header.other_solids;
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[1], dl);
-        DrawCommands(cmd, packet, occluder_commands);
-        DrawIndirect(cmd, solid_commands, {first_other, header.other_solids});
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[0], dl);
-        DrawIndirect(cmd, solid_commands, {0, header.culled_solids});
-    }
-    cmd.endRenderPass(dl);
+    RecordDepths(cmd, packet, constants);
     CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Culling);
     Cull::Record(cmd, slot_index, header, ring.buffer, packet.offset);
+    if (timestamps) {
+        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
+                           Timestamps * slot_index + 1, dl);
+    }
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Sky);
+    if (!sky_cleared) {
+        RecordSkyTarget(cmd, packet, constants);
+    }
     CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Scene);
     // The game's clear colour, alpha 0 as its clear pass writes; no character.
     const std::array clear{
@@ -3434,7 +3462,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
         constexpr size_t Others = 15 + Distortions * Scene::EffectDepthModes;
         std::array<Apart, Others + Scene::MaxSolidRuns> apart{{
-            {occluder_commands, {}},
+            {Within(header, header.occluders), {}},
             {Within(header, header.stones), {}},
             {Within(header, header.sky), {}},
             {Within(header, header.clouds), {}},
@@ -4206,7 +4234,7 @@ void Thread::Report() {
     LOG_INFO(Render_Vulkan,
              "GRRport: renderer: {} frames drawn, {} captured frames not drawn, {} captures "
              "skipped for want of a slot; render thread {:.3f} ms, GPU {:.3f} ms per frame, "
-             "{:.3f} ms of it uploads and shadows; {} mesh draws by {} commands in 1 indirect "
+             "{:.3f} ms of it before the scene; {} mesh draws by {} commands in 1 indirect "
              "draw, {} item crosses",
              frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
              timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0, draws,

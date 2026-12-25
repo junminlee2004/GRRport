@@ -94,10 +94,11 @@ void main() {
     const vec4 ink = frame.composite_constants[1];
     const vec4 tone = frame.composite_constants[3];
     const bool character = texelFetch(character_mask, pixel, 0).r > 0.5;
-    vec3 colour = max(texelFetch(scene, pixel, 0).rgb, 0.0) * exposure.y;
+    const vec4 here = texelFetch(scene, pixel, 0);
+    vec3 colour = max(here.rgb, 0.0) * exposure.y;
     if ((variant & CompositeContour) != 0u) {
         const float across = Alpha(vec2(1.0, 0.0)) - Alpha(vec2(0.0, 1.0));
-        const float down = Alpha(vec2(0.0)) - Alpha(vec2(1.0));
+        const float down = clamp(here.a, 0.0, 1.0) - Alpha(vec2(1.0));
         const float edge = min(1.0, exposure.z * (across * across + down * down));
         colour = mix(colour, ink.rgb, ink.a * edge);
     }

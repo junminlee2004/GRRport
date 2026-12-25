@@ -1151,9 +1151,14 @@ bool IsSolid(u32 category, u32 flags) {
     }
 }
 
+// The rows of its material that G_BG_Main's plain and PL programs read.
+constexpr u32 MainRows = 5;
+constexpr u32 PointLitRows = 6;
+
 // As WriteCommand, keeping the commands of the categories drawn apart together, and the solid ones
-// also in commands of their own.
-void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category, u32 flags = 0) {
+// also in commands of their own. rows: the draws' pixel constants.
+void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category, u32 flags = 0,
+                u32 rows = 0) {
     Scene::Header& header = out.header;
     if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
@@ -1171,8 +1176,9 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
     const u32 at = (flags & Scene::DrawCull) != 0 ? header.culled_solids++
                                                   : out.room.draws - ++header.other_solids;
     std::memcpy(&out.solid_commands[at], &command, sizeof(command));
-    const bool main = (category == 0x13 || category == 0x14) &&
-                      (flags >> Scene::DrawVariantShift & MainNormal) == 0;
+    const bool main =
+        ((category == 0x13 && rows >= MainRows) || (category == 0x14 && rows >= PointLitRows)) &&
+        (flags >> Scene::DrawVariantShift & MainNormal) == 0;
     if (header.solid_runs != 0 && header.solids[header.solid_runs - 1].main == main &&
         Extend(header.solids[header.solid_runs - 1].range, header.commands - 1)) {
         return;
@@ -1409,7 +1415,7 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     };
     AddDraws(out, fill, category);
     if (header.draws != first_draw) {
-        AddCommand(out, range, first_draw, category, extra.flags);
+        AddCommand(out, range, first_draw, category, extra.flags, pixel.count);
     }
 }
 
@@ -1484,7 +1490,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     };
     AddDraws(out, fill, category);
     if (header.draws != first_draw) {
-        AddCommand(out, range, first_draw, category, extra.flags);
+        AddCommand(out, range, first_draw, category, extra.flags, pixel.count);
     }
 }
 
@@ -3099,7 +3105,7 @@ void Capture(u64 packet, u64 renderer) {
                     split.first = split.count == 0 ? header.commands : split.first;
                     split.count = header.commands - split.first + 1;
                 }
-                AddCommand(out, range, first_draw, category, extra.flags);
+                AddCommand(out, range, first_draw, category, extra.flags, pixel.count);
                 continue;
             }
         }

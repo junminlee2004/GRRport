@@ -121,7 +121,8 @@ vk::RenderPass CreatePass(vk::Format format) {
         .value;
 }
 
-vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass pass, bool blend) {
+// apply: over the scene behind the triangle's depth, blended.
+vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass pass, bool apply) {
     const auto& d = *g_device;
     const auto& dl = d.dispatch;
     const vk::ShaderModule vertex = CreateModule(d, GRR_COMPOSITE_VERT);
@@ -144,10 +145,13 @@ vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass p
     };
     const vk::PipelineMultisampleStateCreateInfo multisample{.rasterizationSamples =
                                                                  vk::SampleCountFlagBits::e1};
-    const vk::PipelineDepthStencilStateCreateInfo depth{};
+    const vk::PipelineDepthStencilStateCreateInfo depth{
+        .depthTestEnable = apply,
+        .depthCompareOp = vk::CompareOp::eLessOrEqual,
+    };
     // The blend back (FUN_00650080): One, SrcAlpha on the colour, the scene's alpha kept.
     const vk::PipelineColorBlendAttachmentState attachment{
-        .blendEnable = blend,
+        .blendEnable = apply,
         .srcColorBlendFactor = vk::BlendFactor::eOne,
         .dstColorBlendFactor = vk::BlendFactor::eSrcAlpha,
         .colorBlendOp = vk::BlendOp::eAdd,
@@ -261,6 +265,17 @@ Constants FrameConstants(const Scene::Header& header) {
         .step_size = {0.0f, 0.0f, 1.0f / w, 1.0f / h},
         .span = {w / QuarterExtent().width, h / QuarterExtent().height, 0.0f, 0.0f},
     };
+}
+
+// The depth of a view distance a hundredth under the focus, for the depths' rounding; 0 when the
+// matrix gives none.
+float DepthBeforeFocus(const Constants& constants) {
+    const auto& z = constants.z_column;
+    const auto& w = constants.w_column;
+    const double distance = 0.99 * constants.focus[0];
+    const double depth = (-distance * w[3] - z[3]) / (z[2] + distance * w[2]);
+    const bool flat = z[0] == 0.0f && z[1] == 0.0f && w[0] == 0.0f && w[1] == 0.0f;
+    return flat && distance > 0.0 && depth > 0.0 && depth < 1.0 ? static_cast<float>(depth) : 0.0f;
 }
 
 } // namespace
@@ -430,6 +445,14 @@ void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header) {
     }
     const auto& dl = g_device->dispatch;
     const Constants constants = FrameConstants(header);
+    // What is nearer than the focus stays as it is, so the depth test leaves it out.
+    const float nearest = DepthBeforeFocus(constants);
+    cmd.setViewport(0,
+                    vk::Viewport{.width = static_cast<float>(g_extent.width),
+                                 .height = static_cast<float>(g_extent.height),
+                                 .minDepth = nearest,
+                                 .maxDepth = nearest},
+                    dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_apply, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, g_sets[SetApply], {}, dl);
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),

@@ -17,7 +17,7 @@ namespace GrrPort::CrashCatcher {
 namespace {
 
 constexpr std::array<std::string_view, static_cast<u32>(Part::Count)> PartNames{
-    "the uploads",   "the shadows",   "the sky",     "the depth",   "the culling",
+    "the uploads",   "the shadows",   "the depth",   "the culling", "the sky",
     "the scene",     "the occlusion", "the overlay", "the bloom",   "the composite",
     "the late pass", "the 2D pass",   "the windows", "the present", "its end",
 };

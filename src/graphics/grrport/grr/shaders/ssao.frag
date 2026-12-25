@@ -10,7 +10,7 @@
 // 1)); 2 Blur_fso (taps 2, 4, 6 and 8 pixels along the axis either side, weighed by distance and by
 // how far their depth key lies from the centre's; the key kept); 3 the last of those, down, and
 // Apply_fso in one (the occlusion's strength and offset, multiplied into the scene by the blend).
-// The game's loads past an image read 0, as these do.
+// The game's loads past an image read 0, as the sampler's border.
 
 #include "ssao.glsl"
 
@@ -19,13 +19,6 @@ layout(location = 0) out float target;
 #else
 layout(location = 0) out vec4 target;
 #endif
-
-vec4 Load(ivec2 at) {
-    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, pc.extent.xy))) {
-        return vec4(0.0);
-    }
-    return texelFetch(source, at, 0);
-}
 
 // The depth key a blurred texel keeps in green and blue.
 float Key(vec4 texel) {
@@ -38,9 +31,11 @@ float Blur(ivec2 pixel, vec4 centre, vec2 axis, float edge_factor) {
     const float key = Key(centre);
     float sum = centre.r * 0.15317;
     float total = 0.15317;
+    const vec2 texel = intBitsToFloat(pc.extent.zw);
     for (int r = 1; r <= 4; r++) {
         for (int side = -1; side <= 1; side += 2) {
-            const vec4 tap = Load(ivec2(vec2(pixel) + axis * float(2 * r * side)));
+            const vec2 at = vec2(pixel) + axis * float(2 * r * side) + 0.5;
+            const vec4 tap = textureLod(source, at * texel, 0.0);
             const float edge = min(1.0, edge_factor * abs(Key(tap) - key));
             const float weight = weights[r - 1] * (1.0 - edge * edge);
             sum += weight * tap.r;
@@ -53,12 +48,12 @@ float Blur(ivec2 pixel, vec4 centre, vec2 axis, float edge_factor) {
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
 #if PASS == 0
-    const vec4 at = vec4(gl_FragCoord.xy, Load(pixel).r, 1.0);
+    const vec4 at = vec4(gl_FragCoord.xy, texelFetch(source, pixel, 0).r, 1.0);
     target = dot(at, pc.z_column) / dot(at, pc.w_column);
 #elif PASS == 1
-    target = Load(pixel * 2 + ivec2((pixel.y & 1) ^ 1, (pixel.x & 1) ^ 1)).r;
+    target = texelFetch(source, pixel * 2 + ivec2((pixel.y & 1) ^ 1, (pixel.x & 1) ^ 1), 0).r;
 #else
-    const vec4 centre = Load(pixel);
+    const vec4 centre = texelFetch(source, pixel, 0);
 #if PASS == 2
     target = vec4(Blur(pixel, centre, pc.pass_terms.xy, pc.pass_terms.z), centre.gba);
 #else

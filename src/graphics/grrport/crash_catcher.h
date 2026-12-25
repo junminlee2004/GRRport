@@ -15,9 +15,9 @@ namespace GrrPort::CrashCatcher {
 enum class Part : u32 {
     Uploads,
     Shadows,
-    Sky,
     Depth,
     Culling,
+    Sky,
     Scene,
     Occlusion,
     Overlay,

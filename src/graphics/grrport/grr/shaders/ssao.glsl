@@ -7,7 +7,7 @@
 // view space to pixels (projScale), the depth's key scale and the samples' radius cap in pixels;
 // a pass's own: the blur's axis and edge factor, or Apply's strength, offset and 1 / (offset + 1)
 // and its blur's edge factor; and the targets' size, which costs less than asking the texture at
-// every tap.
+// every tap, and 1 / that size as floats' bits.
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 

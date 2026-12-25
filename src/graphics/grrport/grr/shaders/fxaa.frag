@@ -26,8 +26,14 @@ void main() {
     const float ne = textureLodOffset(source, corner, 0.0, ivec2(1, 0)).a;
     const float sw = textureLodOffset(source, corner, 0.0, ivec2(0, 1)).a;
     const float se = textureLodOffset(source, corner, 0.0, ivec2(1, 1)).a;
-    const float middle = textureLod(source, at, 0.0).a;
+    const vec4 centre = textureLod(source, at, 0.0);
+    const float middle = centre.a;
     vec2 direction = vec2((sw + se) - (nw + ne), (nw + sw) - (ne + se));
+    // Without a direction every average is the pixel itself.
+    if (direction == vec2(0.0)) {
+        target = vec4(centre.rgb, 1.0);
+        return;
+    }
     const float reduce = max((nw + ne + sw + se) * (1.0 / 32.0), 1.0 / 128.0);
     const float scale = 1.0 / (min(abs(direction.x), abs(direction.y)) + reduce);
     direction = clamp(direction * scale, -8.0, 8.0) * texel;

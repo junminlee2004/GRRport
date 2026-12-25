@@ -4,6 +4,7 @@
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_texture_shadow_lod : require
 
 // Meshes into the scene in high range. Most are lit as the game's background material
 // (G_BG_Main_fso): the texture times the material's colour, under the frame's ambient light, a fill
@@ -130,8 +131,17 @@ const uint DrawReflectionAdd = 0x00400000u;
 const uint DrawBlend = 0x00080000u;
 const uint DrawCull = 0x00010000u;
 
+// A pixel its program cuts, dropped at the end of main: the textures read after the cut take their
+// mip from the pixel's neighbours, which the game's GPU keeps running past it.
+bool cut = false;
+
+// The capture gives MAIN only draws that hold every row it reads.
 bool HasPixelRow(uint row) {
+#ifdef MAIN
+    return true;
+#else
     return pixel.x != 0xffffffffu && row < pixel.y;
+#endif
 }
 
 // Row r of the draw's pixel constants, or fallback past them.
@@ -150,10 +160,10 @@ vec3 CategoryColour(uint category) {
     return clamp(abs(fract(hue + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
 }
 
-// One compared lookup in the shadow map, which has one level, by zero gradients: Intel's driver can
-// lose the device on an implicit level inside a branch taken by the pixel, as the cascade's is.
+// One compared lookup in the shadow map, which has one level, named: Intel's driver can lose the
+// device on an implicit level inside a branch taken by the pixel, as the cascade's is.
 float ShadowTap(vec4 at) {
-    return textureGrad(shadow_map, at, vec2(0.0), vec2(0.0));
+    return textureLod(shadow_map, at, 0.0);
 }
 
 // A cascade's four taps of the shadow at its coordinates s (Shadow): its
@@ -191,7 +201,7 @@ float CascadeTaps(float layer, vec4 s, bool one) {
 // 3.5, the next cascade blended in past 0.9 of the way; else one tap at the coordinates over w. A
 // cascade no caster drew is lit. one: a single tap in each cascade.
 float Shadow(bool one) {
-    if (frame.cascades == 0u) {
+    if (cut || frame.cascades == 0u) {
         return 1.0;
     }
     const vec4 s = shadow_point;
@@ -230,23 +240,27 @@ vec4 PointLights(vec3 normal, uint count_row, bool facing, vec2 gloss, inout vec
     vec4 sum = vec4(0.0);
     const uint first = frame.point_lights.x;
     const uint lights = frame.point_lights.y;
-    if (lights == 0u) {
+    if (cut || lights == 0u) {
         return sum;
     }
     const int count = floatBitsToInt(PixelRow(count_row, vec4(0.0)).x);
-    const ivec4 indices = floatBitsToInt(PixelRow(count_row + 1u, vec4(0.0)));
+    ivec4 indices = floatBitsToInt(PixelRow(count_row + 1u, vec4(0.0)));
     // The game's buffer holds at most 33 lights.
     for (int i = 0; i < min(count, 33); i++) {
-        const uint index = uint(indices[i & 3]);
+        const uint index = uint(indices.x);
+        indices = indices.yzwx;
         if (index >= lights) {
             continue;
         }
         const vec4 position = pixel_rows.rows[first + index * 2u];
-        const vec4 colour = pixel_rows.rows[first + index * 2u + 1u];
         const vec3 to_light = position.xyz - from_eye;
         const float d = max(length(to_light), 1.0);
         const float fade = position.w / (position.w + 9.0 * (d - 1.0));
         const float lit = max(fade * fade - 0.01, 0.0);
+        if (lit == 0.0) {
+            continue;
+        }
+        const vec4 colour = pixel_rows.rows[first + index * 2u + 1u];
         const vec3 toward = normalize(to_light);
         sum += colour * lit * (facing ? max(dot(normal, toward), 0.0) : 1.0);
         const float mirrored =
@@ -345,10 +359,6 @@ float Ease(float x) {
     return x * x * (3.0 - 2.0 * x);
 }
 
-// A pixel its program cuts, dropped at the end of main: the textures read after the cut take their
-// mip from the pixel's neighbours, which the game's GPU keeps running past it.
-bool cut = false;
-
 // The Dither programs' cut: a material fading out (fade.x under 1) keeps the pixels the frame's
 // pattern, repeated over the screen by the light's ninth row, lets through. The game's sampler
 // holds the pattern to its first mip.
@@ -410,8 +420,9 @@ void Shade() {
         discard;
     }
     const uint texture_index = material.y;
-    const uint category = flags & CategoryBits;
 #ifdef MAIN
+    const uint category =
+        (flags & CategoryBits) == PointLitCategory ? PointLitCategory : MainCategory;
     const vec2 at = uv;
     const vec4 base = texture(Map(texture_index), at);
     const bool opaque = false;
@@ -422,6 +433,7 @@ void Shade() {
     const uint variant =
         (flags >> DrawVariantShift) & (0xffu & ~(VariantNormal | VariantDither));
 #else
+    const uint category = flags & CategoryBits;
     // A glow's texture coordinates through its transform (Scene::GlowRows).
     const vec2 at = (flags & DrawTransform) != 0u
                         ? uv.x * PixelRow(pixel.y - 3u, vec4(0.0)).xy +
@@ -589,7 +601,7 @@ void Shade() {
         return;
     }
     const vec3 surface = texture_index == 0u
-                             ? mix(vec3(0.8), CategoryColour(flags & CategoryBits), 0.35)
+                             ? mix(vec3(0.8), CategoryColour(category), 0.35)
                              : base.rgb;
     // A character with its material's constants (9 rows or more).
     if (opaque && HasPixelRow(8u)) {
@@ -647,17 +659,21 @@ void Shade() {
     if (floatBitsToUint(PixelRow(4u, vec4(0.0)).y) != 0u) {
         const vec4 fade = frame.light[1];
         float lit = fade.z;
-        if (!(by_category && category == MainCategory)) {
-            const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
-            const float shadow = Shadow();
-            lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
-        }
-        const vec3 sun = frame.light[4].rgb * lit;
         const vec3 from_sun = frame.light[5].xyz;
-        light += sun * max(-dot(normal, from_sun), 0.0);
+        const float toward = max(-dot(normal, from_sun), 0.0);
         // The Specular programs: the sun mirrored in the surface, towards the eye.
         const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
         const float towards = max(dot(mirrored, normalize(to_eye)), 0.0);
+        if (!(by_category && category == MainCategory)) {
+            const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
+            // The shadow is looked up only where it counts: before its end and in the sun's light.
+            const bool shines = gloss.y != 0.0 || vblend || mblend;
+            const bool seen = depth < fade.y && (toward > 0.0 || shines && towards > 0.0);
+            const float shadow = seen ? Shadow() : 0.0;
+            lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
+        }
+        const vec3 sun = frame.light[4].rgb * lit;
+        light += sun * toward;
         if (vblend) {
             const vec4 m2 = PixelRow(2u, vec4(0.0));
             const float first_strength =

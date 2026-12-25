@@ -26,10 +26,9 @@ const int LevelOffset = 3;
 
 float Z(ivec2 at, int level) {
     const ivec2 size = max(pc.extent.xy >> level, 1);
-    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size))) {
-        return 0.0;
-    }
-    return texelFetch(source, at, level).r;
+    const ivec2 inside = clamp(at, ivec2(0), size - 1);
+    const float z = texelFetch(source, inside, level).r;
+    return inside == at ? z : 0.0;
 }
 
 vec3 Position(ivec2 at, float z) {
