@@ -11,6 +11,7 @@
 #include <thread>
 #include <unordered_map>
 #include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 
 #include "common/logging/log.h"
@@ -73,10 +74,22 @@ static SDL_AudioDeviceID SharedLogicalDevice(SDL_AudioDeviceID dev_id) {
     return logical;
 }
 
+// GRRport: counts the outputs that came and went, which ports look for their own among.
+static std::atomic<u32> device_changes{0};
+
+static bool SDLCALL CountDeviceChange(void*, SDL_Event* event) {
+    if (event->type == SDL_EVENT_AUDIO_DEVICE_ADDED ||
+        event->type == SDL_EVENT_AUDIO_DEVICE_REMOVED) {
+        device_changes.fetch_add(1, std::memory_order_relaxed);
+    }
+    return true;
+}
+
 class SDLPortBackend : public PortBackend {
 public:
     explicit SDLPortBackend(const PortOut& port)
-        : frame_size(port.format_info.FrameSize()), guest_buffer_size(port.BufferSize()),
+        : type(port.type), seen_device_changes(device_changes.load(std::memory_order_relaxed)),
+          frame_size(port.format_info.FrameSize()), guest_buffer_size(port.BufferSize()),
           buffer_frames(port.buffer_frames), sample_rate(port.sample_rate),
           num_channels(port.format_info.num_channels), is_float(port.format_info.is_float),
           is_std(port.format_info.is_std), channel_layout(port.format_info.channel_layout) {
@@ -91,6 +104,10 @@ public:
     }
 
     void Output(void* ptr) override {
+        if (device_changes.load(std::memory_order_relaxed) != seen_device_changes) [[unlikely]] {
+            FollowDevice();
+        }
+
         if (!stream || !internal_buffer || !convert) [[unlikely]] {
             return;
         }
@@ -258,6 +275,30 @@ private:
             // Slightly behind or on time - just advance
             next_output_time += period_us;
         }
+    }
+
+    // GRRport: SDL moves the default output's streams to a new default itself. A chosen output that
+    // is gone only leaves silence: the stream plays on the default one until the chosen is back.
+    void FollowDevice() {
+        seen_device_changes = device_changes.load(std::memory_order_relaxed);
+        if (!stream) {
+            // There was no output to open so far.
+            ps4_downmix = false;
+            Initialize(type);
+            return;
+        }
+        const std::string device_name = GetDeviceName(type);
+        const SDL_AudioDeviceID logical = SharedLogicalDevice(SelectAudioDevice(device_name, type));
+        if (logical == SDL_INVALID_AUDIODEVICEID || logical == SDL_GetAudioStreamDevice(stream)) {
+            return;
+        }
+        SDL_UnbindAudioStream(stream);
+        if (!SDL_BindAudioStream(logical, stream)) {
+            LOG_ERROR(Lib_AudioOut, "Failed to bind audio stream: {}", SDL_GetError());
+            return;
+        }
+        CalculateQueueThreshold();
+        LOG_INFO(Lib_AudioOut, "The outputs changed: a port of audio device {} moved", device_name);
     }
 
     void ManageAudioQueue() {
@@ -631,6 +672,9 @@ private:
         }
     }
 
+    const OrbisAudioOutPort type;
+    u32 seen_device_changes;
+
     // Audio format parameters
     const u32 frame_size;
     const u32 guest_buffer_size;
@@ -666,6 +710,10 @@ private:
 };
 
 std::unique_ptr<PortBackend> SDLAudioOut::Open(PortOut& port) {
+    static const bool watching = SDL_AddEventWatch(CountDeviceChange, nullptr);
+    if (!watching) {
+        LOG_WARNING(Lib_AudioOut, "Audio device changes go unseen: {}", SDL_GetError());
+    }
     return std::make_unique<SDLPortBackend>(port);
 }
 

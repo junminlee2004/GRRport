@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -9,6 +11,7 @@
 #include <vector>
 #include <AL/al.h>
 #include <AL/alc.h>
+#include <AL/alext.h>
 
 #include "common/logging/log.h"
 #include "core/emulator_settings.h"
@@ -48,6 +51,9 @@ struct DeviceContext {
     ALCcontext* context{nullptr};
     std::string device_name;
     int port_count{0};
+    std::array<ALCint, 7> attrs{};
+    // GRRport: the device plays on the default output, as the one it is named after is gone.
+    bool on_default{false};
 
     bool IsValid() const {
         return device != nullptr && context != nullptr;
@@ -149,6 +155,42 @@ public:
         return alcMakeContextCurrent(it->second.context);
     }
 
+    // GRRport: opens a lost device again, or the default output in its place until it is back, and
+    // moves the default device to a new default output. The ports' sources play on. Any thread.
+    void FollowOutputs() {
+        std::lock_guard<std::mutex> lock(mutex);
+        // Opening a device again can take long, so a lost one gets a try a second.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last_follow < std::chrono::seconds(1)) {
+            return;
+        }
+        last_follow = now;
+        static const auto reopen = reinterpret_cast<LPALCREOPENDEVICESOFT>(
+            alcGetProcAddress(nullptr, "alcReopenDeviceSOFT"));
+        if (!reopen) {
+            return;
+        }
+        const bool changed = outputs_changed.exchange(false);
+        const std::string default_name = GetDefaultDeviceName();
+        for (auto& [name, ctx] : devices) {
+            ALCint connected = ALC_TRUE;
+            alcGetIntegerv(ctx.device, ALC_CONNECTED, 1, &connected);
+            const bool is_default = name == default_name;
+            if (connected && !(changed && (is_default || ctx.on_default))) {
+                continue;
+            }
+            if (!is_default && reopen(ctx.device, name.c_str(), ctx.attrs.data())) {
+                ctx.on_default = false;
+            } else if (reopen(ctx.device, nullptr, ctx.attrs.data())) {
+                ctx.on_default = !is_default;
+            } else {
+                continue;
+            }
+            LOG_INFO(Lib_AudioOut, "The outputs changed: OpenAL device '{}' opened again{}", name,
+                     ctx.on_default ? " on the default one" : "");
+        }
+    }
+
     // Get the default device name
     static std::string GetDefaultDeviceName() {
         const ALCchar* default_device = alcGetString(nullptr, ALC_DEFAULT_DEVICE_SPECIFIER);
@@ -172,7 +214,19 @@ public:
     }
 
 private:
-    OpenALDevice() = default;
+    OpenALDevice() {
+        // GRRport: the events only set a flag, as no OpenAL call may be made in them.
+        const auto callback = reinterpret_cast<LPALCEVENTCALLBACKSOFT>(
+            alcGetProcAddress(nullptr, "alcEventCallbackSOFT"));
+        const auto control = reinterpret_cast<LPALCEVENTCONTROLSOFT>(
+            alcGetProcAddress(nullptr, "alcEventControlSOFT"));
+        if (callback && control) {
+            callback(&OnOutputsChanged, nullptr);
+            constexpr std::array<ALCenum, 2> events{ALC_EVENT_TYPE_DEFAULT_DEVICE_CHANGED_SOFT,
+                                                    ALC_EVENT_TYPE_DEVICE_ADDED_SOFT};
+            control(static_cast<ALCsizei>(events.size()), events.data(), ALC_TRUE);
+        }
+    }
     ~OpenALDevice() {
         std::lock_guard<std::mutex> lock(mutex);
         for (auto& [name, ctx] : devices) {
@@ -199,6 +253,7 @@ private:
                 LOG_WARNING(Lib_AudioOut, "Device '{}' not found, falling back to default",
                             device_name);
                 ctx.device = alcOpenDevice(nullptr);
+                ctx.on_default = true;
             }
         }
 
@@ -207,7 +262,7 @@ private:
             return false;
         }
 
-        std::array<ALCint, 7> attrs{};
+        std::array<ALCint, 7>& attrs = ctx.attrs;
         std::size_t attr_count = 0;
         attrs[attr_count++] = ALC_FREQUENCY;
         attrs[attr_count++] = 48000;
@@ -337,6 +392,15 @@ private:
         }
     }
 
+    static void ALC_APIENTRY OnOutputsChanged(ALCenum, ALCenum device_type, ALCdevice*, ALCsizei,
+                                              const ALCchar*, void*) ALC_API_NOEXCEPT17 {
+        if (device_type == ALC_PLAYBACK_DEVICE_SOFT) {
+            outputs_changed = true;
+        }
+    }
+
+    static inline std::atomic<bool> outputs_changed{false};
+    std::chrono::steady_clock::time_point last_follow{};
     std::unordered_map<std::string, DeviceContext> devices;
     mutable std::mutex mutex;
     ALCcontext* current_context{nullptr}; // For thread-local tracking

@@ -101,6 +101,9 @@ public:
         if (ptr == nullptr) [[unlikely]] {
             return;
         }
+        if ((output_count & 0xF) == 0) {
+            device_context->FollowOutputs();
+        }
         if (!device_context->MakeCurrent(device_name)) {
             return;
         }
