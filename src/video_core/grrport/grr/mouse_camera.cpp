@@ -72,7 +72,30 @@ constexpr u64 StickUp = 0x22d53b0 + 0x3c8;
 // Too little to turn a camera. The game's own turns wait while the stick is not at 0.
 constexpr float Touched = 1e-6f;
 
+// FUN_00544840 blends the view from the pose at BlendStart to the active camera's while BlendLeft
+// counts down, as after each change of camera (FUN_00544380): the direction goes from the one to
+// the other, so a turn of the active camera alone shows only as the blend ends. The start pose
+// takes the turn too. It holds the eye, the point looked at and the up vector.
+constexpr u64 CameraManager = 0x22d60d0;
+constexpr u64 ActiveCamera = 0x10;
+constexpr u64 BlendEye = 0x120;
+constexpr u64 BlendFocus = 0x130;
+constexpr u64 BlendUp = 0x140;
+constexpr u64 BlendLeft = 0x2c8;
+// The names' hashes of the player's cameras, and which of them is on: another camera's blend is
+// not the mouse's.
+constexpr u64 PlayerCameras = 0x22d5380;
+constexpr u32 PlayerCameraCount = 5;
+constexpr u64 PlayerCamera = 0x22d53b0 + 0x3e0;
+// A quaternion whose y axis is up for Kat, about which the camera on foot turns to the side.
+constexpr u64 GroundFrame = 0x22d53b0 + 0x2b0;
+// The camera on foot ignores the stick while this is not 0.
+constexpr u64 FootHeld = 0x23c;
+// The start pose stops this far from straight up or down, in radians from the horizon.
+constexpr float MaxBlendPitch = 1.48f;
+
 constexpr float DegreesPerCount = 0.023f;
+constexpr float Radians = std::numbers::pi_v<float> / 180.0f;
 // The game checks its limits before it turns: a flick must not go far past them in one frame.
 constexpr float MaxDegreesUp = 5.0f;
 // The most of a flick that waits for the next frames.
@@ -87,6 +110,12 @@ float g_rest_up = 0.0f;
 struct Degrees {
     float up;
     float side;
+};
+
+struct Vector {
+    float x;
+    float y;
+    float z;
 };
 
 // The launcher's speeds. The first-person view and the special attack turn as the camera on foot.
@@ -133,6 +162,71 @@ float LimitUp(float degrees) {
     return now;
 }
 
+float Dot(const Vector& a, const Vector& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Vector Cross(const Vector& a, const Vector& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+Vector Scaled(const Vector& v, float scale) {
+    return {v.x * scale, v.y * scale, v.z * scale};
+}
+
+Vector Sum(const Vector& a, const Vector& b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+
+// v turned about an axis of length 1.
+Vector Turned(const Vector& v, const Vector& axis, float angle) {
+    const float cosine = std::cos(angle);
+    return Sum(Sum(Scaled(v, cosine), Scaled(Cross(axis, v), std::sin(angle))),
+               Scaled(axis, Dot(axis, v) * (1.0f - cosine)));
+}
+
+Vector GroundUp() {
+    const auto& [x, y, z, w] = At<std::array<float, 4>>(GroundFrame);
+    return {2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x)};
+}
+
+// Turns the pose a blend starts from by yaw about ground_up, or without one about its own up
+// vector, and by pitch about its own right, both in radians, around the point it looks at.
+void TurnBlendStart(const std::optional<Vector>& ground_up, float yaw, float pitch) {
+    const u64 manager = At<u64>(CameraManager);
+    const u32 camera = At<u32>(PlayerCamera);
+    if (manager == 0 || *reinterpret_cast<const u32*>(manager + BlendLeft) == 0 ||
+        camera >= PlayerCameraCount ||
+        *reinterpret_cast<const u32*>(manager + ActiveCamera) !=
+            At<std::array<u32, PlayerCameraCount>>(PlayerCameras)[camera]) {
+        return;
+    }
+    auto& eye = *reinterpret_cast<Vector*>(manager + BlendEye);
+    const auto& focus = *reinterpret_cast<const Vector*>(manager + BlendFocus);
+    auto& up = *reinterpret_cast<Vector*>(manager + BlendUp);
+    const Vector offset = Sum(eye, Scaled(focus, -1.0f));
+    const Vector side = Cross(up, offset);
+    const float distance = std::sqrt(Dot(offset, offset));
+    const float side_length = std::sqrt(Dot(side, side));
+    if (!(distance > 0.0f) || !(side_length > 0.0f)) {
+        return;
+    }
+    const Vector back = Scaled(offset, 1.0f / distance);
+    const Vector right = Scaled(side, 1.0f / side_length);
+    const Vector own_up = Cross(back, right);
+    const Vector axis = ground_up.value_or(own_up);
+    // Upside down it yaws the other way, so the view still follows the mouse.
+    const float up_part = Dot(own_up, axis);
+    if (up_part < 0.0f) {
+        yaw = -yaw;
+    }
+    const float now = std::atan2(-Dot(back, axis), up_part);
+    pitch = pitch > 0.0f ? std::min(pitch, std::max(0.0f, MaxBlendPitch - now))
+                         : std::max(pitch, std::min(0.0f, -MaxBlendPitch - now));
+    eye = Sum(focus, Turned(Turned(offset, right, pitch), axis, yaw));
+    up = Turned(Turned(up, right, pitch), axis, yaw);
+}
+
 void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
     const std::optional<Degrees> turn = TakeTurn(g_foot);
     if (!turn) {
@@ -144,6 +238,10 @@ void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
     }
     *side += turn->side / FrameDegrees();
     *up += turn_up / FrameDegrees();
+    if (*reinterpret_cast<const u32*>(camera + FootHeld) == 0) {
+        const float radians = At<u8>(KeepSide) != 0 ? Radians : -Radians;
+        TurnBlendStart(GroundUp(), turn->side * radians, turn_up * radians);
+    }
     // The game's own turns of the camera wait while the stick's speed is not 0.
     float& stick = *reinterpret_cast<float*>(camera + SideSpeed);
     if (stick == 0.0f) {
@@ -159,9 +257,8 @@ bool TurnOrientation(u64 address, const Degrees& speeds) {
     if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
         return false;
     }
-    constexpr float HalfRadians = std::numbers::pi_v<float> / 360.0f;
-    const float x = turn->up * HalfRadians * (At<u8>(KeepUp) != 0 ? 1.0f : -1.0f);
-    const float y = turn->side * HalfRadians * (At<u8>(KeepSide) != 0 ? 1.0f : -1.0f);
+    const float x = turn->up * Radians / 2.0f * (At<u8>(KeepUp) != 0 ? 1.0f : -1.0f);
+    const float y = turn->side * Radians / 2.0f * (At<u8>(KeepSide) != 0 ? 1.0f : -1.0f);
     auto& q = *reinterpret_cast<std::array<float, 4>*>(address);
     // q * (x, y, 0, 1), scaled to length 1.
     const std::array turned{q[0] + q[3] * x - q[2] * y, q[1] + q[3] * y + q[2] * x,
@@ -174,6 +271,7 @@ bool TurnOrientation(u64 address, const Degrees& speeds) {
     for (size_t i = 0; i < q.size(); i++) {
         q[i] = turned[i] / length;
     }
+    TurnBlendStart(std::nullopt, y * 2.0f, x * 2.0f);
     return true;
 }
 
@@ -205,9 +303,11 @@ void PS4_SYSV_ABI OnViewTurn(float* half_side, u64 camera, float rate, float nar
     }
     float& up = *reinterpret_cast<float*>(camera + ViewSpeedUp);
     g_view_speed = up;
-    up += LimitUp(turn->up) / FrameDegrees();
-    *half_side +=
-        turn->side / At<float>(TurnRate) * rate * narrow * (std::numbers::pi_v<float> / 360.0f);
+    const float turn_up = LimitUp(turn->up);
+    up += turn_up / FrameDegrees();
+    const float radians = Radians * rate / At<float>(TurnRate) * narrow;
+    *half_side += turn->side * radians / 2.0f;
+    TurnBlendStart(GroundUp(), turn->side * radians, turn_up * radians);
 }
 
 void PS4_SYSV_ABI OnViewEnd(u32, const Hooks::Arguments* arguments, u64) {
