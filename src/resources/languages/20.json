@@ -15,6 +15,7 @@
     "Default Gamepad": "Control predeterminado",
     "Set Active Gamepad as Default": "Usar el control activo como predeterminado",
     "Remove Default Gamepad": "Quitar el control predeterminado",
+    "Button Prompts": "Íconos de botones",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Desactiva el control de la cámara con el mouse. Los toques y los arrastres con el botón izquierdo pasan a ser deslizamientos en el panel táctil, y el cursor queda libre.",
     "Online ID": "ID en línea",
     "The key bindings could not be saved.": "No se pudo guardar la asignación de teclas.",

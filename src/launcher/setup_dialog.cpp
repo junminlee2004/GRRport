@@ -33,6 +33,7 @@
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
 #include "core/language/language.h"
+#include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
 #include "input/input_handler.h"
 #include "input/selected_pad.h"
@@ -175,7 +176,9 @@ enum Control : int {
     IdPaddleGroup,
     IdPaddleLabel,
     IdPaddle = IdPaddleLabel + 4,
-    IdTouchSwipe = IdPaddle + 4,
+    IdPromptsLabel = IdPaddle + 4,
+    IdPrompts,
+    IdTouchSwipe,
     IdTouchSwipeNote,
     IdMouseDpiLabel,
     IdMouseDpiValue,
@@ -413,8 +416,21 @@ constexpr std::array<std::pair<std::string_view, const wchar_t*>, 17> PaddleButt
 // Each paddle's place in PaddleButtons.
 using PaddleBindings = std::array<int, Paddles.size()>;
 
+// The button prompts, below the paddles: Settings::Game::button_prompts and its choices.
+constexpr int PromptsTop = 592;
+constexpr std::string_view KeyboardPrompts = "keyboard";
+constexpr std::array<std::pair<const wchar_t*, std::string_view>, 7> PromptChoices{{
+    {L"Automatic", "auto"},
+    {L"PlayStation", "playstation"},
+    {L"Xbox", "xbox"},
+    {L"Nintendo Switch", "switch"},
+    {L"Steam Deck", "steamdeck"},
+    {L"Steam Controller", "steamcontroller"},
+    {L"Keyboard", KeyboardPrompts}, // Listed when the program holds its pack, so it stays last.
+}};
+
 // The page scrolls down to it.
-constexpr int ControllerPageBottom = 590;
+constexpr int ControllerPageBottom = 622;
 
 // The minimum and maximum deadzone of each stick and trigger.
 using Deadzones = std::array<std::array<int, 2>, Sticks.size()>;
@@ -1510,6 +1526,10 @@ void ShowGame(const Dialog& dialog, const Settings::Game& game) {
             ? 0
             : 1 + static_cast<int>((size != GamePatches::RenderSizes.end() ? size : own_size) -
                                    GamePatches::RenderSizes.begin()));
+    // Prompts the list lacks select none.
+    const auto prompts = std::ranges::find(PromptChoices, std::string_view{game.button_prompts},
+                                           &decltype(PromptChoices)::value_type::second);
+    Select(Item(dialog, IdPrompts), static_cast<int>(prompts - PromptChoices.begin()));
     const HWND list = Item(dialog, IdExtras);
     for (size_t i = 0; i < dialog.extras.size(); ++i) {
         const auto chosen = game.extras.find(dialog.extras[i].name);
@@ -1534,6 +1554,9 @@ Settings::Game ReadGame(const Dialog& dialog) {
         game.render_size = std::string(GamePatches::AutomaticSize);
     } else if (size > 0 && size <= static_cast<int>(GamePatches::RenderSizes.size())) {
         game.render_size = std::string(GamePatches::RenderSizes[size - 1].name);
+    }
+    if (const int prompts = Selected(Item(dialog, IdPrompts)); prompts >= 0) {
+        game.button_prompts = PromptChoices[prompts].second;
     }
     game.extras.clear();
     const HWND list = Item(dialog, IdExtras);
@@ -1978,6 +2001,12 @@ void Build(HWND window, Dialog& dialog) {
     for (const HWND control : controller_order) {
         SetWindowSubclass(control, &WheelToPage, 0, 0);
     }
+    controller_order.push_back(
+        add(WC_STATICW, L"Button Prompts", SS_LEFT | SS_CENTERIMAGE, IdPromptsLabel,
+            {LabelLeft, PromptsTop, LabelLeft + LabelWidth, PromptsTop + ComboHeight}));
+    controller_order.push_back(
+        add(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPrompts,
+            {ComboLeft, PromptsTop, ComboLeft + ComboWidth, PromptsTop + ComboListHeight}));
     KeepTabOrder(controller_order);
     set_scroll(controller_page, ControllerPageBottom);
 
@@ -2199,6 +2228,11 @@ void Build(HWND window, Dialog& dialog) {
     }
     for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
         AddText(Item(dialog, IdAspect), Wide(aspect.name));
+    }
+    for (const auto& [name, prompts] : PromptChoices) {
+        if (prompts != KeyboardPrompts || PromptPacks::IsBuiltIn(prompts)) {
+            AddText(Item(dialog, IdPrompts), name);
+        }
     }
     for (const std::string_view name : AudioDevices::Backends) {
         AddText(Item(dialog, IdAudioBackend), Wide(name));
