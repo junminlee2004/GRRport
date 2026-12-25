@@ -203,7 +203,14 @@ struct AddressSpace::Impl {
                                             PAGE_EXECUTE_READWRITE, SEC_COMMIT, BackingSize,
                                             nullptr, nullptr, 0);
 
-        ASSERT_MSG(backing_handle, "{}", Common::GetLastErrorMsg());
+        if (backing_handle == nullptr) {
+            LOG_CRITICAL(Core, "No memory for the game: {}", Common::GetLastErrorMsg());
+            MessageBoxW(nullptr,
+                        L"Windows has no memory left for the game. Close other programs, or let "
+                        L"Windows manage the size of the page file.",
+                        L"Gravity Rush Remastered", MB_OK | MB_ICONERROR);
+            std::quick_exit(1);
+        }
         // Allocate a virtual memory for the backing file map as placeholder
         backing_base = static_cast<u8*>(VirtualAlloc2(process, nullptr, BackingSize,
                                                       MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
