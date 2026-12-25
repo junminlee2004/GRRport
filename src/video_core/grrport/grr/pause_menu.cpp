@@ -12,6 +12,7 @@
 #include "core/prompt_packs/prompt_packs.h"
 #include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/grr/texts.h"
+#include "video_core/grrport/grr/vita_menus.h"
 #include "video_core/grrport/hooks.h"
 
 namespace GrrPort::Grr::PauseMenu {
@@ -50,6 +51,8 @@ constexpr std::string_view SettingsCaption = "map_screen_options_controls_";
 // to turn help off", whose keys are known by their hash alone.
 constexpr std::string_view SharedTexts[]{"prompt_cross", "prompt_circle"};
 constexpr u32 SharedHashes[]{0xfd9212fe, 0x778a7a26};
+// The buttons in the bubbles of the PS Vita menus.
+constexpr std::string_view VitaTexts[]{"prompt_square", "prompt_triangle"};
 
 VAddr g_base = 0;
 std::atomic<Page> g_page{Page::None};
@@ -108,7 +111,10 @@ const u8* FindText(std::string_view key, u32 language) {
         return std::ranges::find(SharedTexts, key) != std::end(SharedTexts) ||
                std::ranges::find(SharedHashes, HashOf(key)) != std::end(SharedHashes);
     };
-    if (!of_menu && !(Open() && shared())) {
+    const auto vita = [&] {
+        return VitaMenus::Open() && std::ranges::find(VitaTexts, key) != std::end(VitaTexts);
+    };
+    if (!of_menu && !(Open() && shared()) && !vita()) {
         return nullptr;
     }
     const u8* const own = Texts::Own(std::string(key).c_str(), language);
@@ -138,6 +144,9 @@ void PS4_SYSV_ABI OnMenuFrame(u32, const Hooks::Arguments* arguments, u64) {
 } // namespace
 
 Page Shown() {
+    if (VitaMenus::Open()) {
+        return Page::Other;
+    }
     const Page page = g_page.load(std::memory_order_acquire);
     const Clock::time_point last{Clock::duration{g_last_frame.load(std::memory_order_relaxed)}};
     return page != Page::None && Clock::now() - last < Gone ? page : Page::None;

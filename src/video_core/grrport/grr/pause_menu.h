@@ -22,7 +22,7 @@ enum class Page { None, Settings, Map, Other };
 /// the selected row, set it to its default, or ask whether to leave for the desktop, from any tab.
 enum class Request : u32 { Switch = 1, Default = 2, Desktop = 4 };
 
-/// Any thread: what the menu shows.
+/// Any thread: what the menu shows. The PS Vita menus are Other.
 Page Shown();
 
 /// Any thread: whether the pause menu, one of its questions or its tutorial list is on screen.

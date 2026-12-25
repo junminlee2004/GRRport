@@ -162,7 +162,6 @@ std::atomic<bool> g_shown{false};
 std::atomic<bool> g_moved{false};
 std::atomic<bool> g_held{false};
 std::atomic<bool> g_pressed{false};
-std::atomic<bool> g_tapped{false};
 std::atomic<bool> g_back{false};
 std::atomic<float> g_wheel{0.0f};
 // The player used a pad last.
@@ -177,7 +176,7 @@ float Density(SDL_Window* window) {
 }
 
 void Forget() {
-    g_moved = g_held = g_pressed = g_tapped = g_back = false;
+    g_moved = g_held = g_pressed = g_back = false;
     g_wheel = 0.0f;
 }
 
@@ -697,13 +696,7 @@ void PS4_SYSV_ABI AfterQuestion(u32, const Hooks::Arguments*, u64) {
     g_question_pad.GiveBack();
 }
 
-void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
-    const u64 menu = registers->rdi;
-    g_now = {};
-    if (!MenuOpen() || Load<s32>(menu + MenuState) != StateActive || Asking()) {
-        g_prompt = 0;
-        return;
-    }
+void ReadMouse() {
     const auto [x, y] = Screen::FromWindow(g_x, g_y);
     g_now = {
         .x = x,
@@ -713,6 +706,16 @@ void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
         .held = g_held,
         .wheel = g_wheel.exchange(0.0f),
     };
+}
+
+void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
+    const u64 menu = registers->rdi;
+    g_now = {};
+    if (!MenuOpen() || Load<s32>(menu + MenuState) != StateActive || Asking()) {
+        g_prompt = 0;
+        return;
+    }
+    ReadMouse();
     u32 buttons = g_back.exchange(false) ? Bit(CancelButton) : 0;
     buttons |= TabButtons(menu);
     if (g_now.pressed) {
@@ -815,9 +818,16 @@ bool MenuOpen() {
     return Milliseconds() - g_updated.load(std::memory_order_relaxed) < Gone || VitaMenus::Open();
 }
 
-Finger TakeFinger() {
-    const auto [x, y] = Screen::FromWindow(g_x, g_y);
-    return {.down = g_tapped.exchange(false) || g_held, .x = x, .y = y};
+void Look(bool has_mouse) {
+    if (has_mouse) {
+        ReadMouse();
+    } else {
+        g_now = {};
+    }
+}
+
+bool TakeBack() {
+    return g_back.exchange(false);
 }
 
 void Watch(const SDL_Event& event) {
@@ -880,7 +890,6 @@ bool Take(const SDL_Event& event) {
     } else if (event.button.button == SDL_BUTTON_LEFT) {
         g_held = true;
         g_pressed = true;
-        g_tapped = true;
     } else if (event.button.button == SDL_BUTTON_RIGHT) {
         g_back = true;
     }
