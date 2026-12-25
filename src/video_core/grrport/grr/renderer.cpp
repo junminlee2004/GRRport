@@ -69,6 +69,7 @@
 #include "video_core/grrport/overlays.h"
 #include "video_core/grrport/screenshot.h"
 #include "video_core/grrport/settings.h"
+#include "video_core/grrport/start_error.h"
 #include "video_core/grrport/swapchain.h"
 #include "video_core/grrport/window.h"
 
@@ -303,6 +304,8 @@ private:
     void KeepOverlayOff() const;
     void Report();
 
+    // What Init is doing, for a start that throws.
+    const char* start_step = "";
     Device d;
     std::unique_ptr<Memory> memory;
     Buffer ring;
@@ -2526,10 +2529,13 @@ bool Thread::CreateTargets() {
 }
 
 bool Thread::Init() {
+    start_step = "showing the window";
     SDL_Window* const window = Window::Show();
+    start_step = "starting Vulkan and picking the GPU";
     if (window == nullptr || !Grr::CreateDevice(window, d)) {
         return false;
     }
+    start_step = "setting up the renderer";
     const auto& dl = d.dispatch;
     memory = std::make_unique<Memory>(d);
     if (!memory->Create()) {
@@ -2566,6 +2572,7 @@ bool Thread::Init() {
         return false;
     }
     // Every pipeline is built before the first frame.
+    start_step = "building the shaders";
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
         !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
         !Particles::Create(d, overlay_pass) ||
@@ -3971,7 +3978,7 @@ void Thread::Report() {
 
 void Thread::Run() {
     Common::SetCurrentThreadName("GRRport Render");
-    if (!Init()) {
+    if (!StartError::Run([this] { return Init(); }, start_step)) {
         Window::Fail("The game could not start its graphics. Update your graphics driver. The log "
                      "names what is missing.");
         return;
