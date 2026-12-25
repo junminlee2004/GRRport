@@ -317,7 +317,7 @@ std::string_view PadLayout() {
     SDL_JoystickID* const ids = SDL_GetGamepads(&count);
     if (ids == nullptr || count == 0) {
         SDL_free(ids);
-        return OwnPrompts;
+        return "keyboard";
     }
     const std::string picked = Input::SelectedPad::Guid();
     const auto chosen = std::find_if(ids, ids + count, [&](SDL_JoystickID id) {
