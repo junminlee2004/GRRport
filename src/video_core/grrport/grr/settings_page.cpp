@@ -45,6 +45,8 @@ constexpr Hooks::Entry PageFrame{0x759ab0, 6, Hooks::FramePrologue};
 // int FUN_012c8700(view, key): asks a question each frame, 0 while it is open, 2 for yes and -2
 // for no. The answer it returns while the question fades out is not the last one.
 constexpr Hooks::Entry AskQuestion{0x12c8700, 6, Hooks::FramePrologue};
+// int FUN_012b0790(view, key): the same for the questions of the PS Vita's menus.
+constexpr Hooks::Entry AskVitaQuestion{0x12b0790, 6, Hooks::FramePrologue};
 
 // void FUN_012c7fb0(view): draws a question. The view's bubbles are the objects at + 0x40, yes, and
 // + 0x48, no.
@@ -410,6 +412,7 @@ using DrawQuestionFunction = void PS4_SYSV_ABI (*)(u64 view);
 
 PageFrameFunction g_page_frame = nullptr;
 AskQuestionFunction g_ask_question = nullptr;
+AskQuestionFunction g_ask_vita_question = nullptr;
 DrawQuestionFunction g_draw_question = nullptr;
 
 // The game's thread: the port's row that is selected, none for one of the game's, how far down the
@@ -1168,7 +1171,7 @@ const u8* FindText(std::string_view key, u32 language) {
     return Texts::Keep(WithDesktop(record, language));
 }
 
-s32 PS4_SYSV_ABI OnAskQuestion(u64 view, const char* key) {
+s32 Ask(AskQuestionFunction ask, u64 view, const char* key) {
     static bool quitting = false;
     if (quitting) {
         return 0;
@@ -1176,7 +1179,7 @@ s32 PS4_SYSV_ABI OnAskQuestion(u64 view, const char* key) {
     if (g_answered) {
         g_question = Question::Title;
     }
-    const s32 answer = g_ask_question(view, key);
+    const s32 answer = ask(view, key);
     if (answer != AnswerYes && answer != AnswerNo) {
         return answer;
     }
@@ -1194,6 +1197,14 @@ s32 PS4_SYSV_ABI OnAskQuestion(u64 view, const char* key) {
         return 0;
     }
     return answer;
+}
+
+s32 PS4_SYSV_ABI OnAskQuestion(u64 view, const char* key) {
+    return Ask(g_ask_question, view, key);
+}
+
+s32 PS4_SYSV_ABI OnAskVitaQuestion(u64 view, const char* key) {
+    return Ask(g_ask_vita_question, view, key);
 }
 
 // Something the game draws that is ready and does not show.
@@ -1579,6 +1590,8 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     // The page's frame last: it needs the question.
     if (Replace(module_base, c, capacity, DrawQuestion, &OnDrawQuestion, g_draw_question) &&
         Replace(module_base, c, capacity, AskQuestion, &OnAskQuestion, g_ask_question) &&
+        Replace(module_base, c, capacity, AskVitaQuestion, &OnAskVitaQuestion,
+                g_ask_vita_question) &&
         Replace(module_base, c, capacity, PageFrame, &OnPageFrame, g_page_frame) &&
         Replace(module_base, c, capacity, Vita::Draw, &Vita::OnDraw, Vita::g_draw) &&
         Replace(module_base, c, capacity, Vita::Frame, &Vita::OnFrame, Vita::g_frame)) {
