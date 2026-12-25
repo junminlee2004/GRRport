@@ -1730,8 +1730,10 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, u32 size,
             frame.shadow_offset =
                 Read<std::array<float, 4>>(rows + (ShadowOffsetRow - CharacterShadowRow) * 16ull);
             // It keeps a surface from shadowing itself, so it grows with the shadow map's texels.
+            // Smaller ones leave it: far from the world's origin the rounding alone needs it.
             for (float& offset : frame.shadow_offset) {
-                offset *= static_cast<float>(Scene::ShadowSize) / static_cast<float>(size);
+                offset *= std::max(1.0f, static_cast<float>(Scene::ShadowSize) /
+                                             static_cast<float>(size));
             }
         }
     }
