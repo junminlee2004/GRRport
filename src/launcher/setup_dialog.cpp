@@ -35,6 +35,7 @@
 #include "input/input_handler.h"
 #include "input/selected_pad.h"
 #include "launcher/art.h"
+#include "launcher/audio_devices.h"
 #include "launcher/key_bindings.h"
 #include "launcher/setup_dialog.h"
 #include "video_core/grrport/settings.h"
@@ -88,6 +89,12 @@ enum Control : int {
     IdRenderSize,
     IdLanguageLabel,
     IdLanguage,
+    IdAudioBackendLabel,
+    IdAudioBackend,
+    IdAudioDeviceLabel,
+    IdAudioDevice,
+    IdPadSpeakerDeviceLabel,
+    IdPadSpeakerDevice,
     IdSignUp,
     IdOnlineIdLabel,
     IdOnlineId,
@@ -135,6 +142,7 @@ enum Page : size_t {
     DisplayPage,
     ControllerPage,
     MousePage,
+    SoundPage,
     OnlinePage,
     TrophiesPage,
     ExtrasPage,
@@ -143,7 +151,8 @@ enum Page : size_t {
 
 // Tab controls draw a single ampersand as an underline.
 constexpr std::array<const wchar_t*, PageCount> PageNames{
-    L"Display", L"Controller", L"Mouse && Keyboard", L"Online", L"Trophies", L"Cheats && Extras"};
+    L"Display", L"Controller", L"Mouse && Keyboard", L"Sound",
+    L"Online",  L"Trophies",   L"Cheats && Extras"};
 
 constexpr RECT ExtrasList{18, 88, 577, 424};
 constexpr int OnlineIdTop = 121;
@@ -267,6 +276,13 @@ constexpr std::array Rows{
     Row{IdLanguageLabel, IdLanguage, L"Language", 386},
 };
 
+// The Sound tab.
+constexpr std::array SoundRows{
+    Row{IdAudioBackendLabel, IdAudioBackend, L"Audio Backend", 88},
+    Row{IdAudioDeviceLabel, IdAudioDevice, L"Audio Device", 117},
+    Row{IdPadSpeakerDeviceLabel, IdPadSpeakerDevice, L"DS4 Speaker Device", 146},
+};
+
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
 
@@ -302,6 +318,8 @@ struct Dialog {
     HWND tab = nullptr;
     std::array<HWND, PageCount> pages{};
     std::vector<GamePatches::Extra> extras;
+    // The audio device rows' choices, by the names the audio backend opens them by.
+    std::vector<std::string> audio_devices;
     // The user on controller port 1, who signs in to shadNet; null when there is none.
     User* player = nullptr;
     // SDL's gamepads, started when the Controller tab is first shown, and those connected then.
@@ -781,6 +799,26 @@ void SaveController(HWND window, const Dialog& dialog) {
     }
 }
 
+// The audio device rows list the backend's devices, each named as the system names it.
+void ShowAudioBackend(Dialog& dialog, u32 backend, const AudioDevices::Chosen& chosen) {
+    Select(Item(dialog, IdAudioBackend), static_cast<int>(backend));
+    dialog.audio_devices = AudioDevices::List(backend, chosen);
+    for (const int combo : {IdAudioDevice, IdPadSpeakerDevice}) {
+        ClearItems(Item(dialog, combo));
+        for (const std::string& name : dialog.audio_devices) {
+            AddText(Item(dialog, combo), name == AudioDevices::Default
+                                             ? Phrase{L"Default Device"}
+                                             : Phrase{L"{0}", {Wide(name)}});
+        }
+    }
+    const auto index = [&](const std::string& name) {
+        return static_cast<int>(std::ranges::find(dialog.audio_devices, name) -
+                                dialog.audio_devices.begin());
+    };
+    Select(Item(dialog, IdAudioDevice), index(chosen.main));
+    Select(Item(dialog, IdPadSpeakerDevice), index(chosen.pad_speaker));
+}
+
 void FillResolutions(Dialog& dialog, u32 width, u32 height) {
     const HWND combo = Item(dialog, IdResolution);
     ClearItems(combo);
@@ -1180,6 +1218,19 @@ void Build(HWND window, Dialog& dialog) {
                                     IdKeyBindings, KeyBindingsButton));
     KeepTabOrder(mouse_order);
 
+    const HWND sound_page = dialog.pages[SoundPage];
+    std::vector<HWND> sound_order;
+    for (const Row& row : SoundRows) {
+        sound_order.push_back(MakeControl(dialog, sound_page, page_origin, WC_STATICW, row.text,
+                                          SS_LEFT | SS_CENTERIMAGE, row.label, LabelLeft, row.top,
+                                          LabelWidth, ComboHeight));
+        sound_order.push_back(MakeControl(dialog, sound_page, page_origin, WC_COMBOBOXW, L"",
+                                          CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, row.combo,
+                                          ComboLeft, row.top, ExtrasList.right - ComboLeft,
+                                          ComboListHeight));
+    }
+    KeepTabOrder(sound_order);
+
     const HWND online_page = dialog.pages[OnlinePage];
     const Phrase sign_up{L"Sign up for shadNet: <a href=\"{0}\">{0}</a>",
                          {Wide(GamePatches::ShadNetSignUp)}};
@@ -1249,6 +1300,9 @@ void Build(HWND window, Dialog& dialog) {
     for (const GamePatches::RenderSize& size : GamePatches::RenderSizes) {
         AddText(Item(dialog, IdRenderSize), Wide(size.name));
     }
+    for (const std::string_view name : AudioDevices::Backends) {
+        AddText(Item(dialog, IdAudioBackend), Wide(name));
+    }
     // Each language is named in itself, whatever the language in use.
     for (const int language : Language::Listed()) {
         AddText(Item(dialog, IdLanguage), Phrase{L"{0}", {Language::WideName(language)}});
@@ -1256,6 +1310,8 @@ void Build(HWND window, Dialog& dialog) {
     ShowLanguage(dialog, Language::Current());
     Show(dialog, dialog.values.display);
     ShowGame(dialog, dialog.values.game);
+    const u32 audio_backend = AudioDevices::Backend();
+    ShowAudioBackend(dialog, audio_backend, AudioDevices::Get(audio_backend));
     ShowController(dialog);
     ShowOnline(dialog);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
@@ -1286,6 +1342,12 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             FillRates(dialog, ShownRate(dialog));
         }
         break;
+    case IdAudioBackend:
+        if (code == CBN_SELCHANGE) {
+            const u32 backend = static_cast<u32>(Selected(Item(dialog, IdAudioBackend)));
+            ShowAudioBackend(dialog, backend, AudioDevices::Get(backend));
+        }
+        break;
     case IdLanguage:
         if (code == CBN_SELCHANGE) {
             const int chosen = Selected(Item(dialog, IdLanguage));
@@ -1299,6 +1361,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         if (code == BN_CLICKED) {
             Show(dialog, Settings::Display{});
             ShowGame(dialog, Settings::Game{});
+            ShowAudioBackend(dialog, AudioSettings{}.audio_backend.value, {});
             for (const Toggle& toggle : Toggles) {
                 Check(dialog, toggle.id, toggle.fallback);
             }
@@ -1338,12 +1401,18 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             }
         }
         break;
-    case IDOK:
+    case IDOK: {
         dialog.values.display = Read(dialog);
         dialog.values.game = ReadGame(dialog);
         Settings::Set(dialog.values);
-        // The game starts in the language the launcher shows; SaveController saves it.
+        // The game starts in the language the launcher shows; SaveController saves it, and the
+        // audio backend and devices.
         EmulatorSettings.SetConsoleLanguage(Language::Current());
+        const u32 audio_backend = static_cast<u32>(Selected(Item(dialog, IdAudioBackend)));
+        EmulatorSettings.SetAudioBackend(audio_backend);
+        AudioDevices::Set(audio_backend,
+                          {dialog.audio_devices[Selected(Item(dialog, IdAudioDevice))],
+                           dialog.audio_devices[Selected(Item(dialog, IdPadSpeakerDevice))]});
         SaveOnline(dialog);
         SaveController(window, dialog);
         if (dialog.key_bindings && !SaveKeyBindings(dialog.input_config, *dialog.key_bindings)) {
@@ -1352,6 +1421,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         }
         EndDialog(window, IDOK);
         break;
+    }
     case IDCANCEL:
         Language::Use(EmulatorSettings.GetConsoleLanguage());
         EndDialog(window, IDCANCEL);

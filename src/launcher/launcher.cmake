@@ -5,6 +5,8 @@ if (WIN32)
     target_sources(grrport PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/art.cpp
         ${CMAKE_CURRENT_LIST_DIR}/art.h
+        ${CMAKE_CURRENT_LIST_DIR}/audio_devices.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/audio_devices.h
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.cpp
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.h
         ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp

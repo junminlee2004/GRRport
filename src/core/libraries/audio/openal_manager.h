@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <array>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -152,6 +153,22 @@ public:
     static std::string GetDefaultDeviceName() {
         const ALCchar* default_device = alcGetString(nullptr, ALC_DEFAULT_DEVICE_SPECIFIER);
         return default_device ? default_device : "Default Device";
+    }
+
+    // The names of the output devices; none when the driver cannot list them.
+    static std::vector<std::string> GetAvailableDevices() {
+        std::vector<std::string> names;
+        const ALCchar* name = nullptr;
+        if (alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT")) {
+            name = alcGetString(nullptr, ALC_ALL_DEVICES_SPECIFIER);
+        } else if (alcIsExtensionPresent(nullptr, "ALC_ENUMERATION_EXT")) {
+            name = alcGetString(nullptr, ALC_DEVICE_SPECIFIER);
+        }
+        // One name after the other, each with its zero; an empty one ends the list.
+        for (; name && *name != '\0'; name += std::strlen(name) + 1) {
+            names.emplace_back(name);
+        }
+        return names;
     }
 
 private:

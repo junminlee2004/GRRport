@@ -2,6 +2,8 @@
   "name": "Português (Portugal)",
   "base": 17,
   "strings": {
+    "DS4 Speaker Device": "Altifalante do DS4",
+    "Default Device": "Dispositivo predefinido",
     "Display": "Ecrã",
     "Controller": "Comando",
     "Mouse && Keyboard": "Rato && teclado",
