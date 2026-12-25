@@ -5,6 +5,7 @@
 #include <array>
 #include <charconv>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -986,7 +987,13 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
             if (font) {
                 // The game's threads have small stacks, and FreeType takes 16 KiB of one to draw.
                 std::thread{[&] {
-                    drawn = Keyboard::Compose(pack.slots, *font, Keyboard::BoundLabels(), members);
+                    // An exception that leaves a thread ends the game.
+                    try {
+                        drawn =
+                            Keyboard::Compose(pack.slots, *font, Keyboard::BoundLabels(), members);
+                    } catch (const std::exception& e) {
+                        LOG_ERROR(Loader, "Prompt packs: no keyboard prompts: {}", e.what());
+                    }
                 }}.join();
             }
             if (!drawn) {
