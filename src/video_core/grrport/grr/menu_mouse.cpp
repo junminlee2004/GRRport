@@ -329,6 +329,27 @@ u32 ButtonOf(char icon) {
                                                           {'p', 0x40},
                                                           {'q', 0x80},
                                                           {'r', 0x20}}};
+    // The keyboard's own keys of this menu stand in characters the game leaves empty.
+    switch (icon) {
+    case '0': // Escape
+        return Bit(CancelButton);
+    case '1':
+        return 0x8000;
+    case '2':
+    case '5': // Space
+        return Bit(ConfirmButton);
+    case '3': // Backspace
+        return ButtonTriangle;
+    case '4': // Delete, which leaves for the desktop as R2 does
+    case '8':
+        return 0x200;
+    case '7':
+        return 0x100;
+    case '9':
+        return ButtonR1;
+    default:
+        break;
+    }
     const auto it = std::ranges::find(Icons, icon, &std::pair<char, u32>::first);
     return it != Icons.end() ? it->second : 0;
 }
@@ -337,6 +358,11 @@ u32 ButtonOf(char icon) {
 Caption ReadCaption(const u8* record) {
     const Texts::Record text = Texts::Decode(record);
     Caption caption{.alignment = text.layout[0]};
+    // Where 2 sets a row to its default, as the pad's confirming button does, Space switches it,
+    // which no button of the pad does.
+    const bool switches = std::ranges::any_of(text.runs, [&](const Texts::Run& run) {
+        return Texts::Part(text.text, run.first - 1u, run.last - run.first + 1u) == "2";
+    });
     for (size_t i = 0; i + 1 < text.runs.size(); i += 2) {
         const auto [first, last, look] = text.runs[i];
         std::string_view icon = Texts::Part(text.text, first - 1u, last - first + 1u);
@@ -346,7 +372,8 @@ Caption ReadCaption(const u8* record) {
         until.text = std::string(Texts::Part(text.text, 0, until.runs.back().last));
         until.text.resize(until.text.find_last_not_of(' ') + 1);
         until.runs.back().last = static_cast<u16>(Texts::Characters(until.text));
-        caption.prompts.push_back({icon.empty() ? 0 : ButtonOf(icon.front()), Texts::Keep(until)});
+        const bool none = icon.empty() || (switches && icon.front() == '5');
+        caption.prompts.push_back({none ? 0 : ButtonOf(icon.front()), Texts::Keep(until)});
     }
     return caption;
 }
