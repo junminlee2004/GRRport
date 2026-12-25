@@ -175,11 +175,12 @@ public:
         output_count++;
     }
     void SetVolume(const std::array<int, 8>& ch_volumes) override {
-        if (!device_context->MakeCurrent(device_name)) {
+        // GRRport: without an output to open there is no source and no device context.
+        if (!source) [[unlikely]] {
             return;
         }
 
-        if (!source) [[unlikely]] {
+        if (!device_context->MakeCurrent(device_name)) {
             return;
         }
 
