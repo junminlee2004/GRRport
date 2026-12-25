@@ -1170,6 +1170,8 @@ std::unique_ptr<IFile> WrapArchive(std::string_view guest_path, std::unique_ptr<
     }
     auto overlay = GetOverlay(guest_path, *name, *file, ActivePacks());
     if (!overlay) {
+        // Checking the packs moved the position of the file the game now reads itself.
+        file->Seek(0, Common::FS::SeekOrigin::SetOrigin);
         return file;
     }
     return std::make_unique<OverlayFile>(std::move(file), std::move(overlay));
