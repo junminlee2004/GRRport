@@ -333,6 +333,8 @@
     "Shows how much gravity energy is left.": "Toont hoeveel zwaartekrachtenergie er over is.",
     "Shows Kat's health.": "Toont de gezondheid van Kat.",
     "Shows the mark that gravity shifts aim at.": "Toont waar je op richt bij het shiften van zwaartekracht.",
-    "Exit to Title": "Naar titelscherm"
+    "Exit to Title": "Naar titelscherm",
+    "Default": "Standaard",
+    "Tutorials": "Tutorials"
   }
 }

@@ -185,6 +185,8 @@
     "Shows how much gravity energy is left.": "Mostra a energia de gravidade que resta.",
     "Shows Kat's health.": "Mostra a vida da Kat.",
     "Shows the mark that gravity shifts aim at.": "Mostra o ponto visado ao mudar a gravidade.",
-    "Exit to Title": "Sair para o título"
+    "Exit to Title": "Sair para o título",
+    "Default": "Predefinição",
+    "Tutorials": "Tutoriais"
   }
 }

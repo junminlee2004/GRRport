@@ -333,6 +333,8 @@
     "Shows how much gravity energy is left.": "Zeigt die übrige Schwerkraftenergie.",
     "Shows Kat's health.": "Zeigt Kats Gesundheit.",
     "Shows the mark that gravity shifts aim at.": "Zeigt das Ziel beim Verändern der Schwerkraft.",
-    "Exit to Title": "Zum Titel"
+    "Exit to Title": "Zum Titel",
+    "Default": "Standard",
+    "Tutorials": "Tutorials"
   }
 }

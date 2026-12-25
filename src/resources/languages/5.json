@@ -333,6 +333,8 @@
     "Shows how much gravity energy is left.": "Mostra l'energia gravitazionale rimasta.",
     "Shows Kat's health.": "Mostra la salute di Kat.",
     "Shows the mark that gravity shifts aim at.": "Mostra il punto a cui miri quando alteri la gravità.",
-    "Exit to Title": "Esci al titolo"
+    "Exit to Title": "Esci al titolo",
+    "Default": "Predefinito",
+    "Tutorials": "Tutorial"
   }
 }

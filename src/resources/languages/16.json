@@ -333,6 +333,8 @@
     "Shows how much gravity energy is left.": "Pokazuje, ile zostało energii grawitacji.",
     "Shows Kat's health.": "Pokazuje zdrowie Kat.",
     "Shows the mark that gravity shifts aim at.": "Pokazuje cel zmiany grawitacji.",
-    "Exit to Title": "Wyjście do ekranu tytułowego"
+    "Exit to Title": "Wyjście do ekranu tytułowego",
+    "Default": "Domyślne",
+    "Tutorials": "Samouczki"
   }
 }

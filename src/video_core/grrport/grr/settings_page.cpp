@@ -1065,6 +1065,13 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
         wide() && title_label.size() < prompts[at].label.size()) {
         prompts[at].label = std::move(title_label);
     }
+    // Set to Default and View Tutorials.
+    if (wide()) {
+        prompts.back().label = Say("Default", language);
+    }
+    if (wide()) {
+        prompts[at + 2].label = Say("Tutorials", language);
+    }
     Texts::Record caption = own;
     caption.text.clear();
     caption.runs.clear();
