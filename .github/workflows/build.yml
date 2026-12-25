@@ -105,9 +105,12 @@ jobs:
     - name: Build
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $env:NUMBER_OF_PROCESSORS
 
+    - name: Gather the release files
+      run: .github/workflows/scripts/package.ps1 -Build build -Out dist
+
     - name: Upload Windows SDL artifact
       uses: actions/upload-artifact@v7
       with:
         name: grrport-win64-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
-        path: ${{github.workspace}}/build/Gravity Rush Remastered™.exe
+        path: ${{github.workspace}}/dist
         retention-days: 7
