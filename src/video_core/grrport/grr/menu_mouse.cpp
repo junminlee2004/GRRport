@@ -1,12 +1,19 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include <SDL3/SDL_events.h>
@@ -16,6 +23,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/menu_mouse.h"
+#include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/window.h"
 
@@ -27,6 +35,24 @@ using Clock = std::chrono::steady_clock;
 
 // void FUN_006031e0(menu, closing): an update of the pause menu and, within it, of its tabs.
 constexpr Hooks::Entry UpdateMenu{0x6031e0, 6, Hooks::FramePrologue};
+// void FUN_012c7bb0(view): an update of a question, which reads the pad. The view shows while +0x19
+// is set, and +0x1fc is not 0 once it is answered.
+constexpr Hooks::Entry UpdateQuestion{0x12c7bb0, 6, Hooks::FramePrologue};
+constexpr u64 QuestionShows = 0x19;
+constexpr u64 QuestionAnswer = 0x1fc;
+// void FUN_0046b8e0(float x, float y, float* width, float* height, style, key): draws the text of a
+// key, or measures it later where the pointers are not null.
+constexpr Hooks::Entry DrawLabel{0x46b8e0, 6, Hooks::FramePrologue};
+constexpr u64 StyleBytes = 0x58;
+// const u8* FUN_004748c0(texts, key): the record of a key.
+constexpr u64 FindRecord = 0x4748c0;
+constexpr u64 TextTable = 0x22d3e88;
+// The menu's tab and the one it goes to, or -1. Those with an icon at the top, from the map on, and
+// the first of them that shows there.
+constexpr u64 MenuTab = 0x90;
+constexpr u64 MenuNextTab = 0x94;
+constexpr s32 IconTabs = 4;
+constexpr s32 FirstIcon = 3;
 // The menu's state: active, or on its way there.
 constexpr u64 MenuState = 0x50;
 constexpr s32 StateActive = 1;
@@ -42,7 +68,10 @@ struct Buttons {
     u32 held;
     u32 pressed;
 };
-// The number of the bit of the button that goes back.
+constexpr u32 ButtonL1 = 0x400;
+constexpr u32 ButtonR1 = 0x800;
+// The numbers of the bits of the buttons that confirm and go back.
+constexpr u64 ConfirmButton = 0x19e83b8;
 constexpr u64 CancelButton = 0x19e83bc;
 
 VAddr g_base = 0;
@@ -153,10 +182,235 @@ u32 Bit(u64 number) {
     return 1u << (Load<u32>(Data(number)) & 31);
 }
 
+// The top of the menu: the middle one of its icons stands apart, L1 and R1 lie at their ends.
+constexpr float TabsTop = 18.0f;
+constexpr float TabsBottom = 66.0f;
+constexpr float TabsLeft = 350.0f;
+constexpr float TabWidth = 60.0f;
+constexpr float TabGap = 20.0f;
+constexpr float ArrowWidth = 48.0f;
+
+// The tab a click goes to, which the menu reaches one after the other.
+std::optional<s32> g_tab;
+s64 g_tab_until = 0;
+
+// The buttons that lead to the tab under the mouse, or to the one it was on when it was pressed.
+u32 TabButtons(u64 menu) {
+    const s32 tab = Load<s32>(menu + MenuTab);
+    if (tab < 0 || tab >= IconTabs) {
+        g_tab.reset();
+        return 0;
+    }
+    const s32 shown = (tab + IconTabs - FirstIcon) % IconTabs;
+    if (g_now.pressed && g_now.y >= TabsTop && g_now.y < TabsBottom) {
+        const float right = TabsLeft + IconTabs * TabWidth + TabGap;
+        if (g_now.x >= TabsLeft - ArrowWidth && g_now.x < TabsLeft) {
+            g_tab = (tab + IconTabs - 1) % IconTabs;
+        } else if (g_now.x >= right && g_now.x < right + ArrowWidth) {
+            g_tab = (tab + 1) % IconTabs;
+        }
+        for (s32 i = 0; i < IconTabs; i++) {
+            const float left =
+                TabsLeft + static_cast<float>(i) * TabWidth + (i > shown ? TabGap : 0);
+            if (g_now.x >= left && g_now.x < left + TabWidth) {
+                g_tab = (i + FirstIcon) % IconTabs;
+            }
+        }
+        // The menu refuses some tabs in some places.
+        constexpr s64 Patience = 3000;
+        g_tab_until = Milliseconds() + Patience;
+    }
+    if (!g_tab || *g_tab == tab || Milliseconds() > g_tab_until) {
+        g_tab.reset();
+        return 0;
+    }
+    if (Load<s32>(menu + MenuNextTab) != -1) {
+        return 0;
+    }
+    return (*g_tab - tab + IconTabs) % IconTabs == IconTabs - 1 ? ButtonL1 : ButtonR1;
+}
+
+// A caption at the bottom of a page as the game draws it, and its prompts: what each presses and
+// where it ends, measured from the caption's left end.
+struct Prompt {
+    u32 button;
+    const u8* until;
+    // The game writes them some frames after it is asked, so they stay where they are.
+    std::array<float, 2> size{-1.0f, -1.0f};
+};
+struct Caption {
+    std::vector<Prompt> prompts;
+    u8 alignment = 0;
+    float x = 0.0f;
+    s64 drawn = 0;
+};
+// By their records, which stay. Behind the mutex: the menu draws outside its update.
+std::map<const u8*, Caption> g_captions;
+std::mutex g_captions_mutex;
+
+constexpr float CaptionTop = 486.0f;
+constexpr float CaptionBottom = 526.0f;
+constexpr std::string_view MeasureKey = "grrmouse:";
+
+// The pad's buttons by their characters in the game's font of icons.
+u32 ButtonOf(char icon) {
+    constexpr std::array<std::pair<char, u32>, 15> Icons{{{'A', 0x100},
+                                                          {'B', 0x200},
+                                                          {'C', 0x2},
+                                                          {'D', 0x4},
+                                                          {'e', 0x2000},
+                                                          {'f', 0x1000},
+                                                          {'g', 0x8000},
+                                                          {'h', 0x4000},
+                                                          {'i', ButtonL1},
+                                                          {'j', ButtonR1},
+                                                          {'n', 0x8},
+                                                          {'o', 0x10},
+                                                          {'p', 0x40},
+                                                          {'q', 0x80},
+                                                          {'r', 0x20}}};
+    const auto it = std::ranges::find(Icons, icon, &std::pair<char, u32>::first);
+    return it != Icons.end() ? it->second : 0;
+}
+
+// A caption's icons and labels take turns, each a run of its own.
+Caption ReadCaption(const u8* record) {
+    const Texts::Record text = Texts::Decode(record);
+    Caption caption{.alignment = text.layout[0]};
+    for (size_t i = 0; i + 1 < text.runs.size(); i += 2) {
+        const auto [first, last, look] = text.runs[i];
+        std::string_view icon = Texts::Part(text.text, first - 1u, last - first + 1u);
+        icon.remove_prefix(std::min(icon.find_first_not_of(' '), icon.size()));
+        Texts::Record until = text;
+        until.runs.resize(i + 2);
+        until.text = std::string(Texts::Part(text.text, 0, until.runs.back().last));
+        until.text.resize(until.text.find_last_not_of(' ') + 1);
+        until.runs.back().last = static_cast<u16>(Texts::Characters(until.text));
+        caption.prompts.push_back({icon.empty() ? 0 : ButtonOf(icon.front()), Texts::Keep(until)});
+    }
+    return caption;
+}
+
+void PS4_SYSV_ABI OnLabel(u32, const Hooks::Registers* registers, u64) {
+    if (registers->rdi != 0 || !MenuOpen()) {
+        return;
+    }
+    const auto* const key = reinterpret_cast<const char*>(registers->rcx);
+    const std::string_view name = key;
+    if ((!name.starts_with("map_screen_") && !name.starts_with("tutorial_screen_")) ||
+        !name.contains("controls_")) {
+        return;
+    }
+    const auto* const record = Call<const u8*>(FindRecord, Load<u64>(Data(TextTable)), key);
+    if (record == nullptr) {
+        return;
+    }
+    std::array<u8, StyleBytes> style;
+    std::memcpy(style.data(), reinterpret_cast<const void*>(registers->rdx), style.size());
+    std::scoped_lock lock{g_captions_mutex};
+    auto it = g_captions.find(record);
+    if (it == g_captions.end()) {
+        it = g_captions.emplace(record, ReadCaption(record)).first;
+    }
+    Caption& caption = it->second;
+    caption.x = std::bit_cast<float>(static_cast<u32>(registers->xmm0));
+    caption.drawn = Milliseconds();
+    for (Prompt& prompt : caption.prompts) {
+        if (prompt.size[0] < 0.0f || prompt.size[1] < 0.0f) {
+            // Where the game's own labels are measured, off the screen.
+            constexpr float Outside = -2000.0f;
+            const std::string measured =
+                std::string(MeasureKey) + std::to_string(reinterpret_cast<u64>(prompt.until));
+            Call<void>(DrawLabel.address, Outside, Outside, &prompt.size[0], &prompt.size[1],
+                       static_cast<const void*>(style.data()), measured.c_str());
+        }
+    }
+}
+
+const u8* FindMeasured(std::string_view key, u32) {
+    if (!key.starts_with(MeasureKey)) {
+        return nullptr;
+    }
+    return reinterpret_cast<const u8*>(
+        std::strtoull(std::string(key.substr(MeasureKey.size())).c_str(), nullptr, 10));
+}
+
+// The button of the caption's prompt under the mouse, or 0.
+u32 CaptionButton() {
+    if (g_now.y < CaptionTop || g_now.y >= CaptionBottom) {
+        return 0;
+    }
+    std::scoped_lock lock{g_captions_mutex};
+    for (const auto& [record, caption] : g_captions) {
+        constexpr s64 Fresh = 250;
+        if (Milliseconds() - caption.drawn > Fresh || caption.prompts.empty() ||
+            std::ranges::any_of(caption.prompts,
+                                [](const Prompt& prompt) { return prompt.size[0] < 0.0f; })) {
+            continue;
+        }
+        const float at = g_now.x - caption.x +
+                         caption.prompts.back().size[0] * static_cast<float>(caption.alignment) / 2;
+        if (at < 0.0f) {
+            continue;
+        }
+        for (const Prompt& prompt : caption.prompts) {
+            if (at < prompt.size[0]) {
+                return prompt.button;
+            }
+        }
+    }
+    return 0;
+}
+
+// The button of the prompt the mouse holds.
+u32 g_prompt = 0;
+
+// When a question last waited for its answer. What is under it gets nothing of the mouse.
+s64 g_asked = 0;
+Pad g_question_pad;
+
+bool Asking() {
+    constexpr s64 Fresh = 150;
+    return Milliseconds() - g_asked < Fresh;
+}
+
+void PS4_SYSV_ABI BeforeQuestion(u32, const Hooks::Registers* registers, u64) {
+    const u64 view = registers->rdi;
+    if (!MenuOpen() || Load<u8>(view + QuestionShows) == 0 ||
+        Load<s32>(view + QuestionAnswer) != 0) {
+        return;
+    }
+    if (!Asking()) {
+        g_pressed = g_back = false;
+    }
+    g_asked = Milliseconds();
+    // The menu under it may stand still.
+    g_updated.store(g_asked, std::memory_order_relaxed);
+    u32 buttons = g_back.exchange(false) ? Bit(CancelButton) : 0;
+    if (g_pressed.exchange(false)) {
+        const auto [x, y] = Screen::FromWindow(g_x, g_y);
+        if (y >= 457.0f && y < 515.0f) {
+            if (x >= 27.0f && x < 320.0f) {
+                buttons = Bit(CancelButton);
+            } else if (x >= 637.0f && x < 935.0f) {
+                buttons = Bit(ConfirmButton);
+            }
+        }
+    }
+    if (buttons != 0) {
+        g_question_pad.Press(buttons);
+    }
+}
+
+void PS4_SYSV_ABI AfterQuestion(u32, const Hooks::Arguments*, u64) {
+    g_question_pad.GiveBack();
+}
+
 void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
     const u64 menu = registers->rdi;
     g_now = {};
-    if (!MenuOpen() || Load<s32>(menu + MenuState) != StateActive) {
+    if (!MenuOpen() || Load<s32>(menu + MenuState) != StateActive || Asking()) {
+        g_prompt = 0;
         return;
     }
     const auto [x, y] = Screen::FromWindow(g_x, g_y);
@@ -168,8 +422,17 @@ void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
         .held = g_held,
         .wheel = g_wheel.exchange(0.0f),
     };
-    const u32 buttons = g_back.exchange(false) ? Bit(CancelButton) : 0;
-    g_menu_pad.Press(buttons);
+    u32 buttons = g_back.exchange(false) ? Bit(CancelButton) : 0;
+    buttons |= TabButtons(menu);
+    if (g_now.pressed) {
+        g_prompt = CaptionButton();
+        buttons |= g_prompt;
+    } else if (!g_now.held) {
+        g_prompt = 0;
+    }
+    if ((buttons | g_prompt) != 0) {
+        g_menu_pad.Press(buttons, g_prompt);
+    }
 }
 
 void PS4_SYSV_ABI AfterMenu(u32, const Hooks::Arguments* arguments, u64) {
@@ -332,12 +595,19 @@ std::vector<Screen::Point> Cursor() {
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_base = module_base;
+    Texts::Add(&FindMeasured);
     const auto ok = [](Hooks::Result result) {
         return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
     };
     if (!ok(Hooks::ObserveReturn(module_base, UpdateMenu, c, capacity, &AfterMenu, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateMenu, c, capacity, &BeforeMenu, 0))) {
         LOG_ERROR(Input, "GRRport: the pause menu is not the expected code");
+        return;
+    }
+    if (!ok(Hooks::ObserveEntry(module_base, DrawLabel, c, capacity, &OnLabel, 0)) ||
+        !ok(Hooks::ObserveReturn(module_base, UpdateQuestion, c, capacity, &AfterQuestion, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, UpdateQuestion, c, capacity, &BeforeQuestion, 0))) {
+        LOG_ERROR(Input, "GRRport: the pause menu's texts are not the expected code");
     }
 }
 
