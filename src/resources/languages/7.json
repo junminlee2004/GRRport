@@ -162,6 +162,7 @@
     "Reload Bindings": "Recarregar controlos",
     "Quit Game": "Sair do jogo",
     "{0} is already used by {1}; {2} keeps its key.": "{0} já é usado por {1}; {2} mantém a sua tecla.",
-    "Hold up to three keys together for\n{0}\n\nNothing changes in {1} s.": "Mantenha premidas até três teclas em simultâneo para\n{0}\n\nNada muda em {1} s."
+    "Hold up to three keys together for\n{0}\n\nNothing changes in {1} s.": "Mantenha premidas até três teclas em simultâneo para\n{0}\n\nNada muda em {1} s.",
+    "Time Unlocked": "Obtido em"
   }
 }

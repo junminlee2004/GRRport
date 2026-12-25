@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+#include "common/types.h"
 
 // GRRport starts only Gravity Rush Remastered, from the folder the player chose or, with nothing
 // there, from the executable's own: the game as CUSAxxxxx, a folder or a .zar archive, with an
@@ -31,6 +33,9 @@ bool HoldUserFolder();
 
 /// The title ID of the game Find found, such as CUSA01130.
 std::string TitleId();
+
+/// The copies of a file of the game Find found, the update's before the game's.
+std::vector<std::vector<u8>> Files(std::string_view path);
 
 /// The Gravity Rush Remastered patch XML built into the executable.
 std::string_view PatchXml();

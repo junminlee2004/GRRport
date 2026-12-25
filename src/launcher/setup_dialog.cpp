@@ -32,6 +32,7 @@
 #include "core/emulator_settings.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
+#include "core/game_check/trophy_list.h"
 #include "core/language/language.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
@@ -45,6 +46,7 @@
 #include "launcher/pad_test_dialog.h"
 #include "launcher/save_import.h"
 #include "launcher/setup_dialog.h"
+#include "launcher/trophy_viewer.h"
 #include "video_core/grrport/settings.h"
 
 #pragma comment(lib, "d3d11.lib")
@@ -132,6 +134,7 @@ enum Control : int {
     IdTrophyButtons,
     IdTrophyButtonsChange,
     IdTrophyButtonsClear,
+    IdTrophyViewer,
     IdControllerGroup,
     IdMotion,
     IdGyroSwap,
@@ -268,6 +271,7 @@ constexpr std::array<const wchar_t*, PageCount> PageNames{
     L"Trophies", L"Cheats && Extras", L"Paths"};
 
 constexpr RECT ExtrasList{18, 88, 577, 424};
+constexpr RECT TrophyViewerButton{18, 146, 178, 169};
 constexpr int OnlineIdTop = 121;
 constexpr int PasswordTop = 150;
 constexpr RECT ProxyGroup{18, 192, 577, 369};
@@ -2365,6 +2369,10 @@ void Build(HWND window, Dialog& dialog) {
                 TrophyClearWidth, ComboHeight);
     KeepTabOrder({Item(dialog, IdTrophies), Item(dialog, IdTrophyButtonsChange),
                   Item(dialog, IdTrophyButtonsClear)});
+    MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_BUTTONW, L"View Trophies...",
+                BS_PUSHBUTTON | WS_TABSTOP, IdTrophyViewer, TrophyViewerButton.left,
+                TrophyViewerButton.top, TrophyViewerButton.right - TrophyViewerButton.left,
+                TrophyViewerButton.bottom - TrophyViewerButton.top);
 
     const HWND list =
         MakeControl(dialog, dialog.pages[ExtrasPage], page_origin, WC_LISTVIEWW, L"",
@@ -2585,6 +2593,12 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
                 break;
             }
             SetWindowTextW(Item(dialog, IdGameFolder), folder->c_str());
+        }
+        break;
+    case IdTrophyViewer:
+        if (code == BN_CLICKED) {
+            Trophies::Extract();
+            ShowTrophies(window);
         }
         break;
     case IdImportSave:

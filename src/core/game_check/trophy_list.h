@@ -29,6 +29,10 @@ struct List {
     std::vector<Trophy> trophies;
 };
 
+/// Extracts the trophy lists of the game GameCheck::Find found that the user folder lacks, as the
+/// game's start does. The player's progress files stay as they are.
+void Extract();
+
 /// The trophy lists in the user folder, with the names and descriptions of a console language
 /// where the game has them.
 std::vector<List> Read(s32 console_language);

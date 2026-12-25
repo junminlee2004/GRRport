@@ -52,6 +52,8 @@ constexpr std::string_view PkgNote =
 
 // Set by Find before anything reads it.
 std::string g_title_id;
+// The roots of the game Find found, the update's first.
+std::vector<std::filesystem::path> g_roots;
 
 // English text with fmt's {} markers in the player's language, filled in. A translation that does
 // not take the values falls back to the English.
@@ -186,6 +188,11 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     // Without an update beside the game, an update copied over it shows in its version.
     const std::optional<std::string> version = AppVersion(update != nullptr ? *update : *game);
     g_title_id = id;
+    g_roots.clear();
+    if (update_root) {
+        g_roots.push_back(*update_root);
+    }
+    g_roots.push_back(*root);
     LOG_INFO(Loader, "GRRport: Gravity Rush Remastered {} version {} in {}", id,
              version.value_or("unknown"), Common::FS::PathToUTF8String(*root));
     if (const std::vector<std::string> differing =
@@ -309,6 +316,20 @@ bool HoldUserFolder() {
 
 std::string TitleId() {
     return g_title_id;
+}
+
+std::vector<std::vector<u8>> Files(std::string_view path) {
+    std::vector<std::vector<u8>> copies;
+    for (const std::filesystem::path& root : g_roots) {
+        const std::unique_ptr<IBackend> files = Core::FileSys::OpenGameBackend(root);
+        if (files == nullptr) {
+            continue;
+        }
+        if (std::optional<std::vector<u8>> bytes = files->ReadFile(path)) {
+            copies.push_back(std::move(*bytes));
+        }
+    }
+    return copies;
 }
 
 std::string_view PatchXml() {
