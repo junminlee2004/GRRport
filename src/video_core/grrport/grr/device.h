@@ -22,10 +22,6 @@ inline constexpr vk::Format DepthFormat = vk::Format::eD32Sfloat;
 /// shaderInt64 is not among the features.
 bool CreateDevice(SDL_Window* window, Device& device);
 
-/// Once the renderer's pipelines are made: writes them to the user folder for the next start, when
-/// the file does not hold them yet.
-void SavePipelineCache(const Device& device);
-
 /// Makes a shader module of code and notes, under its handle, the 64-bit sum of its bytes (FNV-1a)
 /// and its words, for BuildNote.
 vk::ShaderModule CreateModule(const Device& device, std::span<const u32> code);

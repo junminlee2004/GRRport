@@ -817,8 +817,7 @@ bool CreateDetile(const Device& d) {
                           .pSpecializationInfo = &specialization},
                 .layout = g_detile_layout,
             };
-            const auto [result, pipeline] =
-                d.device.createComputePipeline(d.pipeline_cache, info, nullptr, dl);
+            const auto [result, pipeline] = d.device.createComputePipeline({}, info, nullptr, dl);
             d.device.destroyShaderModule(module, nullptr, dl);
             if (result != vk::Result::eSuccess) {
                 LOG_ERROR(Render_Vulkan,

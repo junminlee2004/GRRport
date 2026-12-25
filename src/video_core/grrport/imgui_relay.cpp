@@ -584,7 +584,7 @@ bool Resize(vk::RenderPass window_pass, float hdr_white) {
     const vk::PipelineDynamicStateCreateInfo dynamic_state{
         .dynamicStateCount = static_cast<u32>(dynamic.size()), .pDynamicStates = dynamic.data()};
     const auto [pipeline_result, pipeline] =
-        device.device.createGraphicsPipeline(device.pipeline_cache,
+        device.device.createGraphicsPipeline({},
                                              {
                                                  .stageCount = static_cast<u32>(stages.size()),
                                                  .pStages = stages.data(),
