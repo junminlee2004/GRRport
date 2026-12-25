@@ -106,9 +106,11 @@ bool UserSettingsImpl::Load() {
 
         return true;
     } catch (const std::exception& e) {
-        UNREACHABLE_MSG("Error loading user settings: {}", e.what());
-        if (m_userManager.GetUsers().user.empty())
-            m_userManager.GetUsers() = m_userManager.CreateDefaultUsers();
+        LOG_ERROR(Config, "users.json is damaged, the defaults apply: {}", e.what());
+        std::error_code ec;
+        std::filesystem::rename(path, path.parent_path() / "users.damaged.json", ec);
+        m_userManager.GetUsers() = m_userManager.CreateDefaultUsers();
+        Save();
         return false;
     }
 }

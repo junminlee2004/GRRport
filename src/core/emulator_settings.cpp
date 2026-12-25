@@ -201,7 +201,12 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
         }
         return true;
     } catch (const std::exception& e) {
-        UNREACHABLE_MSG("Error loading settings: {}", e.what());
+        LOG_ERROR(Config, "config.json is damaged, the defaults apply: {}", e.what());
+        const auto path = Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "config.json";
+        std::error_code ec;
+        std::filesystem::rename(path, path.parent_path() / "config.damaged.json", ec);
+        SetDefaultValues();
+        Save();
         return false;
     }
 }
