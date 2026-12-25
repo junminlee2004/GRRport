@@ -5,7 +5,9 @@
 #include <array>
 #include <cerrno>
 #include <functional>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 #include <SDL3/SDL_messagebox.h>
 #include <cmrc/cmrc.hpp>
@@ -17,6 +19,7 @@
 #include "core/file_format/npbind.h"
 #include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
+#include "core/file_sys/fs.h"
 #include "core/file_sys/ifile.h"
 #include "core/game_check/dump_check.h"
 #include "core/game_check/game_check.h"
@@ -45,6 +48,9 @@ constexpr const char* PatchFile = "src/resources/patches/GravityRushRemastered-O
 constexpr std::array UpdateSuffixes{"-patch", "-UPDATE"};
 
 constexpr std::string_view ParamSfo = "sce_sys/param.sfo";
+// A part of the game that an update does not hold whole, as its archive or extracted.
+constexpr std::string_view FirstArchive = "arc/arc_0_ep_0_0";
+constexpr std::string_view GameFolder = "xml";
 constexpr std::string_view NpBind = "sce_sys/npbind.dat";
 
 constexpr std::string_view PkgNote =
@@ -101,6 +107,23 @@ bool IsThisGame(IBackend& files) {
     });
 }
 
+// The title ID the loader takes from the param.sfo, or nothing for a file that does not read.
+std::string TitleIdOf(IBackend& files) {
+    const std::optional<std::vector<u8>> bytes = files.ReadFile(ParamSfo);
+    PSF psf;
+    if (!bytes || !psf.Open(*bytes)) {
+        return {};
+    }
+    const std::string_view content = psf.GetString("CONTENT_ID").value_or("");
+    return std::string{content.size() >= 16 ? content.substr(7, 9)
+                                            : psf.GetString("TITLE_ID").value_or("")};
+}
+
+// A folder or archive's own name, as the player sees it.
+std::string NameOf(const std::filesystem::path& root) {
+    return Common::FS::PathToUTF8String(root.filename());
+}
+
 std::string NoGame(const std::filesystem::path& folder) {
     return Say("No CUSAXXXXX folder or .zar archive found in\n{}\n\nPut Gravity Rush Remastered "
                "beside Gravity Rush Remastered\xE2\x84\xA2"
@@ -135,7 +158,9 @@ void CheckTrophyIds(IBackend& game, IBackend* update, const std::string& game_na
 
 std::optional<Game> Check(const std::string& id, const std::optional<std::filesystem::path>& root,
                           const std::optional<std::filesystem::path>& update_root) {
-    const std::string update_name = id + "-patch";
+    // The names the folders have, or those the messages suggest for the missing one.
+    const std::string game_name = root ? NameOf(*root) : id;
+    const std::string update_name = update_root ? NameOf(*update_root) : id + "-patch";
     if (!root) {
         Tell(Say("No {} folder found beside {}. GRRport needs the game as well as its update: "
                  "put the game beside it as {}, or copy the update over the game folder.\n\n{}",
@@ -147,15 +172,13 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
         update_root ? Core::FileSys::OpenGameBackend(*update_root) : nullptr;
     if (game == nullptr || (update_root && update == nullptr)) {
         Tell(Say("{} cannot be opened. Your game files may be corrupted.",
-                 update_root && update == nullptr ? update_name : id));
+                 update_root && update == nullptr ? update_name : game_name));
         return std::nullopt;
     }
     if (!game->Exists(ParamSfo) || (update != nullptr && !update->Exists(ParamSfo))) {
         Tell(Say("{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If "
                  "its files are one folder deeper, move them up a level.\n\n{}",
-                 Common::FS::PathToUTF8String(
-                     (game->Exists(ParamSfo) ? *update_root : *root).filename()),
-                 Language::Text(PkgNote)));
+                 game->Exists(ParamSfo) ? update_name : game_name, Language::Text(PkgNote)));
         return std::nullopt;
     }
     if (!(update != nullptr && update->Exists("eboot.bin")) && !game->Exists("eboot.bin")) {
@@ -181,7 +204,7 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     if (!IsThisGame(*started)) {
         Tell(Say("The file sce_sys/param.sfo in {} is missing, damaged or from another game. Dump "
                  "Gravity Rush Remastered again.",
-                 started == game ? id : update_name));
+                 started == game ? game_name : update_name));
         return std::nullopt;
     }
 
@@ -193,8 +216,11 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
         g_roots.push_back(*update_root);
     }
     g_roots.push_back(*root);
-    LOG_INFO(Loader, "GRRport: Gravity Rush Remastered {} version {} in {}", id,
-             version.value_or("unknown"), Common::FS::PathToUTF8String(*root));
+    // The mounts read the update over the game from where it is.
+    Core::FileSys::MntPoints::update_root = update_root.value_or(std::filesystem::path{});
+    LOG_INFO(Loader, "GRRport: Gravity Rush Remastered {} version {} in {}; update in {}", id,
+             version.value_or("unknown"), Common::FS::PathToUTF8String(*root),
+             update_root ? Common::FS::PathToUTF8String(*update_root) : "the game's folder");
     if (const std::vector<std::string> differing =
             CompareDump(id, version.value_or(""), *game, update.get());
         !differing.empty()) {
@@ -206,11 +232,63 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
                  "hangs or crashes, please dump it again.\n{}",
                  names));
     }
-    CheckTrophyIds(*game, update.get(), id, update_name);
+    CheckTrophyIds(*game, update.get(), game_name, update_name);
     return Game{*root};
 }
 
-// A game and its update in a folder, by the title ID they are named after.
+// What a folder or archive holds of a title.
+struct Part {
+    std::filesystem::path root;
+    std::string title_id;
+    // The game's own files are in it, alone or with the update copied over them.
+    bool game = false;
+    // Named after the title ID with an update's suffix.
+    bool named_update = false;
+};
+
+// The parts in folder, those named after their title ID first, then in the order of their names.
+// Its param.sfo tells what a folder or a .zar archive holds, whatever it is called.
+std::vector<Part> ListParts(const std::filesystem::path& folder) {
+    std::vector<std::filesystem::path> roots;
+    std::error_code ignored;
+    for (const std::filesystem::directory_entry& entry :
+         std::filesystem::directory_iterator{folder, ignored}) {
+        if (entry.is_directory(ignored) || Core::FileSys::IsZArchiveFile(entry.path())) {
+            roots.push_back(entry.path());
+        }
+    }
+    std::ranges::sort(roots);
+    std::vector<Part> parts;
+    std::vector<Part> others;
+    for (const std::filesystem::path& root : roots) {
+        const bool archive = Core::FileSys::IsZArchiveFile(root);
+        // A folder without the file is not opened, so other folders cost one look each.
+        if (!archive && !std::filesystem::exists(root / ParamSfo, ignored)) {
+            continue;
+        }
+        const std::string name =
+            Common::FS::PathToUTF8String(archive ? root.stem() : root.filename());
+        // The mounts lay it over the game by its name.
+        if (name.ends_with("-mods")) {
+            continue;
+        }
+        const std::unique_ptr<IBackend> files = Core::FileSys::OpenGameBackend(root);
+        if (files == nullptr) {
+            continue;
+        }
+        Part part{.root = root, .title_id = TitleIdOf(*files)};
+        part.game = name == part.title_id || files->Exists(std::string{FirstArchive} + ".psarc") ||
+                    files->IsDirectory(FirstArchive) || files->IsDirectory(GameFolder);
+        part.named_update = std::ranges::any_of(
+            UpdateSuffixes, [&](const char* suffix) { return name == part.title_id + suffix; });
+        const bool named = part.named_update || name == part.title_id;
+        (named ? parts : others).push_back(std::move(part));
+    }
+    std::ranges::move(others, std::back_inserter(parts));
+    return parts;
+}
+
+// A game and its update in a folder.
 struct Dump {
     std::string id;
     std::optional<std::filesystem::path> root;
@@ -221,15 +299,46 @@ std::optional<Dump> FindDump(const std::filesystem::path& folder) {
     if (folder.empty()) {
         return std::nullopt;
     }
-    for (const std::string_view serial : Common::GravityRushRemasteredSerials) {
-        Dump dump{std::string{serial}, Core::FileSys::ResolveGameRoot(folder / serial), {}};
-        for (const char* const suffix : UpdateSuffixes) {
-            if (!dump.update) {
-                dump.update = Core::FileSys::ResolveGameRoot(folder / (dump.id + suffix));
+    const std::vector<Part> parts = ListParts(folder);
+    // First the titles with a part that tells its title, then those known by a name alone, whose
+    // check tells the player what is wrong with them.
+    for (const bool by_name : {false, true}) {
+        for (const std::string_view serial : Common::GravityRushRemasteredSerials) {
+            Dump dump{std::string{serial}, {}, {}};
+            bool whole_update = false;
+            for (const Part& part : parts) {
+                if (part.title_id != serial) {
+                    continue;
+                }
+                if (part.game && !part.named_update) {
+                    dump.root = dump.root.value_or(part.root);
+                } else if (!dump.update) {
+                    dump.update = part.root;
+                    whole_update = part.game;
+                }
             }
-        }
-        if (dump.root || dump.update) {
-            return dump;
+            if (!dump.root && whole_update) {
+                // The game with its update copied over it, under the update's name.
+                std::swap(dump.root, dump.update);
+            }
+            if (!by_name && !dump.root && !dump.update) {
+                continue;
+            }
+            const auto named = [&](const std::string& name) {
+                const auto root = Core::FileSys::ResolveGameRoot(folder / name);
+                return root != dump.root && root != dump.update ? root : std::nullopt;
+            };
+            if (!dump.root) {
+                dump.root = named(dump.id);
+            }
+            for (const char* const suffix : UpdateSuffixes) {
+                if (!dump.update) {
+                    dump.update = named(dump.id + suffix);
+                }
+            }
+            if (dump.root || dump.update) {
+                return dump;
+            }
         }
     }
     return std::nullopt;

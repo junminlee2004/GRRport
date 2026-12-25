@@ -11,12 +11,13 @@
 #include "common/types.h"
 
 // GRRport starts only Gravity Rush Remastered, from the folder the player chose or, with nothing
-// there, from the executable's own: the game as CUSAxxxxx, a folder or a .zar archive, with an
-// update beside it as CUSAxxxxx-patch or copied over it. The check runs at every start.
+// there, from the executable's own: the game with an update beside it or copied over it, each a
+// folder or a .zar archive of any name. The param.sfo of each tells what it holds. The check runs
+// at every start.
 namespace GrrPort::GameCheck {
 
 struct Game {
-    /// The game's folder or .zar archive; the loader finds the update beside it.
+    /// The game's folder or .zar archive. The mounts take the update's from the check.
     std::filesystem::path root;
 };
 
