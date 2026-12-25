@@ -71,6 +71,20 @@ size_t Characters(std::string_view text) {
         std::ranges::count_if(text, [](char c) { return (static_cast<u8>(c) & 0xc0) != 0x80; }));
 }
 
+std::string_view Part(std::string_view text, size_t first, size_t count) {
+    const auto byte_of = [text](size_t character) {
+        size_t byte = 0;
+        for (; byte < text.size(); byte++) {
+            if ((static_cast<u8>(text[byte]) & 0xc0) != 0x80 && character-- == 0) {
+                break;
+            }
+        }
+        return byte;
+    };
+    const size_t start = byte_of(first);
+    return text.substr(start, byte_of(first + count) - start);
+}
+
 Record Decode(const u8* record) {
     const u64 at = reinterpret_cast<u64>(record);
     const u16 bytes = Load<u16>(at + 2);

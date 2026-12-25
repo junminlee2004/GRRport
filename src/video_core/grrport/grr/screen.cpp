@@ -1326,7 +1326,7 @@ void DrawScrollBar() {
     g_scroll_bar.store(bar - (1u << 16), std::memory_order_relaxed);
     // Beside the tab's three panels, in the ink and the paper of its other controls.
     constexpr std::array<float, 4> Track{614.0f, 88.0f, 621.0f, 486.0f};
-    constexpr std::array<float, 4> Ink{0.05f, 0.05f, 0.05f, 1.0f};
+    constexpr std::array<float, 4> Ink{0.0f, 0.0f, 0.0f, 1.0f};
     constexpr std::array<float, 4> Paper{0.95f, 0.93f, 0.88f, 1.0f};
     constexpr float Border = 1.5f;
     const float top = Track[1] + Border;
