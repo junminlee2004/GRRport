@@ -40,6 +40,7 @@
 #include "launcher/audio_devices.h"
 #include "launcher/folder_picker.h"
 #include "launcher/key_bindings.h"
+#include "launcher/pad_test_dialog.h"
 #include "launcher/save_import.h"
 #include "launcher/setup_dialog.h"
 #include "video_core/grrport/settings.h"
@@ -193,6 +194,7 @@ enum Control : int {
     IdScreenShakeLabel,
     IdScreenShake,
     IdGraphicsNote,
+    IdPadTest,
     IdExtras,
     IdGameFolderGroup,
     IdGameFolder,
@@ -261,6 +263,7 @@ constexpr int SliderOverhang = 6;
 constexpr int SliderValueWidth = 36;
 constexpr int DeadzoneLow = 1;
 constexpr int DeadzoneHigh = 127;
+constexpr RECT PadTestButton{300, 402, 577, 425};
 
 struct Toggle {
     int id;
@@ -1840,6 +1843,8 @@ void Build(HWND window, Dialog& dialog) {
         }
         controller_order.push_back(combo);
     }
+    controller_order.push_back(add(WC_BUTTONW, L"Test Controller Input...",
+                                   BS_PUSHBUTTON | WS_TABSTOP, IdPadTest, PadTestButton));
     KeepTabOrder(controller_order);
     set_scroll(controller_page, ControllerPageBottom);
 
@@ -2158,6 +2163,14 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         if (code == BN_CLICKED) {
             dialog.default_pad.clear();
             ShowDefaultPad(dialog);
+        }
+        break;
+    case IdPadTest:
+        // The test starts on the active gamepad.
+        if (code == BN_CLICKED) {
+            const int pad = Selected(Item(dialog, IdActivePad));
+            const bool listed = pad >= 0 && pad < static_cast<int>(dialog.pads.size());
+            TestPad(window, listed ? dialog.pads[pad].guid : std::string{});
         }
         break;
     case IdKeyBindings:

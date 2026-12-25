@@ -17,6 +17,10 @@ if (WIN32)
         ${CMAKE_CURRENT_LIST_DIR}/pad_commands.h
         ${CMAKE_CURRENT_LIST_DIR}/pad_navigation.cpp
         ${CMAKE_CURRENT_LIST_DIR}/pad_navigation.h
+        ${CMAKE_CURRENT_LIST_DIR}/pad_test.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/pad_test.h
+        ${CMAKE_CURRENT_LIST_DIR}/pad_test_dialog.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/pad_test_dialog.h
         ${CMAKE_CURRENT_LIST_DIR}/save_import.cpp
         ${CMAKE_CURRENT_LIST_DIR}/save_import.h
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.cpp
