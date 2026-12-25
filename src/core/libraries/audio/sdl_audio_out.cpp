@@ -423,8 +423,9 @@ private:
 
         std::vector<int> channel_map(num_channels);
 
-        if (is_std && num_channels == 8) {
-            // Standard 8CH layout requires remapping
+        if (num_channels == 8) {
+            // The game's sides come before its backs, SDL's after them. The converter already gave
+            // the standard layout the game's order.
             channel_map = {FL, FR, FC, LF, STD_SL, STD_SR, STD_BL, STD_BR};
         } else {
             std::copy_n(channel_layout.begin(), num_channels, channel_map.begin());
