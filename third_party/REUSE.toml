@@ -1,0 +1,41 @@
+version = 1
+
+[[annotations]]
+path = "REUSE.toml"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "shadPS4 Emulator Project"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = "fsr-vulkan/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+    "2026 Q2RTX FSR Vulkan contributors",
+    "2026 Q2RTX contributors",
+    "2024-2026 Advanced Micro Devices, Inc.",
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "upscaler-files/fsr4_lite.tar.xz"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "upscaler-files/dlss-*.tar.xz"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2018-2025 NVIDIA CORPORATION"
+SPDX-License-Identifier = "LicenseRef-NVIDIA-DLSS-SDK"
+
+[[annotations]]
+path = "upscaler-files/NOTICE.md"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Copyright 2026 GRRport"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = "dlss/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2018-2025 NVIDIA CORPORATION"
+SPDX-License-Identifier = "LicenseRef-NVIDIA-DLSS-SDK"
