@@ -226,6 +226,9 @@ void RunDualShock4(Lane& lane, const std::stop_token& stop) {
     u16 frame_number = 0;
     Writer writer{lane.hid};
     auto next = Clock::now();
+    // SDL answers the pad's first full input report with a report that turns the speaker off, so
+    // the control report goes out once more after a second.
+    constexpr int ControlAgain = 64;
     // Ticks -2 and -1 send silence at once, so the pad holds 32 ms in hand for a late write.
     for (int tick = -2; !stop.stop_requested(); ++tick) {
         const bool lead = tick < 0;
@@ -235,7 +238,7 @@ void RunDualShock4(Lane& lane, const std::stop_token& stop) {
         std::optional<std::array<u8, 78>> control;
         {
             std::scoped_lock lock{lane.mutex};
-            if (lane.effects_changed) {
+            if (lane.effects_changed || tick == ControlAgain) {
                 control = DualShock4Control(lane);
                 lane.effects_changed = false;
             }
