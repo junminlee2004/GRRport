@@ -1037,9 +1037,10 @@ void FillWhite(u32 first, u32 end) {
     g_device->device.updateDescriptorSets(fill, {}, g_device->dispatch);
 }
 
-// Makes the scene's samplers, with at most anisotropy samples of anisotropic filtering, and points
-// the set at them in place of the ones before, with the GPU idle.
-bool MakeSamplers(const Device& d, u32 anisotropy) {
+// Makes the scene's samplers, with at most anisotropy samples of anisotropic filtering and
+// lod_bias added to the mip level, and points the set at them in place of the ones before, with the
+// GPU idle.
+bool MakeSamplers(const Device& d, u32 anisotropy, float lod_bias) {
     const auto& dl = d.dispatch;
     const auto limits = d.gpu.getProperties(dl).limits;
     std::array<vk::Sampler, 4> made{};
@@ -1058,6 +1059,7 @@ bool MakeSamplers(const Device& d, u32 anisotropy) {
                               .addressModeU = mode(1),
                               .addressModeV = mode(2),
                               .addressModeW = vk::SamplerAddressMode::eRepeat,
+                              .mipLodBias = std::max(lod_bias, -limits.maxSamplerLodBias),
                               .anisotropyEnable = anisotropy != 0,
                               .maxAnisotropy = std::clamp(static_cast<float>(anisotropy), 1.0f,
                                                           limits.maxSamplerAnisotropy),
@@ -1141,7 +1143,7 @@ bool CreateSet(const Device& d) {
         return false;
     }
     g_descriptors = FirstDescriptors;
-    return MakeSamplers(d, Settings::LiveGraphics().anisotropic_filtering);
+    return MakeSamplers(d, Settings::LiveGraphics().anisotropic_filtering, 0.0f);
 }
 
 // Records the clear of the white texture, which every descriptor without a texture shows.
@@ -1380,8 +1382,8 @@ u32 FindPicture(u32 serial) {
     return Resident(serial);
 }
 
-void SetAnisotropy(u32 samples) {
-    if (!MakeSamplers(*g_device, samples)) {
+void SetFiltering(u32 samples, float lod_bias) {
+    if (!MakeSamplers(*g_device, samples, lod_bias)) {
         LOG_WARNING(Render_Vulkan, "GRRport: no samplers of {} anisotropic samples", samples);
     }
 }

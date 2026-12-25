@@ -17,6 +17,7 @@
 #include "graphics/grrport/crash_catcher.h"
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/textures.h"
+#include "graphics/grrport/grr/upscaler.h"
 #include "graphics/grrport/pipelines.h"
 #include "graphics/grrport/settings.h"
 #include "graphics/grrport/splash.h"
@@ -179,9 +180,15 @@ bool CreateInstance(Device& d) {
             extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
         }
     }
+    // Only XeSS needs a newer Vulkan than the renderer.
+    const u32 version = Settings::Get().graphics.upscaler == Settings::Upscaler::Xess
+                            ? std::min(vk::enumerateInstanceVersion(d.dispatch).value,
+                                       static_cast<u32>(VK_API_VERSION_1_3))
+                            : ApiVersion;
+    Upscaler::ExtendInstance(extensions, version, d.dispatch);
     const vk::ApplicationInfo application{
         .pApplicationName = "GRRport",
-        .apiVersion = ApiVersion,
+        .apiVersion = version,
     };
     const bool validation = HasValidation(d);
     const vk::InstanceCreateInfo info{
@@ -283,11 +290,35 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     d.geometry_shaders = d.gpu.getFeatures(d.dispatch).geometryShader != VK_FALSE;
     features.features.geometryShader = d.geometry_shaders;
 
-    const float priority = 1.0f;
-    const vk::DeviceQueueCreateInfo queue_info{
-        .queueFamilyIndex = d.queue_family,
-        .queueCount = 1,
-        .pQueuePriorities = &priority,
+    const auto families = d.gpu.getQueueFamilyProperties(d.dispatch);
+    // A present waits for the work submitted to its queue before it, so the paced presents of frame
+    // generation take a queue of their own: another of the family, else one of a family that
+    // presents.
+    std::optional<u32> present_family;
+    if (Settings::Get().graphics.frame_generation != Settings::FrameGeneration::Off) {
+        if (families[d.queue_family].queueCount > 1) {
+            present_family = d.queue_family;
+        }
+        for (u32 i = 0; !present_family && i < families.size(); i++) {
+            const auto [result, presents] = d.gpu.getSurfaceSupportKHR(i, d.surface, d.dispatch);
+            if (i != d.queue_family && result == vk::Result::eSuccess && presents) {
+                present_family = i;
+            }
+        }
+    }
+    const bool present_in_family = present_family == d.queue_family;
+    const std::array priorities{1.0f, 1.0f};
+    const std::array queue_infos{
+        vk::DeviceQueueCreateInfo{
+            .queueFamilyIndex = d.queue_family,
+            .queueCount = present_in_family ? 2u : 1u,
+            .pQueuePriorities = priorities.data(),
+        },
+        vk::DeviceQueueCreateInfo{
+            .queueFamilyIndex = present_family.value_or(0),
+            .queueCount = 1,
+            .pQueuePriorities = priorities.data(),
+        },
     };
     std::vector<const char*> extensions{NeededExtensions.begin(), NeededExtensions.end()};
     const auto [extensions_result, available] =
@@ -308,13 +339,14 @@ bool CreateDevice(SDL_Window* window, Device& d) {
         extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     }
     CrashCatcher::Extend(d, available, extensions, features);
-    const vk::DeviceCreateInfo info{
+    vk::DeviceCreateInfo info{
         .pNext = &features,
-        .queueCreateInfoCount = 1,
-        .pQueueCreateInfos = &queue_info,
+        .queueCreateInfoCount = present_family && !present_in_family ? 2u : 1u,
+        .pQueueCreateInfos = queue_infos.data(),
         .enabledExtensionCount = static_cast<u32>(extensions.size()),
         .ppEnabledExtensionNames = extensions.data(),
     };
+    Upscaler::ExtendDevice(d.instance, d.gpu, d.dispatch, info, features, features11, features12);
     const auto [result, device] = d.gpu.createDevice(info, nullptr, d.dispatch);
     if (result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "GRRport: no device: {}", vk::to_string(result));
@@ -323,10 +355,16 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     d.device = device;
     d.dispatch.init(device);
     d.queue = device.getQueue(d.queue_family, 0, d.dispatch);
+    if (present_family) {
+        d.present_family = *present_family;
+        d.present_queue = device.getQueue(*present_family, present_in_family ? 1 : 0, d.dispatch);
+        LOG_INFO(Render_Vulkan, "GRRport: frame generation presents through queue family {}",
+                 d.present_family);
+    }
     Pipelines::LoadCache(d, info);
+    Upscaler::OnDeviceCreated(d);
 
     const auto properties = d.gpu.getProperties(d.dispatch);
-    const auto families = d.gpu.getQueueFamilyProperties(d.dispatch);
     if (families[d.queue_family].timestampValidBits != 0) {
         d.timestamp_period = properties.limits.timestampPeriod;
     }

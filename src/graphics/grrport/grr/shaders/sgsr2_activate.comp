@@ -1,0 +1,120 @@
+// SPDX-FileCopyrightText: Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: BSD-3-Clause
+
+// SGSR 2's activate pass (Qualcomm's sgsr/v2/include/glsl_3_pass_cs/sgsr2_activate.comp), over the
+// render size: where the last frame's depth does not hold the pixel, and its luma history.
+
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#define EPSILON 1.19e-07f
+
+float DecodeColorY(uint sample32) {
+    uint x11 = sample32 >> 21u;
+    return float(x11) * (1.0 / 2047.5);
+}
+
+layout(set = 0, binding = 0) uniform usampler2D PrevLumaHistory;
+layout(set = 0, binding = 1) uniform sampler2D MotionDepthAlphaBuffer;
+layout(set = 0, binding = 2) uniform usampler2D YCoCgColor;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D MotionDepthClipAlphaBuffer;
+layout(set = 0, binding = 4, r32ui) uniform writeonly uimage2D LumaHistory;
+
+#include "sgsr2.glsl"
+
+// The depths a gather at uv takes offset texels away. A gather whose offset is no constant would
+// need a device feature.
+vec4 GatherDepth(vec2 uv, ivec2 offset) {
+    return textureGather(MotionDepthAlphaBuffer, uv + vec2(offset) * params.renderSizeRcp, 2);
+}
+
+void main() {
+    const ivec2 sampleOffset[4] =
+        ivec2[4](ivec2(-1, -1), ivec2(-1, +0), ivec2(+0, -1), ivec2(+0, +0));
+
+    ivec2 InputPos = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, params.renderSize))) {
+        return;
+    }
+
+    vec2 ViewportUV = (vec2(InputPos) + vec2(0.5)) * params.renderSizeRcp;
+    uint luma_reference32 = texelFetch(YCoCgColor, InputPos, 0).x;
+    float luma_reference = DecodeColorY(luma_reference32);
+
+    vec4 mda = texelFetch(MotionDepthAlphaBuffer, InputPos, 0).xyzw;
+    float depth = mda.z;
+    float alphamask = mda.w;
+    vec2 motion = mda.xy;
+
+    // The clip space has y up.
+    vec2 PrevUV = vec2(-0.5f * motion.x + ViewportUV.x, 0.5f * motion.y + ViewportUV.y);
+    float depthclip = 0.0;
+
+    if (depth < 1.0 - 1.0e-05f) {
+        vec2 Prevf_sample = PrevUV * vec2(params.renderSize) - 0.5f;
+        vec2 Prevfrac = Prevf_sample - floor(Prevf_sample);
+        float OneMinusPrevfacx = 1.0 - Prevfrac.x;
+
+        float Bilinweights[4] = float[4](OneMinusPrevfacx - OneMinusPrevfacx * Prevfrac.y,
+                                         Prevfrac.x - Prevfrac.x * Prevfrac.y,
+                                         OneMinusPrevfacx * Prevfrac.y, Prevfrac.x * Prevfrac.y);
+
+        float diagonal_length = length(vec2(params.renderSize));
+        float Wdepth = 0.0;
+        float Ksep = 1.37e-05f;
+        float Kfov = params.cameraFovAngleHor;
+        float Ksep_Kfov_diagonal = Ksep * Kfov * diagonal_length;
+        for (int index = 0; index < 4; index += 2) {
+            vec4 gPrevdepth = GatherDepth(PrevUV, sampleOffset[index]);
+            float tdepth1 = min(gPrevdepth.x, gPrevdepth.y);
+            float tdepth2 = min(gPrevdepth.z, gPrevdepth.w);
+            float fPrevdepth = min(tdepth1, tdepth2);
+
+            float Depthsep = Ksep_Kfov_diagonal * (1.0 - min(fPrevdepth, depth));
+            float weight = Bilinweights[index];
+            Wdepth += clamp(Depthsep / (abs(fPrevdepth - depth) + EPSILON), 0.0, 1.0) * weight;
+
+            vec2 gPrevdepth2 = GatherDepth(PrevUV, sampleOffset[index + 1]).zw;
+            fPrevdepth = min(min(gPrevdepth2.x, gPrevdepth2.y), tdepth2);
+            Depthsep = Ksep_Kfov_diagonal * (1.0 - min(fPrevdepth, depth));
+            weight = Bilinweights[index + 1];
+            Wdepth += clamp(Depthsep / (abs(fPrevdepth - depth) + EPSILON), 0.0, 1.0) * weight;
+        }
+        depthclip = clamp(1.0f - Wdepth, 0.0, 1.0);
+    }
+
+    vec2 current_luma_diff;
+    uint prev_luma_diff_pack = textureGather(PrevLumaHistory, PrevUV, 0).w;
+    vec2 prev_luma_diff;
+    prev_luma_diff.x = unpackHalf2x16(prev_luma_diff_pack >> 16u).x;
+    prev_luma_diff.y = unpackHalf2x16((prev_luma_diff_pack & uint(0xFFFF))).x;
+
+    bool enable = false;
+    if (depthclip + float(params.reset) < 0.1) {
+        enable =
+            (all(greaterThanEqual(PrevUV, vec2(0.0))) && all(lessThanEqual(PrevUV, vec2(1.0))));
+    }
+    float luma_diff = luma_reference - prev_luma_diff.x;
+    if (!enable) {
+        current_luma_diff.x = 0.0;
+        current_luma_diff.y = 0.0;
+    } else {
+        current_luma_diff.x = luma_reference;
+        current_luma_diff.y =
+            (prev_luma_diff.y != 0.0f)
+                ? ((sign(luma_diff) == sign(prev_luma_diff.y))
+                       ? (sign(luma_diff) * min(abs(prev_luma_diff.y), abs(luma_diff)))
+                       : prev_luma_diff.y)
+                : luma_diff;
+    }
+
+    alphamask = floor(alphamask) + 0.5f * float((current_luma_diff.x != 0.0f) &&
+                                                (abs(current_luma_diff.y) != abs(luma_diff)));
+    uint pack = (packHalf2x16(vec2(current_luma_diff.x, 0.0)) << 16u) |
+                packHalf2x16(vec2(current_luma_diff.y, 0.0));
+    imageStore(LumaHistory, InputPos, uvec4(pack));
+    imageStore(MotionDepthClipAlphaBuffer, InputPos, vec4(motion, depthclip, alphamask));
+}

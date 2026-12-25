@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <map>
 #include <optional>
 #include <string>
@@ -81,6 +83,57 @@ enum class Quality : u32 {
     Off,
 };
 
+/// The upscaler. With one on, the scene draws at the render size over the quality's ratio and the
+/// upscaler fills the render size.
+enum class Upscaler : u32 {
+    Off,
+    Fsr3,
+    Fsr4,
+    Dlss,
+    Xess,
+    Sgsr2,
+    Fsr1,
+};
+
+/// Whether the upscaler replaces the game's antialiasing. FSR 1 scales up the antialiased picture.
+constexpr bool ReplacesAntialiasing(Upscaler upscaler) {
+    return upscaler != Upscaler::Off && upscaler != Upscaler::Fsr1;
+}
+
+enum class UpscaleQuality : u32 {
+    Native,
+    Quality,
+    Balanced,
+    Performance,
+    UltraPerformance,
+};
+
+/// The render size's width and height over the scene's for the quality.
+constexpr float UpscaleRatio(UpscaleQuality quality) {
+    constexpr float Ratios[] = {1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
+    return Ratios[static_cast<u32>(quality)];
+}
+
+/// The scene's size along a side of output pixels at ratio (UpscaleRatio): the output over the
+/// ratio, rounded up if round_up is true, as XeSS takes it, else to the nearest, and at least 1.
+inline u32 SceneSize(u32 output, float ratio, bool round_up) {
+    const float exact = static_cast<float>(output) / ratio;
+    return std::max(1u, static_cast<u32>(round_up ? std::ceil(exact) : std::round(exact)));
+}
+
+/// What makes the frame between each two of the game's. FSR 3.1.6 takes derivatives in compute
+/// shaders; where the device lacks them, FSR 3.1.4 runs.
+enum class FrameGeneration : u32 {
+    Off,
+    Fsr314,
+    Fsr316,
+};
+
+/// The choices of Graphics::upscale_sharpening, from none, UpscaleSharpeningStep apart.
+inline constexpr u32 UpscaleSharpeningStep = 5;
+inline constexpr std::array<u32, 21> UpscaleSharpeningLevels{
+    0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100};
+
 /// The choices of Graphics::anisotropic_filtering.
 inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
 /// The choices of Graphics::detail_distance, within the range the game's own debug menu gives it.
@@ -91,7 +144,8 @@ inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 
 /// The choices of Graphics::screen_shake.
 inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 
-/// What the renderer draws and how finely. Every one takes effect while the game runs.
+/// What the renderer draws and how finely. Every one takes effect while the game runs, but for the
+/// upscaler and the frame generation.
 struct Graphics {
     /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024, High 4096 and Max
     /// 6144; Off draws none.
@@ -112,6 +166,15 @@ struct Graphics {
     /// How far the camera shakes, in percent of the game's own shake, a ScreenShakeLevels entry.
     /// The pad's rumble stays. Presets leave it.
     u32 screen_shake{100};
+    /// The upscaler, which the renderer reads when it starts, and its quality. Presets leave them.
+    Upscaler upscaler{Upscaler::Off};
+    UpscaleQuality upscale_quality{UpscaleQuality::Quality};
+    /// How strongly the upscaled picture is sharpened, in percent, an UpscaleSharpeningLevels
+    /// entry. 0 leaves the upscaler's picture as it is. Presets leave it.
+    u32 upscale_sharpening{0};
+    /// The generated frames, which the window shows while it is SDR. The renderer reads it when it
+    /// starts. Presets leave it.
+    FrameGeneration frame_generation{FrameGeneration::Off};
 
     bool operator==(const Graphics&) const = default;
 };

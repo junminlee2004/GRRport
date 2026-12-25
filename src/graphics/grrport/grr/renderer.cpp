@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL_events.h>
@@ -25,7 +26,9 @@
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/dof.h"
 #include "graphics/grrport/grr/exposure.h"
+#include "graphics/grrport/grr/frame_generation.h"
 #include "graphics/grrport/grr/meshes.h"
+#include "graphics/grrport/grr/motion.h"
 #include "graphics/grrport/grr/particles.h"
 #include "graphics/grrport/grr/renderer.h"
 #include "graphics/grrport/grr/scene.h"
@@ -67,6 +70,7 @@
 #include "graphics/grrport/grr/shaders/grr_solid_vert.h"
 #include "graphics/grrport/grr/ssao.h"
 #include "graphics/grrport/grr/textures.h"
+#include "graphics/grrport/grr/upscaler.h"
 #include "graphics/grrport/imgui_relay.h"
 #include "graphics/grrport/memory.h"
 #include "graphics/grrport/overlays.h"
@@ -186,7 +190,8 @@ constexpr u32 ListPipelines = EffectPipelines + Scene::ListStates;
 // materials, 2D and particle data.
 constexpr vk::BufferUsageFlags RingUsage =
     vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eIndirectBuffer |
-    vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eStorageBuffer;
+    vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eStorageBuffer |
+    vk::BufferUsageFlagBits::eTransferSrc;
 
 // The pipeline of an effect's state (Scene::Header::effect_states).
 u32 EffectPipeline(u32 state) {
@@ -228,6 +233,8 @@ struct Slot {
     vk::CommandBuffer cmd;
     vk::Fence done;
     vk::Semaphore acquired;
+    // For the second image, which a generated frame takes.
+    vk::Semaphore acquired_generated;
     // The scene ring slot the GPU reads until done.
     u32 scene = SceneRing::Slots;
     // The slot's timestamps hold a submitted frame's times.
@@ -272,6 +279,7 @@ private:
     bool CreateGain();
     vk::Pipeline CreatePresent();
     bool CreateSky();
+    vk::Viewport SceneViewport() const;
     bool CreateTargets();
     bool CreateDelay();
     void RecordDelay(vk::CommandBuffer cmd, u32 iterations);
@@ -301,19 +309,23 @@ private:
     void RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
                         vk::Pipeline pipeline, vk::DescriptorSet source);
-    void RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image);
+    void RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
+                     std::optional<u32> generated);
     void RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index);
-    void RecordPresent(vk::CommandBuffer cmd, u32 image);
+    void RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated = false);
     void DestroyTargets();
     bool CreateHeldFrame();
     bool RebuildWindow();
+    vk::Result WaitIdle();
     bool Recreate(bool keep_picture);
     void WriteRingDescriptors();
     Placement RingPlacement() const;
     bool GrowRing(const Scene::Capacities& wanted);
     vk::Framebuffer Framebuffer(u32 image);
     bool Frame(const SceneRing::Packet& packet);
-    void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, const SceneRing::Packet& packet);
+    void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
+                const SceneRing::Packet& packet);
+    bool Show(const Slot& slot, u32 image, std::optional<u32> generated);
     void ReadTimes(u32 slot_index);
     void PublishStats();
     void KeepOverlayOff() const;
@@ -331,9 +343,11 @@ private:
     u64 max_storage_range = 0;
     bool ring_full_logged = false;
     std::unique_ptr<Swapchain> swapchain;
-    // The size of the game's back buffer, and the scene's: the same, or without room for it no more
-    // lines than DefaultSceneExtent's; the part of the window that shows the picture.
+    // The size of the game's back buffer, and the finished picture's: the same, or without room for
+    // it no more lines than DefaultSceneExtent's; the scene's, smaller when an upscaler makes the
+    // picture from it; the part of the window that shows the picture.
     vk::Extent2D game_extent = DefaultSceneExtent;
+    vk::Extent2D output_extent = DefaultSceneExtent;
     vk::Extent2D scene_extent = DefaultSceneExtent;
     vk::Rect2D picture;
     // Whether the screen's target holds a picture.
@@ -420,11 +434,13 @@ private:
     vk::DescriptorSet anti_aliasing_set;
     vk::Pipeline anti_aliasing;
     // The finished scene, which the composite or the anti-aliasing writes (post_pass): the screen's
-    // target, or a target of its own when the picture has another size, which the scale pipeline
-    // reads through its set into the screen's.
+    // target, or a target of its own when the picture has another size or is upscaled, which the
+    // scale pipeline reads through its set into the screen's, or through the other set the
+    // upscaler's picture.
     Image finished_target;
     vk::Framebuffer finished_framebuffer;
     vk::DescriptorSet scale_set;
+    vk::DescriptorSet upscaled_set;
     vk::Pipeline scale;
     // The screen's target, of the picture's size and sRGB as the game's back buffer: the 2D pass
     // draws over the scene in it (Screen::LoadPass), and the present pipeline reads it through its
@@ -439,6 +455,10 @@ private:
     vk::Framebuffer screen_load_framebuffer;
     vk::DescriptorSet present_set;
     vk::Pipeline present;
+    // The set of the generated frame's picture, in the place of present_set; the camera of the
+    // frame's scene, as Upscaler::BeginFrame takes it.
+    vk::DescriptorSet generated_set;
+    Upscaler::View camera;
     // The window's format, and whether it takes HDR10, that composite_pass, the present and ImGui's
     // windows are made for.
     vk::Format window_format = vk::Format::eUndefined;
@@ -531,8 +551,8 @@ private:
     // GRRPORT_GPU_DELAY_US: a dispatch at each frame's start that spins that long, measured once
     // in iterations; its set, layout and pipeline, and the buffer it writes its result to.
     u32 delay_iterations = 0;
-    // The samples of the scene's samplers' anisotropic filtering.
-    u32 anisotropy = Settings::LiveGraphics().anisotropic_filtering;
+    // The samples of the scene's samplers' anisotropic filtering, and their mip level's bias.
+    std::pair<u32, float> filtering{Settings::LiveGraphics().anisotropic_filtering, 0.0f};
     vk::DescriptorSetLayout delay_set_layout;
     vk::DescriptorPool delay_pool;
     vk::DescriptorSet delay_set;
@@ -790,7 +810,8 @@ bool Thread::CreateRenderPass() {
     split = overlay_attachments;
     split[0].format = PostFormat;
     split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-    split[1].storeOp = vk::AttachmentStoreOp::eDontCare;
+    split[1].storeOp =
+        Motion::Wanted() ? vk::AttachmentStoreOp::eStore : vk::AttachmentStoreOp::eDontCare;
     split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
     late_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
 
@@ -1529,9 +1550,9 @@ bool Thread::CreateBloom() {
         d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
             .value;
     const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler,
-                                      static_cast<u32>(post_sets.size()) + 4};
+                                      static_cast<u32>(post_sets.size()) + 6};
     post_pool = d.device
-                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 4,
+                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 6,
                                            .poolSizeCount = 1,
                                            .pPoolSizes = &size},
                                           nullptr, dl)
@@ -1650,7 +1671,7 @@ bool Thread::CreateComposite() {
     }
     present = CreatePresent();
     const std::array post_layouts{post_set_layout, post_set_layout, post_set_layout,
-                                  post_set_layout};
+                                  post_set_layout, post_set_layout, post_set_layout};
     const auto [set_result, sets_post] = d.device.allocateDescriptorSets(
         {.descriptorPool = post_pool,
          .descriptorSetCount = static_cast<u32>(post_layouts.size()),
@@ -1663,6 +1684,8 @@ bool Thread::CreateComposite() {
     present_set = sets_post[1];
     scale_set = sets_post[2];
     gain_set = sets_post[3];
+    upscaled_set = sets_post[4];
+    generated_set = sets_post[5];
     return composite && composite_post && anti_aliasing && scale && present;
 }
 
@@ -2012,6 +2035,9 @@ void Thread::WriteRingDescriptors() {
     d.device.updateDescriptorSets(writes, {}, d.dispatch);
     Screen::Rebind(ring.buffer, ring_layout);
     Particles::Rebind(ring.buffer);
+    if (Motion::Wanted() && !Motion::Rebind(ring.buffer, ring_layout.size.bone_rows)) {
+        LOG_WARNING(Render_Vulkan, "GRRport: no room for the last frame's bones");
+    }
 }
 
 // The rooms the frames after header's need: each one it overflowed, or filled more than half of,
@@ -2201,6 +2227,19 @@ bool Thread::CreateHeldFrame() {
     return true;
 }
 
+// The scene's viewport: of negative height, which puts clip space's +y at the top, as the game's
+// projection expects, and moved by the upscaler's jitter.
+vk::Viewport Thread::SceneViewport() const {
+    const Upscaler::Offset jitter = Upscaler::Jitter();
+    return {
+        .x = jitter.x,
+        .y = static_cast<float>(scene_extent.height) + jitter.y,
+        .width = static_cast<float>(scene_extent.width),
+        .height = -static_cast<float>(scene_extent.height),
+        .minDepth = 1.0f,
+    };
+}
+
 // The scene's targets at the scene's size, the screen's at the picture's, their framebuffers, and
 // the composite's view of them.
 bool Thread::CreateTargets() {
@@ -2212,7 +2251,7 @@ bool Thread::CreateTargets() {
                   limits.maxFramebufferHeight})) {
         return false;
     }
-    picture = FitPicture(extent, swapchain->Extent());
+    picture = FitPicture(output_extent, swapchain->Extent());
     // The sky pass reads the scene's depth.
     depth = memory->CreateImage(DepthFormat, extent,
                                 vk::ImageUsageFlagBits::eDepthStencilAttachment |
@@ -2278,21 +2317,56 @@ bool Thread::CreateTargets() {
                                },
                                nullptr, d.dispatch)
                            .value;
-    screen_target = memory->CreateImage(PostFormat, picture.extent,
-                                        usage | vk::ImageUsageFlagBits::eTransferSrc,
-                                        vk::ImageAspectFlagBits::eColor);
+    // Frame generation reads its sRGB bytes, not decoded.
+    screen_target = memory->CreateImage(
+        PostFormat, picture.extent, usage | vk::ImageUsageFlagBits::eTransferSrc,
+        vk::ImageAspectFlagBits::eColor, 1, 1,
+        FrameGeneration::Active() ? vk::ImageCreateFlagBits::eMutableFormat
+                                  : vk::ImageCreateFlags{});
     if (!screen_target.image || (!held_frame.image && !CreateHeldFrame()) ||
-        !Screen::CreateMask(extent)) {
+        !Screen::CreateMask(output_extent)) {
         return false;
     }
     vk::ImageView finished = screen_target.view;
-    if (picture.extent != extent) {
+    if (picture.extent != extent || Upscaler::Active()) {
         finished_target =
             memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
         if (!finished_target.image) {
             return false;
         }
         finished = finished_target.view;
+    }
+    if (Motion::Wanted() && !Motion::CreateTargets(extent, depth.view)) {
+        return false;
+    }
+    if (Upscaler::Active()) {
+        // When it cannot, it is off: the frame made at the render size is scaled as any other, and
+        // the next one makes the targets again.
+        Upscaler::Resize(extent, output_extent,
+                         {
+                             .colour = finished_target.image,
+                             .colour_view = finished,
+                             .depth = depth.image,
+                             .depth_view = depth.view,
+                             .motion = Motion::Target(),
+                             .motion_view = Motion::TargetView(),
+                         });
+    }
+    if (Upscaler::Active()) {
+        const vk::DescriptorImageInfo upscaled{
+            .sampler = bloom_sampler,
+            .imageView = Upscaler::OutputView(),
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        d.device.updateDescriptorSets(
+            vk::WriteDescriptorSet{
+                .dstSet = upscaled_set,
+                .dstBinding = 0,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &upscaled,
+            },
+            {}, d.dispatch);
     }
     const auto framebuffer_for = [&](vk::RenderPass pass, vk::ImageView view, vk::Extent2D size) {
         return d.device
@@ -2351,6 +2425,27 @@ bool Thread::CreateTargets() {
         },
     };
     d.device.updateDescriptorSets(post_writes, {}, d.dispatch);
+    if (FrameGeneration::Active()) {
+        FrameGeneration::Resize(extent, picture.extent, depth.image, depth.view, Motion::Target(),
+                                Motion::TargetView());
+    }
+    // Null until FrameGeneration::Resize has made it.
+    if (const vk::ImageView generated = FrameGeneration::GeneratedView()) {
+        const vk::DescriptorImageInfo generated_info{
+            .sampler = target_sampler,
+            .imageView = generated,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        d.device.updateDescriptorSets(
+            vk::WriteDescriptorSet{
+                .dstSet = generated_set,
+                .dstBinding = 0,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &generated_info,
+            },
+            {}, d.dispatch);
+    }
     if (swapchain->Hdr()) {
         gain = memory->CreateImage(SceneFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
         if (!gain.image) {
@@ -2597,7 +2692,11 @@ bool Thread::Init() {
         !CreateShadows()) {
         return false;
     }
+    Upscaler::Start(d, *memory);
+    scene_extent = Upscaler::RenderExtent(output_extent);
+    FrameGeneration::Start(d, *memory);
     swapchain = std::make_unique<Swapchain>(d, hdr);
+    swapchain->SetTwoAcquired(FrameGeneration::Active());
     // A minimised window has no size to create a swapchain with.
     while ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
@@ -2611,6 +2710,7 @@ bool Thread::Init() {
     start_step = "building the shaders";
     std::optional<Splash> splash{std::in_place, d, *memory, *swapchain};
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
+        (Motion::Wanted() && !Motion::Create(d, *memory, slot_count)) ||
         !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
         !Particles::Create(d, overlay_pass) ||
         !ImGuiRelay::Start(d, *memory, composite_pass, window_hdr ? hdr_white : 0.0f) ||
@@ -2634,6 +2734,7 @@ bool Thread::Init() {
         slots[i].done =
             d.device.createFence({.flags = vk::FenceCreateFlagBits::eSignaled}, nullptr, dl).value;
         slots[i].acquired = d.device.createSemaphore({}, nullptr, dl).value;
+        slots[i].acquired_generated = d.device.createSemaphore({}, nullptr, dl).value;
     }
     if (d.timestamp_period != 0.0) {
         const vk::QueryPoolCreateInfo query_info{
@@ -2798,6 +2899,7 @@ void Thread::DestroyTargets() {
         *framebuffer = nullptr;
     }
     Cull::DestroyTargets();
+    Motion::DestroyTargets();
     Ssao::DestroyTargets();
     Dof::DestroyTargets();
     memory->Destroy(depth);
@@ -2829,6 +2931,12 @@ bool Thread::RebuildWindow() {
     return static_cast<bool>(present);
 }
 
+// Waits for the GPU, and first for the thread of the paced presents: no queue may be in use.
+vk::Result Thread::WaitIdle() {
+    FrameGeneration::WaitPresents();
+    return d.device.waitIdle(d.dispatch);
+}
+
 // Makes the swapchain and the targets again for the window's size and the game's, or without the
 // targets, to keep the picture they hold. False without a window to draw into, or without room for
 // the targets, which the next frame tries again.
@@ -2837,7 +2945,7 @@ bool Thread::Recreate(bool keep_picture) {
     if (size.width == 0 || size.height == 0) {
         return false;
     }
-    if (const vk::Result idle = d.device.waitIdle(d.dispatch); idle != vk::Result::eSuccess) {
+    if (const vk::Result idle = WaitIdle(); idle != vk::Result::eSuccess) {
         lost = idle == vk::Result::eErrorDeviceLost;
         return false;
     }
@@ -2857,7 +2965,7 @@ bool Thread::Recreate(bool keep_picture) {
         return false;
     }
     if (keep_picture) {
-        picture = FitPicture(scene_extent, swapchain->Extent());
+        picture = FitPicture(output_extent, swapchain->Extent());
         return true;
     }
     if (!CreateTargets()) {
@@ -2865,7 +2973,8 @@ bool Thread::Recreate(bool keep_picture) {
                   scene_extent.width, scene_extent.height);
         DestroyTargets();
         const u32 lines = std::min(game_extent.height, DefaultSceneExtent.height);
-        scene_extent = {std::max(lines * game_extent.width / game_extent.height, 1u), lines};
+        output_extent = {std::max(lines * game_extent.width / game_extent.height, 1u), lines};
+        scene_extent = Upscaler::RenderExtent(output_extent);
         if (!CreateTargets()) {
             DestroyTargets();
             return false;
@@ -2985,12 +3094,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
     const vk::Extent2D extent = scene_extent;
-    const vk::Viewport viewport{
-        .y = static_cast<float>(extent.height),
-        .width = static_cast<float>(extent.width),
-        .height = -static_cast<float>(extent.height),
-        .minDepth = 1.0f,
-    };
+    const vk::Viewport viewport = SceneViewport();
     const bool sky = (header.sky_pass & Scene::SkyPass) != 0;
     const bool fog = sky && (header.sky_pass & Scene::SkyFog) != 0;
     const auto begin = [&](vk::RenderPass pass, vk::Framebuffer framebuffer) {
@@ -3164,21 +3268,14 @@ void Thread::RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
             .renderArea = {.extent = extent},
         },
         vk::SubpassContents::eInline, dl);
-    cmd.setViewport(0,
-                    vk::Viewport{
-                        .y = static_cast<float>(extent.height),
-                        .width = static_cast<float>(extent.width),
-                        .height = -static_cast<float>(extent.height),
-                        .minDepth = 1.0f,
-                    },
-                    dl);
+    cmd.setViewport(0, SceneViewport(), dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     BindMeshes(cmd, packet, constants);
     DrawEffects(cmd, packet, commands, late_effects);
     cmd.endRenderPass(dl);
 }
 
-void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
+void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
                     const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
@@ -3212,6 +3309,15 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     }
     scene_drawn = header.screen_only == 0 || header.screen_held != 0;
     CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Screen);
+    // The generated frame is made from two scenes on end, and the 2D pass's drawing stays in place
+    // over it. Any other frame shows twice.
+    const bool interpolates =
+        generated && header.screen_only == 0 && header.screen_held == 0 && header.capture == 0;
+    if (interpolates) {
+        FrameGeneration::CopyHudless(cmd, screen_target.image);
+    } else {
+        FrameGeneration::Reset();
+    }
     Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
                    picture.extent, gain_valid);
     // ImGui's windows (prompts, notices) over the window.
@@ -3219,6 +3325,11 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
     CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Present);
+    if (generated) {
+        const bool made = interpolates && FrameGeneration::Record(cmd, frame, completed,
+                                                                  screen_target.image, camera);
+        RecordPresent(cmd, *generated, made);
+    }
     RecordPresent(cmd, image);
     CrashCatcher::Mark(d, cmd, CrashCatcher::Part::End);
     if (timestamps) {
@@ -3229,10 +3340,15 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
 }
 
 // The picture on screen again, under the overlays of now.
-void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image) {
+void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
+                         std::optional<u32> generated) {
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, d.dispatch);
     ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
+    FrameGeneration::Reset();
+    if (generated) {
+        RecordPresent(cmd, *generated);
+    }
     RecordPresent(cmd, image);
     (void)cmd.end(d.dispatch);
 }
@@ -3254,14 +3370,13 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     if (!sky_cleared) {
         RecordSkyTarget(cmd, packet, constants);
     }
-    // A viewport of negative height puts clip space's +y at the top, as the game's projection
-    // expects.
-    const vk::Viewport viewport{
-        .y = static_cast<float>(extent.height),
-        .width = static_cast<float>(extent.width),
-        .height = -static_cast<float>(extent.height),
-        .minDepth = 1.0f,
-    };
+    if (Motion::Wanted()) {
+        camera = Motion::Begin(header);
+    }
+    if (Upscaler::Active()) {
+        Upscaler::BeginFrame(frame, completed, camera);
+    }
+    const vk::Viewport viewport = SceneViewport();
     const auto begin = [&](vk::RenderPass pass, vk::Framebuffer framebuffer,
                            std::span<const vk::ClearValue> clear) {
         cmd.beginRenderPass(
@@ -3388,8 +3503,29 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     if (gain_valid) {
         RecordGain(cmd, packet);
     }
+    if (Motion::Wanted()) {
+        // The depth as the last pass over the scene left it, for the motion and its readers.
+        const vk::ImageMemoryBarrier read{
+            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+            .oldLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+            .newLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
+            .image = depth.image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
+        };
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                                vk::PipelineStageFlagBits::eLateFragmentTests,
+                            vk::PipelineStageFlagBits::eFragmentShader |
+                                vk::PipelineStageFlagBits::eComputeShader,
+                            {}, {}, {}, read, dl);
+        Motion::Record(cmd, slot_index, packet, ring.buffer, Upscaler::Jitter());
+    }
+    if (Upscaler::Active()) {
+        Upscaler::Record(cmd);
+    }
     if (finished_target.image) {
-        RecordFiltered(cmd, screen_framebuffer, picture.extent, scale, scale_set);
+        RecordFiltered(cmd, screen_framebuffer, picture.extent, scale,
+                       Upscaler::Active() ? upscaled_set : scale_set);
     }
     if (header.capture != 0 && held_frame.extent == picture.extent) {
         CopyHeldFrame(cmd);
@@ -3647,8 +3783,9 @@ void Thread::RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index) {
     screenshot_slot = slot_index;
 }
 
-// The screen's target into the window, encoded as sRGB, or as HDR10 with the scene's gain.
-void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
+// The screen's target into the window, encoded as sRGB, or as HDR10 with the scene's gain; or the
+// generated frame's picture, which only an SDR window shows.
+void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated) {
     const auto& dl = d.dispatch;
     const vk::Extent2D extent = swapchain->Extent();
     cmd.beginRenderPass(
@@ -3680,8 +3817,8 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
         cmd.pushConstants(present_hdr_layout, vk::ShaderStageFlagBits::eFragment, 0,
                           sizeof(constants), &constants, dl);
     } else {
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, present_set, {},
-                               dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0,
+                               generated ? generated_set : present_set, {}, dl);
     }
     cmd.draw(3, 1, 0, 0, dl);
     ImGuiRelay::Record(cmd, extent);
@@ -3739,7 +3876,8 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
 void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const vk::Extent2D extent = scene_extent;
-    const bool post = packet.header->post_aa != 0;
+    // A temporal upscaler smooths the edges itself.
+    const bool post = packet.header->post_aa != 0 && (!Upscaler::Active() || Upscaler::Spatial());
     cmd.beginRenderPass(
         {
             .renderPass = post_pass,
@@ -3837,6 +3975,28 @@ void Thread::ReadTimes(u32 slot_index) {
     }
 }
 
+// Presents the frame's image, half a frame after the generated one if there is one. False when the
+// swapchain needs creating.
+bool Thread::Show(const Slot& slot, u32 image, std::optional<u32> generated) {
+    if (!generated) {
+        FrameGeneration::WaitPresents();
+        return swapchain->Present(image);
+    }
+    if (swapchain->Paced()) {
+        FrameGeneration::HandPresents(*swapchain, slot.done, *generated, image);
+        return true;
+    }
+    // The half frame counts from when the GPU has made both, unless FIFO gives each image a refresh
+    // of its own.
+    if (!swapchain->Fifo()) {
+        (void)d.device.waitForFences(slot.done, true, UINT64_MAX, d.dispatch);
+    }
+    const auto shown = std::chrono::steady_clock::now();
+    const bool current = swapchain->Present(*generated);
+    FrameGeneration::WaitHalfFrame(shown);
+    return swapchain->Present(image) && current;
+}
+
 // Draws the packet, or without one shows the last picture again. False when the window took no
 // picture: the packet's slot is still held.
 bool Thread::Frame(const SceneRing::Packet& packet) {
@@ -3876,7 +4036,11 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     const vk::Extent2D extent = swapchain->Extent();
     const auto [width, height] = again ? std::array<u16, 2>{} : packet.header->screen_size;
     if (width != 0 && height != 0 && vk::Extent2D{width, height} != game_extent) {
-        game_extent = scene_extent = vk::Extent2D{width, height};
+        game_extent = output_extent = vk::Extent2D{width, height};
+    }
+    if (!again) {
+        // Another quality, or an upscaler that turned itself off, takes another size.
+        scene_extent = Upscaler::RenderExtent(output_extent);
     }
     const bool resized =
         !present || swapchain->Stale() || size.width != extent.width ||
@@ -3884,13 +4048,14 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         (!again && (depth.extent != scene_extent || screen_target.extent != picture.extent ||
                     window_hdr != static_cast<bool>(gain.image)));
     u32 image = 0;
-    if (size.width == 0 || size.height == 0 || (resized && !Recreate(again))) {
+    if (size.width == 0 || size.height == 0 ||
+        (resized ? !Recreate(again) : swapchain->Outdated() && !Recreate(true))) {
         return false;
     }
-    if (const u32 wanted = Settings::LiveGraphics().anisotropic_filtering;
-        wanted != anisotropy && d.device.waitIdle(dl) == vk::Result::eSuccess) {
-        anisotropy = wanted;
-        Textures::SetAnisotropy(anisotropy);
+    if (const std::pair wanted{Settings::LiveGraphics().anisotropic_filtering, Upscaler::LodBias()};
+        wanted != filtering && WaitIdle() == vk::Result::eSuccess) {
+        filtering = wanted;
+        Textures::SetFiltering(filtering.first, filtering.second);
     }
     // A frame without shadows leaves their maps as they are, unless the player turned shadows off.
     const bool keeps = again || (packet.header->cascades == 0 &&
@@ -3898,41 +4063,65 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     if (const u32 sides = keeps && shadow_map.image
                               ? shadow_sides
                               : Scene::ShadowSides(packet.header->shadow_size);
-        sides != shadow_sides && d.device.waitIdle(dl) == vk::Result::eSuccess &&
-        !SizeShadows(sides)) {
+        sides != shadow_sides && WaitIdle() == vk::Result::eSuccess && !SizeShadows(sides)) {
         return false;
     }
     // A change of the picture's size leaves the held frame as it is until the next capture: the
     // game captures once, and a menu or a comic shows it for minutes.
     if (!again && packet.header->capture != 0 && held_frame.extent != picture.extent &&
-        d.device.waitIdle(dl) == vk::Result::eSuccess) {
+        WaitIdle() == vk::Result::eSuccess) {
         CreateHeldFrame();
     }
     const auto acquiring = std::chrono::steady_clock::now();
+    // A generated frame takes a second image. The two show in the order they were acquired: AMD's
+    // Windows driver answers a present out of that order with out of date.
+    std::optional<u32> generated;
+    if (u32 first = 0; FrameGeneration::Presents(*swapchain)) {
+        if (!swapchain->Acquire(slot.acquired_generated, first)) {
+            Recreate(true);
+            return false;
+        }
+        generated = first;
+    }
     if (!swapchain->Acquire(slot.acquired, image)) {
+        if (generated) {
+            // Waits for the first image's semaphore, which its next use needs unsignalled.
+            const vk::PipelineStageFlags all = vk::PipelineStageFlagBits::eAllCommands;
+            (void)d.queue.submit(vk::SubmitInfo{.waitSemaphoreCount = 1,
+                                                .pWaitSemaphores = &slot.acquired_generated,
+                                                .pWaitDstStageMask = &all},
+                                 nullptr, dl);
+        }
         Recreate(true);
         return false;
     }
+    FrameGeneration::WaitPresents(slot.done);
     waited += std::chrono::steady_clock::now() - acquiring;
     (void)d.device.resetFences(slot.done, dl);
     frame++;
     if (again) {
         repeats++;
-        RecordAgain(slot.cmd, slot_index, image);
+        RecordAgain(slot.cmd, slot_index, image, generated);
     } else {
-        Record(slot.cmd, slot_index, image, packet);
+        Record(slot.cmd, slot_index, image, generated, packet);
         screen_drawn = true;
     }
-    const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
-    const vk::Semaphore rendered = swapchain->Rendered(image);
+    // The second of each is the generated frame's, if there is one.
+    const u32 images = generated ? 2 : 1;
+    const std::array<vk::PipelineStageFlags, 2> wait_stages{
+        vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits::eColorAttachmentOutput};
+    const std::array acquired{slot.acquired, slot.acquired_generated};
+    const std::array rendered{swapchain->Rendered(image),
+                              swapchain->Rendered(generated.value_or(image))};
     const vk::SubmitInfo submit{
-        .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &slot.acquired,
-        .pWaitDstStageMask = &wait_stage,
+        .waitSemaphoreCount = images,
+        .pWaitSemaphores = acquired.data(),
+        .pWaitDstStageMask = wait_stages.data(),
         .commandBufferCount = 1,
         .pCommandBuffers = &slot.cmd,
-        .signalSemaphoreCount = 1,
-        .pSignalSemaphores = &rendered,
+        .signalSemaphoreCount = images,
+        .pSignalSemaphores = rendered.data(),
     };
     if (const vk::Result result = d.queue.submit(submit, slot.done, dl);
         result != vk::Result::eSuccess) {
@@ -3948,7 +4137,12 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     slot.scene = packet.slot;
     slot.frame = frame;
     slot.timed = timestamps && !again;
-    if (!swapchain->Present(image)) {
+    const auto showing = std::chrono::steady_clock::now();
+    const bool shown = Show(slot, image, generated);
+    if (generated) {
+        waited += std::chrono::steady_clock::now() - showing;
+    }
+    if (!shown) {
         Recreate(true);
     }
     if (serial) {

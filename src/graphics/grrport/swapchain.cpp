@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <span>
 
 #include "common/logging/log.h"
@@ -80,11 +81,25 @@ bool Swapchain::Create(u32 width, u32 height) {
         return false;
     }
     const vk::SurfaceFormatKHR surface_format = PickFormat(formats, hdr_wanted);
-    u32 image_count = caps.minImageCount + 1;
+    vsync = Settings::LiveVSync();
+    vk::PresentModeKHR mode = PickMode(modes, vsync);
+    const bool two = two_wanted && surface_format.colorSpace != vk::ColorSpaceKHR::eHdr10St2084EXT;
+    // With VSync each of a frame's two images takes a refresh of its own; Mailbox would drop one
+    // when both land in the same.
+    if (two && vsync != Settings::VSync::Off && mode == vk::PresentModeKHR::eMailbox) {
+        mode = vk::PresentModeKHR::eFifo;
+    }
+    const bool pace = two && d.present_queue && mode != vk::PresentModeKHR::eFifo;
+    // An application may hold as many images at once as the swapchain has beyond the least. Paced,
+    // a frame's two images may wait for their presents while the next frame acquires its two.
+    const u32 spare = pace ? 4 : two ? 2 : 1;
+    u32 image_count = caps.minImageCount + spare;
     if (caps.maxImageCount != 0) {
         image_count = std::min(image_count, caps.maxImageCount);
     }
-    vsync = Settings::LiveVSync();
+    // The present queue's family, where it is another, shares the images.
+    const std::array families{d.queue_family, d.present_family};
+    const bool shared = pace && d.present_family != d.queue_family;
     const vk::SwapchainKHR old = swapchain;
     const vk::SwapchainCreateInfoKHR info{
         .surface = d.surface,
@@ -95,9 +110,12 @@ bool Swapchain::Create(u32 width, u32 height) {
         .imageArrayLayers = 1,
         .imageUsage = vk::ImageUsageFlagBits::eColorAttachment |
                       vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc,
+        .imageSharingMode = shared ? vk::SharingMode::eConcurrent : vk::SharingMode::eExclusive,
+        .queueFamilyIndexCount = shared ? static_cast<u32>(families.size()) : 0u,
+        .pQueueFamilyIndices = shared ? families.data() : nullptr,
         .preTransform = caps.currentTransform,
         .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
-        .presentMode = PickMode(modes, vsync),
+        .presentMode = mode,
         .clipped = true,
         .oldSwapchain = old,
     };
@@ -128,6 +146,10 @@ bool Swapchain::Create(u32 width, u32 height) {
         d.device.setHdrMetadataEXT(swapchain, metadata, dl);
     }
     images = d.device.getSwapchainImagesKHR(swapchain, dl).value;
+    takes_two = two && images.size() >= caps.minImageCount + 2;
+    paced = pace && images.size() >= caps.minImageCount + 4;
+    fifo = mode == vk::PresentModeKHR::eFifo;
+    outdated = false;
     for (const vk::Image image : images) {
         const vk::ImageViewCreateInfo view_info{
             .image = image,
@@ -139,8 +161,8 @@ bool Swapchain::Create(u32 width, u32 height) {
         rendered.push_back(d.device.createSemaphore({}, nullptr, dl).value);
     }
     LOG_INFO(Render_Vulkan, "GRRport: swapchain {}x{}, {} images, {}{}", extent.width,
-             extent.height, images.size(), vk::to_string(info.presentMode), hdr ? ", HDR10" : "");
-    Vblank::SetSynced(info.presentMode != vk::PresentModeKHR::eImmediate);
+             extent.height, images.size(), vk::to_string(mode), hdr ? ", HDR10" : "");
+    Vblank::SetSynced(mode != vk::PresentModeKHR::eImmediate);
     return true;
 }
 
@@ -165,16 +187,37 @@ bool Swapchain::Acquire(vk::Semaphore acquired, u32& index) {
     if (!swapchain) {
         return false;
     }
-    const auto [result, image] =
-        d.device.acquireNextImageKHR(swapchain, UINT64_MAX, acquired, nullptr, d.dispatch);
-    if (result != vk::Result::eSuccess && result != vk::Result::eSuboptimalKHR) {
+    std::unique_lock lock{mutex};
+    // Paced, the image may come only after the other thread's next present, which the wait lets in.
+    vk::ResultValue<u32> next = d.device.acquireNextImageKHR(swapchain, paced ? 0 : UINT64_MAX,
+                                                             acquired, nullptr, d.dispatch);
+    while (paced && (next.result == vk::Result::eNotReady || next.result == vk::Result::eTimeout)) {
+        presented.wait_for(lock, std::chrono::milliseconds{1});
+        next = d.device.acquireNextImageKHR(swapchain, 0, acquired, nullptr, d.dispatch);
+    }
+    if (next.result != vk::Result::eSuccess && next.result != vk::Result::eSuboptimalKHR) {
         return false;
     }
-    index = image;
+    index = next.value;
     return true;
 }
 
 bool Swapchain::Present(u32 index) {
+    std::scoped_lock lock{mutex};
+    return PresentOn(d.queue, index);
+}
+
+void Swapchain::PresentPaced(u32 index) {
+    {
+        std::scoped_lock lock{mutex};
+        if (!PresentOn(d.present_queue, index)) {
+            outdated = true;
+        }
+    }
+    presented.notify_one();
+}
+
+bool Swapchain::PresentOn(vk::Queue queue, u32 index) {
     const vk::PresentInfoKHR info{
         .waitSemaphoreCount = 1,
         .pWaitSemaphores = &rendered[index],
@@ -182,7 +225,7 @@ bool Swapchain::Present(u32 index) {
         .pSwapchains = &swapchain,
         .pImageIndices = &index,
     };
-    const vk::Result result = d.queue.presentKHR(info, d.dispatch);
+    const vk::Result result = queue.presentKHR(info, d.dispatch);
     return result == vk::Result::eSuccess;
 }
 

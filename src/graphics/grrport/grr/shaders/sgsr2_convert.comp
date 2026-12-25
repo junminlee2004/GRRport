@@ -1,0 +1,75 @@
+// SPDX-FileCopyrightText: Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: BSD-3-Clause
+
+// SGSR 2's convert pass (Qualcomm's sgsr/v2/include/glsl_3_pass_cs/sgsr2_convert.comp), over the
+// render size. The depth is 0 at the near plane, as it takes it. The motion runs from this frame to
+// the last with y up, and the pass turns it. No opaque-only scene: the mask is 0.
+
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D InputDepth;
+layout(set = 0, binding = 1) uniform sampler2D InputVelocity;
+layout(set = 0, binding = 2) uniform sampler2D InputColor;
+layout(set = 0, binding = 3, r32ui) uniform writeonly uimage2D YCoCgColor;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D MotionDepthAlphaBuffer;
+
+#include "sgsr2.glsl"
+
+void main() {
+    ivec2 InputPos = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, params.renderSize))) {
+        return;
+    }
+    vec2 gatherCoord = vec2(InputPos) * params.renderSizeRcp;
+
+    // derived from ffx_fsr2_reconstruct_dilated_velocity_and_previous_depth.h
+    // FindNearestDepth
+
+    float NearestZ = texelFetch(InputDepth, NextTexel(InputPos), 0).x;
+    vec4 topleft = textureGather(InputDepth, gatherCoord, 0);
+
+    NearestZ = min(topleft.x, NearestZ);
+    NearestZ = min(topleft.y, NearestZ);
+    NearestZ = min(topleft.z, NearestZ);
+    NearestZ = min(topleft.w, NearestZ);
+
+    vec2 v11 = vec2(params.renderSizeRcp.x, 0.0);
+    vec2 topRight = textureGather(InputDepth, gatherCoord + v11, 0).yz;
+
+    NearestZ = min(topRight.x, NearestZ);
+    NearestZ = min(topRight.y, NearestZ);
+
+    vec2 v13 = vec2(0.0, params.renderSizeRcp.y);
+    vec2 bottomLeft = textureGather(InputDepth, gatherCoord + v13, 0).xy;
+
+    NearestZ = min(bottomLeft.x, NearestZ);
+    NearestZ = min(bottomLeft.y, NearestZ);
+
+    // This frame's place less the last frame's, in clip space with y up.
+    vec2 motion = -texelFetch(InputVelocity, InputPos, 0).xy;
+
+    ////////////compute luma
+    vec3 Colorrgb = texelFetch(InputColor, InputPos, 0).xyz;
+
+    ///simple tonemap
+    Colorrgb /= vec3(max(max(Colorrgb.x, Colorrgb.y), Colorrgb.z) + 1.0);
+
+    vec3 Colorycocg;
+    Colorycocg.x = 0.25 * (Colorrgb.x + 2.0 * Colorrgb.y + Colorrgb.z);
+    Colorycocg.y = clamp(0.5 * Colorrgb.x + 0.5 - 0.5 * Colorrgb.z, 0.0, 1.0);
+    Colorycocg.z = clamp(Colorycocg.x + Colorycocg.y - Colorrgb.x, 0.0, 1.0);
+
+    // now color YCoCG all in the range of [0,1]
+    uint x11 = uint(Colorycocg.x * 2047.5);
+    uint y11 = uint(Colorycocg.y * 2047.5);
+    uint z10 = uint(Colorycocg.z * 1023.5);
+
+    float alpha_mask = 0.0;
+
+    imageStore(YCoCgColor, InputPos, uvec4(((x11 << 21u) | (y11 << 10u)) | z10));
+    imageStore(MotionDepthAlphaBuffer, InputPos, vec4(motion, NearestZ, alpha_mask));
+}

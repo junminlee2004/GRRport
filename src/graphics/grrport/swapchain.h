@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <vector>
 
 #include "graphics/grrport/device.h"
@@ -28,8 +31,40 @@ public:
     /// creating.
     bool Present(u32 index);
 
+    /// The thread of the paced presents: presents as Present does, through the device's present
+    /// queue. Outdated tells when the swapchain needs creating.
+    void PresentPaced(u32 index);
+
     /// The settings' VSync choice changed since Create.
     bool Stale() const;
+
+    /// A paced present did not fit the window: the swapchain needs creating.
+    bool Outdated() const {
+        return outdated;
+    }
+
+    /// If two is true, Create makes room for two images acquired at once, for frame generation; not
+    /// in an HDR10 swapchain, which shows no generated frames.
+    void SetTwoAcquired(bool two) {
+        two_wanted = two;
+    }
+
+    /// Two images can be acquired at once.
+    bool TakesTwo() const {
+        return takes_two;
+    }
+
+    /// Frame generation's presents go through the present queue on a thread of their own, while the
+    /// next frame acquires its images. Not with FIFO: a fast monitor would show a late second image
+    /// one refresh after the first.
+    bool Paced() const {
+        return paced;
+    }
+
+    /// Each present waits for a refresh of its own.
+    bool Fifo() const {
+        return fifo;
+    }
 
     vk::Format Format() const {
         return format;
@@ -53,8 +88,17 @@ public:
 
 private:
     void Destroy();
+    bool PresentOn(vk::Queue queue, u32 index);
 
     const Device& d;
+    // Acquires and presents may come from two threads; a paced present signals presented.
+    std::mutex mutex;
+    std::condition_variable presented;
+    std::atomic<bool> outdated = false;
+    bool two_wanted = false;
+    bool takes_two = false;
+    bool paced = false;
+    bool fifo = false;
     const bool hdr_wanted;
     bool hdr = false;
     Settings::VSync vsync{};

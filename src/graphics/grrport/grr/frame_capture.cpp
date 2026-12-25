@@ -24,6 +24,7 @@
 #include "graphics/grrport/grr/frame_capture.h"
 #include "graphics/grrport/grr/game_work.h"
 #include "graphics/grrport/grr/meshes.h"
+#include "graphics/grrport/grr/motion.h"
 #include "graphics/grrport/grr/particles.h"
 #include "graphics/grrport/grr/renderer.h"
 #include "graphics/grrport/grr/scene.h"
@@ -978,6 +979,8 @@ struct Output {
     // The palettes copied this frame: their address and first row.
     std::array<std::pair<u64, u32>, PaletteCache> palettes{};
     u32 palette_count = 0;
+    // Null when nothing reads the motion.
+    std::vector<Scene::Mover>* movers = nullptr;
 };
 
 struct Bones {
@@ -1060,12 +1063,38 @@ Scene::Draw MakeDraw(const Matrix& world_view_proj, u32 category, u32 texture, B
     };
 }
 
-void AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture,
-             Bones bones = {}, const Extra& extra = {}, PixelConstants pixel = {}) {
+Scene::Draw AddDraw(Output& out, const Matrix& world_view_proj, u32 category, u32 texture,
+                    Bones bones = {}, const Extra& extra = {}, PixelConstants pixel = {}) {
     out.header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw = MakeDraw(world_view_proj, category, texture, bones, extra, pixel);
     std::memcpy(&out.draws[out.header.draws++], &draw, sizeof(draw));
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
+    return draw;
+}
+
+// The item's draw, of one instance that writes depth, for its motion.
+void AddMover(const Output& out, u64 item, const MeshRange& range, const Scene::Draw& draw) {
+    if (out.movers == nullptr) {
+        return;
+    }
+    Scene::Mover& mover = out.movers->emplace_back(Scene::Mover{
+        .world_view_proj = draw.world_view_proj,
+        .index_count = range.index_count,
+        .first_index = range.first_index,
+        .vertex_offset = range.vertex_offset,
+    });
+    if ((draw.category & Scene::DrawContour) != 0) {
+        mover.contour_plane = draw.contour_plane;
+        mover.contour_width = {draw.contour_width, draw.contour_range};
+    }
+    if (draw.bones != Scene::NoBones) {
+        mover.bones = draw.bones;
+        mover.bone_count = draw.bone_count;
+        const u64 rows = Read<u64>(Read<u64>(item + ItemBones)) + Read<s32>(item + ItemBones + 8);
+        for (u32 r = 0; r < 3; r++) {
+            mover.anchor[r] = Read<float>(rows + r * 16 + 12);
+        }
+    }
 }
 
 // Adds command to commands, which the queue's order by category keeps together; false when it
@@ -1845,7 +1874,7 @@ void CaptureSsao(u64 packet, Scene::Header& header) {
     const bool ssao = g_graphics.ambient_occlusion && Read<u8>(global(SsaoOn)) != 0 &&
                       Read<u8>(global(SsaoDepth)) != 0;
     const bool dof = g_graphics.depth_of_field && Read<u8>(global(DofOn)) != 0;
-    if (!ssao && !dof) {
+    if (!ssao && !dof && !Motion::Wanted()) {
         return;
     }
     const Matrix projection = Read<Matrix>(packet + Projection);
@@ -2435,6 +2464,7 @@ bool CaptureEnemy(Output& out, u64 item, u32 category, Scene::CommandRange& comm
     };
     const u32 first_draw = header.draws;
     std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
+    AddMover(out, item, range, draw);
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
     Extend(commands, header.commands);
     WriteCommand(out, range, first_draw);
@@ -2847,6 +2877,7 @@ void Capture(u64 packet, u64 renderer) {
         .cascade_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.caster_commands),
         .bone_rows = slot + layout.bones,
         .pixel_rows = slot + layout.pixels,
+        .movers = Motion::Wanted() ? &SceneRing::NewMovers() : nullptr,
     };
     g_drawn = {};
     g_not_drawn = {};
@@ -3056,8 +3087,9 @@ void Capture(u64 packet, u64 renderer) {
                     extra.flags |= Scene::DrawFixedDepth;
                     extra.fixed_depth = Read<float>(address + FixedDepthConstant);
                 }
-                AddDraw(out, world_view_proj, category, texture, CaptureBones(out, item, range),
-                        extra, pixel);
+                AddMover(out, item, range,
+                         AddDraw(out, world_view_proj, category, texture,
+                                 CaptureBones(out, item, range), extra, pixel));
                 if (const auto character = std::ranges::find(CharacterCategories, category);
                     character != CharacterCategories.end() && extra.fixed_depth != 0.0f) {
                     Scene::CommandRange& split =

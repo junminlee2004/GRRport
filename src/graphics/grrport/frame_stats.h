@@ -7,7 +7,7 @@
 namespace GrrPort::FrameStats {
 
 struct Values {
-    /// Frames per second the renderer gave the window.
+    /// Frames per second the renderer gave the window, without the generated ones.
     double fps = 0.0;
     /// Game frames per second, as the game's own threads finish them.
     double game_fps = 0.0;

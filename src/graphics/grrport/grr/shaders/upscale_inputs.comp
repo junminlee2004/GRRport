@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// Copies the scene's colour, motion and depth into the images DLSS and XeSS read. Reading through
+// the colour's view gives linear light from its sRGB image.
+
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D colour;
+layout(set = 0, binding = 1) uniform sampler2D motion;
+layout(set = 0, binding = 2) uniform sampler2D depth;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D colour_copy;
+layout(set = 0, binding = 4, rg16f) uniform writeonly image2D motion_copy;
+layout(set = 0, binding = 5, r32f) uniform writeonly image2D depth_copy;
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, imageSize(colour_copy)))) {
+        return;
+    }
+    imageStore(colour_copy, pixel, texelFetch(colour, pixel, 0));
+    imageStore(motion_copy, pixel, texelFetch(motion, pixel, 0));
+    imageStore(depth_copy, pixel, texelFetch(depth, pixel, 0));
+}

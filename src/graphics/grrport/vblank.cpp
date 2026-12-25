@@ -27,6 +27,12 @@ void SetSynced(bool synced) {
     g_synced.store(synced, std::memory_order_relaxed);
 }
 
+bool ShowsMoreThan(u32 frame_rate) {
+    const double refresh = g_refresh_rate.load(std::memory_order_relaxed);
+    return !g_synced.load(std::memory_order_relaxed) || refresh <= 0.0 ||
+           refresh > frame_rate * (1.0 + Tolerance);
+}
+
 std::chrono::nanoseconds Period(u32 frame_rate) {
     double rate = frame_rate;
     const double refresh = g_refresh_rate.load(std::memory_order_relaxed);

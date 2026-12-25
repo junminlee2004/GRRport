@@ -67,15 +67,51 @@ constexpr std::pair<Quality, std::string_view> QualityNames[] = {
     {Quality::Medium, "medium"}, {Quality::Low, "low"},   {Quality::Off, "off"},
 };
 
-void ReadGraphics(const json& section, Graphics& graphics) {
-    if (const auto shadows = section.find("shadow_quality");
-        shadows != section.end() && shadows->is_string()) {
-        for (const auto& [value, name] : QualityNames) {
-            if (shadows->get<std::string>() == name) {
-                graphics.shadows = value;
-            }
+constexpr std::pair<Upscaler, std::string_view> UpscalerNames[] = {
+    {Upscaler::Off, "off"},   {Upscaler::Fsr3, "fsr3"}, {Upscaler::Fsr4, "fsr4"},
+    {Upscaler::Dlss, "dlss"}, {Upscaler::Xess, "xess"}, {Upscaler::Sgsr2, "sgsr2"},
+    {Upscaler::Fsr1, "fsr1"},
+};
+
+constexpr std::pair<UpscaleQuality, std::string_view> UpscaleQualityNames[] = {
+    {UpscaleQuality::Native, "native"},
+    {UpscaleQuality::Quality, "quality"},
+    {UpscaleQuality::Balanced, "balanced"},
+    {UpscaleQuality::Performance, "performance"},
+    {UpscaleQuality::UltraPerformance, "ultra_performance"},
+};
+
+constexpr std::pair<FrameGeneration, std::string_view> FrameGenerationNames[] = {
+    {FrameGeneration::Off, "off"},
+    {FrameGeneration::Fsr314, "fsr314"},
+    {FrameGeneration::Fsr316, "fsr316"},
+};
+
+// The choice whose name the section holds; a name the table lacks leaves the value.
+template <typename Choice, size_t N>
+void ReadName(const json& section, const char* key,
+              const std::pair<Choice, std::string_view> (&names)[N], Choice& value) {
+    const std::string stored = ReadText(section, key);
+    for (const auto& [choice, name] : names) {
+        if (stored == name) {
+            value = choice;
         }
     }
+}
+
+// The choice's name; one the table lacks gives none, which reads as the default.
+template <typename Choice, size_t N>
+std::string NameOf(const std::pair<Choice, std::string_view> (&names)[N], Choice value) {
+    for (const auto& [choice, name] : names) {
+        if (choice == value) {
+            return std::string(name);
+        }
+    }
+    return {};
+}
+
+void ReadGraphics(const json& section, Graphics& graphics) {
+    ReadName(section, "shadow_quality", QualityNames, graphics.shadows);
     graphics.ambient_occlusion = ReadBool(section, "ambient_occlusion", graphics.ambient_occlusion);
     graphics.depth_of_field = ReadBool(section, "depth_of_field", graphics.depth_of_field);
     graphics.bloom = ReadBool(section, "bloom", graphics.bloom);
@@ -90,6 +126,10 @@ void ReadGraphics(const json& section, Graphics& graphics) {
     choice("detail_distance", DetailLevels, graphics.detail_distance);
     choice("field_of_view", FieldOfViewLevels, graphics.field_of_view);
     choice("screen_shake", ScreenShakeLevels, graphics.screen_shake);
+    ReadName(section, "upscaler", UpscalerNames, graphics.upscaler);
+    ReadName(section, "upscale_quality", UpscaleQualityNames, graphics.upscale_quality);
+    choice("upscale_sharpening", UpscaleSharpeningLevels, graphics.upscale_sharpening);
+    ReadName(section, "frame_generation", FrameGenerationNames, graphics.frame_generation);
 }
 
 void ReadGame(const json& section, Game& game) {
@@ -157,13 +197,7 @@ Values FromJson(const json& root) {
     display.height = ReadU32(section, "height", display.height);
     display.refresh_rate = ReadU32(section, "refresh_rate", display.refresh_rate);
     display.gpu_crash_catcher = ReadBool(section, "gpu_crash_catcher", display.gpu_crash_catcher);
-    if (const auto vsync = section.find("vsync"); vsync != section.end() && vsync->is_string()) {
-        for (const auto& [value, name] : VSyncNames) {
-            if (vsync->get<std::string>() == name) {
-                display.vsync = value;
-            }
-        }
-    }
+    ReadName(section, "vsync", VSyncNames, display.vsync);
     display.hdr = ReadBool(section, "hdr", display.hdr);
     display.hdr_peak_nits = ReadU32(section, "hdr_peak_nits", display.hdr_peak_nits);
     display.hdr_paper_white_nits =
@@ -181,19 +215,7 @@ Values FromJson(const json& root) {
 
 json ToJson(const Values& values) {
     const Display& display = values.display;
-    std::string_view vsync = "triple";
-    for (const auto& [value, name] : VSyncNames) {
-        if (display.vsync == value) {
-            vsync = name;
-        }
-    }
     const Graphics& graphics = values.graphics;
-    std::string_view shadows = "original";
-    for (const auto& [value, name] : QualityNames) {
-        if (graphics.shadows == value) {
-            shadows = name;
-        }
-    }
     const Game& game = values.game;
     json extras = json::object();
     for (const auto& [name, on] : game.extras) {
@@ -208,7 +230,7 @@ json ToJson(const Values& values) {
         {"width", display.width},
         {"height", display.height},
         {"refresh_rate", display.refresh_rate},
-        {"vsync", std::string(vsync)},
+        {"vsync", NameOf(VSyncNames, display.vsync)},
         {"hdr", display.hdr},
         {"hdr_peak_nits", display.hdr_peak_nits},
         {"hdr_paper_white_nits", display.hdr_paper_white_nits},
@@ -220,7 +242,7 @@ json ToJson(const Values& values) {
         {"button_prompts", game.button_prompts},
         {"extras", std::move(extras)},
         {"texture_streaming_mb", values.texture_streaming_mb},
-        {"shadow_quality", std::string(shadows)},
+        {"shadow_quality", NameOf(QualityNames, graphics.shadows)},
         {"ambient_occlusion", graphics.ambient_occlusion},
         {"depth_of_field", graphics.depth_of_field},
         {"bloom", graphics.bloom},
@@ -229,6 +251,10 @@ json ToJson(const Values& values) {
         {"detail_distance", graphics.detail_distance},
         {"field_of_view", graphics.field_of_view},
         {"screen_shake", graphics.screen_shake},
+        {"upscaler", NameOf(UpscalerNames, graphics.upscaler)},
+        {"upscale_quality", NameOf(UpscaleQualityNames, graphics.upscale_quality)},
+        {"upscale_sharpening", graphics.upscale_sharpening},
+        {"frame_generation", NameOf(FrameGenerationNames, graphics.frame_generation)},
         {"proxy_host", values.proxy.host},
         {"proxy_port", values.proxy.port},
         {"proxy_username", values.proxy.username},

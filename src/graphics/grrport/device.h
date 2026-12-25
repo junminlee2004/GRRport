@@ -19,6 +19,10 @@ struct Device {
     vk::Device device;
     vk::Queue queue;
     u32 queue_family = 0;
+    /// With frame generation, a queue of present_family for the presents of a thread of their own,
+    /// or none.
+    vk::Queue present_queue;
+    u32 present_family = 0;
     /// Nanoseconds per timestamp tick, or 0 when the queue has no timestamps.
     double timestamp_period = 0.0;
     /// The device reports the process's memory use and budget (VK_EXT_memory_budget).

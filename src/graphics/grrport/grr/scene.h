@@ -47,6 +47,21 @@ struct Draw {
     std::array<u32, 2> contour_colour;
 };
 inline constexpr u32 NoBones = ~0u;
+/// A draw of one instance that writes depth and may move by itself, kept in the CPU's memory for
+/// the motion the temporal upscalers read (Motion): its matrix, a contour shell's plane and widths,
+/// its bones as Draw's (a count of 0 without), its command's range, and a point of the mesh's space
+/// that tells it from other draws of its mesh, its first bone's.
+struct Mover {
+    std::array<float, 16> world_view_proj;
+    std::array<float, 4> contour_plane{};
+    std::array<float, 2> contour_width{};
+    u32 bones = NoBones;
+    u32 bone_count = 0;
+    u32 index_count;
+    u32 first_index;
+    s32 vertex_offset;
+    std::array<float, 3> anchor{};
+};
 inline constexpr u32 NoConstants = ~0u;
 static_assert(sizeof(Draw) == 128);
 inline constexpr u32 DrawContour = 1u << 31;
@@ -623,7 +638,7 @@ struct Header {
     u32 ssao = 0;
     /// The depth of field (FUN_00650080) runs (the game's 0x19e8338 set): its focus distance
     /// (0x19e833c) and 1 / its range (0x19e8340, 1 below 1). The inverse projection is captured
-    /// when either runs.
+    /// when either runs, or something reads the motion.
     u32 dof = 0;
     float dof_focus = 0.0f;
     float dof_inverse_range = 0.0f;

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include "common/types.h"
 #include "graphics/grrport/grr/scene.h"
 
@@ -30,6 +32,12 @@ bool TakenUp();
 /// Draw thread: a free slot to write this frame's scene into, and its layout, or null. keep: the
 /// frame is one the game captures.
 u8* Begin(Scene::Layout& layout, bool keep);
+
+/// The slot's draws of one instance (Scene::Mover): the render thread's while it draws the slot.
+std::vector<Scene::Mover>& Movers(u32 slot);
+
+/// Draw thread: those of the slot Begin returned, none yet.
+std::vector<Scene::Mover>& NewMovers();
 
 /// Draw thread: the slot Begin returned holds frame's scene, described by header.
 void Publish(u64 frame, const Scene::Header& header);

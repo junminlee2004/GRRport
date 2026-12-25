@@ -22,6 +22,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/field_of_view.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
+    ${CMAKE_CURRENT_LIST_DIR}/frame_generation.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/frame_generation.h
     ${CMAKE_CURRENT_LIST_DIR}/game_work.cpp
     ${CMAKE_CURRENT_LIST_DIR}/game_work.h
     ${CMAKE_CURRENT_LIST_DIR}/hud.cpp
@@ -34,6 +36,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/menu_mouse.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
+    ${CMAKE_CURRENT_LIST_DIR}/motion.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/motion.h
     ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.cpp
     ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.h
     ${CMAKE_CURRENT_LIST_DIR}/particles.cpp
@@ -74,6 +78,10 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/title_comic.h
     ${CMAKE_CURRENT_LIST_DIR}/title_exit.cpp
     ${CMAKE_CURRENT_LIST_DIR}/title_exit.h
+    ${CMAKE_CURRENT_LIST_DIR}/upscale_passes.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/upscale_passes.h
+    ${CMAKE_CURRENT_LIST_DIR}/upscaler.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/upscaler.h
     ${CMAKE_CURRENT_LIST_DIR}/vita_menus.cpp
     ${CMAKE_CURRENT_LIST_DIR}/vita_menus.h)
 
@@ -127,6 +135,7 @@ grr_add_shader(enemy.vert grr_enemy_split_vert GEOMETRY)
 grr_add_shader(enemy.geom grr_enemy_geom)
 grr_add_shader(enemy.frag grr_enemy_frag)
 grr_add_shader(farthest.comp grr_farthest_comp)
+grr_add_shader(frame_generation.comp grr_frame_generation_comp)
 grr_add_shader(fxaa.frag grr_fxaa_frag)
 grr_add_shader(debug.frag grr_debug_frag)
 grr_add_shader(mesh.vert grr_mesh_vert)
@@ -135,6 +144,9 @@ grr_add_shader(mesh.vert grr_mesh_main_vert MAIN)
 grr_add_shader(contour.geom grr_contour_geom)
 grr_add_shader(mesh.frag grr_mesh_frag)
 grr_add_shader(mesh.frag grr_mesh_main_frag MAIN)
+grr_add_shader(motion.vert grr_motion_vert)
+grr_add_shader(motion.frag grr_motion_frag)
+grr_add_shader(motion.frag grr_camera_motion_frag CAMERA)
 grr_add_shader(imgui.vert grr_imgui_vert)
 grr_add_shader(imgui.frag grr_imgui_frag)
 grr_add_shader(imgui.frag grr_imgui_hdr_frag HDR)
@@ -161,6 +173,13 @@ grr_add_shader(solid.vert grr_solid_vert)
 grr_add_shader(solid.vert grr_solid_shadow_vert SHADOW)
 grr_add_shader(shadow.vert grr_shadow_vert)
 grr_add_shader(shadow.frag grr_shadow_frag)
+# The upscalers' passes (upscale_passes.cpp).
+grr_add_shader(sgsr2_activate.comp grr_sgsr2_activate_comp)
+grr_add_shader(sgsr2_convert.comp grr_sgsr2_convert_comp)
+grr_add_shader(sgsr2_upscale.comp grr_sgsr2_upscale_comp)
+grr_add_shader(upscale_easu.comp grr_upscale_easu_comp)
+grr_add_shader(upscale_inputs.comp grr_upscale_inputs_comp)
+grr_add_shader(upscale_sharpen.comp grr_upscale_sharpen_comp)
 # The sky behind the scene at GfxRenderPassSky_vso's depth, 0.9999 in the game's clip space.
 grr_add_shader(composite.vert grr_sky_vert DEPTH=0.00005)
 grr_add_shader(sky.frag grr_sky_frag SKY=0)

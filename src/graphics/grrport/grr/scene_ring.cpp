@@ -33,6 +33,7 @@ struct Slot {
     // Written by the draw thread before the slot is ready, read by the render thread while it is
     // in use.
     Scene::Header header;
+    std::vector<Scene::Mover> movers;
 };
 
 std::array<Slot, Slots> g_slots;
@@ -126,6 +127,16 @@ u8* Begin(Scene::Layout& layout, bool keep) {
     }
     g_skipped.fetch_add(1, std::memory_order_relaxed);
     return nullptr;
+}
+
+std::vector<Scene::Mover>& Movers(u32 slot) {
+    return g_slots[slot].movers;
+}
+
+std::vector<Scene::Mover>& NewMovers() {
+    std::vector<Scene::Mover>& movers = g_slots[g_writing].movers;
+    movers.clear();
+    return movers;
 }
 
 void Publish(u64 frame, const Scene::Header& header) {

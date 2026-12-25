@@ -96,8 +96,8 @@ u32 FindPicture(u32 serial);
 bool Create(const Device& device, Memory& memory, u32 slots);
 
 /// Render thread, with the GPU idle: gives the scene's samplers at most samples samples of
-/// anisotropic filtering, none for 0.
-void SetAnisotropy(u32 samples);
+/// anisotropic filtering, none for 0, and adds lod_bias to the mip level.
+void SetFiltering(u32 samples, float lod_bias);
 
 /// Render thread, before the frame's draws, outside a render pass: frees the images of the
 /// textures the game freed once frames up to completed no longer sample them, and records into

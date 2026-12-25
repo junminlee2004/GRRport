@@ -9,6 +9,9 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/fault_report.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_stats.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_stats.h
+    ${CMAKE_CURRENT_LIST_DIR}/gpu_features.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/gpu_features.h
+    ${CMAKE_CURRENT_LIST_DIR}/held_space.h
     ${CMAKE_CURRENT_LIST_DIR}/grrport.cpp
     ${CMAKE_CURRENT_LIST_DIR}/grrport.h
     ${CMAKE_CURRENT_LIST_DIR}/hooks.cpp
