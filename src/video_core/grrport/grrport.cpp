@@ -28,6 +28,7 @@
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/grr/tilt.h"
+#include "video_core/grrport/grr/title_exit.h"
 #include "video_core/grrport/grrport.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/window.h"
@@ -226,6 +227,8 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::MenuNotes::Install(module_base, c, StubAreaSize);
     Grr::MouseCamera::Install(module_base, c, StubAreaSize);
     Grr::Shake::Install(module_base, c, StubAreaSize);
+    // It asks for changes to a script, so it comes before the scripts.
+    Grr::TitleExit::Install(module_base, c, StubAreaSize);
     Grr::Scripts::Install(module_base, c, StubAreaSize);
     Grr::FieldOfView::Install(module_base, c, StubAreaSize);
 }

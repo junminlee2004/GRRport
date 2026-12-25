@@ -28,6 +28,10 @@ void Use(int console_language);
 /// text is returned as the table has it, so fmt placeholders stay.
 std::string Text(std::string_view english, std::span<const std::string> values = {});
 
+/// English text in a console language other than the current one, for text inside the game. This
+/// reads the language's table at each call.
+std::string TextIn(int console_language, std::string_view english);
+
 #ifdef _WIN32
 /// The same for UTF-16 text.
 std::wstring Text(std::wstring_view english, std::span<const std::wstring> values = {});

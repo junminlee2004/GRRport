@@ -53,7 +53,11 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/textures.cpp
     ${CMAKE_CURRENT_LIST_DIR}/textures.h
     ${CMAKE_CURRENT_LIST_DIR}/tilt.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/tilt.h)
+    ${CMAKE_CURRENT_LIST_DIR}/tilt.h
+    ${CMAKE_CURRENT_LIST_DIR}/title_comic.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/title_comic.h
+    ${CMAKE_CURRENT_LIST_DIR}/title_exit.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/title_exit.h)
 
 set(GRR_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(GRR_SHADER_DIR ${GRRPORT_SHADER_INCLUDE}/video_core/grrport/grr/shaders)

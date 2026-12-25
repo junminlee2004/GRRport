@@ -54,15 +54,15 @@ std::optional<nlohmann::json> ReadFile(int console_language) {
 
 // Adds a language's strings over those already in the table. A regional form names the language
 // it differs from as its base, whose strings come first.
-// Holds g_mutex.
-void AddStrings(int console_language, int depth) {
+void AddStrings(std::unordered_map<std::string, std::string>& table, int console_language,
+                int depth) {
     const std::optional<nlohmann::json> root = ReadFile(console_language);
     if (!root) {
         return;
     }
     if (const auto base = root->find("base");
         base != root->end() && base->is_number_integer() && depth < 2) {
-        AddStrings(base->get<int>(), depth + 1);
+        AddStrings(table, base->get<int>(), depth + 1);
     }
     const auto strings = root->find("strings");
     if (strings == root->end() || !strings->is_object()) {
@@ -70,7 +70,7 @@ void AddStrings(int console_language, int depth) {
     }
     for (const auto& [english, text] : strings->items()) {
         if (text.is_string()) {
-            g_table.insert_or_assign(english, text.get<std::string>());
+            table.insert_or_assign(english, text.get<std::string>());
         }
     }
 }
@@ -79,7 +79,7 @@ void AddStrings(int console_language, int depth) {
 void Load(int console_language) {
     g_current = console_language;
     g_table.clear();
-    AddStrings(console_language, 0);
+    AddStrings(g_table, console_language, 0);
 }
 
 // Holds g_mutex.
@@ -167,6 +167,13 @@ std::string Text(std::string_view english, std::span<const std::string> values) 
     }
     ReplaceValues(text, values);
     return text;
+}
+
+std::string TextIn(int console_language, std::string_view english) {
+    std::unordered_map<std::string, std::string> table;
+    AddStrings(table, console_language, 0);
+    const auto found = table.find(std::string{english});
+    return found != table.end() ? found->second : std::string{english};
 }
 
 #ifdef _WIN32
