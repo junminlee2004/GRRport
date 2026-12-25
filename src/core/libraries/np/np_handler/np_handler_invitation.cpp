@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <httplib.h>
 #include "common/logging/log.h"
@@ -13,6 +14,7 @@
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/system/systemservice.h"
 #include "imgui/invitation_prompt_layer.h"
+#include "shadnet/proxy_client.h"
 
 namespace Libraries::Np {
 
@@ -99,11 +101,28 @@ bool NpHandler::SendSessionInvitation(s32 user_id, const std::string& session_id
     const std::string path = "/v1/sessions/" + session_id + "/invitations";
     const std::string content_type = "multipart/mixed; boundary=" + boundary;
 
-    httplib::Client cli(base_url);
-    cli.set_connection_timeout(5);
-    cli.set_read_timeout(10);
-    const httplib::Headers headers = {{"Authorization", "Bearer " + token}};
-    const auto res = cli.Post(path.c_str(), headers, body, content_type.c_str());
+    const auto post = [&](auto&& client) {
+        client.set_connection_timeout(5);
+        client.set_read_timeout(10);
+        const httplib::Headers headers = {{"Authorization", "Bearer " + token}};
+        return client.Post(path.c_str(), headers, body, content_type.c_str());
+    };
+    // GRRport: a proxy for online play carries plain HTTP only, and no request goes around it.
+    const bool secure = base_url.starts_with("https://");
+    if (secure && ShadNet::Proxy::On()) {
+        LOG_ERROR(NpHandler, "the proxy carries no HTTPS, so no invitation was sent");
+        return false;
+    }
+    const size_t scheme = base_url.find("://");
+    std::string host = scheme == std::string::npos ? base_url : base_url.substr(scheme + 3);
+    host.resize(std::min(host.size(), host.find('/')));
+    int port = 80;
+    if (const size_t colon = host.rfind(':'); colon != std::string::npos) {
+        port = std::atoi(host.c_str() + colon + 1);
+        host.resize(colon);
+    }
+    const auto res =
+        secure ? post(httplib::Client{base_url}) : post(ShadNet::Proxy::HttpClient{host, port});
     if (!res) {
         LOG_ERROR(NpHandler, "POST {} failed (no response)", path);
         return false;
