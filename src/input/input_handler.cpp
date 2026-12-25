@@ -680,7 +680,8 @@ void ParseInputConfig(const std::string game_id = "") {
             auto inner_deadzone = parseInt(inner_deadzone_str);
             auto outer_deadzone = parseInt(outer_deadzone_str);
 
-            if (!inner_deadzone || !outer_deadzone || *inner_deadzone >= *outer_deadzone) {
+            // An inner value that is not below the outer one turns the stick or trigger off.
+            if (!inner_deadzone || !outer_deadzone) {
                 LOG_WARNING(Input, "Invalid deadzone values at line {}: \"{}\"", lineCount, line);
                 return;
             }
