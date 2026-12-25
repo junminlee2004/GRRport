@@ -30,7 +30,7 @@ MemoryManager::MemoryManager() {
     RefreshVmaBounds();
 
     // Pre-initialize direct backing
-    auto total_size = ORBIS_KERNEL_TOTAL_MEM_DEV_PRO;
+    auto total_size = ORBIS_KERNEL_TOTAL_MEM;
     s32 extra_dmem = EmulatorSettings.GetExtraDmemInMBytes();
     if (extra_dmem != 0) {
         total_size += extra_dmem * 1_MB;
@@ -57,11 +57,8 @@ MemoryManager::~MemoryManager() = default;
 void MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1,
                                        bool use_extended_mem2) {
     // Calculate actual direct and flexible memory sizes
-    const bool is_neo = ::Libraries::Kernel::sceKernelIsNeoMode();
-    auto total_size = is_neo ? ORBIS_KERNEL_TOTAL_MEM_PRO : ORBIS_KERNEL_TOTAL_MEM;
-    if (EmulatorSettings.IsDevKit()) {
-        total_size = is_neo ? ORBIS_KERNEL_TOTAL_MEM_DEV_PRO : ORBIS_KERNEL_TOTAL_MEM_DEV;
-    }
+    // The game has no PS4 Pro mode: a normal PS4's memory is all it can use.
+    auto total_size = ORBIS_KERNEL_TOTAL_MEM;
     s32 extra_dmem = EmulatorSettings.GetExtraDmemInMBytes();
     if (extra_dmem != 0) {
         LOG_WARNING(Kernel_Vmm,
@@ -77,10 +74,7 @@ void MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1
         total_size += extra_fmem * 1_MB;
         flexible_size += extra_fmem * 1_MB;
     }
-    if (!use_extended_mem1 && is_neo) {
-        total_size -= 256_MB;
-    }
-    if (!use_extended_mem2 && !is_neo) {
+    if (!use_extended_mem2) {
         total_size -= 128_MB;
     }
 
