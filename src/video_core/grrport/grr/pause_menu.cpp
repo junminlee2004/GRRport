@@ -51,6 +51,9 @@ constexpr std::string_view SettingsCaption = "map_screen_options_controls_";
 // to turn help off", whose keys are known by their hash alone.
 constexpr std::string_view SharedTexts[]{"prompt_cross", "prompt_circle"};
 constexpr u32 SharedHashes[]{0xfd9212fe, 0x778a7a26};
+// Before the name of a button's prompt, for texts of the port's scripts: the game looks some of
+// them up long before the menu shows.
+constexpr std::string_view OfMenu = "menu_";
 // The buttons in the bubbles of the PS Vita menus.
 constexpr std::string_view VitaTexts[]{"prompt_square", "prompt_triangle"};
 
@@ -102,6 +105,14 @@ constexpr u32 HashOf(std::string_view key) {
 }
 
 const u8* FindText(std::string_view key, u32 language) {
+    const bool own_name =
+        key.starts_with(OfMenu) && key.substr(OfMenu.size()).starts_with("prompt_");
+    if (own_name) {
+        key.remove_prefix(OfMenu.size());
+        if (!PromptPacks::HasMenuKeys()) {
+            return Texts::Own(std::string(key).c_str(), language);
+        }
+    }
     if (!PromptPacks::HasMenuKeys() || key.starts_with(SettingsCaption)) {
         return nullptr;
     }
@@ -114,7 +125,7 @@ const u8* FindText(std::string_view key, u32 language) {
     const auto vita = [&] {
         return VitaMenus::Open() && std::ranges::find(VitaTexts, key) != std::end(VitaTexts);
     };
-    if (!of_menu && !(Open() && shared()) && !vita()) {
+    if (!own_name && !of_menu && !(Open() && shared()) && !vita()) {
         return nullptr;
     }
     const u8* const own = Texts::Own(std::string(key).c_str(), language);
