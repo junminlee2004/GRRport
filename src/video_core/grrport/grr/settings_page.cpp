@@ -1523,7 +1523,9 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
             PlaySelect();
             Values values = Settings::Get();
             for (const Row& row : OwnRows()) {
-                row.set(values, row.original);
+                if (row.get(values) != row.original) {
+                    row.set(values, row.original);
+                }
             }
             Settings::Set(values);
         }
@@ -1586,7 +1588,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 bool Notices(u32 buttons) {
-    if (Call<s32>(Place) == PlaceWithoutTitle || !NeedsNotice()) {
+    if (ReturningToTitle() || Call<s32>(Place) == PlaceWithoutTitle || !NeedsNotice()) {
         return false;
     }
     g_leaving = buttons;
