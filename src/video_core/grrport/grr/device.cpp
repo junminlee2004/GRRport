@@ -14,6 +14,7 @@
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
+#include "video_core/grrport/crash_catcher.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/settings.h"
@@ -306,6 +307,7 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     if (d.hdr_metadata) {
         extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     }
+    CrashCatcher::Extend(d, available, extensions, features);
     const vk::DeviceCreateInfo info{
         .pNext = &features,
         .queueCreateInfoCount = 1,

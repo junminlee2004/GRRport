@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 target_sources(grrport PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/crash_catcher.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/crash_catcher.h
     ${CMAKE_CURRENT_LIST_DIR}/device.h
     ${CMAKE_CURRENT_LIST_DIR}/fault_report.cpp
     ${CMAKE_CURRENT_LIST_DIR}/fault_report.h

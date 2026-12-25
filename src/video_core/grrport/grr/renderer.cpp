@@ -19,6 +19,7 @@
 #include "common/thread.h"
 #include "core/debug_state.h"
 #include "core/language/language.h"
+#include "video_core/grrport/crash_catcher.h"
 #include "video_core/grrport/frame_stats.h"
 #include "video_core/grrport/grr/cull.h"
 #include "video_core/grrport/grr/device.h"
@@ -2552,6 +2553,7 @@ bool Thread::Init() {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory allocator for the renderer");
         return false;
     }
+    CrashCatcher::Create(d, *memory);
     max_storage_range = d.gpu.getProperties(dl).limits.maxStorageBufferRange;
     ring = memory->CreateBuffer(SceneRing::Slots * ring_layout.bytes, RingUsage, RingPlacement());
     if (ring.mapped == nullptr) {
@@ -3167,6 +3169,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     }
     const u64 drawn = frame - repeats;
     const u64 done = std::max(completed, repeats) - repeats;
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Uploads);
     Meshes::Upload(cmd, slot_index, drawn, done);
     Textures::Upload(cmd, slot_index, drawn, done,
                      Screen::Queued(header, ring.mapped + packet.offset));
@@ -3184,12 +3187,16 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
         RecordBlank(cmd, slot_index, screen_drawn && scene_drawn && header.screen_held == 0);
     }
     scene_drawn = header.screen_only == 0 || header.screen_held != 0;
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Screen);
     Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
                    picture.extent, gain_valid);
     // ImGui's windows (prompts, notices) over the window.
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Windows);
     ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Present);
     RecordPresent(cmd, image);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::End);
     if (timestamps) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
                            Timestamps * slot_index + 2, dl);
@@ -3211,6 +3218,7 @@ void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image) {
 void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Shadows);
     RecordShadows(cmd, packet);
     if (timestamps) {
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
@@ -3218,6 +3226,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     }
     const vk::Extent2D extent = scene_extent;
     const Constants constants{.matrix = header.clip_to_world, .eye = header.eye};
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Sky);
     if (!sky_cleared) {
         RecordSkyTarget(cmd, packet, constants);
     }
@@ -3245,6 +3254,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     };
     const std::array clear_depth{
         vk::ClearValue{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}}};
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Depth);
     begin(depth_pass, depth_framebuffer, clear_depth);
     const Scene::CommandRange occluder_commands = Within(header, header.occluders);
     if (header.commands != 0) {
@@ -3260,7 +3270,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         DrawIndirect(cmd, solid_commands, {0, header.culled_solids});
     }
     cmd.endRenderPass(dl);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Culling);
     Cull::Record(cmd, slot_index, header, ring.buffer, packet.offset);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Scene);
     // The game's clear colour, alpha 0 as its clear pass writes; no character.
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{
@@ -3337,11 +3349,16 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         }
     }
     cmd.endRenderPass(dl);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Occlusion);
     Ssao::Record(cmd, header, fog_framebuffer);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Overlay);
     RecordOverlay(cmd, packet, constants);
     RecordSkyTarget(cmd, packet, constants);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Bloom);
     RecordBloom(cmd, slot_index, packet);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Composite);
     RecordComposite(cmd, packet);
+    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Late);
     RecordLate(cmd, packet, constants);
     gain_valid = window_hdr && gain.image;
     if (gain_valid) {
@@ -4036,6 +4053,7 @@ void Thread::Run() {
             Report();
         }
     }
+    CrashCatcher::Report(d);
     Window::Fail("The graphics card stopped responding, so the game has to close. Progress since "
                  "the last save is lost.");
 }

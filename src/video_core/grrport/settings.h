@@ -43,6 +43,8 @@ struct Display {
     bool hdr{false};
     u32 hdr_peak_nits{1000};
     u32 hdr_paper_white_nits{200};
+    /// The renderer notes how far the GPU gets, for the log when it stops (CrashCatcher).
+    bool gpu_crash_catcher{false};
 };
 
 /// The choices of Display::hdr_peak_nits and hdr_paper_white_nits.

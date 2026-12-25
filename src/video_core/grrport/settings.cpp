@@ -127,6 +127,7 @@ Values FromJson(const json& root) {
     display.width = ReadU32(section, "width", display.width);
     display.height = ReadU32(section, "height", display.height);
     display.refresh_rate = ReadU32(section, "refresh_rate", display.refresh_rate);
+    display.gpu_crash_catcher = ReadBool(section, "gpu_crash_catcher", display.gpu_crash_catcher);
     if (const auto vsync = section.find("vsync"); vsync != section.end() && vsync->is_string()) {
         for (const auto& [value, name] : VSyncNames) {
             if (vsync->get<std::string>() == name) {
@@ -173,6 +174,7 @@ json ToJson(const Values& values) {
         {"hdr", display.hdr},
         {"hdr_peak_nits", display.hdr_peak_nits},
         {"hdr_paper_white_nits", display.hdr_paper_white_nits},
+        {"gpu_crash_catcher", display.gpu_crash_catcher},
         {"frame_rate", game.frame_rate},
         {"aspect", game.aspect},
         {"render_size", game.render_size},

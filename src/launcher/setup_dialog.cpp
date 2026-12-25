@@ -86,6 +86,7 @@ enum Control : int {
     IdHdrPeak,
     IdHdrWhiteLabel,
     IdHdrWhite,
+    IdCrashCatcher,
     IdFrameRateLabel,
     IdFrameRate,
     IdAspectLabel,
@@ -420,6 +421,8 @@ constexpr std::array HdrRows{
     Row{IdHdrPeakLabel, IdHdrPeak, L"HDR Peak Brightness", 212},
     Row{IdHdrWhiteLabel, IdHdrWhite, L"HDR Paper White", 270},
 };
+
+constexpr int CrashCatcherTop = 413;
 
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
@@ -1402,6 +1405,7 @@ void Show(Dialog& dialog, const Settings::Display& display) {
     Select(Item(dialog, IdHdrPeak), ChoiceOf(Settings::HdrPeakLevels, display.hdr_peak_nits));
     Select(Item(dialog, IdHdrWhite),
            ChoiceOf(Settings::HdrPaperWhiteLevels, display.hdr_paper_white_nits));
+    Check(dialog, IdCrashCatcher, display.gpu_crash_catcher);
     UpdateEnabled(dialog);
 }
 
@@ -1410,6 +1414,7 @@ Settings::Display Read(const Dialog& dialog) {
     Settings::Display display = dialog.values.display;
     display.fullscreen = Checked(dialog, IdFullscreen);
     display.exclusive = Checked(dialog, IdExclusive);
+    display.gpu_crash_catcher = Checked(dialog, IdCrashCatcher);
     const int monitor = Selected(Item(dialog, IdMonitor));
     if (monitor >= 0 && monitor < static_cast<int>(dialog.monitors.size())) {
         const Monitor& chosen = dialog.monitors[monitor];
@@ -1606,6 +1611,10 @@ void Build(HWND window, Dialog& dialog) {
                                          HdrLeft, row.top + HdrListDrop, HdrWidth,
                                          ComboListHeight));
     }
+    page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_BUTTONW,
+                                     L"GPU Crash Catcher", BS_AUTOCHECKBOX | WS_TABSTOP,
+                                     IdCrashCatcher, CheckLeft, CrashCatcherTop, CheckWidth,
+                                     CheckHeight));
     KeepTabOrder(page_order);
 
     const HWND graphics_page = dialog.pages[GraphicsPage];
