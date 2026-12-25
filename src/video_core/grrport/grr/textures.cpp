@@ -2116,8 +2116,10 @@ void Converge(vk::CommandBuffer cmd, u64 frame) {
     changes.clear();
     grows.clear();
     const u32 tick = g_tick.load(std::memory_order_relaxed);
+    u64 held = 0;
     for (u32 handle = 0; handle < g_images.size(); handle++) {
         const Residency& r = g_residency[handle];
+        held += r.current ? g_images[handle].size : 0;
         if (!r.current || !r.streams ||
             g_table.Load(r.serial) != (Entry(r.serial, handle) | ReadyBit)) {
             continue;
@@ -2133,22 +2135,30 @@ void Converge(vk::CommandBuffer cmd, u64 frame) {
     }
     std::ranges::sort(changes, std::ranges::greater{}, &Change::age);
     std::ranges::sort(grows, {}, &Change::age);
-    // What moves of a change, and how many of them the frame takes.
-    const auto take = [](std::vector<Change>& list, u64 room) {
+    // Of the changes the frame takes those that move MovedBytes, the first always, while more says
+    // so of the bytes moved and the next one's.
+    const auto take = [](std::vector<Change>& list, auto more) {
         u64 moved = 0;
         u32 count = 0;
         for (; count < list.size() && count < MovedTextures; count++) {
             const Residency& r = g_residency[list[count].handle];
             const u64 bytes = r.bytes_from[std::min(list[count].first, r.first)];
-            if ((count != 0 && moved + bytes > MovedBytes) || moved + bytes > room) {
+            if ((count != 0 && moved + bytes > MovedBytes) || !more(moved, bytes)) {
                 break;
             }
             moved += bytes;
         }
         list.resize(count);
     };
-    take(changes, ~u64{0});
-    take(grows, g_limit > g_image_bytes ? g_limit - g_image_bytes : 0);
+    // Those out of use go only as far as the ones in use need the room, the next to come back too.
+    const u64 room = std::max<u64>(
+        RaiseMargin,
+        grows.empty() ? 0 : g_residency[grows.front().handle].bytes_from[grows.front().first]);
+    take(changes, [held, room](u64 moved, u64) { return held + room > g_limit + moved; });
+    // Until the images replaced go, those that come back may take of the spare memory.
+    take(grows, [](u64 moved, u64 bytes) {
+        return g_image_bytes + moved + bytes <= g_limit + LeastSpare;
+    });
     changes.insert(changes.end(), grows.begin(), grows.end());
     RecordChanges(cmd, frame, changes, done);
 }
