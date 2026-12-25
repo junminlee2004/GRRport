@@ -2,6 +2,7 @@
   "name": "Español (Latinoamérica)",
   "base": 3,
   "strings": {
+    "No trophies found.": "No se encontraron trofeos.",
     "Controller": "Control",
     "Mouse && Keyboard": "Mouse && teclado",
     "Online": "En línea",

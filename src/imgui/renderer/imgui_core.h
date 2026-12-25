@@ -22,6 +22,9 @@ void Shutdown();
 
 bool ProcessEvent(SDL_Event* event);
 
+/// While captured, the game reads a neutral pad. Each call needs its release.
+void AcquireGamepadInputCapture();
+void ReleaseGamepadInputCapture();
 bool IsGamepadInputCaptured();
 
 ImGuiID NewFrame();

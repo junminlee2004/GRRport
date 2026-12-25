@@ -45,6 +45,14 @@ namespace ImGui {
 
 namespace Core {
 
+void AcquireGamepadInputCapture() {
+    force_gamepad_input_capture_count.fetch_add(1, std::memory_order_relaxed);
+}
+
+void ReleaseGamepadInputCapture() {
+    force_gamepad_input_capture_count.fetch_sub(1, std::memory_order_relaxed);
+}
+
 bool IsGamepadInputCaptured() {
     return force_gamepad_input_capture_count.load(std::memory_order_relaxed) > 0;
 }

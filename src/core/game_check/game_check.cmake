@@ -7,7 +7,9 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/game_check.cpp
     ${CMAKE_CURRENT_LIST_DIR}/game_check.h
     ${CMAKE_CURRENT_LIST_DIR}/game_patches.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/game_patches.h)
+    ${CMAKE_CURRENT_LIST_DIR}/game_patches.h
+    ${CMAKE_CURRENT_LIST_DIR}/trophy_list.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/trophy_list.h)
 
 # The Gravity Rush Remastered patches, with their on and off flags, are part of the executable,
 # with the Lua code the frame rate fixes add to the game's own scripts.
