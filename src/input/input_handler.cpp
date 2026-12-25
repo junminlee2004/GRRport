@@ -11,6 +11,7 @@
 #include <list>
 #include <map>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -160,6 +161,72 @@ static void SetDamagedConfigAside(const std::filesystem::path& file) {
                 Common::FS::PathToUTF8String(file), error ? ": " + error.message() : "");
 }
 
+// GRRport: gives the game functions that a config made before them has no line for their default
+// keys. A key that something else is on stays with it, and the function's line says unmapped.
+static void AddMissingFunctions(const std::filesystem::path& config_file,
+                                const std::filesystem::path& global_config_file) {
+    std::set<std::string_view> bound;
+    std::set<u32> used_keys;
+    std::string last_line;
+    const auto read = [&](const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        for (std::string line; std::getline(in, line);) {
+            last_line = in.eof() ? line : std::string{};
+            if (line.starts_with("\xEF\xBB\xBF")) {
+                line.erase(0, 3);
+            }
+            line = line.substr(0, line.find('#'));
+            std::erase_if(line, [](unsigned char c) { return std::isspace(c) != 0; });
+            const auto equal = line.find('=');
+            if (equal == std::string::npos) {
+                continue;
+            }
+            // Without the gamepad's number.
+            const std::string output = line.substr(0, std::min(equal, line.find(':')));
+            const std::string input = line.substr(equal + 1);
+            const GameFunctions::Function* const function = GameFunctions::Find(output);
+            if (function != nullptr) {
+                bound.insert(function->name);
+            } else if (!string_to_cbutton_map.contains(output) &&
+                       !string_to_axis_map.contains(output) &&
+                       !string_to_hotkey_map.contains(output)) {
+                continue;
+            }
+            const auto key = string_to_keyboard_key_map.find(input.substr(0, input.find(',')));
+            if (key == string_to_keyboard_key_map.end()) {
+                continue;
+            }
+            if (!input.contains(',')) {
+                used_keys.insert(key->second);
+            }
+            // Older configs have the keys on the pad's buttons.
+            for (const GameFunctions::Function& pressed : GameFunctions::Functions()) {
+                if (pressed.output == output) {
+                    bound.insert(pressed.name);
+                }
+            }
+        }
+    };
+    read(global_config_file);
+    last_line.clear();
+    read(config_file);
+    std::string added;
+    for (const GameFunctions::Function& function : GameFunctions::Functions()) {
+        if (bound.contains(function.name)) {
+            continue;
+        }
+        const auto key = string_to_keyboard_key_map.find(std::string(function.key));
+        const bool free =
+            key != string_to_keyboard_key_map.end() && !used_keys.contains(key->second);
+        added += fmt::format("{} = {}\n", function.name, free ? function.key : "unmapped");
+    }
+    if (!added.empty()) {
+        std::ofstream out(config_file, std::ios::app);
+        // The player's last line may lack its end.
+        out << (last_line.empty() ? "" : "\n") << added;
+    }
+}
+
 std::filesystem::path GetInputConfigFile(const std::string& game_id) {
     // Read configuration file of the game, and if it doesn't exist, generate it from default
     // If that doesn't exist either, generate that from getDefaultConfig() and try again
@@ -231,6 +298,9 @@ std::filesystem::path GetInputConfigFile(const std::string& game_id) {
     // If game-specific config doesn't exist, create it from the default config
     if (!std::filesystem::exists(config_file)) {
         std::filesystem::copy(default_config_file, config_file);
+    }
+    if (game_id != "global") {
+        AddMissingFunctions(config_file, config_dir / "global.ini");
     }
     return config_file;
 }

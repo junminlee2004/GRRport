@@ -21,7 +21,8 @@ using KeyBindings = std::vector<std::string>;
 /// GRRport's default keys.
 KeyBindings DefaultKeyBindings();
 
-/// The keys of the input config's gr2_ lines; the default keys when it has none.
+/// The keys of the input config's gr2_ lines, or of the pad's button for a function without one;
+/// the default keys when it has no gr2_ lines.
 KeyBindings ReadKeyBindings(const std::filesystem::path& file);
 
 /// Writes the keys as the input config's gr2_ lines, in place of its keyboard and mouse lines for

@@ -996,16 +996,29 @@ KeyBindings DefaultKeyBindings() {
 KeyBindings ReadKeyBindings(const std::filesystem::path& file) {
     const auto functions = Game::Functions();
     KeyBindings keys = DefaultKeyBindings();
+    // The keys older configs have on the pad's buttons, for the functions without a line.
+    KeyBindings pad_keys(functions.size());
+    std::vector<bool> has_line(functions.size());
     bool any = false;
     std::ifstream in(file);
     for (std::string line; std::getline(in, line);) {
         const std::string compact = Compact(line);
         const auto equal = compact.find('=');
-        const Game::Function* const function =
-            equal == std::string::npos ? nullptr : Game::Find(compact.substr(0, equal));
-        if (function == nullptr) {
+        if (equal == std::string::npos || equal == 0) {
             continue;
         }
+        const Game::Function* const function = Game::Find(compact.substr(0, equal));
+        if (function == nullptr) {
+            const std::string input = compact.substr(equal + 1);
+            const auto pressed =
+                std::ranges::find(functions, compact.substr(0, equal), &Game::Function::output);
+            if (pressed != functions.end() &&
+                Input::string_to_keyboard_key_map.contains(input.substr(0, input.find(',')))) {
+                pad_keys[pressed - functions.begin()] = input;
+            }
+            continue;
+        }
+        has_line[function - functions.data()] = true;
         if (!any) {
             any = true;
             keys.assign(functions.size(), {});
@@ -1013,6 +1026,11 @@ KeyBindings ReadKeyBindings(const std::filesystem::path& file) {
         std::string& key = keys[function - functions.data()];
         if (key.empty() && compact.substr(equal + 1) != "unmapped") {
             key = compact.substr(equal + 1);
+        }
+    }
+    for (size_t i = 0; i < functions.size(); ++i) {
+        if (!has_line[i] && !pad_keys[i].empty()) {
+            keys[i] = pad_keys[i];
         }
     }
     return keys;
