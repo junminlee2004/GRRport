@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Usa il touchscreen per gli scorrimenti sul touch pad",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Disattiva il controllo della visuale con il mouse. I tocchi e i trascinamenti con il pulsante sinistro diventano scorrimenti sul touch pad, e il cursore resta libero.",
     "Key Bindings...": "Assegnazione tasti...",
+    "Mouse DPI": "DPI del mouse",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Registrati a shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "ID online",
     "Password": "Password",

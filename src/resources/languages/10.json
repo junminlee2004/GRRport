@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "將觸控螢幕操作轉為觸碰板滑動",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "關閉滑鼠攝影機控制。觸控與按住左鍵拖曳會變成觸碰板滑動，游標則可自由移動。",
     "Key Bindings...": "按鍵設定...",
+    "Mouse DPI": "滑鼠 DPI",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "註冊 shadNet：<a href=\"{0}\">{0}</a>",
     "Online ID": "線上 ID",
     "Password": "密碼",

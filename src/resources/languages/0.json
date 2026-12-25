@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "タッチスクリーンの操作をタッチパッドのスワイプにする",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "マウスによるカメラ操作を無効にします。タッチと左ボタンのドラッグがタッチパッドのスワイプになり、カーソルは自由に動かせます。",
     "Key Bindings...": "キー割り当て...",
+    "Mouse DPI": "マウスDPI",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "shadNetのアカウント登録: <a href=\"{0}\">{0}</a>",
     "Online ID": "オンラインID",
     "Password": "パスワード",

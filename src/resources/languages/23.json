@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Převádět dotyky obrazovky na přejetí po dotykovém panelu",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Vypne ovládání kamery myší. Dotyky a tažení levým tlačítkem se změní na přejetí po dotykovém panelu a kurzor zůstane volný.",
     "Key Bindings...": "Přiřazení kláves...",
+    "Mouse DPI": "DPI myši",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Registrace do shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "Online ID",
     "Password": "Heslo",

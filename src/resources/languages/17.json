@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Tela sensível ao toque como deslizes do touch pad",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Desativa o controle da câmera pelo mouse. Toques e arrastos com o botão esquerdo viram deslizes no touch pad, e o cursor fica livre.",
     "Key Bindings...": "Atribuição de teclas...",
+    "Mouse DPI": "DPI do mouse",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Cadastre-se no shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "ID online",
     "Password": "Senha",

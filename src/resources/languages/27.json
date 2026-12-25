@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "หน้าจอสัมผัสเป็นการปัดทัชแพด",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "ปิดการควบคุมกล้องด้วยเมาส์ การแตะและการลากด้วยปุ่มซ้ายจะกลายเป็นการปัดทัชแพด และเคอร์เซอร์จะเป็นอิสระ",
     "Key Bindings...": "การกำหนดปุ่ม...",
+    "Mouse DPI": "DPI ของเมาส์",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "สมัคร shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "Online ID",
     "Password": "รหัสผ่าน",

@@ -10,6 +10,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/types.h"
+#include "core/emulator_settings.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
 #include "input_mouse.h"
@@ -178,6 +179,14 @@ bool IsTouchpadSwipeEnabled() {
     return touchpad_swipe_enabled;
 }
 
+// The mouse's movement since the last call, scaled by the Mouse DPI setting.
+static void GetMouseMovement(float& d_x, float& d_y) {
+    SDL_GetRelativeMouseState(&d_x, &d_y);
+    const float dpi = std::clamp(EmulatorSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi) / 100.0f;
+    d_x *= dpi;
+    d_y *= dpi;
+}
+
 static bool GetMouseJoystickAxes(Axis& axis_x, Axis& axis_y) {
     switch (mouse_joystick_binding) {
     case 1:
@@ -209,7 +218,7 @@ void EmulateJoystick(GameController* controller, u32 interval) {
     }
 
     float d_x = 0, d_y = 0;
-    SDL_GetRelativeMouseState(&d_x, &d_y);
+    GetMouseMovement(d_x, d_y);
     d_x *= mouse_sensitivity * mouse_sensitivity_x;
     d_y *= mouse_sensitivity * mouse_sensitivity_y;
 
@@ -236,7 +245,7 @@ void EmulateJoystick(GameController* controller, u32 interval) {
 constexpr float constant_down_accel[3] = {0.0f, 9.81f, 0.0f};
 void EmulateGyro(GameController* controller, u32 interval) {
     float d_x = 0, d_y = 0;
-    SDL_GetRelativeMouseState(&d_x, &d_y);
+    GetMouseMovement(d_x, d_y);
     controller->UpdateAcceleration(constant_down_accel);
     float gyro_from_mouse[3] = {-d_y / 100, -d_x / 100, 0.0f};
     if (mouse_gyro_roll_mode) {

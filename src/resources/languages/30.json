@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Сенсорний екран як сенсорна панель (проведення пальцем)",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Вимикає керування камерою за допомогою миші. Дотики й перетягування лівою кнопкою миші працюють як проведення по сенсорній панелі, а курсор лишається вільним.",
     "Key Bindings...": "Призначення клавіш...",
+    "Mouse DPI": "DPI миші",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Реєстрація в shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "Мережевий ідентифікатор",
     "Password": "Пароль",

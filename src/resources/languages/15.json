@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Berøringsskjerm som sveip på styreplaten",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Slår av kamerastyring med musen. Berøringer og drag med venstre knapp blir sveip på styreplaten, og pekeren er fri.",
     "Key Bindings...": "Tastebindinger...",
+    "Mouse DPI": "Mus-DPI",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Registrer deg på shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "Online-ID",
     "Password": "Passord",

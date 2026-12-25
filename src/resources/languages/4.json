@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Touchscreen in Touchpad-Streichbewegungen umsetzen",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Schaltet die Kamerasteuerung per Maus aus. Berührungen und Ziehen mit der linken Maustaste werden zu Touchpad-Streichbewegungen, und der Mauszeiger bleibt frei.",
     "Key Bindings...": "Tastenbelegung...",
+    "Mouse DPI": "Maus-DPI",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Bei shadNet registrieren: <a href=\"{0}\">{0}</a>",
     "Online ID": "Online-ID",
     "Password": "Passwort",

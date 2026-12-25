@@ -308,6 +308,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DebugSettings, debug_dump, config_version)
 // The highest gyro deadzone the settings offer, in degrees per second.
 inline constexpr int MaxGyroDeadzone = 20;
 
+// The mouse DPI scales the settings offer, in percent of the mouse's own movement.
+inline constexpr int MinMouseDpi = 25;
+inline constexpr int MaxMouseDpi = 400;
+
 struct InputSettings {
     Setting<int> cursor_state{HideCursorState::Idle}; // specific
     Setting<int> cursor_hide_timeout{5};              // specific
@@ -323,6 +327,8 @@ struct InputSettings {
     // A gyro sensor's rotation slower than this many degrees per second counts as none; 0 turns
     // the deadzone off.
     Setting<int> gyro_deadzone{0}; // specific
+    // Scales every movement of the mouse, in percent.
+    Setting<int> mouse_dpi{100}; // specific
     Setting<bool> use_unified_input_config{true};
     Setting<std::string> default_controller_id{""};
     Setting<bool> background_controller_input{false}; // specific
@@ -341,6 +347,7 @@ struct InputSettings {
             make_override<InputSettings>("gyro_invert_x", &InputSettings::gyro_invert_x),
             make_override<InputSettings>("gyro_invert_roll", &InputSettings::gyro_invert_roll),
             make_override<InputSettings>("gyro_deadzone", &InputSettings::gyro_deadzone),
+            make_override<InputSettings>("mouse_dpi", &InputSettings::mouse_dpi),
             make_override<InputSettings>("background_controller_input",
                                          &InputSettings::background_controller_input),
             make_override<InputSettings>("is_circle_enter", &InputSettings::is_circle_enter),
@@ -350,8 +357,9 @@ struct InputSettings {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(InputSettings, cursor_state, cursor_hide_timeout,
                                    use_special_pad, special_pad_class, motion_controls_enabled,
                                    gyro_swap_yaw_roll, gyro_invert_yaw, gyro_invert_x,
-                                   gyro_invert_roll, gyro_deadzone, use_unified_input_config,
-                                   default_controller_id, background_controller_input,
+                                   gyro_invert_roll, gyro_deadzone, mouse_dpi,
+                                   use_unified_input_config, default_controller_id,
+                                   background_controller_input,
 
                                    is_circle_enter, vibration_enabled)
 // -------------------------------
@@ -649,6 +657,7 @@ public:
     SETTING_FORWARD_BOOL(m_input, GyroInvertX, gyro_invert_x)
     SETTING_FORWARD_BOOL(m_input, GyroInvertRoll, gyro_invert_roll)
     SETTING_FORWARD(m_input, GyroDeadzone, gyro_deadzone)
+    SETTING_FORWARD(m_input, MouseDpi, mouse_dpi)
     SETTING_FORWARD_BOOL(m_input, BackgroundControllerInput, background_controller_input)
     SETTING_FORWARD(m_input, DefaultControllerId, default_controller_id)
     SETTING_FORWARD_BOOL(m_input, UsingSpecialPad, use_special_pad)

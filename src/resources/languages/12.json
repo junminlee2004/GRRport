@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Kosketusnäyttö kosketuslevyn pyyhkäisyinä",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Poistaa hiiren kameraohjauksen käytöstä. Kosketukset ja vasemman painikkeen vedot muuttuvat kosketuslevyn pyyhkäisyiksi, ja osoitin pysyy vapaana.",
     "Key Bindings...": "Näppäinasetukset...",
+    "Mouse DPI": "Hiiren DPI",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Rekisteröidy shadNetiin: <a href=\"{0}\">{0}</a>",
     "Online ID": "Online-tunnus",
     "Password": "Salasana",

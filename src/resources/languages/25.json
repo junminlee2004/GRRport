@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Οθόνη αφής ως σαρώσεις επιφάνειας αφής",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Απενεργοποιεί τον έλεγχο της κάμερας με το ποντίκι. Τα αγγίγματα και τα συρσίματα με το αριστερό κουμπί γίνονται σαρώσεις στην επιφάνεια αφής και ο δείκτης μένει ελεύθερος.",
     "Key Bindings...": "Αντιστοίχιση πλήκτρων...",
+    "Mouse DPI": "DPI ποντικιού",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Εγγραφή στο shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "Online ID",
     "Password": "Κωδικός πρόσβασης",

@@ -158,6 +158,9 @@ enum Control : int {
     IdGyroDeadzone,
     IdTouchSwipe,
     IdTouchSwipeNote,
+    IdMouseDpiLabel,
+    IdMouseDpiValue,
+    IdMouseDpi,
     IdKeyBindings,
     IdExtras,
     IdDefaults,
@@ -299,6 +302,7 @@ using Deadzones = std::array<std::array<int, 2>, Sticks.size()>;
 // The Mouse && Keyboard tab.
 constexpr int TouchSwipeTop = 88;
 constexpr int TouchSwipeNoteTop = 108;
+constexpr int MouseDpiTop = 154;
 constexpr RECT KeyBindingsButton{18, 396, 178, 419};
 
 struct Pad {
@@ -768,12 +772,20 @@ void ShowGyroDeadzone(const Dialog& dialog, int value) {
     SetWindowTextW(Item(dialog, IdGyroDeadzoneValue), DegreesPerSecond(value).c_str());
 }
 
+void ShowMouseDpi(const Dialog& dialog, int value) {
+    SendMessageW(Item(dialog, IdMouseDpi), TBM_SETPOS, TRUE, value);
+    SetWindowTextW(Item(dialog, IdMouseDpiValue), (std::to_wstring(value) + L"%").c_str());
+}
+
 // The number beside a slider follows it.
 void ShowSliderValue(const Dialog& dialog, HWND bar) {
     const LRESULT value = SendMessageW(bar, TBM_GETPOS, 0, 0);
     if (GetDlgCtrlID(bar) == IdVolume) {
         ShowVolumeValue(dialog, value);
         return;
+    }
+    if (GetDlgCtrlID(bar) == IdMouseDpi) {
+        SetWindowTextW(Item(dialog, IdMouseDpiValue), (std::to_wstring(value) + L"%").c_str());
     }
     if (GetDlgCtrlID(bar) == IdGyroDeadzone) {
         SetWindowTextW(Item(dialog, IdGyroDeadzoneValue), DegreesPerSecond(value).c_str());
@@ -851,12 +863,13 @@ void ShowPads(Dialog& dialog) {
 }
 
 // The Controller tab shows config.json's controller settings and the deadzones of the input
-// config the game reads, and the Mouse && Keyboard tab that config's touch pad swipe switch. The
-// gamepads are listed when the tab is shown.
+// config the game reads, and the Mouse && Keyboard tab config.json's mouse DPI and the input
+// config's touch pad swipe switch. The gamepads are listed when the tab is shown.
 void ShowController(Dialog& dialog) {
     for (const Toggle& toggle : Toggles) {
         Check(dialog, toggle.id, (EmulatorSettings.*toggle.get)());
     }
+    ShowMouseDpi(dialog, std::clamp(EmulatorSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi));
     ShowGyroDeadzone(dialog, std::clamp(EmulatorSettings.GetGyroDeadzone(), 0, MaxGyroDeadzone));
     dialog.input_config = Input::GetInputConfigFile(
         EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
@@ -867,15 +880,17 @@ void ShowController(Dialog& dialog) {
     dialog.default_pad = EmulatorSettings.GetDefaultControllerId();
 }
 
-// Saves the check boxes, the gyro deadzone and the default gamepad to config.json and the stick and
-// trigger deadzones and the touch pad swipe switch to the input config. The gamepad picked plays as
-// player 1 in this run.
+// Saves the check boxes, the gyro deadzone, the mouse DPI and the default gamepad to config.json
+// and the stick and trigger deadzones and the touch pad swipe switch to the input config. The
+// gamepad picked plays as player 1 in this run.
 void SaveController(HWND window, const Dialog& dialog) {
     for (const Toggle& toggle : Toggles) {
         (EmulatorSettings.*toggle.set)(Checked(dialog, toggle.id), false);
     }
     EmulatorSettings.SetGyroDeadzone(
         static_cast<int>(SendMessageW(Item(dialog, IdGyroDeadzone), TBM_GETPOS, 0, 0)), false);
+    EmulatorSettings.SetMouseDpi(
+        static_cast<int>(SendMessageW(Item(dialog, IdMouseDpi), TBM_GETPOS, 0, 0)), false);
     EmulatorSettings.SetDefaultControllerId(dialog.default_pad);
     EmulatorSettings.Save();
     const int pad = Selected(Item(dialog, IdActivePad));
@@ -1364,6 +1379,20 @@ void Build(HWND window, Dialog& dialog) {
         L"and the cursor stays free.",
         SS_LEFT, IdTouchSwipeNote,
         {LabelLeft, TouchSwipeNoteTop, ExtrasList.right, TouchSwipeNoteTop + 2 * InfoHeight}));
+    const int dpi_right = ExtrasList.right;
+    mouse_order.push_back(add_mouse(
+        WC_STATICW, L"Mouse DPI", SS_LEFT, IdMouseDpiLabel,
+        {LabelLeft, MouseDpiTop, dpi_right - SliderValueWidth, MouseDpiTop + InfoHeight}));
+    mouse_order.push_back(add_mouse(
+        WC_STATICW, L"", SS_RIGHT, IdMouseDpiValue,
+        {dpi_right - SliderValueWidth, MouseDpiTop, dpi_right, MouseDpiTop + InfoHeight}));
+    const HWND dpi_bar =
+        add_mouse(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, IdMouseDpi,
+                  {LabelLeft - SliderOverhang, MouseDpiTop + SliderTop, dpi_right + SliderOverhang,
+                   MouseDpiTop + SliderTop + SliderHeight});
+    SendMessageW(dpi_bar, TBM_SETRANGE, FALSE, MAKELPARAM(MinMouseDpi, MaxMouseDpi));
+    SendMessageW(dpi_bar, TBM_SETPAGESIZE, 0, 25);
+    mouse_order.push_back(dpi_bar);
     mouse_order.push_back(add_mouse(WC_BUTTONW, L"Key Bindings...", BS_PUSHBUTTON | WS_TABSTOP,
                                     IdKeyBindings, KeyBindingsButton));
     KeepTabOrder(mouse_order);
@@ -1538,6 +1567,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
                 Check(dialog, toggle.id, toggle.fallback);
             }
             ShowGyroDeadzone(dialog, InputSettings{}.gyro_deadzone.value);
+            ShowMouseDpi(dialog, InputSettings{}.mouse_dpi.value);
             ShowDeadzones(dialog, DefaultDeadzones());
             Check(dialog, IdTouchSwipe, false);
             dialog.key_bindings = DefaultKeyBindings();

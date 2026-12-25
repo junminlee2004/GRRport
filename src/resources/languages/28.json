@@ -70,6 +70,7 @@
     "Touchscreen to Touch Pad Swipes": "Màn hình cảm ứng thành vuốt bàn cảm ứng",
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Tắt điều khiển camera bằng chuột. Các lần chạm và kéo bằng nút trái trở thành thao tác vuốt bàn cảm ứng, và con trỏ được tự do.",
     "Key Bindings...": "Gán phím...",
+    "Mouse DPI": "DPI chuột",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Đăng ký shadNet: <a href=\"{0}\">{0}</a>",
     "Online ID": "ID trực tuyến",
     "Password": "Mật khẩu",
