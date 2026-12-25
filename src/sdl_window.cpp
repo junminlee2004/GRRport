@@ -99,7 +99,9 @@ WindowSDL::WindowSDL(Input::GameControllers* controllers_) : controllers{*contro
     // GRRport: the game is played in one window, which the renderer shows when it starts.
     window = GrrPort::Window::Open();
     if (window == nullptr) {
-        UNREACHABLE_MSG("Failed to create window handle: {}", SDL_GetError());
+        GrrPort::Window::Fail("The game could not start its graphics. Update your graphics driver. "
+                              "The log names what is missing.");
+        std::quick_exit(1);
     }
 
     SDL_SetWindowMinimumSize(window, 640, 360);
