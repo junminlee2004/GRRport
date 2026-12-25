@@ -722,15 +722,20 @@ constexpr Hooks::Entry RankingHold{
     0x6493de, 10, {0x4c, 0x8d, 0x35, 0xb7, 0x05, 0xca, 0x01, 0x41, 0xff, 0x06}};
 constexpr u64 RankingHeld = 0x22e999c;
 
+// A step of the scripts' garbage collector for each of their states and frame, in FUN_00528ac0;
+// here in frames with a 60 Hz tick. Their allocations step it too.
+constexpr Hooks::Entry CollectScripts{0x528b9f, 5, {0xe8, 0xdc, 0x25, 0xc3, 0x00}};
+constexpr u64 StepCollector = 0x115b180;
+
 constexpr std::array Sites{
-    ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,   ViewerStep,  ChallengeTime,
-    JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,      MissileTurn, MissileMove,
-    SpinStraight, SpinHoming, SpinThrown,  ShakeStrength, PersonShake,  ObjectShake, BouncePull,
-    SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion, FadeThird,   FadeFourth,
-    GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,     ClawHoming,  SidePush,
-    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,     HeldViewMix, ViewPush,
-    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart,   JointSpeed,  PoseSpeed,
-    MixSpeed,     KatSpeed,   RankingHold, AttackClock};
+    ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,    ViewerStep,  ChallengeTime,
+    JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,       MissileTurn, MissileMove,
+    SpinStraight, SpinHoming, SpinThrown,  ShakeStrength, PersonShake,   ObjectShake, BouncePull,
+    SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion,  FadeThird,   FadeFourth,
+    GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,      ClawHoming,  SidePush,
+    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,      HeldViewMix, ViewPush,
+    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart,    JointSpeed,  PoseSpeed,
+    MixSpeed,     KatSpeed,   RankingHold, AttackClock,   CollectScripts};
 constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -1028,9 +1033,9 @@ void PS4_SYSV_ABI OnMoveCurves(u32, const Hooks::Registers* registers, u64) {
     const u64 curves = read(read(clock + ClockCurveSet, u64{}) + CurveSetData, u64{});
     const u64 targets = read(player + PlayerTargets, u64{});
     bool drives_effect = false;
-    for (u32 i = 0; i < read(curves + CurveCount, u16{}); i++) {
+    for (u32 i = 0; !drives_effect && i < read(curves + CurveCount, u16{}); i++) {
         const u64 object = read(targets + i * TargetBytes + TargetObject, u64{});
-        drives_effect |= std::ranges::find(effects, object) != effects.end();
+        drives_effect = std::ranges::find(effects, object) != effects.end();
     }
     if (!drives_effect) {
         return;
@@ -1647,6 +1652,13 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.vdpps(xmm0, xmm0, xmm0, 0x71);
         c.vsqrtss(xmm0, xmm0, xmm0);
     };
+    replace(CollectScripts, [&] {
+        Xbyak::Label rest;
+        c.cmp(dword[rip + static_cast<const void*>(At(Ticks))], 0);
+        c.je(rest);
+        c.call(At(StepCollector));
+        c.L(rest);
+    });
     replace(FlightSpeed, view_speed);
     replace(SlideSpeed, view_speed);
     replace(SlideStart, [&] {
