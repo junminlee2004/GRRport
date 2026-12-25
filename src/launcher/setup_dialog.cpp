@@ -156,7 +156,10 @@ enum Control : int {
     IdGyroDeadzoneGroup,
     IdGyroDeadzoneValue,
     IdGyroDeadzone,
-    IdTouchSwipe,
+    IdPaddleGroup,
+    IdPaddleLabel,
+    IdPaddle = IdPaddleLabel + 4,
+    IdTouchSwipe = IdPaddle + 4,
     IdTouchSwipeNote,
     IdMouseDpiLabel,
     IdMouseDpiValue,
@@ -293,6 +296,50 @@ constexpr std::array Sticks{
 constexpr RECT GyroDeadzoneGroup{18, 516, 290, 582};
 constexpr int GyroDeadzoneTop = 534;
 
+// The back paddles by the input config's two names each.
+struct Paddle {
+    const wchar_t* text;
+    std::string_view name;
+    std::string_view short_name;
+    int left;
+    int top;
+};
+
+constexpr RECT PaddleGroup{300, 516, 577, 582};
+constexpr int PaddleLabelWidth = 22;
+constexpr int PaddleWidth = 98;
+constexpr std::array Paddles{
+    Paddle{L"L4", "lpaddle_high", "l4", 312, 531},
+    Paddle{L"R4", "rpaddle_high", "r4", 445, 531},
+    Paddle{L"L5", "lpaddle_low", "l5", 312, 556},
+    Paddle{L"R5", "rpaddle_low", "r5", 445, 556},
+};
+static_assert(Paddles.size() == IdPaddle - IdPaddleLabel);
+
+// What a paddle can press: nothing, or a PlayStation button by the input config's name.
+constexpr std::array<std::pair<std::string_view, const wchar_t*>, 17> PaddleButtons{{
+    {"", L"None"},
+    {"cross", L"Cross"},
+    {"circle", L"Circle"},
+    {"square", L"Square"},
+    {"triangle", L"Triangle"},
+    {"l1", L"L1"},
+    {"r1", L"R1"},
+    {"l2", L"L2"},
+    {"r2", L"R2"},
+    {"l3", L"L3"},
+    {"r3", L"R3"},
+    {"options", L"OPTIONS"},
+    {"touchpad_center", L"Touch Pad"},
+    {"pad_up", L"D-pad up"},
+    {"pad_down", L"D-pad down"},
+    {"pad_left", L"D-pad left"},
+    {"pad_right", L"D-pad right"},
+}};
+
+// Each paddle's place in PaddleButtons.
+using PaddleBindings = std::array<int, Paddles.size()>;
+
 // The page scrolls down to it.
 constexpr int ControllerPageBottom = 590;
 
@@ -400,6 +447,7 @@ struct Dialog {
     // values in it.
     std::filesystem::path input_config;
     Deadzones deadzones{};
+    PaddleBindings paddles{};
     bool touch_swipe = false;
     // The keys of the game's functions as the Key Bindings dialog left them, to save on Ok.
     std::optional<KeyBindings> key_bindings;
@@ -706,6 +754,65 @@ std::vector<ConfigLine> DeadzoneLines(const Deadzones& deadzones) {
     return lines;
 }
 
+// The paddle and the button of a line such as "cross=l4", or nothing for any other line.
+std::optional<std::pair<size_t, int>> PaddleLine(std::string_view compact) {
+    const size_t equals = compact.find('=');
+    if (equals == std::string_view::npos || equals == 0) {
+        return std::nullopt;
+    }
+    const std::string_view input = compact.substr(equals + 1);
+    const auto paddle = std::ranges::find_if(Paddles, [&](const Paddle& candidate) {
+        return input == candidate.name || input == candidate.short_name;
+    });
+    const auto button = std::ranges::find(PaddleButtons, compact.substr(0, equals),
+                                          [](const auto& candidate) { return candidate.first; });
+    if (paddle == Paddles.end() || button == PaddleButtons.end()) {
+        return std::nullopt;
+    }
+    return std::pair{static_cast<size_t>(paddle - Paddles.begin()),
+                     static_cast<int>(button - PaddleButtons.begin())};
+}
+
+// A paddle's first line counts.
+PaddleBindings ReadPaddles(const std::filesystem::path& file) {
+    PaddleBindings paddles{};
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);) {
+        const auto bound = PaddleLine(Compact(line));
+        if (bound && paddles[bound->first] == 0) {
+            paddles[bound->first] = bound->second;
+        }
+    }
+    return paddles;
+}
+
+// Puts the paddles' lines at the input config's end, beside the buttons' own lines.
+bool SavePaddles(const std::filesystem::path& file, const PaddleBindings& paddles) {
+    std::vector<std::string> lines;
+    {
+        std::ifstream in(file);
+        if (!in) {
+            return false;
+        }
+        for (std::string line; std::getline(in, line);) {
+            if (!PaddleLine(Compact(line))) {
+                lines.push_back(std::move(line));
+            }
+        }
+    }
+    for (size_t i = 0; i < paddles.size(); ++i) {
+        if (paddles[i] > 0) {
+            lines.push_back(std::string(PaddleButtons[paddles[i]].first) + " = " +
+                            std::string(Paddles[i].name));
+        }
+    }
+    std::ofstream out(file, std::ios::trunc);
+    for (const std::string& line : lines) {
+        out << line << '\n';
+    }
+    return !out.fail();
+}
+
 constexpr std::string_view TouchSwipePrefix = "touchpad_swipe_enabled=";
 
 // Whether the input config turns touch pad swipes on: its last touchpad_swipe_enabled line.
@@ -761,6 +868,20 @@ void ShowVolumeValue(const Dialog& dialog, LRESULT value) {
 void ShowVolume(const Dialog& dialog, int value) {
     SendMessageW(Item(dialog, IdVolume), TBM_SETPOS, TRUE, value);
     ShowVolumeValue(dialog, value);
+}
+
+void ShowPaddles(const Dialog& dialog, const PaddleBindings& paddles) {
+    for (size_t i = 0; i < paddles.size(); ++i) {
+        Select(Item(dialog, IdPaddle + static_cast<int>(i)), paddles[i]);
+    }
+}
+
+PaddleBindings ShownPaddles(const Dialog& dialog) {
+    PaddleBindings paddles{};
+    for (size_t i = 0; i < paddles.size(); ++i) {
+        paddles[i] = std::max(Selected(Item(dialog, IdPaddle + static_cast<int>(i))), 0);
+    }
+    return paddles;
 }
 
 std::wstring DegreesPerSecond(LRESULT value) {
@@ -875,6 +996,8 @@ void ShowController(Dialog& dialog) {
         EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
     dialog.deadzones = ReadDeadzones(dialog.input_config);
     ShowDeadzones(dialog, dialog.deadzones);
+    dialog.paddles = ReadPaddles(dialog.input_config);
+    ShowPaddles(dialog, dialog.paddles);
     dialog.touch_swipe = ReadTouchSwipe(dialog.input_config);
     Check(dialog, IdTouchSwipe, dialog.touch_swipe);
     dialog.default_pad = EmulatorSettings.GetDefaultControllerId();
@@ -907,7 +1030,9 @@ void SaveController(HWND window, const Dialog& dialog) {
         lines.push_back({std::string(TouchSwipePrefix), std::string("touchpad_swipe_enabled = ") +
                                                             (touch_swipe ? "true" : "false")});
     }
-    if (!lines.empty() && !SaveConfigLines(dialog.input_config, lines)) {
+    const PaddleBindings paddles = ShownPaddles(dialog);
+    if ((!lines.empty() && !SaveConfigLines(dialog.input_config, lines)) ||
+        (paddles != dialog.paddles && !SavePaddles(dialog.input_config, paddles))) {
         Tell(window, L"The input config could not be saved.", L"Controller",
              MB_OK | MB_ICONWARNING);
     }
@@ -1360,6 +1485,23 @@ void Build(HWND window, Dialog& dialog) {
              gyro_right + SliderOverhang, GyroDeadzoneTop + SliderTop + SliderHeight});
     SendMessageW(gyro_bar, TBM_SETRANGE, FALSE, MAKELPARAM(0, MaxGyroDeadzone));
     controller_order.push_back(gyro_bar);
+    controller_order.push_back(
+        add(WC_BUTTONW, L"Back Paddles", BS_GROUPBOX, IdPaddleGroup, PaddleGroup));
+    for (size_t i = 0; i < Paddles.size(); ++i) {
+        const Paddle& paddle = Paddles[i];
+        const int id = static_cast<int>(i);
+        const int left = paddle.left + PaddleLabelWidth;
+        controller_order.push_back(add(WC_STATICW, paddle.text, SS_LEFT | SS_CENTERIMAGE,
+                                       IdPaddleLabel + id,
+                                       {paddle.left, paddle.top, left, paddle.top + ComboHeight}));
+        const HWND combo =
+            add(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPaddle + id,
+                {left, paddle.top, left + PaddleWidth, paddle.top + ComboListHeight});
+        for (const auto& [name, text] : PaddleButtons) {
+            AddText(combo, text);
+        }
+        controller_order.push_back(combo);
+    }
     KeepTabOrder(controller_order);
     set_scroll(controller_page, ControllerPageBottom);
 
@@ -1569,6 +1711,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             ShowGyroDeadzone(dialog, InputSettings{}.gyro_deadzone.value);
             ShowMouseDpi(dialog, InputSettings{}.mouse_dpi.value);
             ShowDeadzones(dialog, DefaultDeadzones());
+            ShowPaddles(dialog, {});
             Check(dialog, IdTouchSwipe, false);
             dialog.key_bindings = DefaultKeyBindings();
             ShowLanguage(dialog, GeneralSettings{}.console_language.value);
