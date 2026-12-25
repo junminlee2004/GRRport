@@ -33,6 +33,11 @@ namespace {
 
 // void FUN_0059ea70(): each frame, after the touches are read, gives the open comics the pad.
 constexpr Hooks::Entry UpdateComics{0x59ea70, 6, Hooks::FramePrologue};
+// When each open comic last took a direction. For a third of a second after it, in the game's time,
+// it takes nothing but the buttons that confirm and go back.
+constexpr u64 ComicMoved = 0x22d9d58;
+constexpr u64 ComicBytes = 0xa0;
+constexpr u32 ComicCount = 6;
 // void FUN_005c4340(page): a frame of the page of options that the pause menu opens. Its bubbles
 // Back and Reset have set their bits once they are touched, while no other one is chosen.
 constexpr Hooks::Entry UpdateOptions{0x5c4340, 6, Hooks::FramePrologue};
@@ -289,6 +294,10 @@ std::vector<Target> g_parts;
 std::vector<Target> g_places;
 std::optional<std::array<Slider, SliderCount>> g_sliders;
 Lock g_lock;
+// The bubbles of the pause menu's first page. It asks for them only while a finger is down, which
+// then touches a corner without any for this many frames more.
+std::vector<Target> g_bubbles;
+u32 g_probes = 0;
 // The slider to move, and by how many steps.
 std::optional<std::pair<u32, s32>> g_slide;
 
@@ -423,6 +432,7 @@ const Target* Nearest(const std::vector<Target>& targets, const Target& from) {
 }
 
 // The nearest target in a direction, where one off to the side counts as further away.
+// The few bubbles of the pause menu may be far off to it.
 const Target* Toward(const std::vector<Target>& targets, const Target& from, u32 direction) {
     constexpr float Least = 8.0f;
     const bool vertical = (direction & (ButtonUp | ButtonDown)) != 0;
@@ -435,7 +445,7 @@ const Target* Toward(const std::vector<Target>& targets, const Target& from, u32
         const float along = sign * (vertical ? y : x);
         const float aside = std::abs(vertical ? x : y);
         const float away = along + 2.0f * aside;
-        if (!to.Is(from) && along >= Least && aside <= 3.0f * along &&
+        if (!to.Is(from) && along >= Least && (aside <= 3.0f * along || !g_bubbles.empty()) &&
             (best == nullptr || away < best_away)) {
             best = &to;
             best_away = away;
@@ -459,18 +469,35 @@ std::array<float, 2> Middle(const Target& target) {
     return {std::clamp(x, 4.0f, 955.0f), std::clamp(target.Y(), 4.0f, 535.0f)};
 }
 
-void MoveLock(bool allowed) {
+void MoveLock(bool allowed, bool pause) {
     // The way to the port's settings waits for the release: they would go on with the direction.
     static bool leaves = false;
     // A menu that changes has no targets for a while.
     constexpr u32 Patience = 15;
     // Enough for the game to see the finger down, held and lifted.
     constexpr u32 TapFrames = 4;
-    const std::vector<Target> targets = TakeTargets();
-    const u32 direction = Direction();
+    constexpr u32 ProbeFrames = 4;
+    // The direction that waits for the bubbles.
+    static u32 waits = 0;
+    std::vector<Target> targets = TakeTargets();
+    u32 direction = Direction();
     const u64 pad = Pad();
     const auto [x, y] = Read<std::array<float, 2>>(pad + PadStick);
     g_slide.reset();
+    if (!allowed || !pause || g_sliders) {
+        g_bubbles.clear();
+        g_probes = waits = 0;
+    } else if (!targets.empty()) {
+        g_bubbles = targets;
+        g_probes = 0;
+        direction = direction != 0 ? direction : waits;
+        waits = 0;
+    } else if (!g_bubbles.empty()) {
+        targets = g_bubbles;
+    } else if (direction != 0) {
+        waits = direction;
+        g_probes = ProbeFrames;
+    }
     if (!allowed) {
         leaves = false;
         g_lock.taps = 0;
@@ -547,9 +574,14 @@ void PlaceFinger(bool allowed) {
     const MenuMouse::State& mouse = MenuMouse::Now();
     const bool taps = g_lock.taps != 0;
     g_lock.taps -= taps ? 1 : 0;
-    const bool was_down = std::exchange(down, allowed && (taps || mouse.pressed || mouse.held));
+    const bool clicks = mouse.pressed || mouse.held;
+    const bool probes = g_probes != 0;
+    g_probes -= probes ? 1 : 0;
+    const bool was_down = std::exchange(down, allowed && (taps || clicks || probes));
     if (down) {
-        last = taps ? Middle(g_lock.target) : std::array{mouse.x, mouse.y};
+        last = taps     ? Middle(g_lock.target)
+               : clicks ? std::array{mouse.x, mouse.y}
+                        : std::array{1.0f, 1.0f};
     }
     if (down || was_down) {
         // It is lifted where it was.
@@ -615,12 +647,18 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     if (!open) {
         g_lock = {};
     }
-    MoveLock(free && !SettingsPage::ShowsOwnRows());
+    MoveLock(free && !SettingsPage::ShowsOwnRows(), pause && !select);
     g_sliders.reset();
     PlaceFinger(free && !SettingsPage::ShowsOwnRows());
     FollowMap(select, pause);
     if (!free) {
         return;
+    }
+    // The game's time stands still in the pause menu.
+    if ((Read<u32>(Pad()) & Directions) == 0) {
+        for (u32 i = 0; i < ComicCount; ++i) {
+            Write<u64>(g_base + ComicMoved - Hooks::CodeBase + i * ComicBytes, 0);
+        }
     }
     const u64 pressed = Pressed();
     if (MenuMouse::TakeBack()) {
