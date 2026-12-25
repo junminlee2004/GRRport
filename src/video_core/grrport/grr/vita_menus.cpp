@@ -678,22 +678,6 @@ Texts::Prompt PromptOf(char what, u32 language) {
     }
 }
 
-// Shows what the keys or the pad's buttons do on a page of the select menu, in the empty bar above
-// it. The mouse has no prompts where the pad's show.
-void DrawPrompts(std::string row) {
-    if (HelpOpen()) {
-        return;
-    }
-    if (!PromptPacks::HasMenuKeys()) {
-        std::erase_if(row, [](char what) { return what == PromptDrag || what == PromptScroll; });
-    }
-    // The game draws the bar after its texts. The page's own texts come last, and it takes them
-    // while it is scrolled, here by nothing that shows.
-    Screen::ShowBoxes(0.001f, {}, Screen::Menu::VitaOptions);
-    Texts::Draw(480.0f - Screen::OwnTextShift, 36.0f, 0.75f, {1.0f, 1.0f, 1.0f, 1.0f},
-                std::string(PromptRow) + row);
-}
-
 const u8* FindText(std::string_view key, u32 language) {
     if (key.starts_with(PromptRow)) {
         const u8* const caption = Texts::Own("map_screen_controls_cross", language);
@@ -726,6 +710,33 @@ const u8* FindText(std::string_view key, u32 language) {
     }
     std::ranges::replace(record.text, SquareIcon, PromptPacks::HasMenuKeys() ? MapKeyIcon : R1Icon);
     return Texts::Keep(record);
+}
+
+// Shows what the keys or the pad's buttons do on a page of the select menu, in the empty bar above
+// it. The mouse has no prompts where the pad's show.
+void DrawPrompts(std::string row) {
+    if (HelpOpen()) {
+        return;
+    }
+    if (!PromptPacks::HasMenuKeys()) {
+        std::erase_if(row, [](char what) { return what == PromptDrag || what == PromptScroll; });
+    }
+    // The game draws the bar after its texts. The page's own texts come last, and it takes them
+    // while it is scrolled, here by nothing that shows.
+    Screen::ShowBoxes(0.001f, {}, Screen::Menu::VitaOptions);
+    const std::string key = std::string(PromptRow) + row;
+    const u8* const record = FindText(key, Texts::Shown());
+    if (record == nullptr) {
+        return;
+    }
+    // About how wide it is at size 1. Languages with longer words get a smaller row.
+    float width = 0.0f;
+    for (const char c : Texts::Decode(record).text) {
+        const u8 lead = static_cast<u8>(c);
+        width += (lead & 0xc0) == 0x80 ? 0.0f : lead < 0xe0 ? 12.7f : 24.0f;
+    }
+    Texts::Draw(480.0f - Screen::OwnTextShift, 36.0f, std::min(0.9f, 900.0f / width),
+                {1.0f, 1.0f, 1.0f, 1.0f}, key);
 }
 
 void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
