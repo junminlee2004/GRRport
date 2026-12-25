@@ -244,8 +244,9 @@ struct Retired {
     Buffer buffer;
 };
 
-// The textures the windows sample at once: the font atlas and the prompts' pictures.
-constexpr u32 MaxTextures = 64;
+// The textures the windows sampled and did not end yet: the font atlas, the prompts' pictures, and
+// the trophy list's, one for each of the game's 64 trophies.
+constexpr u32 MaxTextures = 192;
 
 struct Push {
     std::array<float, 2> scale;
