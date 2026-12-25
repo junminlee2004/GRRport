@@ -136,13 +136,24 @@ std::vector<ConfigLine> DeadzoneLines(const Deadzones& deadzones) {
     return lines;
 }
 
+// The place of L2 and R2 together in PaddleButtons.
+constexpr int BothTriggers = static_cast<int>(PaddleButtons.size()) - 1;
+
 PaddleBindings ReadPaddles(const std::filesystem::path& file) {
     PaddleBindings paddles{};
     std::ifstream in(file);
     for (std::string line; std::getline(in, line);) {
         const auto bound = PaddleLine(Compact(line));
-        if (bound && paddles[bound->first] == 0) {
-            paddles[bound->first] = bound->second;
+        if (!bound) {
+            continue;
+        }
+        int& paddle = paddles[bound->first];
+        const std::string_view first = PaddleButtons[paddle];
+        const std::string_view button = PaddleButtons[bound->second];
+        if (paddle == 0) {
+            paddle = bound->second;
+        } else if ((first == "l2" && button == "r2") || (first == "r2" && button == "l2")) {
+            paddle = BothTriggers;
         }
     }
     return paddles;
@@ -162,9 +173,8 @@ bool SavePaddles(const std::filesystem::path& file, const PaddleBindings& paddle
         }
     }
     for (size_t i = 0; i < paddles.size(); ++i) {
-        if (paddles[i] > 0) {
-            lines.push_back(std::string(PaddleButtons[paddles[i]]) + " = " +
-                            std::string(PaddleNames[i].name));
+        for (const std::string& button : KeysOf(PaddleButtons[paddles[i]])) {
+            lines.push_back(button + " = " + std::string(PaddleNames[i].name));
         }
     }
     std::ofstream out(file, std::ios::trunc);
@@ -381,6 +391,15 @@ std::string_view InputOwner(const KeyBindings& keys, const HotkeyInputs& hotkeys
     return {};
 }
 
+HotkeyInputs ResetHotkeys(const KeyBindings& keys, const HotkeyInputs& hotkeys) {
+    constexpr size_t Trophies = Input::TrophyListHotkey;
+    HotkeyInputs reset = DefaultHotkeys();
+    if (InputOwner(keys, reset, hotkeys[Trophies], keys.size() + Trophies).empty()) {
+        reset[Trophies] = hotkeys[Trophies];
+    }
+    return reset;
+}
+
 std::string_view GameButton(const Game::Function& function) {
     if (function.name == "gr2_gravity_slide") {
         return "l2";
@@ -388,6 +407,21 @@ std::string_view GameButton(const Game::Function& function) {
     const auto buttons = Input::PadBindings::GameButtons();
     return std::ranges::find(buttons, function.output) != buttons.end() ? function.output
                                                                         : std::string_view{};
+}
+
+int PaddleChoice(const Game::Function& function) {
+    if (function.name == "gr2_gravity_slide") {
+        return BothTriggers;
+    }
+    const std::string_view button = GameButton(function);
+    return button.empty()
+               ? 0
+               : static_cast<int>(std::ranges::find(PaddleButtons, button) - PaddleButtons.begin());
+}
+
+bool PaddlePresses(int paddle, const Game::Function& function) {
+    return paddle != 0 &&
+           (paddle == PaddleChoice(function) || PaddleButtons[paddle] == GameButton(function));
 }
 
 } // namespace GrrPort::Launcher

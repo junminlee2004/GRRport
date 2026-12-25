@@ -2,32 +2,31 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 #include <windows.h>
 // windows.h first
 #include <shlwapi.h>
 
+#include <cmrc/cmrc.hpp>
+
 #include "common/logging/log.h"
 #include "core/file_sys/ifile.h"
 #include "launcher/art.h"
+
+CMRC_DECLARE(res);
 
 namespace GrrPort::Launcher {
 
 namespace {
 
 constexpr std::string_view PictureFile = "sce_sys/pic1.png";
+constexpr const char* LogoFile = "src/resources/launcher/logo.png";
 
-// Decodes the game's picture into memory of its own, since GDI+ reads a stream lazily.
-std::unique_ptr<Gdiplus::Bitmap> Decode(const std::filesystem::path& game) {
-    const std::unique_ptr<Core::FileSys::IBackend> files = Core::FileSys::OpenGameBackend(game);
-    const std::optional<std::vector<u8>> file =
-        files != nullptr ? files->ReadFile(PictureFile) : std::nullopt;
-    if (!file) {
-        LOG_ERROR(Frontend, "GRRport: the launcher finds no {} in the game", PictureFile);
-        return nullptr;
-    }
-    IStream* const stream = SHCreateMemStream(file->data(), static_cast<UINT>(file->size()));
+// Decodes a picture into memory of its own, since GDI+ reads a stream lazily.
+std::unique_ptr<Gdiplus::Bitmap> Decode(std::span<const u8> file, std::string_view name) {
+    IStream* const stream = SHCreateMemStream(file.data(), static_cast<UINT>(file.size()));
     if (stream == nullptr) {
         return nullptr;
     }
@@ -44,10 +43,21 @@ std::unique_ptr<Gdiplus::Bitmap> Decode(const std::filesystem::path& game) {
     decoded.reset();
     stream->Release();
     if (copy == nullptr || copy->GetLastStatus() != Gdiplus::Ok) {
-        LOG_ERROR(Frontend, "GRRport: the launcher cannot decode {}", PictureFile);
+        LOG_ERROR(Frontend, "GRRport: the launcher cannot decode {}", name);
         return nullptr;
     }
     return copy;
+}
+
+std::unique_ptr<Gdiplus::Bitmap> DecodeSplash(const std::filesystem::path& game) {
+    const std::unique_ptr<Core::FileSys::IBackend> files = Core::FileSys::OpenGameBackend(game);
+    const std::optional<std::vector<u8>> file =
+        files != nullptr ? files->ReadFile(PictureFile) : std::nullopt;
+    if (!file) {
+        LOG_ERROR(Frontend, "GRRport: the launcher finds no {} in the game", PictureFile);
+        return nullptr;
+    }
+    return Decode(*file, PictureFile);
 }
 
 } // namespace
@@ -59,11 +69,14 @@ Art::Art(const std::filesystem::path& game) {
         token = 0;
         return;
     }
-    splash = Decode(game);
+    splash = DecodeSplash(game);
+    const cmrc::file file = cmrc::res::get_filesystem().open(LogoFile);
+    logo = Decode({reinterpret_cast<const u8*>(file.begin()), file.size()}, LogoFile);
 }
 
 Art::~Art() {
     splash.reset();
+    logo.reset();
     if (token != 0) {
         Gdiplus::GdiplusShutdown(token);
     }
@@ -86,6 +99,32 @@ void Art::DrawSplash(Gdiplus::Graphics& graphics, const Gdiplus::RectF& dest,
     attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
     graphics.DrawImage(splash.get(), dest, part.X, part.Y, part.Width, part.Height,
                        Gdiplus::UnitPixel, &attributes);
+}
+
+float Art::LogoAspect() const {
+    return logo ? static_cast<float>(logo->GetWidth()) / static_cast<float>(logo->GetHeight())
+                : 1.0f;
+}
+
+void Art::DrawLogo(Gdiplus::Graphics& graphics, const Gdiplus::RectF& dest) const {
+    if (logo == nullptr) {
+        return;
+    }
+    Gdiplus::ImageAttributes attributes;
+    attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+    graphics.DrawImage(logo.get(), dest, 0.0f, 0.0f, static_cast<float>(logo->GetWidth()),
+                       static_cast<float>(logo->GetHeight()), Gdiplus::UnitPixel, &attributes);
+}
+
+void Art::FadeCorner(Gdiplus::Graphics& graphics, const Gdiplus::RectF& rect, BYTE opacity) {
+    Gdiplus::GraphicsPath ellipse;
+    ellipse.AddEllipse(rect.X, rect.Y - rect.Height, 2.0f * rect.Width, 2.0f * rect.Height);
+    Gdiplus::PathGradientBrush brush{&ellipse};
+    brush.SetCenterColor({opacity, 0, 0, 0});
+    const Gdiplus::Color clear{0, 0, 0, 0};
+    INT colors = 1;
+    brush.SetSurroundColors(&clear, &colors);
+    graphics.FillRectangle(&brush, rect);
 }
 
 void Art::Fade(Gdiplus::Graphics& graphics, const Gdiplus::RectF& rect, BYTE opacity) {

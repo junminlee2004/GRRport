@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <array>
-#include <string>
-#include <string_view>
 #include <vector>
 #include <QComboBox>
 #include <QDialog>
@@ -13,10 +10,11 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QTimer>
+#include <QWidget>
 
-#include "core/language/language.h"
 #include "launcher/pad_commands.h"
 #include "launcher/pad_test.h"
+#include "launcher/qt/key_bindings.h"
 #include "launcher/qt/pad_test_dialog.h"
 #include "launcher/qt/text.h"
 
@@ -24,26 +22,30 @@ namespace GrrPort::Launcher {
 
 namespace {
 
-// Pixels at 96 DPI in the dialog's client area, as in the Windows launcher.
+// The dialog's layout in pixels at 96 DPI, as in the Windows launcher.
 constexpr int ClientWidth = 560;
-constexpr int ClientHeight = 444;
+constexpr int ClientHeight = 464;
 constexpr QRect PadList{QPoint{10, 10}, QPoint{549, 31}};
-constexpr QRect ViewArea{QPoint{10, 42}, QSize{PadTest::ViewWidth, PadTest::ViewHeight}};
+constexpr QPoint ViewCorner{10, 42};
 constexpr QRect RumbleGroup{QPoint{10, 352}, QPoint{275, 403}};
 constexpr QRect LargeMotorButton{QPoint{22, 372}, QPoint{141, 394}};
 constexpr QRect SmallMotorButton{QPoint{148, 372}, QPoint{263, 394}};
-constexpr QRect HintLine{QPoint{10, 416}, QPoint{466, 430}};
-constexpr QRect OkButton{QPoint{477, 412}, QPoint{549, 433}};
-// Milliseconds between looks at the pad, each of which draws the view.
+constexpr QRect SpeakerGroup{QPoint{284, 352}, QPoint{549, 403}};
+constexpr QRect PlayButton{QPoint{296, 372}, QPoint{437, 394}};
+constexpr QRect StatusLine{QPoint{10, 410}, QPoint{549, 424}};
+constexpr QRect HintLine{QPoint{10, 436}, QPoint{466, 450}};
+constexpr QRect OkButton{QPoint{477, 432}, QPoint{549, 453}};
+// How often the pad is read and the view drawn.
 constexpr int PollMs = 16;
 
-// The pad's own names of PadTest::Inputs.
-constexpr std::array<std::string_view, PadTest::Inputs.size()> InputNames{
-    "Cross",   "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "L3", "R3",
-    "OPTIONS", "SHARE",  "",       "",         "",   "",   "L4", "R4", "L5", "R5"};
-
 QColor ToQt(PadTest::Color color) {
-    return {color.red, color.green, color.blue};
+    return QColor{color.red, color.green, color.blue};
+}
+
+// An area's shapes are drawn with their one-pixel edge inside it.
+QRectF Inside(const PadTest::Area& area) {
+    return QRectF{area.left + 0.5, area.top + 0.5, area.right - area.left - 1.0,
+                  area.bottom - area.top - 1.0};
 }
 
 class Canvas final : public PadTest::Canvas {
@@ -51,45 +53,35 @@ public:
     explicit Canvas(QPainter& painter_) : painter{painter_} {}
 
     void Box(const PadTest::Area& area, PadTest::Color fill, PadTest::Color edge) override {
-        Take(fill, edge);
+        painter.setPen(ToQt(edge));
+        painter.setBrush(ToQt(fill));
         painter.drawRect(Inside(area));
     }
 
     void Ellipse(const PadTest::Area& area, PadTest::Color fill, PadTest::Color edge) override {
-        Take(fill, edge);
+        painter.setPen(ToQt(edge));
+        painter.setBrush(ToQt(fill));
         painter.drawEllipse(Inside(area));
     }
 
     void Text(const PadTest::Area& area, const std::string& text, PadTest::Color color,
               bool centered) override {
         painter.setPen(ToQt(color));
-        painter.drawText(QRect{area.left, area.top, area.right - area.left, area.bottom - area.top},
-                         (centered ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter |
-                             Qt::TextSingleLine,
-                         QString::fromStdString(text));
+        painter.drawText(
+            QRect{QPoint{area.left, area.top}, QPoint{area.right - 1, area.bottom - 1}},
+            (centered ? Qt::AlignHCenter : Qt::AlignLeft) | Qt::AlignVCenter,
+            QString::fromStdString(text));
     }
 
 private:
-    void Take(PadTest::Color fill, PadTest::Color edge) {
-        painter.setBrush(ToQt(fill));
-        painter.setPen(QPen{ToQt(edge), 1.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin});
-    }
-
-    // An area's shapes are drawn with their one-pixel edge inside it.
-    static QRectF Inside(const PadTest::Area& area) {
-        return {area.left + 0.5, area.top + 0.5, area.right - area.left - 1.0,
-                area.bottom - area.top - 1.0};
-    }
-
     QPainter& painter;
 };
 
+// The pad as the session last read it.
 class View final : public QWidget {
 public:
-    View(QWidget* parent, const PadTest::Session& session_) : QWidget{parent}, session{session_} {
-        std::ranges::transform(InputNames, names.begin(),
-                               [](std::string_view name) { return Language::Text(name); });
-    }
+    View(QWidget* parent, const PadTest::Session& session_, const PadTest::Names& names_)
+        : QWidget{parent}, session{session_}, names{names_} {}
 
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -101,115 +93,121 @@ protected:
 
 private:
     const PadTest::Session& session;
-    PadTest::Names names;
+    const PadTest::Names& names;
 };
-
-struct Tester {
-    PadTest::Session session;
-    // The pads listed, and the one tested: at first the pad asked for, then the one picked.
-    std::vector<PadTest::Pad> pads;
-    SDL_JoystickID tested = 0;
-    QComboBox* list = nullptr;
-    View* view = nullptr;
-    QPushButton* large_motor = nullptr;
-    QPushButton* small_motor = nullptr;
-};
-
-// Lists the pads connected now and tests the one shown: the one tested before while it is
-// connected, else the pad with wanted, else the first.
-void ShowPads(Tester& tester, const std::string& wanted) {
-    tester.pads = tester.session.Pads();
-    tester.list->clear();
-    if (tester.pads.empty()) {
-        tester.list->addItem(Tr("No gamepads detected"));
-    }
-    for (size_t i = 0; i < tester.pads.size(); ++i) {
-        tester.list->addItem(Tr("{0}: {1}", {std::to_string(i + 1), tester.pads[i].name}));
-    }
-    auto pad = std::ranges::find(tester.pads, tester.tested, &PadTest::Pad::id);
-    if (!wanted.empty() || pad == tester.pads.end()) {
-        pad = std::ranges::find(tester.pads, wanted, &PadTest::Pad::guid);
-    }
-    const int shown = pad != tester.pads.end() ? static_cast<int>(pad - tester.pads.begin()) : 0;
-    tester.list->setCurrentIndex(shown);
-    tester.list->setEnabled(!tester.pads.empty());
-    const SDL_JoystickID picked = tester.pads.empty() ? 0 : tester.pads[shown].id;
-    if (picked != tester.tested) {
-        tester.session.Open(picked);
-        tester.tested = picked;
-    }
-}
-
-// Reads the pad, lists the pads again when one comes or goes, and draws the view again.
-void Look(Tester& tester) {
-    tester.session.Update();
-    if (!std::ranges::equal(tester.session.Pads(), tester.pads, {}, &PadTest::Pad::id,
-                            &PadTest::Pad::id)) {
-        ShowPads(tester, {});
-    }
-    const bool rumble = tester.session.CanRumble();
-    tester.large_motor->setEnabled(rumble);
-    tester.small_motor->setEnabled(rumble);
-    tester.view->update();
-}
-
-QPushButton* MakeButton(QDialog& dialog, std::string_view text, const QRect& area) {
-    auto* const button = new QPushButton{Tr(text), &dialog};
-    button->setGeometry(area);
-    return button;
-}
 
 } // namespace
 
-void TestPad(QWidget* owner, const std::string& guid) {
+void TestPad(QWidget* owner, const std::string& guid, std::string_view prompts, u32 backend,
+             const std::string& speaker_device) {
     // The pads move no window while the dialog reads them.
     const PadCommands::Pause pause;
-    Tester tester;
+    PadTest::Session session;
+    PadTest::Names names;
+
     QDialog dialog{owner};
     dialog.setWindowTitle(Tr("Test Controller Input"));
     dialog.setFixedSize(ClientWidth, ClientHeight);
     dialog.setFont(DialogFont());
 
-    tester.list = new QComboBox{&dialog};
-    tester.list->setGeometry(PadList);
-    tester.view = new View{&dialog, tester.session};
-    tester.view->setGeometry(ViewArea);
-    auto* const group = new QGroupBox{Tr("Rumble"), &dialog};
-    group->setGeometry(RumbleGroup);
-    tester.large_motor = MakeButton(dialog, "Large Motor", LargeMotorButton);
-    tester.small_motor = MakeButton(dialog, "Small Motor", SmallMotorButton);
-    auto* const hint = new QLabel{Tr("Hold {0} to close.", {"OPTIONS + SHARE"}), &dialog};
-    hint->setGeometry(HintLine);
+    auto* const list = new QComboBox{&dialog};
+    list->setGeometry(PadList);
+    auto* const view = new View{&dialog, session, names};
+    view->setGeometry(QRect{ViewCorner, QSize{PadTest::ViewWidth, PadTest::ViewHeight}});
+    (new QGroupBox{Tr("Rumble"), &dialog})->setGeometry(RumbleGroup);
+    auto* const large = new QPushButton{Tr("Large Motor"), &dialog};
+    large->setGeometry(LargeMotorButton);
+    large->setAutoDefault(false);
+    auto* const small = new QPushButton{Tr("Small Motor"), &dialog};
+    small->setGeometry(SmallMotorButton);
+    small->setAutoDefault(false);
+    (new QGroupBox{Tr("Speaker"), &dialog})->setGeometry(SpeakerGroup);
+    auto* const play = new QPushButton{Tr("Play Test Sound"), &dialog};
+    play->setGeometry(PlayButton);
+    play->setAutoDefault(false);
+    auto* const status = new QLabel{&dialog};
+    status->setGeometry(StatusLine);
+    status->setTextFormat(Qt::PlainText);
+    auto* const hint = new QLabel{&dialog};
     // A label puts right-to-left text at its right otherwise.
     hint->setAlignment(Qt::AlignLeft | Qt::AlignAbsolute | Qt::AlignTop);
-    QPushButton* const ok = MakeButton(dialog, "OK", OkButton);
+    hint->setGeometry(HintLine);
+    auto* const ok = new QPushButton{Tr("OK"), &dialog};
+    ok->setGeometry(OkButton);
+    ok->setFocus();
     ok->setDefault(true);
 
-    QObject::connect(tester.list, &QComboBox::activated, &dialog, [&tester](int picked) {
-        if (picked >= 0 && picked < static_cast<int>(tester.pads.size()) &&
-            tester.pads[picked].id != tester.tested) {
-            tester.tested = tester.pads[picked].id;
-            tester.session.Open(tester.tested);
-            Look(tester);
+    // The buttons' names, which on Automatic prompts follow the pad tested.
+    const auto name_buttons = [&] {
+        const std::string layout = session.NamesLayout(prompts);
+        for (size_t i = 0; i < names.size(); ++i) {
+            names[i] = CombinationText(PadTest::Inputs[i], true, layout).toStdString();
         }
-    });
-    QObject::connect(tester.large_motor, &QPushButton::clicked, &dialog,
-                     [&tester] { tester.session.Rumble(true); });
-    QObject::connect(tester.small_motor, &QPushButton::clicked, &dialog,
-                     [&tester] { tester.session.Rumble(false); });
-    QObject::connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
+        hint->setText(Tr("Hold {0} to close.",
+                         {CombinationText("options,back", true, layout).toStdString()}));
+    };
 
-    ShowPads(tester, guid);
-    Look(tester);
+    // The pads listed, and the one tested: at first the pad with guid, then the one picked.
+    std::vector<PadTest::Pad> pads;
+    SDL_JoystickID tested = 0;
+    const auto show_pads = [&](const std::string& wanted) {
+        pads = session.Pads();
+        list->clear();
+        if (pads.empty()) {
+            list->addItem(Tr("No gamepads detected"));
+        }
+        for (size_t i = 0; i < pads.size(); ++i) {
+            list->addItem(Tr("{0}: {1}", {std::to_string(i + 1), pads[i].name}));
+        }
+        auto pad = std::ranges::find(pads, tested, &PadTest::Pad::id);
+        if (!wanted.empty() || pad == pads.end()) {
+            pad = std::ranges::find(pads, wanted, &PadTest::Pad::guid);
+        }
+        const int shown = pad != pads.end() ? static_cast<int>(pad - pads.begin()) : 0;
+        list->setCurrentIndex(shown);
+        list->setEnabled(!pads.empty());
+        const SDL_JoystickID picked = pads.empty() ? 0 : pads[shown].id;
+        if (picked != tested) {
+            session.Open(picked);
+            tested = picked;
+        }
+        name_buttons();
+    };
+    const auto look = [&] {
+        session.Update();
+        if (!std::ranges::equal(session.Pads(), pads, {}, &PadTest::Pad::id, &PadTest::Pad::id)) {
+            show_pads({});
+        }
+        large->setEnabled(session.CanRumble());
+        small->setEnabled(session.CanRumble());
+        play->setEnabled(session.Connected());
+        view->update();
+    };
+    show_pads(guid);
+    look();
+
     QTimer timer;
-    QObject::connect(&timer, &QTimer::timeout, &dialog, [&tester, &dialog] {
-        Look(tester);
-        if (tester.session.HeldToClose()) {
+    QObject::connect(&timer, &QTimer::timeout, &dialog, [&] {
+        look();
+        if (session.HeldToClose()) {
             dialog.accept();
         }
     });
+    QObject::connect(list, &QComboBox::activated, &dialog, [&](int picked) {
+        if (picked >= 0 && picked < static_cast<int>(pads.size()) && pads[picked].id != tested) {
+            tested = pads[picked].id;
+            session.Open(tested);
+            name_buttons();
+            look();
+        }
+    });
+    QObject::connect(large, &QPushButton::clicked, &dialog, [&] { session.Rumble(true); });
+    QObject::connect(small, &QPushButton::clicked, &dialog, [&] { session.Rumble(false); });
+    QObject::connect(play, &QPushButton::clicked, &dialog, [&] {
+        status->setText(QString::fromStdString(session.Play(backend, speaker_device)));
+    });
+    QObject::connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
     timer.start(PollMs);
-    ok->setFocus();
     dialog.exec();
 }
 

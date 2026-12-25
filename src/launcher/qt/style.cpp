@@ -6,6 +6,7 @@
 #include <QProxyStyle>
 #include <QStyleFactory>
 #include <QStyleOptionGroupBox>
+#include <QTableView>
 #include <QWidget>
 
 #include "launcher/qt/style.h"
@@ -100,6 +101,10 @@ public:
                        const QWidget* widget) const override {
         if (element == PE_IndicatorCheckBox || element == PE_IndicatorItemViewItemCheck) {
             DrawCheck(*option, *painter);
+            return;
+        }
+        // A table picks whole rows, so the frame round one cell says nothing.
+        if (element == PE_FrameFocusRect && qobject_cast<const QTableView*>(widget)) {
             return;
         }
         QProxyStyle::drawPrimitive(element, option, painter, widget);

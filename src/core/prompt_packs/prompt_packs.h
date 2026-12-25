@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <SDL3/SDL_joystick.h>
 
 #include "common/types.h"
 #include "core/file_sys/ifile.h"
@@ -51,6 +52,9 @@ bool MotionAllowed();
 
 /// Whether the program holds the pack of a button prompt layout.
 bool IsBuiltIn(std::string_view layout);
+
+/// The layout of a connected pad: "playstation" for the game's own prompts.
+std::string_view LayoutOfPad(SDL_JoystickID id);
 
 /// The layout of the pad that plays as player 1, as the Automatic setting picks it: "keyboard"
 /// when no pad is connected, "playstation" for the game's own prompts.

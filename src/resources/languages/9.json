@@ -60,7 +60,6 @@
     "Monitor": "모니터",
     "Monitor Resolution": "모니터 해상도",
     "Refresh Rate": "주사율",
-    "Sound": "사운드",
     "Audio Backend": "오디오 백엔드",
     "Audio Device": "오디오 장치",
     "DS4 Speaker Device": "DS4 스피커 장치",
@@ -347,6 +346,21 @@
     "Map & Menu": "지도 & 메뉴",
     "Switch Tab": "탭 전환",
     "High": "높음",
-    "Max": "최대"
+    "Max": "최대",
+    "Auto ({0}, {1})": "자동({0}, {1})",
+    "Auto ({0} of RAM, {1})": "자동(RAM 중 {0}, {1})",
+    "Keyboard and Mouse": "키보드 및 마우스",
+    "More Settings": "추가 설정",
+    "Controller Sensitivity": "컨트롤러 감도",
+    "Screenshots": "스크린샷",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "마우스로 카메라를 돌립니다. '자동'은 플레이어 1의 컨트롤러를 따르고, 연결된 컨트롤러가 없으면 키보드를 따릅니다.",
+    "Speaker": "스피커",
+    "Play Test Sound": "테스트 사운드 재생",
+    "No sound plays: the DS4 Speaker Device is None.": "소리가 재생되지 않습니다: DS4 스피커 장치가 없음으로 설정되어 있습니다.",
+    "Playing on the controller's speaker.": "컨트롤러 스피커에서 재생 중입니다.",
+    "The sound could not play: {0}": "소리를 재생할 수 없습니다: {0}",
+    "Playing on {0}.": "{0}에서 재생 중입니다.",
+    "Playing on the default audio device, as the game does for this controller.": "게임과 마찬가지로 이 컨트롤러는 기본 오디오 장치에서 재생 중입니다.",
+    "{0} is not on one button.": "{0}은(는) 버튼 하나로 되어 있지 않습니다."
   }
 }

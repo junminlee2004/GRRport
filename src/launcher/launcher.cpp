@@ -105,8 +105,8 @@ std::wstring VersionText() {
     return text;
 }
 
-// The game's picture fills the window from its middle and darkens under the menu, and a grey line
-// edges the window.
+// The game's picture fills the window from its middle and darkens under the menu, but not over the
+// logo it has at the bottom right, and a grey line edges the window.
 HBITMAP ComposeBackground(const Art& art, int width, int height, float scale) {
     return Art::Render(width, height, [&](Gdiplus::Graphics& graphics) {
         const float edge = std::max(1.0f, std::round(scale));
@@ -117,8 +117,10 @@ HBITMAP ComposeBackground(const Art& art, int width, int height, float scale) {
         art.DrawSplash(
             graphics, inner,
             {(art.SplashWidth() - part_width) / 2.0f, 0.0f, part_width, art.SplashHeight()});
-        Art::Fade(graphics,
-                  {inner.X + inner.Width * 0.58f, inner.Y, inner.Width * 0.42f, inner.Height}, 170);
+        Art::FadeCorner(
+            graphics,
+            {inner.X + inner.Width * 0.58f, inner.Y, inner.Width * 0.42f, inner.Height * 0.75f},
+            170);
         const Gdiplus::SolidBrush grey{Gdiplus::Color{255, 100, 100, 100}};
         graphics.FillRectangle(&grey, 0.0f, 0.0f, full_width, edge);
         graphics.FillRectangle(&grey, 0.0f, full_height - edge, full_width, edge);

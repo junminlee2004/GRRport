@@ -59,7 +59,6 @@
     "Monitor": "Màn hình",
     "Monitor Resolution": "Độ phân giải màn hình",
     "Refresh Rate": "Tần số quét",
-    "Sound": "Âm thanh",
     "Audio Backend": "Backend âm thanh",
     "Audio Device": "Thiết bị âm thanh",
     "DS4 Speaker Device": "Loa DS4",
@@ -316,6 +315,21 @@
     "High": "Cao",
     "Max": "Tối đa",
     "Special Attack Camera Sensitivity": "Độ nhạy camera (Tấn công đặc biệt)",
-    "Gravity Slide Camera Sensitivity": "Độ nhạy camera (Gravity Slide)"
+    "Gravity Slide Camera Sensitivity": "Độ nhạy camera (Gravity Slide)",
+    "Auto ({0}, {1})": "Tự động ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "Tự động ({0} RAM, {1})",
+    "Keyboard and Mouse": "Bàn phím và chuột",
+    "More Settings": "Cài đặt khác",
+    "Controller Sensitivity": "Độ nhạy tay cầm",
+    "Screenshots": "Ảnh chụp màn hình",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "Chuột xoay camera. Tự động theo tay cầm của người chơi 1, hoặc bàn phím khi không có tay cầm nào kết nối.",
+    "Speaker": "Loa",
+    "Play Test Sound": "Phát âm thanh thử",
+    "No sound plays: the DS4 Speaker Device is None.": "Không phát âm thanh: Loa DS4 đang đặt là Không có.",
+    "Playing on the controller's speaker.": "Đang phát trên loa của tay cầm.",
+    "The sound could not play: {0}": "Không thể phát âm thanh: {0}",
+    "Playing on {0}.": "Đang phát trên {0}.",
+    "Playing on the default audio device, as the game does for this controller.": "Đang phát trên thiết bị âm thanh mặc định, giống như trò chơi làm với tay cầm này.",
+    "{0} is not on one button.": "{0} không nằm trên một nút."
   }
 }

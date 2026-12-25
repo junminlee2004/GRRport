@@ -4,16 +4,52 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <AL/al.h>
+#include <AL/alc.h>
+#include <SDL3/SDL_audio.h>
+#include <SDL3/SDL_error.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_sensor.h>
 #include <fmt/format.h>
 
+#include "core/emulator_settings.h"
 #include "core/language/language.h"
+#include "core/prompt_packs/prompt_packs.h"
+#include "input/pad_speaker.h"
 #include "input/selected_pad.h"
+#include "launcher/audio_devices.h"
 #include "launcher/pad_test.h"
 
 namespace GrrPort::Launcher::PadTest {
+
+struct DeviceSound {
+    ~DeviceSound() {
+        if (stream != nullptr) {
+            SDL_DestroyAudioStream(stream);
+        }
+        if (context != nullptr) {
+            alcMakeContextCurrent(context);
+            if (source != 0) {
+                alDeleteSources(1, &source);
+            }
+            if (buffer != 0) {
+                alDeleteBuffers(1, &buffer);
+            }
+            alcMakeContextCurrent(nullptr);
+            alcDestroyContext(context);
+        }
+        if (device != nullptr) {
+            alcCloseDevice(device);
+        }
+    }
+
+    SDL_AudioStream* stream = nullptr;
+    ALCdevice* device = nullptr;
+    ALCcontext* context = nullptr;
+    ALuint source = 0;
+    ALuint buffer = 0;
+};
 
 namespace {
 
@@ -70,9 +106,7 @@ constexpr std::array<Source, Inputs.size()> Sources{{
     {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, SDL_GAMEPAD_AXIS_INVALID},
 }};
 
-// The view, laid out as a pad: the triggers and shoulder buttons along the top, SHARE and OPTIONS
-// beside the touch pad, the D-pad on its left and the face buttons on its right, the sticks below
-// it with the back paddles on the sides, then the motion sensors' rows.
+// The view is laid out as a pad, with the motion sensors' rows below it.
 struct Button {
     Part input;
     Area area;
@@ -128,6 +162,7 @@ constexpr Color Faint{120, 120, 120};
 
 constexpr u32 RumbleMs = 1000;
 constexpr auto CloseHold = std::chrono::seconds{1};
+constexpr int SampleRate = 48000;
 
 const Shade& ShadeOf(bool has, bool down) {
     return !has ? Missing : down ? Held : Released;
@@ -189,12 +224,96 @@ void DrawStick(Canvas& canvas, const Area& area, bool has, bool down, float x, f
                    mark, mark);
 }
 
+// The test sound: two rising notes that fade, 0.768 s at 48 kHz. That is a whole number of the pad
+// speaker's ticks of 768 samples, so none of it waits for more.
+std::vector<float> TestSound() {
+    constexpr size_t Length = 36864;
+    constexpr std::array<float, 2> Notes{880.0f, 1320.0f};
+    std::vector<float> sound(Length);
+    for (size_t i = 0; i < Length; ++i) {
+        const size_t note = i * Notes.size() / Length;
+        const float t = static_cast<float>(i - note * Length / Notes.size()) / SampleRate;
+        const float envelope = std::min(t / 0.005f, 1.0f) * std::exp(-10.0f * t);
+        sound[i] = 0.4f * envelope * std::sin(2.0f * std::numbers::pi_v<float> * Notes[note] * t);
+    }
+    return sound;
+}
+
+// Plays sound on SDL's output device of that name, or on the default one when the name is the
+// default's or no device has it, as the game opens its pad speaker port. named tells which.
+std::unique_ptr<DeviceSound> PlayOnSdl(const std::string& device, const std::vector<float>& sound,
+                                       bool& named, std::string& error) {
+    SDL_AudioDeviceID id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    named = false;
+    int count = 0;
+    if (SDL_AudioDeviceID* const ids =
+            device != AudioDevices::Default ? SDL_GetAudioPlaybackDevices(&count) : nullptr) {
+        for (int i = 0; i < count && !named; ++i) {
+            const char* const name = SDL_GetAudioDeviceName(ids[i]);
+            named = name != nullptr && device == name;
+            id = named ? ids[i] : id;
+        }
+        SDL_free(ids);
+    }
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, 1, SampleRate};
+    auto played = std::make_unique<DeviceSound>();
+    played->stream = SDL_OpenAudioDeviceStream(id, &spec, nullptr, nullptr);
+    if (played->stream == nullptr ||
+        !SDL_PutAudioStreamData(played->stream, sound.data(),
+                                static_cast<int>(sound.size() * sizeof(float))) ||
+        !SDL_FlushAudioStream(played->stream) || !SDL_ResumeAudioStreamDevice(played->stream)) {
+        error = SDL_GetError();
+        return nullptr;
+    }
+    return played;
+}
+
+// The same with OpenAL's device names.
+std::unique_ptr<DeviceSound> PlayOnOpenAl(const std::string& device,
+                                          const std::vector<float>& sound, bool& named,
+                                          std::string& error) {
+    auto played = std::make_unique<DeviceSound>();
+    if (device != AudioDevices::Default) {
+        played->device = alcOpenDevice(device.c_str());
+    }
+    named = played->device != nullptr;
+    if (played->device == nullptr) {
+        played->device = alcOpenDevice(nullptr);
+    }
+    if (played->device != nullptr) {
+        played->context = alcCreateContext(played->device, nullptr);
+    }
+    if (played->context == nullptr || !alcMakeContextCurrent(played->context)) {
+        error = alcGetString(played->device, alcGetError(played->device));
+        return nullptr;
+    }
+    std::vector<ALshort> samples(sound.size());
+    std::ranges::transform(sound, samples.begin(), [](float sample) {
+        return static_cast<ALshort>(std::lround(std::clamp(sample, -1.0f, 1.0f) * 32767.0f));
+    });
+    alGenBuffers(1, &played->buffer);
+    alBufferData(played->buffer, AL_FORMAT_MONO16, samples.data(),
+                 static_cast<ALsizei>(samples.size() * sizeof(ALshort)), SampleRate);
+    alGenSources(1, &played->source);
+    alSourcei(played->source, AL_BUFFER, static_cast<ALint>(played->buffer));
+    alSourcePlay(played->source);
+    if (const ALenum fault = alGetError(); fault != AL_NO_ERROR) {
+        error = alGetString(fault);
+        return nullptr;
+    }
+    return played;
+}
+
 } // namespace
 
 Session::Session() : gamepads{SDL_InitSubSystem(SDL_INIT_GAMEPAD)} {}
 
 Session::~Session() {
     Close();
+    sound.reset();
+    if (audio) {
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
+    }
     if (gamepads) {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
@@ -226,6 +345,7 @@ void Session::Open(SDL_JoystickID id) {
             SDL_SetGamepadSensorEnabled(pad, sensor, true);
         }
     }
+    Input::PadSpeaker::Attach(pad);
 }
 
 void Session::Close() {
@@ -233,9 +353,10 @@ void Session::Close() {
         return;
     }
     if (rumble_end) {
-        SDL_RumbleGamepad(pad, 0, 0, 0);
+        Input::PadSpeaker::Rumble(pad, 0, 0, 0);
         rumble_end.reset();
     }
+    Input::PadSpeaker::Detach(pad);
     SDL_CloseGamepad(pad);
     pad = nullptr;
     reading = {};
@@ -304,7 +425,7 @@ void Session::Update() {
 
     const Clock::time_point now = Clock::now();
     if (rumble_end && now >= *rumble_end) {
-        SDL_RumbleGamepad(pad, 0, 0, 0);
+        Input::PadSpeaker::Rumble(pad, 0, 0, 0);
         rumble_end.reset();
     }
     if (!reading.down[Options] || !reading.down[Back]) {
@@ -386,12 +507,57 @@ void Session::Rumble(bool large) {
     if (!Connected()) {
         return;
     }
-    SDL_RumbleGamepad(pad, large ? 0xFFFF : 0, large ? 0 : 0xFFFF, RumbleMs);
+    Input::PadSpeaker::Rumble(pad, large ? 0xFFFF : 0, large ? 0 : 0xFFFF, RumbleMs);
     rumble_end = Clock::now() + std::chrono::milliseconds{RumbleMs};
+}
+
+std::string Session::Play(u32 backend, const std::string& device) {
+    sound.reset();
+    // The game's names for no device and for the default one.
+    if (device == "None") {
+        return Language::Text("No sound plays: the DS4 Speaker Device is None.");
+    }
+    const bool default_device = device.empty() || device == AudioDevices::Default;
+    const std::vector<float> test = TestSound();
+    if (default_device && Connected() && Input::PadSpeaker::Play(pad, test)) {
+        return Language::Text("Playing on the controller's speaker.");
+    }
+    const std::string name = default_device ? std::string{AudioDevices::Default} : device;
+    bool named = false;
+    std::string error;
+    if (backend == AudioBackend::OpenAL) {
+        sound = PlayOnOpenAl(name, test, named, error);
+    } else {
+        audio = audio || SDL_InitSubSystem(SDL_INIT_AUDIO);
+        if (audio) {
+            sound = PlayOnSdl(name, test, named, error);
+        } else {
+            error = SDL_GetError();
+        }
+    }
+    if (!sound) {
+        const std::array values{error};
+        return Language::Text("The sound could not play: {0}", values);
+    }
+    if (named) {
+        const std::array values{device};
+        return Language::Text("Playing on {0}.", values);
+    }
+    return Language::Text("Playing on the default audio device, as the game does for this "
+                          "controller.");
 }
 
 bool Session::HeldToClose() const {
     return held_since && Clock::now() - *held_since >= CloseHold;
+}
+
+std::string Session::NamesLayout(std::string_view prompts) const {
+    if (prompts == "auto") {
+        return std::string(pad != nullptr ? PromptPacks::LayoutOfPad(SDL_GetGamepadID(pad))
+                                          : "playstation");
+    }
+    // The keyboard's prompts leave the pad's buttons with the game's own names.
+    return std::string(prompts == "keyboard" ? "playstation" : prompts);
 }
 
 } // namespace GrrPort::Launcher::PadTest

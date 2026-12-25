@@ -59,7 +59,6 @@
     "Monitor": "Monitor",
     "Monitor Resolution": "Rezoluția monitorului",
     "Refresh Rate": "Rată de reîmprospătare",
-    "Sound": "Sunet",
     "Audio Backend": "Backend audio",
     "Audio Device": "Dispozitiv audio",
     "DS4 Speaker Device": "Difuzor DS4",
@@ -316,6 +315,21 @@
     "High": "Ridicat",
     "Max": "Maxim",
     "Special Attack Camera Sensitivity": "Sensibilitate cameră (Atac special)",
-    "Gravity Slide Camera Sensitivity": "Sensibilitate cameră (Gravity Slide)"
+    "Gravity Slide Camera Sensitivity": "Sensibilitate cameră (Gravity Slide)",
+    "Auto ({0}, {1})": "Auto ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "Auto ({0} din RAM, {1})",
+    "Keyboard and Mouse": "Tastatură și mouse",
+    "More Settings": "Mai multe setări",
+    "Controller Sensitivity": "Sensibilitatea controlerului",
+    "Screenshots": "Capturi de ecran",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "Mouse-ul rotește camera. Automat urmează controlerul jucătorului 1 sau tastatura, când niciunul nu e conectat.",
+    "Speaker": "Difuzor",
+    "Play Test Sound": "Sunet de test",
+    "No sound plays: the DS4 Speaker Device is None.": "Nu se redă niciun sunet: Difuzor DS4 este setat la Niciunul.",
+    "Playing on the controller's speaker.": "Se redă în difuzorul controlerului.",
+    "The sound could not play: {0}": "Sunetul nu a putut fi redat: {0}",
+    "Playing on {0}.": "Se redă pe {0}.",
+    "Playing on the default audio device, as the game does for this controller.": "Se redă pe dispozitivul audio implicit, cum face jocul pentru acest controler.",
+    "{0} is not on one button.": "{0} nu este pe un singur buton."
   }
 }

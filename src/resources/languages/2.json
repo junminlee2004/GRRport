@@ -60,7 +60,6 @@
     "Monitor": "Écran",
     "Monitor Resolution": "Résolution de l'écran",
     "Refresh Rate": "Fréquence de rafraîchissement",
-    "Sound": "Son",
     "Audio Backend": "Moteur audio",
     "Audio Device": "Périphérique audio",
     "DS4 Speaker Device": "Haut-parleur DS4",
@@ -347,6 +346,21 @@
     "Map & Menu": "Carte & menu",
     "Switch Tab": "Changer d'onglet",
     "High": "Élevé",
-    "Max": "Maximum"
+    "Max": "Maximum",
+    "Auto ({0}, {1})": "Auto ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "Auto ({0} de RAM, {1})",
+    "Keyboard and Mouse": "Clavier et souris",
+    "More Settings": "Plus de paramètres",
+    "Controller Sensitivity": "Sensibilité de la manette",
+    "Screenshots": "Captures d'écran",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "La souris oriente la caméra. Automatique suit la manette du joueur 1, ou le clavier si aucune n'est connectée.",
+    "Speaker": "Haut-parleur",
+    "Play Test Sound": "Jouer un son test",
+    "No sound plays: the DS4 Speaker Device is None.": "Aucun son : Haut-parleur DS4 est réglé sur Aucun.",
+    "Playing on the controller's speaker.": "Lecture sur le haut-parleur de la manette.",
+    "The sound could not play: {0}": "Le son n'a pas pu être lu : {0}",
+    "Playing on {0}.": "Lecture sur {0}.",
+    "Playing on the default audio device, as the game does for this controller.": "Lecture sur le périphérique audio par défaut, comme le jeu pour cette manette.",
+    "{0} is not on one button.": "{0} n'est pas sur un seul bouton."
   }
 }

@@ -166,8 +166,8 @@ QString VersionText() {
     return text;
 }
 
-// The game's picture fills the window from its middle and darkens under the menu, and a grey line
-// edges the window.
+// The game's picture fills the window from its middle and darkens under the menu, but not over the
+// logo it has at the bottom right, and a grey line edges the window.
 QPixmap ComposeBackground(const Art& art, qreal ratio) {
     return Art::Render(Width, Height, ratio, [&](QPainter& painter) {
         constexpr qreal Edge = 1.0;
@@ -176,10 +176,10 @@ QPixmap ComposeBackground(const Art& art, qreal ratio) {
         art.DrawSplash(
             painter, inner,
             {(art.SplashWidth() - part_width) / 2.0, 0.0, part_width, art.SplashHeight()});
-        Art::Fade(
-            painter,
-            {inner.x() + inner.width() * 0.58, inner.y(), inner.width() * 0.42, inner.height()},
-            170);
+        Art::FadeCorner(painter,
+                        {inner.x() + inner.width() * 0.58, inner.y(), inner.width() * 0.42,
+                         inner.height() * 0.75},
+                        170);
         const QColor grey{100, 100, 100};
         painter.fillRect(QRectF{0.0, 0.0, Width, Edge}, grey);
         painter.fillRect(QRectF{0.0, Height - Edge, Width, Edge}, grey);
@@ -211,6 +211,7 @@ QPalette DialogPalette() {
     palette.setColor(QPalette::Window, Qt::white);
     palette.setColor(QPalette::Base, Qt::white);
     palette.setColor(QPalette::Highlight, QColor{0, 120, 215});
+    palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor{204, 204, 204});
     palette.setColor(QPalette::HighlightedText, Qt::white);
     palette.setColor(QPalette::Link, QColor{0, 102, 204});
     return palette;

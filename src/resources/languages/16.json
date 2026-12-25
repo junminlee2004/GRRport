@@ -60,7 +60,6 @@
     "Monitor": "Monitor",
     "Monitor Resolution": "Rozdzielczość monitora",
     "Refresh Rate": "Częstotliwość odświeżania",
-    "Sound": "Dźwięk",
     "Audio Backend": "Backend dźwięku",
     "Audio Device": "Urządzenie audio",
     "DS4 Speaker Device": "Głośnik DS4",
@@ -347,6 +346,21 @@
     "Map & Menu": "Mapa i menu",
     "Switch Tab": "Zmień kartę",
     "High": "Wysokie",
-    "Max": "Maks."
+    "Max": "Maks.",
+    "Auto ({0}, {1})": "Auto ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "Auto ({0} RAM, {1})",
+    "Keyboard and Mouse": "Klawiatura i mysz",
+    "More Settings": "Więcej ustawień",
+    "Controller Sensitivity": "Czułość kontrolera",
+    "Screenshots": "Zrzuty ekranu",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "Mysz obraca kamerę. „Automatycznie” dopasowuje się do kontrolera gracza 1 lub do klawiatury, gdy żaden kontroler nie jest podłączony.",
+    "Speaker": "Głośnik",
+    "Play Test Sound": "Dźwięk testowy",
+    "No sound plays: the DS4 Speaker Device is None.": "Dźwięk nie jest odtwarzany: Głośnik DS4 ma ustawienie Brak.",
+    "Playing on the controller's speaker.": "Odtwarzanie przez głośnik kontrolera.",
+    "The sound could not play: {0}": "Nie można odtworzyć dźwięku: {0}",
+    "Playing on {0}.": "Odtwarzanie na urządzeniu {0}.",
+    "Playing on the default audio device, as the game does for this controller.": "Odtwarzanie na domyślnym urządzeniu audio, tak jak w grze dla tego kontrolera.",
+    "{0} is not on one button.": "Funkcja „{0}” nie jest na jednym przycisku."
   }
 }

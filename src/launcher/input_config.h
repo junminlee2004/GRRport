@@ -67,16 +67,17 @@ inline constexpr std::array PaddleNames{
     PaddleName{"rpaddle_low", "r5"},
 };
 
-/// What a paddle can press: nothing, or a PlayStation button by the input config's name.
-inline constexpr std::array<std::string_view, 17> PaddleButtons{
-    "",         "cross", "circle", "square",  "triangle",        "l1",     "r1",       "l2",
-    "r2",       "l3",    "r3",     "options", "touchpad_center", "pad_up", "pad_down", "pad_left",
-    "pad_right"};
+/// What a paddle can press: nothing, a PlayStation button by the input config's name, or L2 and R2
+/// together for the gravity slide.
+inline constexpr std::array<std::string_view, 18> PaddleButtons{
+    "",          "cross", "circle", "square",  "triangle",        "l1",     "r1",       "l2",
+    "r2",        "l3",    "r3",     "options", "touchpad_center", "pad_up", "pad_down", "pad_left",
+    "pad_right", "l2,r2"};
 
 /// Each paddle's place in PaddleButtons.
 using PaddleBindings = std::array<int, PaddleNames.size()>;
 
-/// A paddle's first line counts.
+/// A paddle's first line counts, and one for L2 and one for R2 together.
 PaddleBindings ReadPaddles(const std::filesystem::path& file);
 
 /// Puts the paddles' lines at the input config's end, beside the buttons' own lines.
@@ -103,6 +104,9 @@ using HotkeyInputs = std::vector<std::string>;
 
 HotkeyInputs DefaultHotkeys();
 
+/// The default hotkeys with the trophy list's own keys, unless one of the keys is among them.
+HotkeyInputs ResetHotkeys(const KeyBindings& keys, const HotkeyInputs& hotkeys);
+
 /// Each hotkey's last line, or its default inputs where the config has none, as the game adds it.
 HotkeyInputs ReadHotkeys(const std::filesystem::path& file);
 
@@ -124,6 +128,14 @@ std::string_view InputOwner(const KeyBindings& keys, const HotkeyInputs& hotkeys
 /// The PlayStation button the Button Bindings dialog binds for a function, or empty for the left
 /// stick's. The gravity slide holds R2 too, which is Evade's.
 std::string_view GameButton(const Input::GameFunctions::Function& function);
+
+/// What a back paddle bound to a function presses, as its place in PaddleButtons; 0 for a function
+/// without a button.
+int PaddleChoice(const Input::GameFunctions::Function& function);
+
+/// Whether a paddle's place in PaddleButtons presses the function's button. A hand-written line can
+/// give a paddle L2 alone, which counts as the gravity slide's.
+bool PaddlePresses(int paddle, const Input::GameFunctions::Function& function);
 
 /// A pad button by the input config's input name; triggers are axes.
 struct PadInput {

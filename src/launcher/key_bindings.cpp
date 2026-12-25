@@ -33,13 +33,13 @@ constexpr const wchar_t* CaptureClass = L"GRRportKeyCapture";
 constexpr int ClientWidth = 560;
 constexpr int ClientHeight = 430;
 constexpr RECT ListArea{10, 10, 550, 348};
-constexpr RECT StatusLine{10, 358, 550, 373};
+constexpr RECT StatusLine{10, 358, 550, 393};
 constexpr RECT ChangeButton{10, 398, 110, 420};
 constexpr RECT ClearButton{116, 398, 206, 420};
 constexpr RECT DefaultsButton{212, 398, 302, 420};
 constexpr RECT OkButton{394, 398, 467, 420};
 constexpr RECT CancelButton{475, 398, 548, 420};
-constexpr std::array<int, 3> ColumnWidths{180, 185, 140};
+constexpr std::array<int, 3> ColumnWidths{183, 188, 142};
 constexpr int CaptureWidth = 320;
 constexpr int CaptureHeight = 90;
 constexpr int CaptureSeconds = 5;
@@ -52,14 +52,19 @@ enum Control : int {
     IdDefaults,
 };
 
+// The hotkeys but the trophy list's have rows after the functions'.
+constexpr size_t FirstHotkey = Input::TrophyListHotkey + 1;
+
 struct Editor {
     KeyBindings keys;
-    // In rows after the functions.
     HotkeyInputs hotkeys;
     // The Button Bindings dialog edits buttons, named as layout's prompts show them.
     bool pad = false;
     Input::PadBindings::Map buttons;
+    PaddleBindings paddles{};
     std::string layout;
+    // Whether Defaults was pressed, which also clears further lines of the input config.
+    bool reset = false;
     UINT dpi = USER_DEFAULT_SCREEN_DPI;
     HFONT font = nullptr;
     HWND list = nullptr;
@@ -152,15 +157,6 @@ std::wstring KeyText(std::string_view name) {
         text[0] = std::towupper(text[0]);
     }
     return text;
-}
-
-// The keys of a hotkey as "Left Ctrl + Left Shift + End".
-std::wstring CombinationText(std::string_view inputs) {
-    std::wstring text;
-    for (const std::string& key : KeysOf(inputs)) {
-        text += (text.empty() ? L"" : L" + ") + KeyText(key);
-    }
-    return text.empty() ? KeyText({}) : text;
 }
 
 // The config name of a key a WM_KEYDOWN reports, or empty for one the config cannot name.
@@ -285,25 +281,30 @@ std::wstring PadText(std::string_view layout, std::string_view name) {
     }
     struct Names {
         std::string_view layout;
-        std::array<const wchar_t*, 12> text;
+        std::array<const wchar_t*, 16> text;
     };
-    static constexpr std::array<std::string_view, 12> Order{
-        "cross", "circle", "square", "triangle", "l1",      "r1",
-        "l2",    "r2",     "l3",     "r3",       "options", "back"};
+    // Each layout's names, in the order of Order.
     static constexpr std::array<Names, 5> Layouts{{
         {"xbox",
-         {L"A", L"B", L"X", L"Y", L"LB", L"RB", L"LT", L"RT", L"LS", L"RS", L"Menu", L"View"}},
+         {L"A", L"B", L"X", L"Y", L"LB", L"RB", L"LT", L"RT", L"LS", L"RS", L"Menu", L"View", L"P3",
+          L"P1", L"P4", L"P2"}},
         {"switch",
-         {L"B", L"A", L"Y", L"X", L"L", L"R", L"ZL", L"ZR", L"LS", L"RS", L"+", L"\x2212"}},
+         {L"B", L"A", L"Y", L"X", L"L", L"R", L"ZL", L"ZR", L"LS", L"RS", L"+", L"\x2212", L"GL",
+          L"GR", L"SR", L"SL"}},
         {"steamdeck",
-         {L"A", L"B", L"X", L"Y", L"L1", L"R1", L"L2", L"R2", L"L3", L"R3", L"Menu", L"View"}},
+         {L"A", L"B", L"X", L"Y", L"L1", L"R1", L"L2", L"R2", L"L3", L"R3", L"Menu", L"View", L"L4",
+          L"R4", L"L5", L"R5"}},
         {"steamcontroller",
          {L"A", L"B", L"X", L"Y", L"LB", L"RB", L"LT", L"RT", L"Stick", L"Right Pad", L"Start",
-          L"Back"}},
+          L"Back", L"L4", L"R4", L"L5", L"R5"}},
         {"playstation",
          {L"Cross", L"Circle", L"Square", L"Triangle", L"L1", L"R1", L"L2", L"R2", L"L3", L"R3",
-          L"OPTIONS", L"SHARE"}},
+          L"OPTIONS", L"SHARE", L"LB", L"RB", L"L Fn", L"R Fn"}},
     }};
+    static constexpr std::array<std::string_view, 16> Order{
+        "cross",        "circle",       "square",      "triangle",   "l1",      "r1",
+        "l2",           "r2",           "l3",          "r3",         "options", "back",
+        "lpaddle_high", "rpaddle_high", "lpaddle_low", "rpaddle_low"};
     const auto names = std::ranges::find(Layouts, layout, &Names::layout);
     const Names& chosen = names != Layouts.end() ? *names : Layouts.back();
     if (const auto at = std::ranges::find(Order, name); at != Order.end()) {
@@ -321,31 +322,7 @@ std::wstring PadText(std::string_view layout, std::string_view name) {
     if (name == "pad_right") {
         return Tr(L"D-pad right");
     }
-    // The back paddles as the Controller tab names them.
-    if (name == "lpaddle_high") {
-        return L"L4";
-    }
-    if (name == "rpaddle_high") {
-        return L"R4";
-    }
-    if (name == "lpaddle_low") {
-        return L"L5";
-    }
-    if (name == "rpaddle_low") {
-        return L"R5";
-    }
     return Wide(name);
-}
-
-// The functions the dialog lists, in its order.
-std::vector<Game::Function> Listed(const Editor& editor) {
-    const auto functions = Game::Functions();
-    std::vector<Game::Function> listed(functions.begin(), functions.end());
-    if (editor.pad) {
-        std::erase_if(listed,
-                      [](const Game::Function& function) { return GameButton(function).empty(); });
-    }
-    return listed;
 }
 
 // ------------------------------------------------------------------------------- key capture
@@ -408,8 +385,7 @@ void Release(Capture& capture, const std::string& key) {
     capture.done = true;
 }
 
-// The pad buttons pressed now on any open pad. A button binding takes no back paddle: the paddles
-// have their own lists on the Controller tab.
+// The pad buttons and back paddles pressed now on any open pad.
 std::set<std::string_view> PressedPadInputs(const Capture& capture) {
     SDL_UpdateGamepads();
     std::set<std::string_view> pressed;
@@ -418,7 +394,7 @@ std::set<std::string_view> PressedPadInputs(const Capture& capture) {
             const bool down = input.button != SDL_GAMEPAD_BUTTON_INVALID
                                   ? SDL_GetGamepadButton(pad, input.button)
                                   : SDL_GetGamepadAxis(pad, input.axis) > TriggerPressed;
-            if (down && (capture.combination || !input.name.contains("paddle"))) {
+            if (down) {
                 pressed.insert(input.name);
             }
         }
@@ -643,8 +619,8 @@ std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& fun
 HWND MakeControl(const Editor& editor, HWND parent, const wchar_t* type, const wchar_t* text,
                  DWORD style, int id, const RECT& area) {
     const HWND control = CreateWindowExW(
-        0, type, text, WS_CHILD | WS_VISIBLE | style, Scaled(editor, area.left),
-        Scaled(editor, area.top), Scaled(editor, area.right - area.left),
+        id == IdList ? WS_EX_CLIENTEDGE : 0, type, text, WS_CHILD | WS_VISIBLE | style,
+        Scaled(editor, area.left), Scaled(editor, area.top), Scaled(editor, area.right - area.left),
         Scaled(editor, area.bottom - area.top), parent,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(editor.font), FALSE);
@@ -658,27 +634,42 @@ void SetCell(HWND list, int row, int column, const std::wstring& text) {
     SendMessageW(list, LVM_SETITEMTEXTW, row, reinterpret_cast<LPARAM>(&item));
 }
 
-// The pad button bound to a function's PlayStation button; both of them for the gravity slide.
+// The pad button bound to a function's PlayStation button, both of them for the gravity slide, and
+// the back paddles that press it; blank for a function on the left stick.
 std::wstring PadCell(const Editor& editor, const Game::Function& function) {
-    const auto text = [&](std::string_view button) {
-        const auto bound = editor.buttons.find(button);
-        return PadText(editor.layout,
-                       bound != editor.buttons.end() ? bound->second : std::string_view{});
-    };
     const std::string_view button = GameButton(function);
-    return button == "l2" ? text(button) + L" + " + text("r2") : text(button);
+    if (button.empty()) {
+        return {};
+    }
+    const auto text = [&](std::string_view name) {
+        const auto bound = editor.buttons.find(name);
+        return bound != editor.buttons.end() && !bound->second.empty()
+                   ? PadText(editor.layout, bound->second)
+                   : std::wstring{};
+    };
+    std::wstring names = text(button);
+    if (button == "l2") {
+        const std::wstring second = text("r2");
+        names += (names.empty() || second.empty() ? L"" : L" + ") + second;
+    }
+    for (size_t i = 0; i < editor.paddles.size(); ++i) {
+        if (PaddlePresses(editor.paddles[i], function)) {
+            names += (names.empty() ? L"" : L", ") + PadText(editor.layout, PaddleNames[i].name);
+        }
+    }
+    return names.empty() ? PadText(editor.layout, {}) : names;
 }
 
 void ShowRows(const Editor& editor) {
-    const auto functions = Listed(editor);
+    const auto functions = Game::Functions();
     for (size_t i = 0; i < functions.size(); ++i) {
         SetCell(editor.list, static_cast<int>(i), 1, Tr(Wide(functions[i].pad)));
         SetCell(editor.list, static_cast<int>(i), 2,
                 editor.pad ? PadCell(editor, functions[i]) : KeyText(editor.keys[i]));
     }
-    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
-        SetCell(editor.list, static_cast<int>(functions.size() + i), 2,
-                CombinationText(editor.hotkeys[i]));
+    for (size_t i = FirstHotkey; i < editor.hotkeys.size(); ++i) {
+        SetCell(editor.list, static_cast<int>(functions.size() + i - FirstHotkey), 2,
+                CombinationText(editor.hotkeys[i], false, {}));
     }
 }
 
@@ -703,35 +694,54 @@ void ChangeHotkey(HWND window, Editor& editor, size_t index) {
             InputOwner(editor.keys, editor.hotkeys, inputs, Game::Functions().size() + index);
         !owner.empty()) {
         ShowStatus(window, Tr(L"{0} is already used by {1}; {2} keeps its key.",
-                              {CombinationText(inputs), Tr(Wide(owner)), label}));
+                              {CombinationText(inputs, false, {}), Tr(Wide(owner)), label}));
         return;
     }
     editor.hotkeys[index] = inputs;
     ShowRows(editor);
-    ShowStatus(window, Tr(L"{0} now does {1}.", {CombinationText(inputs), label}));
+    ShowStatus(window, Tr(L"{0} now does {1}.", {CombinationText(inputs, false, {}), label}));
+}
+
+// The functions on a PlayStation button, for the status line. L3 and R3 have none.
+std::wstring FunctionsOn(std::string_view button) {
+    std::wstring names;
+    for (const Game::Function& function : Game::Functions()) {
+        if (GameButton(function) == button) {
+            names += (names.empty() ? L"" : L", ") + Tr(Wide(function.label));
+        }
+    }
+    return names;
 }
 
 // Takes a pad button for a function's PlayStation button. A pad button that another PlayStation
-// button had moves to this one.
+// button had moves to this one, and a back paddle presses it beside its pad button.
 void BindButton(HWND window, Editor& editor, const Game::Function& function) {
     const std::wstring label = Tr(Wide(function.label));
+    const std::string_view button = GameButton(function);
+    if (button.empty()) {
+        ShowStatus(window, Tr(L"{0} is not on one button.", {label}));
+        return;
+    }
     const std::string input = CaptureKey(window, editor, label);
     if (input.empty()) {
         ShowStatus(window, Tr(L"No button was pressed; {0} keeps its button.", {label}));
         return;
     }
+    if (const auto paddle = std::ranges::find(PaddleNames, input, &PaddleName::name);
+        paddle != PaddleNames.end()) {
+        editor.paddles[paddle - PaddleNames.begin()] = PaddleChoice(function);
+        ShowRows(editor);
+        ShowStatus(window, Tr(L"{0} now does {1}.", {PadText(editor.layout, input), label}));
+        return;
+    }
     std::wstring status = Tr(L"{0} now does {1}.", {PadText(editor.layout, input), label});
-    const std::string_view button = GameButton(function);
     for (auto& [other, bound] : editor.buttons) {
         if (other == button || bound != input) {
             continue;
         }
         bound.clear();
-        // No function is on L3 and R3.
-        const auto listed = Listed(editor);
-        if (const auto loser = std::ranges::find(listed, other, &GameButton);
-            loser != listed.end()) {
-            status += L" " + Tr(L"{0} has no button now.", {Tr(Wide(loser->label))});
+        if (const std::wstring losers = FunctionsOn(other); !losers.empty()) {
+            status += L" " + Tr(L"{0} has no button now.", {losers});
         }
     }
     editor.buttons[std::string(button)] = input;
@@ -742,13 +752,13 @@ void BindButton(HWND window, Editor& editor, const Game::Function& function) {
 // Takes a key for the selected function. A key that another function had moves to this one.
 void ChangeKey(HWND window, Editor& editor) {
     const int row = SelectedRow(editor);
-    const auto functions = Listed(editor);
+    const auto functions = Game::Functions();
     if (editor.pad && row >= 0) {
         BindButton(window, editor, functions[row]);
         return;
     }
     if (row >= static_cast<int>(functions.size())) {
-        ChangeHotkey(window, editor, row - functions.size());
+        ChangeHotkey(window, editor, row - functions.size() + FirstHotkey);
         return;
     }
     if (row < 0) {
@@ -797,10 +807,10 @@ void Build(HWND window, Editor& editor) {
                  (owner.top + owner.bottom - height) / 2, width, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 
-    editor.list = MakeControl(editor, window, WC_LISTVIEWW, L"",
-                              WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL |
-                                  LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
-                              IdList, ListArea);
+    editor.list =
+        MakeControl(editor, window, WC_LISTVIEWW, L"",
+                    WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+                    IdList, ListArea);
     SendMessageW(editor.list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
                  LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
     const std::array<const wchar_t*, 3> Headers{L"Game Function", L"Controller",
@@ -813,7 +823,7 @@ void Build(HWND window, Editor& editor) {
         column.pszText = header.data();
         SendMessageW(editor.list, LVM_INSERTCOLUMNW, i, reinterpret_cast<LPARAM>(&column));
     }
-    const auto functions = Listed(editor);
+    const auto functions = Game::Functions();
     for (size_t i = 0; i < functions.size(); ++i) {
         const std::wstring label = Tr(Wide(functions[i].label));
         LVITEMW item{};
@@ -822,11 +832,11 @@ void Build(HWND window, Editor& editor) {
         item.pszText = const_cast<wchar_t*>(label.c_str());
         SendMessageW(editor.list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
     }
-    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
+    for (size_t i = FirstHotkey; i < editor.hotkeys.size(); ++i) {
         const std::wstring label = Tr(Wide(Input::KeyboardHotkeys[i].label));
         LVITEMW item{};
         item.mask = LVIF_TEXT;
-        item.iItem = static_cast<int>(functions.size() + i);
+        item.iItem = static_cast<int>(functions.size() + i - FirstHotkey);
         item.pszText = const_cast<wchar_t*>(label.c_str());
         SendMessageW(editor.list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
     }
@@ -875,21 +885,29 @@ INT_PTR CALLBACK EditorProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
             return TRUE;
         case IdClear:
             if (const int row = SelectedRow(*editor); row >= 0) {
-                const auto listed = Listed(*editor);
-                const size_t functions = listed.size();
-                (editor->pad ? editor->buttons[std::string(GameButton(listed[row]))]
-                 : row < static_cast<int>(functions) ? editor->keys[row]
-                                                     : editor->hotkeys[row - functions])
-                    .clear();
+                const auto functions = Game::Functions();
+                if (row >= static_cast<int>(functions.size())) {
+                    editor->hotkeys[row - functions.size() + FirstHotkey].clear();
+                } else if (!editor->pad) {
+                    editor->keys[row].clear();
+                } else if (const std::string_view button = GameButton(functions[row]);
+                           !button.empty()) {
+                    editor->buttons[std::string(button)].clear();
+                    std::ranges::replace_if(
+                        editor->paddles,
+                        [&](int paddle) { return PaddlePresses(paddle, functions[row]); }, 0);
+                }
                 ShowRows(*editor);
             }
             return TRUE;
         case IdDefaults:
+            editor->reset = true;
             if (editor->pad) {
                 editor->buttons = Input::PadBindings::Defaults();
+                editor->paddles = {};
             } else {
                 editor->keys = DefaultKeyBindings();
-                editor->hotkeys = DefaultHotkeys();
+                editor->hotkeys = ResetHotkeys(editor->keys, editor->hotkeys);
             }
             ShowRows(*editor);
             ShowStatus(window, Tr(editor->pad ? L"Every function has its default button again."
@@ -944,47 +962,61 @@ std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys,
         return std::nullopt;
     }
     hotkeys = editor.hotkeys;
-    return editor.keys;
+    return editor.reset || editor.keys != keys ? std::optional{editor.keys} : std::nullopt;
 }
 
 std::optional<Input::PadBindings::Map> EditPadBindings(HWND owner,
                                                        const Input::PadBindings::Map& buttons,
+                                                       PaddleBindings& paddles,
                                                        std::string_view layout) {
     Editor editor;
     editor.pad = true;
     editor.buttons = buttons;
+    editor.paddles = paddles;
     editor.layout = layout;
     if (!Edit(owner, editor)) {
         return std::nullopt;
     }
-    return editor.buttons;
+    paddles = editor.paddles;
+    return editor.reset || editor.buttons != buttons ? std::optional{editor.buttons} : std::nullopt;
 }
 
-std::string CaptureButtons(HWND owner, HFONT font, UINT dpi, const std::wstring& function) {
+std::string CaptureCombination(HWND owner, HFONT font, UINT dpi, const std::wstring& function,
+                               bool pad) {
     Editor editor;
-    editor.pad = true;
+    editor.pad = pad;
     editor.font = font;
     editor.dpi = dpi;
     return CaptureKey(owner, editor, function, true);
 }
 
-std::wstring ButtonsText(std::string_view inputs, std::string_view layout) {
+std::wstring CombinationText(std::string_view inputs, bool pad, std::string_view layout) {
     std::wstring text;
     for (const std::string& input : KeysOf(inputs)) {
-        text += (text.empty() ? L"" : L" + ") + PadText(layout, input);
+        text += (text.empty() ? L"" : L" + ") + (pad ? PadText(layout, input) : KeyText(input));
     }
     return text.empty() ? Tr(L"None") : text;
 }
 
-std::wstring ButtonUse(const Input::PadBindings::Map& buttons, std::string_view input) {
-    for (const auto& [button, bound] : buttons) {
-        if (bound != input) {
-            continue;
-        }
-        const auto functions = Game::Functions();
-        const auto function = std::ranges::find(functions, button, &GameButton);
+std::wstring ButtonUse(const Input::PadBindings::Map& buttons, const PaddleBindings& paddles,
+                       std::string_view input) {
+    const auto functions = Game::Functions();
+    const auto name = [&functions](std::string_view button, const auto& of) {
+        const auto function = std::ranges::find(functions, button, of);
         return function != functions.end() ? Tr(Wide(function->label))
                                            : PadText("playstation", button);
+    };
+    for (const auto& [button, bound] : buttons) {
+        if (bound == input) {
+            return name(button, &GameButton);
+        }
+    }
+    for (size_t i = 0; i < paddles.size(); ++i) {
+        if (paddles[i] > 0 && PaddleNames[i].name == input) {
+            return name(PaddleButtons[paddles[i]], [](const Game::Function& function) {
+                return PaddleButtons[PaddleChoice(function)];
+            });
+        }
     }
     return {};
 }

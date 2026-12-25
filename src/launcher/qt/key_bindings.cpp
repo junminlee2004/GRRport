@@ -158,15 +158,6 @@ QString KeyText(std::string_view name) {
     return QString::fromStdString(text);
 }
 
-// The keys of a hotkey as "Left Ctrl + Left Shift + End".
-QString CombinationText(std::string_view inputs) {
-    QString text;
-    for (const std::string& key : KeysOf(inputs)) {
-        text += (text.isEmpty() ? QString{} : QStringLiteral(" + ")) + KeyText(key);
-    }
-    return text.isEmpty() ? KeyText({}) : text;
-}
-
 // The config name of a key, or empty for one the config cannot name.
 std::string KeyName(const QKeyEvent& event) {
     const int key = event.key();
@@ -305,21 +296,30 @@ QString PadText(std::string_view layout, std::string_view name) {
     }
     struct Names {
         std::string_view layout;
-        std::array<std::string_view, 12> text;
+        std::array<std::string_view, 16> text;
     };
-    static constexpr std::array<std::string_view, 12> Order{
-        "cross", "circle", "square", "triangle", "l1",      "r1",
-        "l2",    "r2",     "l3",     "r3",       "options", "back"};
+    // Each layout's names, in the order of Order.
     static constexpr std::array<Names, 5> Layouts{{
-        {"xbox", {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "Menu", "View"}},
-        {"switch", {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "LS", "RS", "+", "\xe2\x88\x92"}},
-        {"steamdeck", {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "L3", "R3", "Menu", "View"}},
+        {"xbox",
+         {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS", "Menu", "View", "P3", "P1", "P4",
+          "P2"}},
+        {"switch",
+         {"B", "A", "Y", "X", "L", "R", "ZL", "ZR", "LS", "RS", "+", "\xe2\x88\x92", "GL", "GR",
+          "SR", "SL"}},
+        {"steamdeck",
+         {"A", "B", "X", "Y", "L1", "R1", "L2", "R2", "L3", "R3", "Menu", "View", "L4", "R4", "L5",
+          "R5"}},
         {"steamcontroller",
-         {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Stick", "Right Pad", "Start", "Back"}},
+         {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Stick", "Right Pad", "Start", "Back", "L4",
+          "R4", "L5", "R5"}},
         {"playstation",
          {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "L3", "R3", "OPTIONS",
-          "SHARE"}},
+          "SHARE", "LB", "RB", "L Fn", "R Fn"}},
     }};
+    static constexpr std::array<std::string_view, 16> Order{
+        "cross",        "circle",       "square",      "triangle",   "l1",      "r1",
+        "l2",           "r2",           "l3",          "r3",         "options", "back",
+        "lpaddle_high", "rpaddle_high", "lpaddle_low", "rpaddle_low"};
     const auto names = std::ranges::find(Layouts, layout, &Names::layout);
     const Names& chosen = names != Layouts.end() ? *names : Layouts.back();
     if (const auto at = std::ranges::find(Order, name); at != Order.end()) {
@@ -336,19 +336,6 @@ QString PadText(std::string_view layout, std::string_view name) {
     }
     if (name == "pad_right") {
         return Tr("D-pad right");
-    }
-    // The back paddles as the Controller tab names them.
-    if (name == "lpaddle_high") {
-        return QStringLiteral("L4");
-    }
-    if (name == "rpaddle_high") {
-        return QStringLiteral("R4");
-    }
-    if (name == "lpaddle_low") {
-        return QStringLiteral("L5");
-    }
-    if (name == "rpaddle_low") {
-        return QStringLiteral("R5");
     }
     return QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size()));
 }
@@ -527,8 +514,7 @@ private:
         label->setText(Tr(text, {function.toStdString(), std::to_string(seconds_left)}));
     }
 
-    // The pad buttons pressed now on any open pad. A button binding takes no back paddle: the
-    // paddles have their own lists on the Controller tab.
+    // The pad buttons and back paddles pressed now on any open pad.
     std::set<std::string_view> PressedPadInputs() const {
         SDL_UpdateGamepads();
         std::set<std::string_view> pressed;
@@ -537,7 +523,7 @@ private:
                 const bool on = input.button != SDL_GAMEPAD_BUTTON_INVALID
                                     ? SDL_GetGamepadButton(opened, input.button)
                                     : SDL_GetGamepadAxis(opened, input.axis) > TriggerPressed;
-                if (on && (combination || !input.name.contains("paddle"))) {
+                if (on) {
                     pressed.insert(input.name);
                 }
             }
@@ -643,52 +629,62 @@ std::string CaptureInput(QWidget* owner, const QString& function, bool pad, bool
 
 // ------------------------------------------------------------------------------------ dialog
 
+// The hotkeys but the trophy list's have rows after the functions'.
+constexpr size_t FirstHotkey = Input::TrophyListHotkey + 1;
+
 struct Editor {
     KeyBindings keys;
-    // In rows after the functions.
     HotkeyInputs hotkeys;
     // The Button Bindings dialog edits buttons, named as layout's prompts show them.
     bool pad = false;
     Input::PadBindings::Map buttons;
+    PaddleBindings paddles{};
     std::string layout;
+    // Whether Defaults was pressed, which also clears further lines of the input config.
+    bool reset = false;
     QDialog* dialog = nullptr;
     QTableWidget* list = nullptr;
     QLabel* status = nullptr;
 };
 
-// The functions the dialog lists, in its order.
-std::vector<Game::Function> Listed(const Editor& editor) {
-    const auto functions = Game::Functions();
-    std::vector<Game::Function> listed(functions.begin(), functions.end());
-    if (editor.pad) {
-        std::erase_if(listed,
-                      [](const Game::Function& function) { return GameButton(function).empty(); });
-    }
-    return listed;
-}
-
-// The pad button bound to a function's PlayStation button; both of them for the gravity slide.
+// The pad button bound to a function's PlayStation button, both of them for the gravity slide, and
+// the back paddles that press it; blank for a function on the left stick.
 QString PadCell(const Editor& editor, const Game::Function& function) {
-    const auto text = [&](std::string_view button) {
-        const auto bound = editor.buttons.find(button);
-        return PadText(editor.layout,
-                       bound != editor.buttons.end() ? bound->second : std::string_view{});
-    };
     const std::string_view button = GameButton(function);
-    return button == "l2" ? text(button) + QStringLiteral(" + ") + text("r2") : text(button);
+    if (button.empty()) {
+        return {};
+    }
+    const auto text = [&](std::string_view name) {
+        const auto bound = editor.buttons.find(name);
+        return bound != editor.buttons.end() && !bound->second.empty()
+                   ? PadText(editor.layout, bound->second)
+                   : QString{};
+    };
+    QString names = text(button);
+    if (button == "l2") {
+        const QString second = text("r2");
+        names += (names.isEmpty() || second.isEmpty() ? QString{} : QStringLiteral(" + ")) + second;
+    }
+    for (size_t i = 0; i < editor.paddles.size(); ++i) {
+        if (PaddlePresses(editor.paddles[i], function)) {
+            names += (names.isEmpty() ? QString{} : QStringLiteral(", ")) +
+                     PadText(editor.layout, PaddleNames[i].name);
+        }
+    }
+    return names.isEmpty() ? PadText(editor.layout, {}) : names;
 }
 
 void ShowRows(const Editor& editor) {
-    const auto functions = Listed(editor);
+    const auto functions = Game::Functions();
     for (size_t i = 0; i < functions.size(); ++i) {
         const int row = static_cast<int>(i);
         editor.list->item(row, 1)->setText(Tr(functions[i].pad));
         editor.list->item(row, 2)->setText(editor.pad ? PadCell(editor, functions[i])
                                                       : KeyText(editor.keys[i]));
     }
-    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
-        editor.list->item(static_cast<int>(functions.size() + i), 2)
-            ->setText(CombinationText(editor.hotkeys[i]));
+    for (size_t i = FirstHotkey; i < editor.hotkeys.size(); ++i) {
+        editor.list->item(static_cast<int>(functions.size() + i - FirstHotkey), 2)
+            ->setText(CombinationText(editor.hotkeys[i], false, {}));
     }
 }
 
@@ -708,41 +704,60 @@ void ChangeHotkey(Editor& editor, size_t index) {
     if (const std::string_view owner =
             InputOwner(editor.keys, editor.hotkeys, inputs, Game::Functions().size() + index);
         !owner.empty()) {
-        editor.status->setText(Tr(
-            "{0} is already used by {1}; {2} keeps its key.",
-            {CombinationText(inputs).toStdString(), Tr(owner).toStdString(), label.toStdString()}));
+        editor.status->setText(Tr("{0} is already used by {1}; {2} keeps its key.",
+                                  {CombinationText(inputs, false, {}).toStdString(),
+                                   Tr(owner).toStdString(), label.toStdString()}));
         return;
     }
     editor.hotkeys[index] = inputs;
     ShowRows(editor);
     editor.status->setText(
-        Tr("{0} now does {1}.", {CombinationText(inputs).toStdString(), label.toStdString()}));
+        Tr("{0} now does {1}.",
+           {CombinationText(inputs, false, {}).toStdString(), label.toStdString()}));
+}
+
+// The functions on a PlayStation button, for the status line. L3 and R3 have none.
+QString FunctionsOn(std::string_view button) {
+    QString names;
+    for (const Game::Function& function : Game::Functions()) {
+        if (GameButton(function) == button) {
+            names += (names.isEmpty() ? QString{} : QStringLiteral(", ")) + Tr(function.label);
+        }
+    }
+    return names;
 }
 
 // Takes a pad button for a function's PlayStation button. A pad button that another PlayStation
-// button had moves to this one.
+// button had moves to this one, and a back paddle presses it beside its pad button.
 void BindButton(Editor& editor, const Game::Function& function) {
     const QString label = Tr(function.label);
+    const std::string_view button = GameButton(function);
+    if (button.empty()) {
+        editor.status->setText(Tr("{0} is not on one button.", {label.toStdString()}));
+        return;
+    }
     const std::string input = CaptureInput(editor.dialog, label, true, false);
     if (input.empty()) {
         editor.status->setText(
             Tr("No button was pressed; {0} keeps its button.", {label.toStdString()}));
         return;
     }
-    QString status =
-        Tr("{0} now does {1}.", {PadText(editor.layout, input).toStdString(), label.toStdString()});
-    const std::string_view button = GameButton(function);
+    const std::string name = PadText(editor.layout, input).toStdString();
+    if (const auto paddle = std::ranges::find(PaddleNames, input, &PaddleName::name);
+        paddle != PaddleNames.end()) {
+        editor.paddles[paddle - PaddleNames.begin()] = PaddleChoice(function);
+        ShowRows(editor);
+        editor.status->setText(Tr("{0} now does {1}.", {name, label.toStdString()}));
+        return;
+    }
+    QString status = Tr("{0} now does {1}.", {name, label.toStdString()});
     for (auto& [other, bound] : editor.buttons) {
         if (other == button || bound != input) {
             continue;
         }
         bound.clear();
-        // No function is on L3 and R3.
-        const auto listed = Listed(editor);
-        if (const auto loser = std::ranges::find(listed, other, &GameButton);
-            loser != listed.end()) {
-            status +=
-                QLatin1Char(' ') + Tr("{0} has no button now.", {Tr(loser->label).toStdString()});
+        if (const QString losers = FunctionsOn(other); !losers.isEmpty()) {
+            status += QLatin1Char(' ') + Tr("{0} has no button now.", {losers.toStdString()});
         }
     }
     editor.buttons[std::string(button)] = input;
@@ -753,7 +768,7 @@ void BindButton(Editor& editor, const Game::Function& function) {
 // Takes a key for the selected function. A key that another function had moves to this one.
 void ChangeKey(Editor& editor) {
     const int row = SelectedRow(editor);
-    const auto functions = Listed(editor);
+    const auto functions = Game::Functions();
     if (row < 0) {
         editor.status->setText(Tr("Pick a game function first."));
         return;
@@ -763,7 +778,7 @@ void ChangeKey(Editor& editor) {
         return;
     }
     if (row >= static_cast<int>(functions.size())) {
-        ChangeHotkey(editor, row - functions.size());
+        ChangeHotkey(editor, row - functions.size() + FirstHotkey);
         return;
     }
     const QString label = Tr(functions[row].label);
@@ -798,20 +813,27 @@ void ClearRow(Editor& editor) {
     if (row < 0) {
         return;
     }
-    const auto functions = Listed(editor);
-    (editor.pad ? editor.buttons[std::string(GameButton(functions[row]))]
-     : row < static_cast<int>(functions.size()) ? editor.keys[row]
-                                                : editor.hotkeys[row - functions.size()])
-        .clear();
+    const auto functions = Game::Functions();
+    if (row >= static_cast<int>(functions.size())) {
+        editor.hotkeys[row - functions.size() + FirstHotkey].clear();
+    } else if (!editor.pad) {
+        editor.keys[row].clear();
+    } else if (const std::string_view button = GameButton(functions[row]); !button.empty()) {
+        editor.buttons[std::string(button)].clear();
+        std::ranges::replace_if(
+            editor.paddles, [&](int paddle) { return PaddlePresses(paddle, functions[row]); }, 0);
+    }
     ShowRows(editor);
 }
 
 void SetDefaults(Editor& editor) {
+    editor.reset = true;
     if (editor.pad) {
         editor.buttons = Input::PadBindings::Defaults();
+        editor.paddles = {};
     } else {
         editor.keys = DefaultKeyBindings();
-        editor.hotkeys = DefaultHotkeys();
+        editor.hotkeys = ResetHotkeys(editor.keys, editor.hotkeys);
     }
     ShowRows(editor);
     editor.status->setText(Tr(editor.pad ? "Every function has its default button again."
@@ -821,6 +843,7 @@ void SetDefaults(Editor& editor) {
 QPushButton* MakeButton(QDialog* dialog, std::string_view text, const QRect& area) {
     auto* const button = new QPushButton{Tr(text), dialog};
     button->setGeometry(area);
+    button->setAutoDefault(false);
     return button;
 }
 
@@ -833,10 +856,10 @@ bool Edit(QWidget* owner, Editor& editor) {
     editor.dialog = &dialog;
 
     std::vector<std::string_view> labels;
-    for (const Game::Function& function : Listed(editor)) {
+    for (const Game::Function& function : Game::Functions()) {
         labels.push_back(function.label);
     }
-    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
+    for (size_t i = FirstHotkey; i < editor.hotkeys.size(); ++i) {
         labels.push_back(Input::KeyboardHotkeys[i].label);
     }
     editor.list = new QTableWidget{static_cast<int>(labels.size()), 3, &dialog};
@@ -851,6 +874,7 @@ bool Edit(QWidget* owner, Editor& editor) {
     editor.list->verticalHeader()->setDefaultSectionSize(RowHeight);
     editor.list->horizontalHeader()->setSectionsClickable(false);
     editor.list->horizontalHeader()->setHighlightSections(false);
+    editor.list->horizontalHeader()->setStretchLastSection(true);
     editor.list->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
     editor.list->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     const std::array<std::string_view, 3> Headers{"Game Function", "Controller",
@@ -910,42 +934,56 @@ std::optional<KeyBindings> EditKeyBindings(QWidget* owner, const KeyBindings& ke
         return std::nullopt;
     }
     hotkeys = editor.hotkeys;
-    return editor.keys;
+    return editor.reset || editor.keys != keys ? std::optional{editor.keys} : std::nullopt;
 }
 
 std::optional<Input::PadBindings::Map> EditPadBindings(QWidget* owner,
                                                        const Input::PadBindings::Map& buttons,
+                                                       PaddleBindings& paddles,
                                                        std::string_view layout) {
     Editor editor;
     editor.pad = true;
     editor.buttons = buttons;
+    editor.paddles = paddles;
     editor.layout = layout;
     if (!Edit(owner, editor)) {
         return std::nullopt;
     }
-    return editor.buttons;
+    paddles = editor.paddles;
+    return editor.reset || editor.buttons != buttons ? std::optional{editor.buttons} : std::nullopt;
 }
 
-std::string CaptureButtons(QWidget* owner, const QString& function) {
-    return CaptureInput(owner, function, true, true);
+std::string CaptureCombination(QWidget* owner, const QString& function, bool pad) {
+    return CaptureInput(owner, function, pad, true);
 }
 
-QString ButtonsText(std::string_view inputs, std::string_view layout) {
+QString CombinationText(std::string_view inputs, bool pad, std::string_view layout) {
     QString text;
     for (const std::string& input : KeysOf(inputs)) {
-        text += (text.isEmpty() ? QString{} : QStringLiteral(" + ")) + PadText(layout, input);
+        text += (text.isEmpty() ? QString{} : QStringLiteral(" + ")) +
+                (pad ? PadText(layout, input) : KeyText(input));
     }
     return text.isEmpty() ? Tr("None") : text;
 }
 
-QString ButtonUse(const Input::PadBindings::Map& buttons, std::string_view input) {
-    for (const auto& [button, bound] : buttons) {
-        if (bound != input) {
-            continue;
-        }
-        const auto functions = Game::Functions();
-        const auto function = std::ranges::find(functions, button, &GameButton);
+QString ButtonUse(const Input::PadBindings::Map& buttons, const PaddleBindings& paddles,
+                  std::string_view input) {
+    const auto functions = Game::Functions();
+    const auto name = [&functions](std::string_view button, const auto& of) {
+        const auto function = std::ranges::find(functions, button, of);
         return function != functions.end() ? Tr(function->label) : PadText("playstation", button);
+    };
+    for (const auto& [button, bound] : buttons) {
+        if (bound == input) {
+            return name(button, &GameButton);
+        }
+    }
+    for (size_t i = 0; i < paddles.size(); ++i) {
+        if (paddles[i] > 0 && PaddleNames[i].name == input) {
+            return name(PaddleButtons[paddles[i]], [](const Game::Function& function) {
+                return PaddleButtons[PaddleChoice(function)];
+            });
+        }
     }
     return {};
 }

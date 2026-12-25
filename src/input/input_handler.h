@@ -400,6 +400,9 @@ inline constexpr std::array<KeyboardHotkey, 9> KeyboardHotkeys{{
     {"hotkey_reload_inputs", "Reload Bindings", "f8"},
     {"hotkey_quit", "Quit Game", "lctrl, lshift, end"},
 }};
+// The one bound on the launcher's Trophies tab. Its Key Bindings window has the rest.
+inline constexpr size_t TrophyListHotkey = 0;
+static_assert(KeyboardHotkeys[TrophyListHotkey].name == "hotkey_trophy_list");
 
 class InputBinding {
 public:

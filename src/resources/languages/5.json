@@ -60,7 +60,6 @@
     "Monitor": "Monitor",
     "Monitor Resolution": "Risoluzione monitor",
     "Refresh Rate": "Frequenza di aggiornamento",
-    "Sound": "Audio",
     "Audio Backend": "Backend audio",
     "Audio Device": "Dispositivo audio",
     "DS4 Speaker Device": "Altoparlante DS4",
@@ -347,6 +346,21 @@
     "Map & Menu": "Mappa e menu",
     "Switch Tab": "Cambia scheda",
     "High": "Alta",
-    "Max": "Massima"
+    "Max": "Massima",
+    "Auto ({0}, {1})": "Auto ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "Auto ({0} di RAM, {1})",
+    "Keyboard and Mouse": "Tastiera e mouse",
+    "More Settings": "Altre impostazioni",
+    "Controller Sensitivity": "Sensibilità controller",
+    "Screenshots": "Screenshot",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "Il mouse ruota la visuale. Automatico segue il controller del giocatore 1 o, se non ce n'è uno collegato, la tastiera.",
+    "Speaker": "Altoparlante",
+    "Play Test Sound": "Suono di prova",
+    "No sound plays: the DS4 Speaker Device is None.": "Nessun suono: Altoparlante DS4 è impostato su Nessuno.",
+    "Playing on the controller's speaker.": "Riproduzione sull'altoparlante del controller.",
+    "The sound could not play: {0}": "Impossibile riprodurre il suono: {0}",
+    "Playing on {0}.": "Riproduzione su {0}.",
+    "Playing on the default audio device, as the game does for this controller.": "Riproduzione sul dispositivo audio predefinito, come fa il gioco con questo controller.",
+    "{0} is not on one button.": "{0} non è su un solo pulsante."
   }
 }

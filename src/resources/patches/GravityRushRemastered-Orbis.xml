@@ -6,7 +6,7 @@
         <ID>CUSA01113</ID>
         <ID>CUSA02318</ID>
     </TitleID>
-    <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Skip intro" Category="Essentials" Note="Skips the Sony Computer Entertainment card and the intro movie at boot." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="true">
+    <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Skip Intro" Category="Essentials" Note="Skips the Sony Computer Entertainment card and the intro movie at boot." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="true">
         <PatchList>
             <Line Type="bytes" Address="0x006a6ea0" Value="e9ebd0ddff90"/>
             <Line Type="bytes" Address="0x006a72f9" Value="e903cdddff"/>

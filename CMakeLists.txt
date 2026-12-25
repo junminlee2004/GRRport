@@ -901,6 +901,7 @@ cmrc_add_resource_library(embedded-resources
         src/resources/gold.png
         src/resources/platinum.png
         src/resources/grrport.png
+        src/resources/launcher/logo.png
         src/resources/silver.png
         src/resources/trophy.wav)
 target_link_libraries(grrport PRIVATE res::embedded)

@@ -376,6 +376,21 @@ bool Output(const Libraries::AudioOut::PortOut& port) {
     return true;
 }
 
+bool Play(SDL_Gamepad* pad, std::span<const float> samples) {
+    auto& registry = GetRegistry();
+    std::scoped_lock lock{registry.mutex};
+    Lane* lane = registry.Find(pad);
+    if (!lane || lane->failed) {
+        return false;
+    }
+    if (!lane->streaming) {
+        Start(*lane);
+    }
+    std::scoped_lock lane_lock{lane->mutex};
+    lane->samples.assign(samples.begin(), samples.end());
+    return true;
+}
+
 bool Rumble(SDL_Gamepad* pad, u16 low, u16 high, u32 duration_ms) {
     auto& registry = GetRegistry();
     std::scoped_lock lock{registry.mutex};

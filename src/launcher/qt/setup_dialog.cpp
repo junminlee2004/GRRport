@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -11,12 +12,14 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QEvent>
 #include <QFileDialog>
+#include <QFocusEvent>
 #include <QFrame>
 #include <QGroupBox>
 #include <QLabel>
@@ -24,10 +27,13 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPalette>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSlider>
 #include <QTabBar>
 #include <SDL3/SDL_gamepad.h>
@@ -57,49 +63,29 @@
 #include "launcher/qt/style.h"
 #include "launcher/qt/text.h"
 #include "launcher/qt/trophy_viewer.h"
+#include "launcher/qt/video_card.h"
 #include "launcher/save_import.h"
+#include "launcher/setup_layout.h"
 
 namespace GrrPort::Launcher {
 
 namespace {
 
-// A rectangle by its edges; the right and bottom edges lie outside it.
-struct Area {
-    int left;
-    int top;
-    int right;
-    int bottom;
-};
-
-// Pixels at 96 DPI in the dialog's client area, as in the Windows launcher, which measured them
-// from Rise of the Tomb Raider's Setup dialog. CheckWidth and LabelWidth reach up to the controls
-// at the right, since Noto Sans is wider than Tahoma.
-constexpr int ClientWidth = 602;
-constexpr int ClientHeight = 461;
-constexpr int BannerHeight = 50;
-constexpr Area TabArea{9, 59, 595, 434};
-constexpr int CheckLeft = 198;
-constexpr int CheckWidth = 235;
-constexpr int CheckHeight = 17;
-constexpr int FullscreenTop = 88;
-constexpr int ExclusiveTop = 111;
-constexpr int LabelLeft = 18;
-constexpr int LabelWidth = 180;
-constexpr int ComboLeft = 198;
-constexpr int ComboWidth = 225;
-constexpr int ComboHeight = 22;
+// Pixels at 96 DPI in the dialog's client area, as in the Windows launcher, but with each page's
+// controls PageDrop lower and the window as much taller.
+constexpr int PageDrop = 8;
+constexpr int ClientHeight = 461 + PageDrop;
+constexpr Area TabArea{9, 59, 595, 434 + PageDrop};
 // The rows a combo box's list shows, as the Windows launcher's 240 pixel lists do.
 constexpr int ComboListRows = 14;
-constexpr Area DefaultsButton{10, 437, 143, 459};
-constexpr Area OkButton{433, 437, 506, 459};
-constexpr Area CancelButton{514, 437, 587, 459};
+// A row of the list of extras, as high as the Windows launcher's.
+constexpr int ExtraHeight = 17;
 
 enum Page : size_t {
     DisplayPage,
     GraphicsPage,
     ControllerPage,
     MousePage,
-    SoundPage,
     OnlinePage,
     TrophiesPage,
     ExtrasPage,
@@ -109,62 +95,8 @@ enum Page : size_t {
 
 // A tab bar draws a single ampersand as an underline.
 constexpr std::array<std::string_view, PageCount> PageNames{
-    "Display",  "Graphics",         "Controller", "Mouse && Keyboard", "Sound", "Online",
-    "Trophies", "Cheats && Extras", "Paths"};
-
-constexpr Area ExtrasList{18, 88, 577, 424};
-constexpr int ExtraHeight = 17;
-constexpr Area TrophyViewerButton{18, 146, 178, 169};
-constexpr int OnlineIdTop = 121;
-constexpr int PasswordTop = 150;
-constexpr Area ProxyGroup{18, 192, 577, 369};
-constexpr int ProxyHostTop = 214;
-constexpr int ProxyPortTop = 243;
-constexpr int ProxyUsernameTop = 272;
-constexpr int ProxyPasswordTop = 301;
-constexpr int ProxyPortWidth = 70;
-constexpr int ProxyPortLongest = 5;
-constexpr int ProxyNoteTop = 331;
-constexpr int ProxyNoteHeight = 32;
-
-// The Paths tab: the game's folder, and the user folder's two modes with the folder of each.
-constexpr Area GameFolderGroup{18, 88, 577, 146};
-constexpr int GameFolderTop = 111;
-constexpr Area BrowseButton{477, 110, 565, 133};
-constexpr Area UserFolderGroup{18, 156, 577, 258};
-constexpr int PortableTop = 177;
-constexpr int GlobalTop = 219;
-constexpr int FolderPathInset = 18;
-constexpr int FolderPathDrop = 18;
-constexpr int PathsNoteTop = 262;
-constexpr Area ImportSaveButton{18, 281, 288, 304};
-
-// The Trophies tab: the pad buttons that open the trophy list in the game, below their heading.
-constexpr int TrophyListTop = 192;
-constexpr int TrophyButtonsTop = 214;
-constexpr int TrophyInputsWidth = 150;
-constexpr Area TrophyChangeButton{356, 214, 466, 236};
-constexpr Area TrophyClearButton{472, 214, 562, 236};
-
-// The Controller tab: the controller settings in two columns of group boxes.
-constexpr Area ControllerGroup{18, 88, 290, 280};
-constexpr Area ActivePadGroup{300, 88, 577, 154};
-constexpr Area DefaultPadGroup{300, 160, 577, 280};
-constexpr Area SetDefaultPadButton{312, 220, 565, 243};
-constexpr Area RemoveDefaultPadButton{312, 249, 565, 272};
-constexpr int GroupInset = 12;
-constexpr int ToggleTop = 108;
-constexpr int ToggleStep = 21;
-constexpr int PadTop = 108;
-constexpr int PadIdTop = 134;
-constexpr int DefaultPadNameTop = 180;
-constexpr int DefaultPadIdTop = 198;
-constexpr int InfoHeight = 15;
-constexpr int SliderTop = 16;
-constexpr int SliderHeight = 26;
-constexpr int SliderOverhang = 6;
-constexpr int SliderValueWidth = 36;
-constexpr Area PadTestButton{300, 622, 577, 645};
+    "Display", "Graphics", "Controller",       "Mouse && Keyboard",
+    "Online",  "Trophies", "Cheats && Extras", "Paths"};
 
 struct Toggle {
     std::string_view text;
@@ -199,6 +131,7 @@ struct Slider {
     int fallback;
     int top;
     int high = DeadzoneHigh;
+    int low = DeadzoneLow;
 };
 
 // A stick or a trigger.
@@ -209,57 +142,33 @@ struct Stick {
 };
 
 // The axes of AxisNames in their order, with their labels and the defaults of the input config the
-// game writes.
+// game writes. A trigger keeps its maximum above its minimum: moving one past the other moves the
+// other with it.
 constexpr std::array Sticks{
     Stick{"Left Stick Deadzone",
-          {18, 288, 290, 396},
-          {Slider{"Min Deadzone (def:25 max:127)", 25, 306},
-           Slider{"Max Deadzone (def:127 max:127)", 127, 348}}},
+          LeftStickGroup,
+          {Slider{"Min Deadzone (def:25 max:127)", 25, StickMinTop},
+           Slider{"Max Deadzone (def:127 max:127)", 127, StickMaxTop}}},
     Stick{"Right Stick Deadzone",
-          {300, 288, 577, 396},
-          {Slider{"Min Deadzone (def:15 max:127)", 15, 306},
-           Slider{"Max Deadzone (def:127 max:127)", 127, 348}}},
+          RightStickGroup,
+          {Slider{"Min Deadzone (def:15 max:127)", 15, StickMinTop},
+           Slider{"Max Deadzone (def:127 max:127)", 127, StickMaxTop}}},
     Stick{"Left Trigger Deadzone",
-          {18, 402, 290, 510},
-          {Slider{"Min Deadzone (def:1 max:126)", 1, 420, 126},
-           Slider{"Max Deadzone (def:127 max:127)", 127, 462}}},
+          LeftTriggerGroup,
+          {Slider{"Min Deadzone (def:1 max:126)", 1, TriggerMinTop, DeadzoneHigh - 1},
+           Slider{"Max Deadzone (def:127 max:127)", 127, TriggerMaxTop, DeadzoneHigh,
+                  DeadzoneLow + 1}}},
     Stick{"Right Trigger Deadzone",
-          {300, 402, 577, 510},
-          {Slider{"Min Deadzone (def:1 max:126)", 1, 420, 126},
-           Slider{"Max Deadzone (def:127 max:127)", 127, 462}}},
+          RightTriggerGroup,
+          {Slider{"Min Deadzone (def:1 max:126)", 1, TriggerMinTop, DeadzoneHigh - 1},
+           Slider{"Max Deadzone (def:127 max:127)", 127, TriggerMaxTop, DeadzoneHigh,
+                  DeadzoneLow + 1}}},
 };
 static_assert(Sticks.size() == AxisNames.size());
+// The first trigger's place in Sticks.
+constexpr size_t FirstTrigger = 2;
 
-constexpr Area GyroDeadzoneGroup{18, 516, 290, 582};
-constexpr int GyroDeadzoneTop = 534;
-
-// The back paddles, in the order of PaddleNames.
-struct Paddle {
-    std::string_view text;
-    int left;
-    int top;
-};
-
-constexpr Area PaddleGroup{300, 516, 577, 582};
-constexpr int PaddleLabelWidth = 22;
-constexpr int PaddleWidth = 98;
-constexpr std::array Paddles{
-    Paddle{"L4", 312, 531},
-    Paddle{"R4", 445, 531},
-    Paddle{"L5", 312, 556},
-    Paddle{"R5", 445, 556},
-};
-static_assert(Paddles.size() == PaddleNames.size());
-
-// In the order of PaddleButtons.
-constexpr std::array<std::string_view, PaddleButtons.size()> PaddleTexts{
-    "None",      "Cross",    "Circle",     "Square",     "Triangle",   "L1",
-    "R1",        "L2",       "R2",         "L3",         "R3",         "OPTIONS",
-    "Touch Pad", "D-pad up", "D-pad down", "D-pad left", "D-pad right"};
-
-// The button prompts, below the paddles: Settings::Game::button_prompts and its choices.
-constexpr int PromptsTop = 592;
-constexpr Area PadBindingsButton{433, 592, 577, 614};
+// Settings::Game::button_prompts and its choices, which two tabs show.
 constexpr std::string_view KeyboardPrompts = "keyboard";
 constexpr std::array<std::pair<std::string_view, std::string_view>, 7> PromptChoices{{
     {"Automatic", "auto"},
@@ -268,118 +177,66 @@ constexpr std::array<std::pair<std::string_view, std::string_view>, 7> PromptCho
     {"Nintendo Switch", "switch"},
     {"Steam Deck", "steamdeck"},
     {"Steam Controller", "steamcontroller"},
-    {"Keyboard", KeyboardPrompts}, // Listed when the program holds its pack, so it stays last.
+    {"Keyboard and Mouse",
+     KeyboardPrompts}, // Listed when the program holds its pack, so it stays last.
 }};
-
-// The page scrolls down to it.
-constexpr int ControllerPageBottom = 653;
-
-// The Mouse && Keyboard tab.
-constexpr int TouchSwipeTop = 88;
-constexpr int TouchSwipeNoteTop = 108;
-constexpr int MouseDpiTop = 154;
-constexpr Area KeyBindingsButton{18, 396, 178, 419};
-
-struct Camera {
-    std::string_view text;
-    Area area;
-};
-
-constexpr std::array Cameras{
-    Camera{"On Foot Camera", {18, 202, 290, 322}},
-    Camera{"Gravity Shift Camera", {300, 202, 577, 322}},
-};
 
 struct Speed {
     std::string_view text;
-    /// The camera whose group box it is in, or below.
-    size_t camera;
+    /// The group box it is in.
+    Area area;
     int top;
     int (EmulatorSettingsImpl::*get)() const;
     void (EmulatorSettingsImpl::*set)(const int&, bool);
     int low = MinMouseSpeed;
     int high = MaxMouseSpeed;
+    // The percent of a slider's place.
+    int step = 1;
 };
 
-// The mouse's speeds, then those of the stick and the mouse below the groups.
+// The mouse's speeds on the Mouse && Keyboard tab, then the Controller tab's, which scale the stick
+// and the mouse and show the game's own speed as 50.
 constexpr std::array Speeds{
-    Speed{"Horizontal Sensitivity", 0, 220, &EmulatorSettingsImpl::GetMouseFootHorizontal,
+    Speed{"Horizontal Sensitivity", FootGroup, HorizontalTop,
+          &EmulatorSettingsImpl::GetMouseFootHorizontal,
           &EmulatorSettingsImpl::SetMouseFootHorizontal},
-    Speed{"Vertical Sensitivity", 0, 268, &EmulatorSettingsImpl::GetMouseFootVertical,
-          &EmulatorSettingsImpl::SetMouseFootVertical},
-    Speed{"Horizontal Sensitivity", 1, 220, &EmulatorSettingsImpl::GetMouseShiftHorizontal,
+    Speed{"Vertical Sensitivity", FootGroup, VerticalTop,
+          &EmulatorSettingsImpl::GetMouseFootVertical, &EmulatorSettingsImpl::SetMouseFootVertical},
+    Speed{"Horizontal Sensitivity", ShiftGroup, HorizontalTop,
+          &EmulatorSettingsImpl::GetMouseShiftHorizontal,
           &EmulatorSettingsImpl::SetMouseShiftHorizontal},
-    Speed{"Vertical Sensitivity", 1, 268, &EmulatorSettingsImpl::GetMouseShiftVertical,
+    Speed{"Vertical Sensitivity", ShiftGroup, VerticalTop,
+          &EmulatorSettingsImpl::GetMouseShiftVertical,
           &EmulatorSettingsImpl::SetMouseShiftVertical},
-    Speed{"Special Attack Camera Sensitivity", 0, 334,
+    Speed{"Special Attack Camera Sensitivity", SensitivityGroup, AttackCameraTop,
           &EmulatorSettingsImpl::GetSpecialAttackCameraSensitivity,
-          &EmulatorSettingsImpl::SetSpecialAttackCameraSensitivity, 0, MaxCameraSpeed},
-    Speed{"Gravity Slide Camera Sensitivity", 1, 334,
+          &EmulatorSettingsImpl::SetSpecialAttackCameraSensitivity, 0, MaxCameraSpeed / 2, 2},
+    Speed{"Gravity Slide Camera Sensitivity", SensitivityGroup, SlideCameraTop,
           &EmulatorSettingsImpl::GetSlideCameraSensitivity,
-          &EmulatorSettingsImpl::SetSlideCameraSensitivity, 0, MaxCameraSpeed},
+          &EmulatorSettingsImpl::SetSlideCameraSensitivity, 0, MaxCameraSpeed / 2, 2},
 };
+// The first of the Controller tab's.
+constexpr size_t FirstSpecialSpeed = 4;
 
 struct Pad {
     std::string name;
     std::string guid;
 };
 
-// The Display tab's rows 29 to 30 pixels apart, the original's spacing.
-constexpr int MonitorTop = 182;
-constexpr int ResolutionTop = 211;
-constexpr int RefreshTop = 241;
-constexpr int VSyncTop = 270;
-constexpr int FrameRateTop = 299;
-constexpr int AspectTop = 328;
-constexpr int RenderSizeTop = 357;
-constexpr int LanguageTop = 386;
-constexpr int CrashCatcherTop = 413;
-// The HDR settings right of the rows, on their lines: a check box, then each list below its label.
-constexpr int HdrLeft = 433;
-constexpr int HdrWidth = 144;
-constexpr int HdrTop = 184;
-constexpr int HdrListDrop = 29;
-constexpr int HdrPeakTop = 212;
-constexpr int HdrWhiteTop = 270;
-constexpr int MenuStyleTop = 328;
-
-// The Sound tab.
-constexpr int AudioBackendTop = 88;
-constexpr int AudioDeviceTop = 117;
-constexpr int PadSpeakerDeviceTop = 146;
-constexpr int VolumeTop = 186;
 constexpr int MaxVolume = 500; // The volume hotkeys' limit.
 
 // In the order of Settings::VSync.
 constexpr std::array<std::string_view, 3> VSyncNames{"Off", "Double Buffered", "Triple Buffered"};
-
-// The Graphics tab: the preset across the top, each setting's choice in two columns of rows 26
-// pixels apart, then the note.
-constexpr int PresetTop = 88;
-constexpr int PassTop = 118;
-constexpr int PassStep = 26;
-constexpr int GraphicsNoteTop = 342;
-
-struct GraphicsColumn {
-    int label_left;
-    int label_width;
-    int combo_left;
-    int combo_width;
-};
-
-// Each column's labels fit their longest translation, 130 and 174 pixels.
-constexpr GraphicsColumn LeftColumn{LabelLeft, 130, 152, 122};
-constexpr GraphicsColumn RightColumn{280, 174, 454, 123};
 
 // In the order of Settings::Quality.
 constexpr std::array<std::string_view, 6> QualityChoices{"Max",    "High", "PS4 Original",
                                                          "Medium", "Low",  "Off"};
 constexpr std::array<std::string_view, 2> SwitchChoices{"On", "Off"};
 // In the order of Settings::AnisotropyLevels.
-constexpr std::array<std::string_view, 5> AnisotropyChoices{"Off", "2x", "4x", "8x", "16x"};
-// In the order of Settings::DetailLevels.
-constexpr std::array<std::string_view, 7> DetailChoices{"25%",  "50%",  "75%", "PS4 Original",
-                                                        "150%", "200%", "250%"};
+constexpr std::array<std::string_view, 5> AnisotropyChoices{"Off", "2x", "4x", "8x", "16x (PS4)"};
+// Settings::DetailLevels from the finest.
+constexpr std::array<std::string_view, 7> DetailChoices{"250%", "200%", "150%", "PS4 Original",
+                                                        "75%",  "50%",  "25%"};
 // In the order of Settings::FieldOfViewLevels.
 constexpr std::array<std::string_view, 15> FieldOfViewChoices{
     "80%",  "85%",  "90%",  "95%",  "PS4 Original", "105%", "110%", "115%",
@@ -388,10 +245,11 @@ constexpr std::array<std::string_view, 15> FieldOfViewChoices{
 constexpr std::array<std::string_view, 11> ScreenShakeChoices{
     "Off", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "PS4 Original"};
 // In MB; 0 for the memory the driver gives.
-constexpr std::array<u32, 9> TextureStreamingSizes{0,    1024, 2048,  3072, 4096,
-                                                   6144, 8192, 12288, 16384};
-constexpr std::array<std::string_view, 9> TextureStreamingChoices{
-    "Auto", "1 GB", "2 GB", "3 GB", "4 GB", "6 GB", "8 GB", "12 GB", "16 GB"};
+constexpr std::array<u32, 14> TextureStreamingSizes{0,    1024,  1536,  2048,  3072,  4096,  6144,
+                                                    8192, 10240, 11264, 12288, 16384, 24576, 32768};
+constexpr std::array<std::string_view, 14> TextureStreamingChoices{
+    "Auto", "1 GB",  "1.5 GB", "2 GB",  "3 GB",  "4 GB",  "6 GB",
+    "8 GB", "10 GB", "11 GB",  "12 GB", "16 GB", "24 GB", "32 GB"};
 
 // The index of value in values, or -1, for which a combo box shows nothing.
 template <typename Value, size_t Count>
@@ -403,37 +261,20 @@ constexpr int IndexOf(const std::array<Value, Count>& values, Value value) {
 // A setting's choice in a list, and the setting for a choice.
 struct GraphicsRow {
     std::string_view text;
-    GraphicsColumn column;
-    int row;
     std::span<const std::string_view> choices;
     int (*get)(const Settings::Values&);
     void (*set)(Settings::Values&, int);
 };
 
-template <bool Settings::Graphics::* Switch>
-constexpr GraphicsRow SwitchRow(std::string_view text, int row) {
-    return {text,
-            LeftColumn,
-            row,
-            SwitchChoices,
-            [](const Settings::Values& values) { return values.graphics.*Switch ? 0 : 1; },
-            [](Settings::Values& values, int choice) { values.graphics.*Switch = choice == 0; }};
-}
-
-using Settings::Graphics;
-
+// Top to bottom.
 constexpr std::array GraphicsRows{
     GraphicsRow{
-        "Shadows", LeftColumn, 0, QualityChoices,
+        "Shadows", QualityChoices,
         [](const Settings::Values& values) { return static_cast<int>(values.graphics.shadows); },
         [](Settings::Values& values, int choice) {
             values.graphics.shadows = static_cast<Settings::Quality>(choice);
         }},
-    SwitchRow<&Graphics::ambient_occlusion>("Ambient Occlusion", 1),
-    SwitchRow<&Graphics::depth_of_field>("Depth of Field", 2),
-    SwitchRow<&Graphics::bloom>("Bloom", 3),
-    SwitchRow<&Graphics::antialiasing>("Anti-Aliasing", 4),
-    GraphicsRow{"Anisotropic Filtering", RightColumn, 0, AnisotropyChoices,
+    GraphicsRow{"Anisotropic Filtering", AnisotropyChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::AnisotropyLevels,
                                    values.graphics.anisotropic_filtering);
@@ -441,28 +282,30 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.graphics.anisotropic_filtering = Settings::AnisotropyLevels[choice];
                 }},
-    GraphicsRow{"Texture Streaming", RightColumn, 1, TextureStreamingChoices,
+    GraphicsRow{"Texture Streaming", TextureStreamingChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(TextureStreamingSizes, values.texture_streaming_mb);
                 },
                 [](Settings::Values& values, int choice) {
                     values.texture_streaming_mb = TextureStreamingSizes[choice];
                 }},
-    GraphicsRow{"Level of Detail", RightColumn, 2, DetailChoices,
+    GraphicsRow{"Level of Detail", DetailChoices,
                 [](const Settings::Values& values) {
-                    return IndexOf(Settings::DetailLevels, values.graphics.detail_distance);
+                    return static_cast<int>(DetailChoices.size()) - 1 -
+                           IndexOf(Settings::DetailLevels, values.graphics.detail_distance);
                 },
                 [](Settings::Values& values, int choice) {
-                    values.graphics.detail_distance = Settings::DetailLevels[choice];
+                    values.graphics.detail_distance =
+                        Settings::DetailLevels[DetailChoices.size() - 1 - choice];
                 }},
-    GraphicsRow{"Field of View", RightColumn, 3, FieldOfViewChoices,
+    GraphicsRow{"Field of View", FieldOfViewChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::FieldOfViewLevels, values.graphics.field_of_view);
                 },
                 [](Settings::Values& values, int choice) {
                     values.graphics.field_of_view = Settings::FieldOfViewLevels[choice];
                 }},
-    GraphicsRow{"Screen Shake", RightColumn, 4, ScreenShakeChoices,
+    GraphicsRow{"Screen Shake", ScreenShakeChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::ScreenShakeLevels, values.graphics.screen_shake);
                 },
@@ -471,10 +314,33 @@ constexpr std::array GraphicsRows{
                 }},
 };
 
+// The check boxes right of the lists.
+struct GraphicsSwitch {
+    std::string_view text;
+    bool Settings::Graphics::* setting;
+};
+constexpr std::array GraphicsSwitches{
+    GraphicsSwitch{"Ambient Occlusion", &Settings::Graphics::ambient_occlusion},
+    GraphicsSwitch{"Depth of Field", &Settings::Graphics::depth_of_field},
+    GraphicsSwitch{"Bloom", &Settings::Graphics::bloom},
+    GraphicsSwitch{"Anti-Aliasing", &Settings::Graphics::antialiasing},
+};
+
+// The extras with a check box of their own, by their names, which are its texts: the HUD's in the
+// Graphics tab's grey box, then the Trophies tab's and the screenshots'. The list of extras
+// leaves them out.
+constexpr std::array<std::string_view, 3> HudSwitches{"HUD Gravity Meter", "HUD Health Bar",
+                                                      "HUD Crosshair"};
+constexpr std::string_view TrophyPopups = "Show Trophy Pop-ups";
+constexpr std::string_view ScreenshotPopup = "Disable F12 Screenshot Popup";
+
 // English text and the values its {N} markers name, shown in the language in use.
 struct Phrase {
     std::string english;
     std::vector<std::string> values;
+
+    /// Text shown after the translation as it is.
+    std::string after;
 
     Phrase(const char* text) : english{text} {}
     Phrase(std::string_view text) : english{text} {}
@@ -483,16 +349,23 @@ struct Phrase {
         : english{std::move(text)}, values{std::move(named)} {}
 
     QString Shown() const {
-        return Tr(english, values);
+        return Tr(english, values) + QString::fromStdString(after);
     }
 };
 
-// The wheel over a slider or a list scrolls the page instead of changing the setting.
+// The wheel over a slider or a list scrolls the page instead of changing the setting, and a control
+// that Tab reaches scrolls into view, from outside the page too.
 class WheelToPage : public QObject {
 public:
-    using QObject::QObject;
+    WheelToPage(QObject* parent, QScrollArea* area_) : QObject{parent}, area{area_} {}
 
     bool eventFilter(QObject* control, QEvent* event) override {
+        if (event->type() == QEvent::FocusIn) {
+            const Qt::FocusReason reason = static_cast<QFocusEvent*>(event)->reason();
+            if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason) {
+                area->ensureWidgetVisible(static_cast<QWidget*>(control), 0, 0);
+            }
+        }
         if (event->type() != QEvent::Wheel) {
             return QObject::eventFilter(control, event);
         }
@@ -500,6 +373,26 @@ public:
         event->ignore();
         return true;
     }
+
+private:
+    QScrollArea* area;
+};
+
+// Runs resized each time the watched widget changes size.
+class ResizeWatch : public QObject {
+public:
+    ResizeWatch(QObject* parent, std::function<void()> resized_)
+        : QObject{parent}, resized{std::move(resized_)} {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Resize) {
+            resized();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void()> resized;
 };
 
 struct Dialog {
@@ -510,13 +403,17 @@ struct Dialog {
     Modes modes;
     QTabBar* tab = nullptr;
     std::array<QWidget*, PageCount> pages{};
+    // The list's extras, and those with a check box of their own.
     std::vector<GamePatches::Extra> extras;
+    std::vector<std::pair<QCheckBox*, GamePatches::Extra>> extra_switches;
     // What each control and combo box item says in English, so a change of language can show it
     // again.
     std::unordered_map<QWidget*, Phrase> texts;
     std::unordered_map<QComboBox*, std::vector<Phrase>> items;
     // The audio device rows' choices, by the names the audio backend opens them by.
     std::vector<std::string> audio_devices;
+    // The audio backend the devices are of.
+    u32 shown_backend = 0;
     // The user on controller port 1, who signs in to shadNet; null when there is none.
     User* player = nullptr;
     // SDL's gamepads, started when the Controller tab is first shown, and those connected then.
@@ -530,8 +427,10 @@ struct Dialog {
     // values in it.
     std::filesystem::path input_config;
     Deadzones deadzones{};
-    PaddleBindings paddles{};
     bool touch_swipe = false;
+    // The back paddles in the input config and as the Button Bindings dialog left them.
+    PaddleBindings paddles_saved{};
+    PaddleBindings paddles{};
     // The keys of the game's functions as the Key Bindings dialog left them, to save on Ok.
     std::optional<KeyBindings> key_bindings;
     // The pad's buttons as the Button Bindings dialog left them, to save on Ok.
@@ -558,15 +457,16 @@ struct Dialog {
     QComboBox* aspect = nullptr;
     QComboBox* render_size = nullptr;
     QComboBox* language = nullptr;
-    QCheckBox* hdr = nullptr;
-    QLabel* hdr_peak_label = nullptr;
-    QComboBox* hdr_peak = nullptr;
-    QLabel* hdr_white_label = nullptr;
-    QComboBox* hdr_white = nullptr;
+    QComboBox* hdr = nullptr;
+    QSlider* hdr_peak = nullptr;
+    QSlider* hdr_white = nullptr;
+    // The HDR sliders with their labels and values, off while HDR is off.
+    std::vector<QWidget*> hdr_controls;
     QComboBox* menu_style = nullptr;
-    QCheckBox* crash_catcher = nullptr;
+    QComboBox* crash_catcher = nullptr;
     QComboBox* preset = nullptr;
     std::array<QComboBox*, GraphicsRows.size()> graphics{};
+    std::array<QCheckBox*, GraphicsSwitches.size()> graphics_switches{};
     std::array<QCheckBox*, Toggles.size()> toggles{};
     QComboBox* active_pad = nullptr;
     QLabel* active_pad_id = nullptr;
@@ -575,7 +475,8 @@ struct Dialog {
     QPushButton* set_default_pad = nullptr;
     std::array<std::array<QSlider*, 2>, Sticks.size()> deadzone_bars{};
     QSlider* gyro_deadzone = nullptr;
-    std::array<QComboBox*, Paddles.size()> paddle_lists{};
+    // The one button prompts setting on the Controller and the Mouse && Keyboard tab.
+    QComboBox* pad_prompts = nullptr;
     QComboBox* prompts = nullptr;
     QCheckBox* touch_swipe_box = nullptr;
     QSlider* mouse_dpi = nullptr;
@@ -584,15 +485,19 @@ struct Dialog {
     QComboBox* audio_device = nullptr;
     QComboBox* pad_speaker_device = nullptr;
     QSlider* volume = nullptr;
-    QLabel* online_id_label = nullptr;
+    // The account's controls, off without a user.
+    std::vector<QWidget*> account_controls;
     QLineEdit* online_id = nullptr;
-    QLabel* password_label = nullptr;
     QLineEdit* password = nullptr;
+    QPushButton* more_settings = nullptr;
+    // What More Settings shows: the proxy's group and the controls in it.
+    std::vector<QWidget*> more_controls;
     QLineEdit* proxy_host = nullptr;
     QLineEdit* proxy_port = nullptr;
     QLineEdit* proxy_username = nullptr;
     QLineEdit* proxy_password = nullptr;
-    QLabel* trophy_inputs = nullptr;
+    // The keys and the pad buttons that open the trophy list in the game.
+    std::array<QLabel*, 2> trophy_inputs{};
     QListWidget* extras_list = nullptr;
     QLineEdit* game_folder = nullptr;
     QRadioButton* portable_folder = nullptr;
@@ -621,6 +526,12 @@ void AddText(Dialog& dialog, QComboBox* combo, Phrase text) {
     dialog.items[combo].push_back(std::move(text));
 }
 
+void AddTexts(Dialog& dialog, QComboBox* combo, std::span<const std::string_view> texts) {
+    for (const std::string_view text : texts) {
+        AddText(dialog, combo, text);
+    }
+}
+
 void ClearItems(Dialog& dialog, QComboBox* combo) {
     combo->clear();
     dialog.items.erase(combo);
@@ -645,8 +556,7 @@ void ShowOnline(Dialog& dialog) {
     if (dialog.player == nullptr && !users.GetUsers().user.empty()) {
         dialog.player = &users.GetUsers().user.front();
     }
-    for (QWidget* const control : std::array<QWidget*, 4>{dialog.online_id_label, dialog.online_id,
-                                                          dialog.password_label, dialog.password}) {
+    for (QWidget* const control : dialog.account_controls) {
         control->setEnabled(dialog.player != nullptr);
     }
     if (dialog.player == nullptr) {
@@ -656,12 +566,23 @@ void ShowOnline(Dialog& dialog) {
     dialog.password->setText(QString::fromStdString(dialog.player->shadnet_password));
 }
 
-// The proxy online play connects through.
-void ShowProxy(const Dialog& dialog, const Settings::Proxy& proxy) {
+// Shows or hides the controls below More Settings.
+void ShowMoreSettings(Dialog& dialog, bool open) {
+    Phrase text{"More Settings"};
+    text.after = open ? " \u25B2" : " \u25BC";
+    SetText(dialog, dialog.more_settings, std::move(text));
+    for (QWidget* const control : dialog.more_controls) {
+        control->setVisible(open);
+    }
+}
+
+// The proxy online play connects through. More Settings opens on one that is set.
+void ShowProxy(Dialog& dialog, const Settings::Proxy& proxy) {
     dialog.proxy_host->setText(QString::fromStdString(proxy.host));
     dialog.proxy_port->setText(QString::number(proxy.port));
     dialog.proxy_username->setText(QString::fromStdString(proxy.username));
     dialog.proxy_password->setText(QString::fromStdString(proxy.password));
+    ShowMoreSettings(dialog, !proxy.host.empty());
 }
 
 // A port that is none reads as the default one.
@@ -781,63 +702,66 @@ Deadzones ShownDeadzones(const Dialog& dialog) {
     return deadzones;
 }
 
-void ShowPaddles(const Dialog& dialog, const PaddleBindings& paddles) {
-    for (size_t i = 0; i < paddles.size(); ++i) {
-        dialog.paddle_lists[i]->setCurrentIndex(paddles[i]);
+// The Automatic choice names the prompts it picks, from the pads connected now.
+void ShowAutomaticPrompts(Dialog& dialog) {
+    const auto choice = std::ranges::find(PromptChoices, PromptPacks::AutomaticLayout(),
+                                          &decltype(PromptChoices)::value_type::second);
+    const std::string_view name = choice != PromptChoices.end() ? choice->first : "PlayStation";
+    const Phrase text{"Automatic ({0})", {Tr(name).toStdString()}};
+    for (QComboBox* const combo : {dialog.prompts, dialog.pad_prompts}) {
+        combo->setItemText(0, text.Shown());
+        dialog.items[combo].front() = text;
     }
 }
 
-PaddleBindings ShownPaddles(const Dialog& dialog) {
-    PaddleBindings paddles{};
-    for (size_t i = 0; i < paddles.size(); ++i) {
-        paddles[i] = std::max(dialog.paddle_lists[i]->currentIndex(), 0);
-    }
-    return paddles;
+// The Button Prompts choice: "auto" for Automatic.
+std::string_view PromptsChoice(const Dialog& dialog) {
+    const int chosen = dialog.prompts->currentIndex();
+    return chosen >= 0 ? PromptChoices[chosen].second : "auto";
 }
 
 // The prompts whose names the Button Bindings dialog gives the pad's buttons: the Button Prompts
 // choice, PlayStation for the keyboard's.
 std::string PadNamesLayout(const Dialog& dialog) {
-    const int chosen = dialog.prompts->currentIndex();
-    std::string_view layout = chosen >= 0 ? PromptChoices[chosen].second : "auto";
+    std::string_view layout = PromptsChoice(dialog);
     if (layout == "auto") {
         layout = PromptPacks::AutomaticLayout();
     }
     return std::string(layout == KeyboardPrompts ? "playstation" : layout);
 }
 
-void ShowTrophyButtons(Dialog& dialog) {
-    SetText(
-        dialog, dialog.trophy_inputs,
-        Phrase{"{0}", {ButtonsText(dialog.trophy_buttons, PadNamesLayout(dialog)).toStdString()}});
+// Shows the inputs that open the trophy list in the game.
+void ShowTrophyList(const Dialog& dialog) {
+    dialog.trophy_inputs[0]->setText(
+        CombinationText(dialog.hotkeys[Input::TrophyListHotkey], false, {}));
+    dialog.trophy_inputs[1]->setText(
+        CombinationText(dialog.trophy_buttons, true, PadNamesLayout(dialog)));
 }
 
-// Takes pad buttons for the trophy list. The game gives a single button that does something else
-// already to that, so such a button is turned down.
-void ChangeTrophyButtons(Dialog& dialog) {
+// Takes keys or pad buttons for the trophy list. The game gives an input that does something else
+// already to that, so such an input is turned down.
+void ChangeTrophyInputs(Dialog& dialog, bool pad) {
     const QString label = Tr("Trophy List in Game");
-    std::string inputs = CaptureButtons(dialog.window, label);
+    std::string inputs = CaptureCombination(dialog.window, label, pad);
     if (inputs.empty()) {
         return;
     }
-    QString use = ButtonUse(dialog.pad_bindings ? *dialog.pad_bindings
-                                                : Input::PadBindings::Read(dialog.input_config),
-                            inputs);
-    const PaddleBindings paddles = ShownPaddles(dialog);
-    for (size_t i = 0; i < paddles.size(); ++i) {
-        if (paddles[i] > 0 && inputs == PaddleNames[i].name) {
-            use = Tr(PaddleTexts[paddles[i]]);
-        }
-    }
+    const KeyBindings keys =
+        dialog.key_bindings ? *dialog.key_bindings : ReadKeyBindings(dialog.input_config);
+    const QString use =
+        pad ? ButtonUse(dialog.pad_bindings ? *dialog.pad_bindings
+                                            : Input::PadBindings::Read(dialog.input_config),
+                        dialog.paddles, inputs)
+            : Tr(InputOwner(keys, dialog.hotkeys, inputs, keys.size() + Input::TrophyListHotkey));
     if (!use.isEmpty()) {
-        QMessageBox::warning(dialog.window, label,
+        QMessageBox::warning(dialog.window, Tr("Trophies"),
                              Tr("{0} is already used by {1}; {2} keeps its key.",
-                                {ButtonsText(inputs, PadNamesLayout(dialog)).toStdString(),
+                                {CombinationText(inputs, pad, PadNamesLayout(dialog)).toStdString(),
                                  use.toStdString(), label.toStdString()}));
         return;
     }
-    dialog.trophy_buttons = std::move(inputs);
-    ShowTrophyButtons(dialog);
+    (pad ? dialog.trophy_buttons : dialog.hotkeys[Input::TrophyListHotkey]) = std::move(inputs);
+    ShowTrophyList(dialog);
 }
 
 // The gamepads connected now, in SDL's order.
@@ -918,7 +842,7 @@ void ShowController(Dialog& dialog) {
     }
     dialog.mouse_dpi->setValue(EmulatorSettings.GetMouseDpi());
     for (size_t i = 0; i < Speeds.size(); ++i) {
-        dialog.speed_bars[i]->setValue((EmulatorSettings.*Speeds[i].get)());
+        dialog.speed_bars[i]->setValue((EmulatorSettings.*Speeds[i].get)() / Speeds[i].step);
     }
     dialog.gyro_deadzone->setValue(EmulatorSettings.GetGyroDeadzone());
     dialog.input_config = Input::GetInputConfigFile(
@@ -928,10 +852,10 @@ void ShowController(Dialog& dialog) {
     dialog.hotkeys = dialog.hotkeys_saved;
     dialog.trophy_buttons_saved = ReadTrophyButtons(dialog.global_config);
     dialog.trophy_buttons = dialog.trophy_buttons_saved;
-    dialog.deadzones = ReadDeadzones(dialog.input_config);
-    ShowDeadzones(dialog, dialog.deadzones);
-    dialog.paddles = ReadPaddles(dialog.input_config);
-    ShowPaddles(dialog, dialog.paddles);
+    ShowDeadzones(dialog, ReadDeadzones(dialog.input_config));
+    dialog.deadzones = ShownDeadzones(dialog);
+    dialog.paddles_saved = ReadPaddles(dialog.input_config);
+    dialog.paddles = dialog.paddles_saved;
     dialog.touch_swipe = ReadTouchSwipe(dialog.input_config);
     dialog.touch_swipe_box->setChecked(dialog.touch_swipe);
     dialog.default_pad = EmulatorSettings.GetDefaultControllerId();
@@ -947,7 +871,12 @@ void SaveController(const Dialog& dialog) {
     EmulatorSettings.SetGyroDeadzone(dialog.gyro_deadzone->value(), false);
     EmulatorSettings.SetMouseDpi(dialog.mouse_dpi->value(), false);
     for (size_t i = 0; i < Speeds.size(); ++i) {
-        (EmulatorSettings.*Speeds[i].set)(dialog.speed_bars[i]->value(), false);
+        // A saved value between the slider's steps stays until the slider moves.
+        const Speed& speed = Speeds[i];
+        if (const int at = dialog.speed_bars[i]->value();
+            at != (EmulatorSettings.*speed.get)() / speed.step) {
+            (EmulatorSettings.*speed.set)(at * speed.step, false);
+        }
     }
     EmulatorSettings.SetDefaultControllerId(dialog.default_pad);
     EmulatorSettings.Save();
@@ -964,15 +893,16 @@ void SaveController(const Dialog& dialog) {
     if (touch_swipe != dialog.touch_swipe) {
         lines.push_back(TouchSwipeLine(touch_swipe));
     }
-    const PaddleBindings paddles = ShownPaddles(dialog);
     if ((!lines.empty() && !SaveConfigLines(dialog.input_config, lines)) ||
-        (paddles != dialog.paddles && !SavePaddles(dialog.input_config, paddles))) {
+        (dialog.paddles != dialog.paddles_saved &&
+         !SavePaddles(dialog.input_config, dialog.paddles))) {
         Tell(dialog, "The input config could not be saved.", "Controller");
     }
 }
 
 // The audio device rows list the backend's devices, each named as the system names it.
 void ShowAudioBackend(Dialog& dialog, u32 backend, const AudioDevices::Chosen& chosen) {
+    dialog.shown_backend = backend;
     dialog.audio_backend->setCurrentIndex(static_cast<int>(backend));
     dialog.audio_devices = AudioDevices::List(backend, chosen);
     for (QComboBox* const combo : {dialog.audio_device, dialog.pad_speaker_device}) {
@@ -1071,11 +1001,9 @@ void UpdateEnabled(const Dialog& dialog) {
     dialog.resolution->setEnabled(!fullscreen || exclusive);
     dialog.refresh_label->setEnabled(exclusive);
     dialog.refresh->setEnabled(exclusive);
-    const bool hdr = dialog.hdr->isChecked();
-    dialog.hdr_peak_label->setEnabled(hdr);
-    dialog.hdr_peak->setEnabled(hdr);
-    dialog.hdr_white_label->setEnabled(hdr);
-    dialog.hdr_white->setEnabled(hdr);
+    for (QWidget* const control : dialog.hdr_controls) {
+        control->setEnabled(dialog.hdr->currentIndex() == 0);
+    }
 }
 
 // Lists Automatic, with the size it takes on the monitor and at the aspect ratio shown, then the
@@ -1122,12 +1050,19 @@ void ShowGame(Dialog& dialog, const Settings::Game& game) {
     // Prompts the list lacks select none.
     const auto prompts = std::ranges::find(PromptChoices, std::string_view{game.button_prompts},
                                            &decltype(PromptChoices)::value_type::second);
-    dialog.prompts->setCurrentIndex(static_cast<int>(prompts - PromptChoices.begin()));
+    for (QComboBox* const combo : {dialog.prompts, dialog.pad_prompts}) {
+        combo->setCurrentIndex(static_cast<int>(prompts - PromptChoices.begin()));
+    }
+    const auto on = [&game](const GamePatches::Extra& extra) {
+        const auto chosen = game.extras.find(extra.name);
+        return chosen != game.extras.end() ? chosen->second : extra.listed_on;
+    };
     for (size_t i = 0; i < dialog.extras.size(); ++i) {
-        const auto chosen = game.extras.find(dialog.extras[i].name);
-        const bool on = chosen != game.extras.end() ? chosen->second : dialog.extras[i].listed_on;
         dialog.extras_list->item(static_cast<int>(i))
-            ->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+            ->setCheckState(on(dialog.extras[i]) ? Qt::Checked : Qt::Unchecked);
+    }
+    for (const auto& [check, extra] : dialog.extra_switches) {
+        check->setChecked(on(extra));
     }
 }
 
@@ -1153,11 +1088,17 @@ Settings::Game ReadGame(const Dialog& dialog) {
         game.button_prompts = PromptChoices[prompts].second;
     }
     game.extras.clear();
-    for (size_t i = 0; i < dialog.extras.size(); ++i) {
-        const bool on = dialog.extras_list->item(static_cast<int>(i))->checkState() == Qt::Checked;
-        if (on != dialog.extras[i].listed_on) {
-            game.extras.emplace(dialog.extras[i].name, on);
+    const auto keep = [&game](const GamePatches::Extra& extra, bool on) {
+        if (on != extra.listed_on) {
+            game.extras.emplace(extra.name, on);
         }
+    };
+    for (size_t i = 0; i < dialog.extras.size(); ++i) {
+        keep(dialog.extras[i],
+             dialog.extras_list->item(static_cast<int>(i))->checkState() == Qt::Checked);
+    }
+    for (const auto& [check, extra] : dialog.extra_switches) {
+        keep(extra, check->isChecked());
     }
     return game;
 }
@@ -1171,6 +1112,9 @@ Settings::Values ReadGraphics(const Dialog& dialog) {
             GraphicsRows[i].set(values, choice);
         }
     }
+    for (size_t i = 0; i < GraphicsSwitches.size(); ++i) {
+        values.graphics.*GraphicsSwitches[i].setting = dialog.graphics_switches[i]->isChecked();
+    }
     return values;
 }
 
@@ -1182,6 +1126,9 @@ void ShowPreset(const Dialog& dialog) {
 void ShowGraphics(const Dialog& dialog, const Settings::Values& values) {
     for (size_t i = 0; i < GraphicsRows.size(); ++i) {
         dialog.graphics[i]->setCurrentIndex(GraphicsRows[i].get(values));
+    }
+    for (size_t i = 0; i < GraphicsSwitches.size(); ++i) {
+        dialog.graphics_switches[i]->setChecked(values.graphics.*GraphicsSwitches[i].setting);
     }
     ShowPreset(dialog);
 }
@@ -1200,6 +1147,23 @@ void ApplyPreset(Dialog& dialog, int index) {
         ShowGraphics(dialog, values);
     }
     ShowPreset(dialog);
+}
+
+// The place of the level nearest to value.
+template <size_t Count>
+int NearestLevel(const std::array<u32, Count>& levels, u32 value) {
+    const auto distance = [value](u32 level) {
+        return level > value ? level - value : value - level;
+    };
+    return static_cast<int>(std::ranges::min_element(levels, {}, distance) - levels.begin());
+}
+
+// Saves the level a slider is at. A value between the levels stays until the slider moves.
+template <size_t Count>
+void KeepLevel(const std::array<u32, Count>& levels, int at, u32& value) {
+    if (at != NearestLevel(levels, value)) {
+        value = levels[at];
+    }
 }
 
 void Show(Dialog& dialog, const Settings::Display& display) {
@@ -1221,11 +1185,11 @@ void Show(Dialog& dialog, const Settings::Display& display) {
     FillResolutions(dialog, display);
     FillRates(dialog, display.refresh_rate);
     dialog.vsync->setCurrentIndex(static_cast<int>(display.vsync));
-    dialog.hdr->setChecked(display.hdr);
-    dialog.hdr_peak->setCurrentIndex(IndexOf(Settings::HdrPeakLevels, display.hdr_peak_nits));
-    dialog.hdr_white->setCurrentIndex(
-        IndexOf(Settings::HdrPaperWhiteLevels, display.hdr_paper_white_nits));
-    dialog.crash_catcher->setChecked(display.gpu_crash_catcher);
+    dialog.hdr->setCurrentIndex(display.hdr ? 0 : 1);
+    dialog.hdr_peak->setValue(NearestLevel(Settings::HdrPeakLevels, display.hdr_peak_nits));
+    dialog.hdr_white->setValue(
+        NearestLevel(Settings::HdrPaperWhiteLevels, display.hdr_paper_white_nits));
+    dialog.crash_catcher->setCurrentIndex(display.gpu_crash_catcher ? 0 : 1);
     UpdateEnabled(dialog);
 }
 
@@ -1234,7 +1198,7 @@ Settings::Display Read(const Dialog& dialog) {
     Settings::Display display = dialog.values.display;
     display.fullscreen = dialog.fullscreen->isChecked();
     display.exclusive = dialog.exclusive->isChecked();
-    display.gpu_crash_catcher = dialog.crash_catcher->isChecked();
+    display.gpu_crash_catcher = dialog.crash_catcher->currentIndex() == 0;
     const int monitor = dialog.monitor->currentIndex();
     if (monitor >= 0 && monitor < static_cast<int>(dialog.monitors.size())) {
         const Monitor& chosen = dialog.monitors[monitor];
@@ -1255,31 +1219,55 @@ Settings::Display Read(const Dialog& dialog) {
     if (vsync >= 0 && vsync < static_cast<int>(VSyncNames.size())) {
         display.vsync = static_cast<Settings::VSync>(vsync);
     }
-    display.hdr = dialog.hdr->isChecked();
-    if (const int peak = dialog.hdr_peak->currentIndex(); peak >= 0) {
-        display.hdr_peak_nits = Settings::HdrPeakLevels[peak];
-    }
-    if (const int white = dialog.hdr_white->currentIndex(); white >= 0) {
-        display.hdr_paper_white_nits = Settings::HdrPaperWhiteLevels[white];
-    }
+    display.hdr = dialog.hdr->currentIndex() == 0;
+    KeepLevel(Settings::HdrPeakLevels, dialog.hdr_peak->value(), display.hdr_peak_nits);
+    KeepLevel(Settings::HdrPaperWhiteLevels, dialog.hdr_white->value(),
+              display.hdr_paper_white_nits);
     return display;
 }
 
-// A strip across the middle of the game's picture.
+// A size in MB as GB with at most one decimal.
+std::string Gigabytes(u64 megabytes) {
+    const u64 tenths = (megabytes * 10 + 512) / 1024;
+    std::string text = std::to_string(tenths / 10);
+    if (tenths % 10 != 0) {
+        text += "." + std::to_string(tenths % 10);
+    }
+    return text + " GB";
+}
+
+// Auto names the GPU and its memory, or its share of RAM if it is integrated.
+Phrase AutomaticStreaming() {
+    const VideoCard card = FindVideoCard();
+    if (card.integrated) {
+        const u64 share = std::min(card.bytes + card.shared, Settings::RamShare(InstalledRam()));
+        return {"Auto ({0} of RAM, {1})", {Gigabytes(share >> 20), card.name}};
+    }
+    if (card.bytes != 0) {
+        return {"Auto ({0}, {1})", {Gigabytes(card.bytes >> 20), card.name}};
+    }
+    return "Auto";
+}
+
+// A strip of the game's picture with Kat's head left of the middle, and the logo where it is
+// darkened to the right. The strip's pixels are those of a 1920 x 1080 picture.
 QPixmap ComposeBanner(const Art& art, int width, int height, qreal ratio) {
     return Art::Render(width, height, ratio, [&](QPainter& painter) {
-        const qreal full_width = width;
-        const qreal full_height = height;
-        const qreal part_height = art.SplashWidth() * full_height / full_width;
-        art.DrawSplash(
-            painter, {0.0, 0.0, full_width, full_height},
-            {0.0, (art.SplashHeight() - part_height) / 2.0, art.SplashWidth(), part_height});
+        const qreal scale = art.SplashWidth() / 1920.0;
+        const qreal part_width = 1500.0 * scale;
+        const qreal part_height = part_width * height / width;
+        art.DrawSplash(painter, QRectF(0, 0, width, height),
+                       {130.0 * scale, 465.0 * scale - part_height / 2.0, part_width, part_height});
+        Art::Fade(painter, {width * 0.5, 0.0, width * 0.5, qreal(height)}, 170);
+        const qreal logo_width = LogoHeight * art.LogoAspect();
+        art.DrawLogo(painter, {width - LogoRight - logo_width, (height - LogoHeight) / 2.0,
+                               logo_width, LogoHeight});
     });
 }
 
-// The place in page of a rectangle given in the dialog's client area.
+// The place in page of a rectangle given in the dialog's client area, PageDrop lower.
 QRect Place(const QWidget* page, int left, int top, int width, int height) {
-    return {left - page->x(), top - page->y(), width, height};
+    return {left - page->x(), top + PageDrop - page->y(), width, height};
 }
 
 QRect Place(const QWidget* page, const Area& area) {
@@ -1298,8 +1286,10 @@ QLabel* MakeLabel(Dialog& dialog, QWidget* page, const Phrase& text, Qt::Alignme
 }
 
 // A note of several lines, which wraps at the page's edge.
-void MakeNote(Dialog& dialog, QWidget* page, const Phrase& text, const QRect& place) {
-    MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignTop, place)->setWordWrap(true);
+QLabel* MakeNote(Dialog& dialog, QWidget* page, const Phrase& text, const QRect& place) {
+    QLabel* const note = MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignTop, place);
+    note->setWordWrap(true);
+    return note;
 }
 
 // A link opens in the browser.
@@ -1317,6 +1307,16 @@ QCheckBox* MakeCheck(Dialog& dialog, QWidget* page, const Phrase& text, const QR
     return check;
 }
 
+// The check box of an extra by its name, which leaves the list of extras.
+void MakeExtraCheck(Dialog& dialog, QWidget* page, std::string_view name, const QRect& place) {
+    QCheckBox* const check = MakeCheck(dialog, page, name, place);
+    const auto extra = std::ranges::find(dialog.extras, name, &GamePatches::Extra::name);
+    if (extra != dialog.extras.end()) {
+        dialog.extra_switches.emplace_back(check, std::move(*extra));
+        dialog.extras.erase(extra);
+    }
+}
+
 QComboBox* MakeCombo(QWidget* page, const QRect& place) {
     auto* const combo = new QComboBox{page};
     combo->setGeometry(place);
@@ -1324,63 +1324,83 @@ QComboBox* MakeCombo(QWidget* page, const QRect& place) {
     return combo;
 }
 
-void MakeGroup(Dialog& dialog, QWidget* page, const Phrase& text, const Area& area) {
+QGroupBox* MakeGroup(Dialog& dialog, QWidget* page, const Phrase& text, const Area& area) {
     auto* const group = new QGroupBox{page};
     group->setGeometry(Place(page, area));
     SetText(dialog, group, text);
+    return group;
 }
 
+// Enter presses the dialog's Ok wherever the focus is.
 QPushButton* MakeButton(Dialog& dialog, QWidget* page, const Phrase& text, const Area& area) {
     auto* const button = new QPushButton{page};
     button->setGeometry(Place(page, area));
+    button->setAutoDefault(false);
     SetText(dialog, button, text);
     return button;
 }
 
 // A label and its combo box in a row, at the Display tab's places.
 QComboBox* MakeRow(Dialog& dialog, QWidget* page, const Phrase& text, int top,
-                   QLabel** label = nullptr, int width = ComboWidth) {
+                   QLabel** label = nullptr) {
     QLabel* const made = MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignVCenter,
                                    Place(page, LabelLeft, top, LabelWidth, ComboHeight));
     if (label != nullptr) {
         *label = made;
     }
-    return MakeCombo(page, Place(page, ComboLeft, top, width, ComboHeight));
+    return MakeCombo(page, Place(page, ComboLeft, top, ComboWidth, ComboHeight));
 }
 
-// A label from left on and its text field in a row.
+// A label from left on and its text field in a row, which go into made.
 QLineEdit* MakeField(Dialog& dialog, QWidget* page, const Phrase& text, int left, int top,
-                     QLabel** label = nullptr, int width = ComboWidth) {
-    QLabel* const made = MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignVCenter,
-                                   Place(page, left, top, ComboLeft - left, ComboHeight));
-    if (label != nullptr) {
-        *label = made;
-    }
+                     int width, std::vector<QWidget*>& made) {
+    QLabel* const label = MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignVCenter,
+                                    Place(page, left, top, ComboLeft - left, ComboHeight));
     auto* const field = new QLineEdit{page};
     field->setGeometry(Place(page, ComboLeft, top, width, ComboHeight));
+    made.insert(made.end(), {label, field});
     return field;
 }
 
-// A slider between left and right with its label above it and its value at the label's right,
-// which follows the slider with suffix after the number.
+// A slider between left and right with its label above it and its value at the label's right, as
+// shown gives it. The three go into made if it is given.
 QSlider* MakeSlider(Dialog& dialog, QWidget* page, const Phrase& text, int left, int right, int top,
-                    int low, int high, const QString& suffix) {
-    MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignTop,
-              Place(page, left, top, right - SliderValueWidth - left, InfoHeight));
-    QLabel* const value =
-        MakeLabel(dialog, page, "", Qt::AlignRight | Qt::AlignTop,
-                  Place(page, right - SliderValueWidth, top, SliderValueWidth, InfoHeight));
+                    int low, int high, const std::function<QString(int)>& shown,
+                    int value_width = SliderValueWidth, std::vector<QWidget*>* made = nullptr) {
+    QLabel* const label = MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignTop,
+                                    Place(page, left, top, right - value_width - left, InfoHeight));
+    QLabel* const value = MakeLabel(dialog, page, "", Qt::AlignRight | Qt::AlignTop,
+                                    Place(page, right - value_width, top, value_width, InfoHeight));
     auto* const bar = new QSlider{Qt::Horizontal, page};
     bar->setGeometry(Place(page, left - SliderOverhang, top + SliderTop,
                            right - left + 2 * SliderOverhang, SliderHeight));
     bar->setRange(low, high);
     // A page is a fifth of the range, as a Windows slider's.
-    bar->setPageStep((high - low) / 5);
-    const auto show = [value, suffix](int position) {
-        value->setText(QString::number(position) + suffix);
-    };
+    bar->setPageStep(std::max((high - low) / 5, 1));
+    const auto show = [value, shown](int position) { value->setText(shown(position)); };
     QObject::connect(bar, &QSlider::valueChanged, value, show);
     show(bar->value());
+    if (made != nullptr) {
+        made->insert(made->end(), {label, value, bar});
+    }
+    return bar;
+}
+
+QString Number(int value) {
+    return QString::number(value);
+}
+
+QString Percent(int value) {
+    return QString::number(value) + QLatin1Char('%');
+}
+
+QSlider* MakeSpeed(Dialog& dialog, QWidget* page, const Speed& speed) {
+    QSlider* const bar = MakeSlider(dialog, page, speed.text, speed.area.left + GroupInset,
+                                    speed.area.right - GroupInset, speed.top, speed.low, speed.high,
+                                    speed.step == 1 ? Percent : Number);
+    if (speed.step == 1) {
+        bar->setPageStep(10);
+    }
     return bar;
 }
 
@@ -1420,6 +1440,8 @@ void Retranslate(Dialog& dialog) {
     for (size_t i = 0; i < dialog.extras.size(); ++i) {
         dialog.extras_list->item(static_cast<int>(i))->setText(Tr(dialog.extras[i].name));
     }
+    ShowAutomaticPrompts(dialog);
+    ShowTrophyList(dialog);
 }
 
 // Picks a console language in the Language list and shows the texts in it.
@@ -1450,41 +1472,72 @@ void BuildDisplay(Dialog& dialog, QWidget* page) {
     dialog.frame_rate = MakeRow(dialog, page, "FPS Cap", FrameRateTop);
     dialog.aspect = MakeRow(dialog, page, "Aspect Ratio", AspectTop);
     dialog.render_size = MakeRow(dialog, page, "Render Resolution", RenderSizeTop);
+    dialog.menu_style = MakeRow(dialog, page, "Menu Style", MenuStyleTop);
     dialog.language = MakeRow(dialog, page, "Language", LanguageTop);
-    dialog.hdr =
-        MakeCheck(dialog, page, "HDR", Place(page, HdrLeft, HdrTop, HdrWidth, CheckHeight));
-    const auto below = [&](const Phrase& text, int top, QComboBox*& combo) {
-        QLabel* const label = MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignVCenter,
-                                        Place(page, HdrLeft, top, HdrWidth, ComboHeight));
-        combo = MakeCombo(page, Place(page, HdrLeft, top + HdrListDrop, HdrWidth, ComboHeight));
-        return label;
+    const int right = ComboLeft + ComboWidth;
+    dialog.volume =
+        MakeSlider(dialog, page, "Volume", LabelLeft, right, VolumeTop, 0, MaxVolume, Percent);
+    dialog.audio_backend = MakeRow(dialog, page, "Audio Backend", AudioBackendTop);
+    dialog.hdr = MakeRow(dialog, page, "HDR", HdrTop);
+    const auto nits = [&](const Phrase& text, int top, std::span<const u32> levels) {
+        return MakeSlider(
+            dialog, page, text, LabelLeft, right, top, 0, static_cast<int>(levels.size()) - 1,
+            [levels](int level) {
+                return QString::number(levels[level]) + QStringLiteral(" nits");
+            },
+            NitValueWidth, &dialog.hdr_controls);
     };
-    dialog.hdr_peak_label = below("HDR Peak Brightness", HdrPeakTop, dialog.hdr_peak);
-    dialog.hdr_white_label = below("HDR Paper White", HdrWhiteTop, dialog.hdr_white);
-    below("Menu Style", MenuStyleTop, dialog.menu_style);
-    dialog.crash_catcher =
-        MakeCheck(dialog, page, "GPU Crash Catcher",
-                  Place(page, CheckLeft, CrashCatcherTop, CheckWidth, CheckHeight));
+    dialog.hdr_peak = nits("HDR Peak Brightness", HdrPeakTop, Settings::HdrPeakLevels);
+    dialog.hdr_white = nits("HDR Paper White", HdrWhiteTop, Settings::HdrPaperWhiteLevels);
+    dialog.crash_catcher = MakeRow(dialog, page, "GPU Crash Catcher", CrashCatcherTop);
+    dialog.audio_device = MakeRow(dialog, page, "Audio Device", AudioDeviceTop);
+    dialog.pad_speaker_device = MakeRow(dialog, page, "DS4 Speaker Device", PadSpeakerDeviceTop);
+}
+
+// A frame in the grey of the buttons' and tabs' edges, which Fusion draws 140% darker than the
+// window.
+void MakeBox(QWidget* page, const Area& area) {
+    auto* const box = new QFrame{page};
+    box->setFrameStyle(QFrame::Box | QFrame::Plain);
+    QPalette edge = box->palette();
+    edge.setColor(QPalette::WindowText, edge.color(QPalette::Window).darker(140));
+    box->setPalette(edge);
+    box->setGeometry(Place(page, area));
 }
 
 void BuildGraphics(Dialog& dialog, QWidget* page) {
-    const auto add_choice = [&](const Phrase& text, const GraphicsColumn& column, int top) {
+    const auto add_choice = [&](const Phrase& text, int top) {
         MakeLabel(dialog, page, text, Qt::AlignLeft | Qt::AlignVCenter,
-                  Place(page, column.label_left, top, column.label_width, ComboHeight));
-        return MakeCombo(page,
-                         Place(page, column.combo_left, top, column.combo_width, ComboHeight));
+                  Place(page, LabelLeft, top, ChoiceLabelWidth, ComboHeight));
+        return MakeCombo(page, Place(page, ChoiceLeft, top, ChoiceWidth, ComboHeight));
     };
-    dialog.preset = add_choice("Preset", LeftColumn, PresetTop);
+    dialog.preset = add_choice("Preset", PresetTop);
     for (const Settings::Preset& preset : Settings::Presets) {
         AddText(dialog, dialog.preset, preset.name);
     }
     AddText(dialog, dialog.preset, "Custom");
     for (size_t i = 0; i < GraphicsRows.size(); ++i) {
         const GraphicsRow& row = GraphicsRows[i];
-        dialog.graphics[i] = add_choice(row.text, row.column, PassTop + row.row * PassStep);
-        for (const std::string_view choice : row.choices) {
-            AddText(dialog, dialog.graphics[i], choice);
+        dialog.graphics[i] = add_choice(row.text, PassTop + static_cast<int>(i) * PassStep);
+        AddTexts(dialog, dialog.graphics[i], row.choices);
+        if (row.choices.data() == TextureStreamingChoices.data()) {
+            const Phrase automatic = AutomaticStreaming();
+            dialog.graphics[i]->setItemText(0, automatic.Shown());
+            dialog.items[dialog.graphics[i]].front() = automatic;
+            dialog.graphics[i]->view()->setMinimumWidth(TextureStreamingListWidth);
         }
+    }
+    const auto place = [&](int top, size_t row) {
+        return Place(page, SwitchLeft, top + static_cast<int>(row) * SwitchStep, SwitchWidth,
+                     CheckHeight);
+    };
+    for (size_t i = 0; i < GraphicsSwitches.size(); ++i) {
+        dialog.graphics_switches[i] =
+            MakeCheck(dialog, page, GraphicsSwitches[i].text, place(PassTop, i));
+    }
+    MakeBox(page, HudBox);
+    for (size_t i = 0; i < HudSwitches.size(); ++i) {
+        MakeExtraCheck(dialog, page, HudSwitches[i], place(HudBox.top + HudInset, i));
     }
     MakeNote(dialog, page,
              "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) "
@@ -1492,7 +1545,7 @@ void BuildGraphics(Dialog& dialog, QWidget* page) {
              "the Controller tab. Changing a choice makes the preset Custom. With Texture "
              "Streaming below the GPU's memory, textures keep fewer mip levels: first those not "
              "drawn for a while, then the largest.",
-             Place(page, LabelLeft, GraphicsNoteTop, ExtrasList.right - LabelLeft, 6 * InfoHeight));
+             Place(page, LabelLeft, GraphicsNoteTop, ContentRight - LabelLeft, 7 * InfoHeight));
 }
 
 void BuildController(Dialog& dialog, QWidget* page) {
@@ -1504,6 +1557,10 @@ void BuildController(Dialog& dialog, QWidget* page) {
             Place(page, ControllerGroup.left + GroupInset, top,
                   ControllerGroup.right - ControllerGroup.left - 2 * GroupInset, CheckHeight));
     }
+    dialog.gyro_deadzone =
+        MakeSlider(dialog, page, "Gyro Deadzone", ControllerGroup.left + GroupInset,
+                   ControllerGroup.right - GroupInset, GyroDeadzoneTop, 0, MaxGyroDeadzone,
+                   [](int value) { return QString::number(value) + QStringLiteral("\u00b0/s"); });
     const int pad_left = ActivePadGroup.left + GroupInset;
     const int pad_width = ActivePadGroup.right - GroupInset - pad_left;
     const auto add_info = [&](int top) {
@@ -1525,36 +1582,29 @@ void BuildController(Dialog& dialog, QWidget* page) {
         MakeGroup(dialog, page, stick.text, stick.area);
         for (size_t j = 0; j < stick.sliders.size(); ++j) {
             const Slider& slider = stick.sliders[j];
-            dialog.deadzone_bars[i][j] =
-                MakeSlider(dialog, page, slider.text, stick.area.left + GroupInset,
-                           stick.area.right - GroupInset, slider.top, DeadzoneLow, slider.high, {});
+            dialog.deadzone_bars[i][j] = MakeSlider(
+                dialog, page, slider.text, stick.area.left + GroupInset,
+                stick.area.right - GroupInset, slider.top, slider.low, slider.high, Number);
         }
-    }
-    MakeGroup(dialog, page, "Gyro Deadzone", GyroDeadzoneGroup);
-    dialog.gyro_deadzone = MakeSlider(dialog, page, "", GyroDeadzoneGroup.left + GroupInset,
-                                      GyroDeadzoneGroup.right - GroupInset, GyroDeadzoneTop, 0,
-                                      MaxGyroDeadzone, QStringLiteral("\u00b0/s"));
-    MakeGroup(dialog, page, "Back Paddles", PaddleGroup);
-    for (size_t i = 0; i < Paddles.size(); ++i) {
-        const Paddle& paddle = Paddles[i];
-        MakeLabel(dialog, page, paddle.text, Qt::AlignLeft | Qt::AlignVCenter,
-                  Place(page, paddle.left, paddle.top, PaddleLabelWidth, ComboHeight));
-        dialog.paddle_lists[i] = MakeCombo(page, Place(page, paddle.left + PaddleLabelWidth,
-                                                       paddle.top, PaddleWidth, ComboHeight));
-        for (const std::string_view text : PaddleTexts) {
-            AddText(dialog, dialog.paddle_lists[i], text);
+        if (i < FirstTrigger) {
+            continue;
         }
+        QSlider* const low = dialog.deadzone_bars[i][0];
+        QSlider* const high = dialog.deadzone_bars[i][1];
+        QObject::connect(low, &QSlider::valueChanged, high,
+                         [high](int value) { high->setValue(std::max(high->value(), value + 1)); });
+        QObject::connect(high, &QSlider::valueChanged, low,
+                         [low](int value) { low->setValue(std::min(low->value(), value - 1)); });
     }
-    QPushButton* const pad_test =
-        MakeButton(dialog, page, "Test Controller Input...", PadTestButton);
-    dialog.prompts = MakeRow(dialog, page, "Button Prompts", PromptsTop);
+    MakeGroup(dialog, page, "Controller Sensitivity", SensitivityGroup);
+    for (size_t i = FirstSpecialSpeed; i < Speeds.size(); ++i) {
+        dialog.speed_bars[i] = MakeSpeed(dialog, page, Speeds[i]);
+    }
+    dialog.pad_prompts = MakeRow(dialog, page, "Button Prompts", PadPromptsTop);
     QPushButton* const pad_bindings =
         MakeButton(dialog, page, "Button Bindings...", PadBindingsButton);
-    auto* const wheel = new WheelToPage{page};
-    for (QWidget* const control :
-         page->findChildren<QWidget*>(QString{}, Qt::FindDirectChildrenOnly)) {
-        control->installEventFilter(wheel);
-    }
+    QPushButton* const pad_test =
+        MakeButton(dialog, page, "Test Controller Input...", PadTestButton);
 
     QObject::connect(dialog.active_pad, &QComboBox::activated, dialog.window, [&dialog] {
         dialog.pad_picked = true;
@@ -1571,44 +1621,48 @@ void BuildController(Dialog& dialog, QWidget* page) {
         dialog.default_pad.clear();
         ShowDefaultPad(dialog);
     });
-    // The test starts on the active gamepad.
+    // The test starts on the active gamepad, and its sound plays on the Display tab's choices.
     QObject::connect(pad_test, &QPushButton::clicked, dialog.window, [&dialog] {
         const int pad = dialog.active_pad->currentIndex();
         const bool listed = pad >= 0 && pad < static_cast<int>(dialog.pads.size());
-        TestPad(dialog.window, listed ? dialog.pads[pad].guid : std::string{});
+        TestPad(dialog.window, listed ? dialog.pads[pad].guid : std::string{},
+                PromptsChoice(dialog), static_cast<u32>(dialog.audio_backend->currentIndex()),
+                dialog.audio_devices[dialog.pad_speaker_device->currentIndex()]);
     });
     QObject::connect(pad_bindings, &QPushButton::clicked, dialog.window, [&dialog] {
         const Input::PadBindings::Map buttons = dialog.pad_bindings
                                                     ? *dialog.pad_bindings
                                                     : Input::PadBindings::Read(dialog.input_config);
-        if (auto edited = EditPadBindings(dialog.window, buttons, PadNamesLayout(dialog))) {
+        if (auto edited =
+                EditPadBindings(dialog.window, buttons, dialog.paddles, PadNamesLayout(dialog))) {
             dialog.pad_bindings = std::move(edited);
         }
     });
 }
 
 void BuildMouse(Dialog& dialog, QWidget* page) {
-    const int width = ExtrasList.right - LabelLeft;
+    const int width = ContentRight - LabelLeft;
+    MakeGroup(dialog, page, "On Foot Camera", FootGroup);
+    MakeGroup(dialog, page, "Gravity Shift Camera", ShiftGroup);
+    for (size_t i = 0; i < FirstSpecialSpeed; ++i) {
+        dialog.speed_bars[i] = MakeSpeed(dialog, page, Speeds[i]);
+    }
+    // In line with the camera groups' sliders above it.
+    dialog.mouse_dpi =
+        MakeSlider(dialog, page, "Mouse DPI", LabelLeft + GroupInset, ContentRight - GroupInset,
+                   MouseDpiTop, MinMouseDpi, MaxMouseDpi, Percent);
+    dialog.mouse_dpi->setPageStep(25);
+    dialog.prompts = MakeRow(dialog, page, "Button Prompts", PromptsTop);
+    MakeNote(dialog, page,
+             "The mouse turns the camera. Automatic follows the controller of player 1, "
+             "or the keyboard when none is connected.",
+             Place(page, LabelLeft, MouseNoteTop, width, 3 * InfoHeight));
     dialog.touch_swipe_box = MakeCheck(dialog, page, "Touchscreen to Touch Pad Swipes",
                                        Place(page, LabelLeft, TouchSwipeTop, width, CheckHeight));
     MakeNote(dialog, page,
              "Turns off mouse camera control. Touches and left-button drags become touch pad "
              "swipes, and the cursor stays free.",
              Place(page, LabelLeft, TouchSwipeNoteTop, width, 2 * InfoHeight));
-    dialog.mouse_dpi = MakeSlider(dialog, page, "Mouse DPI", LabelLeft, ExtrasList.right,
-                                  MouseDpiTop, MinMouseDpi, MaxMouseDpi, QStringLiteral("%"));
-    dialog.mouse_dpi->setPageStep(25);
-    for (const Camera& camera : Cameras) {
-        MakeGroup(dialog, page, camera.text, camera.area);
-    }
-    for (size_t i = 0; i < Speeds.size(); ++i) {
-        const Speed& speed = Speeds[i];
-        const Area& area = Cameras[speed.camera].area;
-        dialog.speed_bars[i] =
-            MakeSlider(dialog, page, speed.text, area.left + GroupInset, area.right - GroupInset,
-                       speed.top, speed.low, speed.high, QStringLiteral("%"));
-        dialog.speed_bars[i]->setPageStep(10);
-    }
     QPushButton* const key_bindings =
         MakeButton(dialog, page, "Key Bindings...", KeyBindingsButton);
     QObject::connect(key_bindings, &QPushButton::clicked, dialog.window, [&dialog] {
@@ -1620,78 +1674,92 @@ void BuildMouse(Dialog& dialog, QWidget* page) {
     });
 }
 
-void BuildSound(Dialog& dialog, QWidget* page) {
-    const int width = ExtrasList.right - ComboLeft;
-    dialog.audio_backend = MakeRow(dialog, page, "Audio Backend", AudioBackendTop, nullptr, width);
-    dialog.audio_device = MakeRow(dialog, page, "Audio Device", AudioDeviceTop, nullptr, width);
-    dialog.pad_speaker_device =
-        MakeRow(dialog, page, "DS4 Speaker Device", PadSpeakerDeviceTop, nullptr, width);
-    dialog.volume = MakeSlider(dialog, page, "Volume", LabelLeft, ExtrasList.right, VolumeTop, 0,
-                               MaxVolume, QStringLiteral("%"));
-}
-
 void BuildOnline(Dialog& dialog, QWidget* page) {
     MakeLink(dialog, page,
              Phrase{"Sign up for shadNet: <a href=\"{0}\">{0}</a>",
                     {std::string(GamePatches::ShadNetSignUp)}},
-             Place(page, LabelLeft, FullscreenTop, ExtrasList.right - LabelLeft, CheckHeight));
-    dialog.online_id =
-        MakeField(dialog, page, "Online ID", LabelLeft, OnlineIdTop, &dialog.online_id_label);
-    dialog.password =
-        MakeField(dialog, page, "Password", LabelLeft, PasswordTop, &dialog.password_label);
+             Place(page, LabelLeft, FullscreenTop, ContentRight - LabelLeft, CheckHeight));
+    dialog.online_id = MakeField(dialog, page, "Online ID", LabelLeft, OnlineIdTop, ComboWidth,
+                                 dialog.account_controls);
+    dialog.password = MakeField(dialog, page, "Password", LabelLeft, PasswordTop, ComboWidth,
+                                dialog.account_controls);
     dialog.password->setEchoMode(QLineEdit::Password);
 
+    dialog.more_settings = MakeButton(dialog, page, "More Settings", MoreSettingsButton);
     const int left = ProxyGroup.left + GroupInset;
-    MakeGroup(dialog, page, "SOCKS5 Proxy", ProxyGroup);
-    dialog.proxy_host = MakeField(dialog, page, "Host", left, ProxyHostTop);
-    dialog.proxy_port =
-        MakeField(dialog, page, "Port", left, ProxyPortTop, nullptr, ProxyPortWidth);
-    dialog.proxy_port->setMaxLength(ProxyPortLongest);
+    dialog.more_controls.push_back(MakeGroup(dialog, page, "SOCKS5 Proxy", ProxyGroup));
+    const auto field = [&](std::string_view text, int top, int width = ComboWidth) {
+        return MakeField(dialog, page, text, left, top, width, dialog.more_controls);
+    };
+    dialog.proxy_host = field("Host", ProxyHostTop);
+    dialog.proxy_port = field("Port", ProxyPortTop, ProxyPortWidth);
+    dialog.proxy_port->setMaxLength(5);
     dialog.proxy_port->setValidator(new QRegularExpressionValidator{
         QRegularExpression{QStringLiteral("[0-9]*")}, dialog.proxy_port});
-    dialog.proxy_username = MakeField(dialog, page, "Username", left, ProxyUsernameTop);
-    dialog.proxy_password = MakeField(dialog, page, "Password", left, ProxyPasswordTop);
+    dialog.proxy_username = field("Username", ProxyUsernameTop);
+    dialog.proxy_password = field("Password", ProxyPasswordTop);
     dialog.proxy_password->setEchoMode(QLineEdit::Password);
-    for (QLineEdit* const field :
+    for (QLineEdit* const text :
          {dialog.proxy_host, dialog.proxy_username, dialog.proxy_password}) {
-        field->setMaxLength(static_cast<int>(Settings::ProxyTextLongest));
+        text->setMaxLength(static_cast<int>(Settings::ProxyTextLongest));
     }
-    MakeNote(
+    dialog.more_controls.push_back(MakeNote(
         dialog, page,
         "Online play connects through this proxy. Leave Host empty to connect directly.",
-        Place(page, left, ProxyNoteTop, ProxyGroup.right - GroupInset - left, ProxyNoteHeight));
+        Place(page, left, ProxyNoteTop, ProxyGroup.right - GroupInset - left, ProxyNoteHeight)));
+    QObject::connect(dialog.more_settings, &QPushButton::clicked, dialog.window, [&dialog] {
+        ShowMoreSettings(dialog, dialog.more_controls.front()->isHidden());
+    });
 }
 
 void BuildTrophies(Dialog& dialog, QWidget* page) {
-    const int width = ExtrasList.right - LabelLeft;
+    const int width = ContentRight - LabelLeft;
     MakeLink(dialog, page,
              Phrase{"Sign in to <a href=\"{0}\">shadNet Trophies</a> to view your trophies.",
                     {std::string(GamePatches::ShadNetTrophies)}},
              Place(page, LabelLeft, FullscreenTop, width, CheckHeight));
-    MakeLabel(dialog, page, "Trophy List in Game", Qt::AlignLeft | Qt::AlignTop,
-              Place(page, LabelLeft, TrophyListTop, width, CheckHeight));
-    MakeLabel(dialog, page, "Controller", Qt::AlignLeft | Qt::AlignVCenter,
-              Place(page, LabelLeft, TrophyButtonsTop, LabelWidth, ComboHeight));
-    dialog.trophy_inputs =
-        MakeLabel(dialog, page, "", Qt::AlignCenter,
-                  Place(page, ComboLeft, TrophyButtonsTop, TrophyInputsWidth, ComboHeight));
-    dialog.trophy_inputs->setFrameStyle(QFrame::Panel | QFrame::Sunken);
-    QPushButton* const change = MakeButton(dialog, page, "Change Button...", TrophyChangeButton);
-    QPushButton* const clear = MakeButton(dialog, page, "Clear Button", TrophyClearButton);
+    MakeExtraCheck(dialog, page, TrophyPopups,
+                   Place(page, LabelLeft, TrophyPopupsTop, CheckWidth, CheckHeight));
     QPushButton* const viewer = MakeButton(dialog, page, "View Trophies...", TrophyViewerButton);
-    QObject::connect(change, &QPushButton::clicked, dialog.window,
-                     [&dialog] { ChangeTrophyButtons(dialog); });
-    QObject::connect(clear, &QPushButton::clicked, dialog.window, [&dialog] {
-        dialog.trophy_buttons.clear();
-        ShowTrophyButtons(dialog);
-    });
     QObject::connect(viewer, &QPushButton::clicked, dialog.window, [&dialog] {
         Trophies::Extract();
         ShowTrophies(dialog.window);
     });
+    MakeLabel(dialog, page, "Trophy List in Game", Qt::AlignLeft | Qt::AlignTop,
+              Place(page, LabelLeft, TrophyListTop, width, CheckHeight));
+    const auto add_row = [&](std::string_view label, std::string_view change_text,
+                             std::string_view clear_text, int top, bool pad) {
+        MakeLabel(dialog, page, label, Qt::AlignLeft | Qt::AlignVCenter,
+                  Place(page, LabelLeft, top, LabelWidth, ComboHeight));
+        QLabel* const inputs =
+            MakeLabel(dialog, page, "", Qt::AlignCenter,
+                      Place(page, ComboLeft, top, TrophyInputsWidth, ComboHeight));
+        inputs->setFrameStyle(QFrame::Panel | QFrame::Sunken);
+        dialog.trophy_inputs[pad] = inputs;
+        QPushButton* const change = MakeButton(
+            dialog, page, change_text,
+            {TrophyChangeLeft, top, TrophyChangeLeft + TrophyChangeWidth, top + ComboHeight});
+        QPushButton* const clear = MakeButton(
+            dialog, page, clear_text,
+            {TrophyClearLeft, top, TrophyClearLeft + TrophyClearWidth, top + ComboHeight});
+        QObject::connect(change, &QPushButton::clicked, dialog.window,
+                         [&dialog, pad] { ChangeTrophyInputs(dialog, pad); });
+        QObject::connect(clear, &QPushButton::clicked, dialog.window, [&dialog, pad] {
+            (pad ? dialog.trophy_buttons : dialog.hotkeys[Input::TrophyListHotkey]).clear();
+            ShowTrophyList(dialog);
+        });
+    };
+    add_row("Keyboard", "Change Key...", "Clear Key", TrophyKeysTop, false);
+    add_row("Controller", "Change Button...", "Clear Button", TrophyButtonsTop, true);
 }
 
+// Made after the pages with a check box of an extra, which leaves the list of extras.
 void BuildExtras(Dialog& dialog, QWidget* page) {
+    MakeGroup(dialog, page, "Screenshots", ScreenshotGroup);
+    MakeExtraCheck(dialog, page, ScreenshotPopup,
+                   Place(page, ScreenshotGroup.left + GroupInset, ScreenshotPopupTop,
+                         ScreenshotGroup.right - ScreenshotGroup.left - 2 * GroupInset,
+                         CheckHeight));
     dialog.extras_list = new QListWidget{page};
     dialog.extras_list->setGeometry(Place(page, ExtrasList));
     for (const GamePatches::Extra& extra : dialog.extras) {
@@ -1722,6 +1790,7 @@ void BuildPaths(Dialog& dialog, QWidget* page) {
                                              right - left - FolderPathInset, InfoHeight));
         path->setText(
             path->fontMetrics().elidedText(Shown(folder), Qt::ElideMiddle, path->width()));
+        path->setToolTip(Shown(folder));
         return mode;
     };
     dialog.portable_folder = make_mode(
@@ -1783,6 +1852,9 @@ void Save(Dialog& dialog) {
 }
 
 void SetDefaults(Dialog& dialog) {
+    // The levels' sliders keep a value from the file that they already stand nearest to.
+    dialog.values.display.hdr_peak_nits = Settings::Display{}.hdr_peak_nits;
+    dialog.values.display.hdr_paper_white_nits = Settings::Display{}.hdr_paper_white_nits;
     Show(dialog, Settings::Display{});
     ShowGame(dialog, Settings::Game{});
     ShowAudioBackend(dialog, AudioSettings{}.audio_backend.value, {});
@@ -1793,25 +1865,140 @@ void SetDefaults(Dialog& dialog) {
     }
     dialog.gyro_deadzone->setValue(InputSettings{}.gyro_deadzone.value);
     dialog.mouse_dpi->setValue(InputSettings{}.mouse_dpi.value);
-    for (QSlider* const bar : dialog.speed_bars) {
-        bar->setValue(100);
+    for (size_t i = 0; i < Speeds.size(); ++i) {
+        dialog.speed_bars[i]->setValue(100 / Speeds[i].step);
     }
     ShowDeadzones(dialog, DefaultDeadzones());
-    ShowPaddles(dialog, {});
+    dialog.paddles = {};
     dialog.touch_swipe_box->setChecked(false);
     dialog.key_bindings = DefaultKeyBindings();
     dialog.pad_bindings = Input::PadBindings::Defaults();
     dialog.hotkeys = DefaultHotkeys();
     dialog.trophy_buttons = Compact(Input::TrophyListButtonsDefault);
-    ShowTrophyButtons(dialog);
+    ShowTrophyList(dialog);
     ShowLanguage(dialog, GeneralSettings{}.console_language.value);
     // Another user folder holds other saves, so its mode is no setting to reset.
     ShowPaths(dialog, {}, dialog.global_folder->isChecked());
 }
 
+void FillLists(Dialog& dialog) {
+    dialog.monitors = ListMonitors();
+    for (const Monitor& monitor : dialog.monitors) {
+        AddText(dialog, dialog.monitor, monitor.label);
+    }
+    AddTexts(dialog, dialog.vsync, VSyncNames);
+    AddTexts(dialog, dialog.hdr, SwitchChoices);
+    AddTexts(dialog, dialog.crash_catcher, SwitchChoices);
+    for (const GamePatches::FrameRate& rate : GamePatches::FrameRates) {
+        AddText(dialog, dialog.frame_rate, std::to_string(rate.fps) + " FPS");
+    }
+    for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
+        AddText(dialog, dialog.aspect, aspect.name);
+    }
+    AddText(dialog, dialog.menu_style, "Original");
+    AddText(dialog, dialog.menu_style, "Remastered");
+    for (const auto& [name, prompts] : PromptChoices) {
+        if (prompts != KeyboardPrompts || PromptPacks::IsBuiltIn(prompts)) {
+            AddText(dialog, dialog.prompts, name);
+            AddText(dialog, dialog.pad_prompts, name);
+        }
+    }
+    for (const std::string_view name : AudioDevices::Backends) {
+        AddText(dialog, dialog.audio_backend, name);
+    }
+    // Each language is named in itself, whatever the language in use.
+    for (const int language : Language::Listed()) {
+        AddText(dialog, dialog.language, Phrase{"{0}", {Language::Name(language)}});
+    }
+}
+
+void ShowSaved(Dialog& dialog) {
+    ShowLanguage(dialog, Language::Current());
+    Show(dialog, dialog.values.display);
+    ShowGame(dialog, dialog.values.game);
+    const u32 audio_backend = AudioDevices::Backend();
+    ShowAudioBackend(dialog, audio_backend, AudioDevices::Get(audio_backend));
+    dialog.volume->setValue(EmulatorSettings.GetVolumeSlider());
+    ShowGraphics(dialog, dialog.values);
+    ShowController(dialog);
+    ShowTrophyList(dialog);
+    ShowOnline(dialog);
+    ShowProxy(dialog, dialog.values.proxy);
+}
+
+void ConnectControls(Dialog& dialog) {
+    QDialog* const window = dialog.window;
+    QObject::connect(dialog.tab, &QTabBar::currentChanged, window, [&dialog](int shown) {
+        if (shown == ControllerPage) {
+            ShowPads(dialog);
+        }
+        if (shown == ControllerPage || shown == MousePage) {
+            ShowAutomaticPrompts(dialog);
+        }
+        if (shown == TrophiesPage) {
+            ShowTrophyList(dialog);
+        }
+        for (size_t i = 0; i < PageCount; ++i) {
+            dialog.pages[i]->setVisible(static_cast<int>(i) == shown);
+        }
+    });
+    for (QCheckBox* const check : {dialog.fullscreen, dialog.exclusive}) {
+        QObject::connect(check, &QCheckBox::clicked, window, [&dialog] { UpdateEnabled(dialog); });
+    }
+    QObject::connect(dialog.hdr, &QComboBox::activated, window,
+                     [&dialog] { UpdateEnabled(dialog); });
+    // Both tabs show the one button prompts setting.
+    QObject::connect(dialog.prompts, &QComboBox::activated, dialog.pad_prompts,
+                     &QComboBox::setCurrentIndex);
+    QObject::connect(dialog.pad_prompts, &QComboBox::activated, dialog.prompts,
+                     &QComboBox::setCurrentIndex);
+    QObject::connect(dialog.monitor, &QComboBox::activated, window, [&dialog](int monitor) {
+        const Settings::Display shown = Read(dialog);
+        if (monitor >= 0 && monitor < static_cast<int>(dialog.monitors.size())) {
+            dialog.modes = ListModes(dialog.monitors[monitor].id);
+        }
+        FillResolutions(dialog, shown);
+        FillRates(dialog, shown.refresh_rate);
+        FillRenderSizes(dialog, dialog.render_size->currentIndex());
+    });
+    QObject::connect(dialog.resolution, &QComboBox::activated, window,
+                     [&dialog] { FillRates(dialog, ShownRate(dialog)); });
+    QObject::connect(dialog.aspect, &QComboBox::activated, window, [&dialog] {
+        FillRenderSizes(dialog, dialog.render_size->currentIndex());
+        ShowPreset(dialog);
+    });
+    QObject::connect(dialog.render_size, &QComboBox::activated, window,
+                     [&dialog] { ShowPreset(dialog); });
+    for (QComboBox* const combo : dialog.graphics) {
+        QObject::connect(combo, &QComboBox::activated, window, [&dialog] { ShowPreset(dialog); });
+    }
+    for (QCheckBox* const check : dialog.graphics_switches) {
+        QObject::connect(check, &QCheckBox::clicked, window, [&dialog] { ShowPreset(dialog); });
+    }
+    QObject::connect(dialog.preset, &QComboBox::activated, window,
+                     [&dialog](int index) { ApplyPreset(dialog, index); });
+    QObject::connect(dialog.language, &QComboBox::activated, window, [&dialog](int chosen) {
+        const auto listed = Language::Listed();
+        if (chosen >= 0 && chosen < static_cast<int>(listed.size())) {
+            ShowLanguage(dialog, listed[chosen]);
+        }
+    });
+    QObject::connect(dialog.audio_backend, &QComboBox::activated, window, [&dialog](int chosen) {
+        // Picking the shown one again must not bring back the saved devices.
+        const u32 backend = static_cast<u32>(chosen);
+        if (backend != dialog.shown_backend) {
+            ShowAudioBackend(dialog, backend, AudioDevices::Get(backend));
+        }
+    });
+}
+
 void Build(Dialog& dialog) {
     QDialog* const window = dialog.window;
-    window->setFixedSize(ClientWidth, ClientHeight);
+    // The window stretches down, up to the height that shows the longest page whole.
+    window->setFixedWidth(ClientWidth);
+    window->setMinimumHeight(ClientHeight);
+    window->resize(ClientWidth, ClientHeight);
+    int tallest = ClientHeight;
     window->setFont(DialogFont());
     SetText(dialog, window, "Gravity Rush Remastered - Setup");
 
@@ -1841,23 +2028,38 @@ void Build(Dialog& dialog) {
         dialog.pages[i]->setGeometry(frame->geometry().adjusted(1, 1, -1, -1));
         dialog.pages[i]->setVisible(i == DisplayPage);
     }
+
+    // Puts the page in an area that scrolls it down to bottom.
+    const auto scroll = [&](size_t index, int bottom) {
+        QWidget* const page = dialog.pages[index];
+        auto* const area = new QScrollArea{window};
+        auto* const wheel = new WheelToPage{page, area};
+        for (QWidget* const control :
+             page->findChildren<QWidget*>(QString{}, Qt::FindDirectChildrenOnly)) {
+            control->installEventFilter(wheel);
+        }
+        area->setGeometry(page->geometry());
+        area->setFrameShape(QFrame::NoFrame);
+        // Tab stops at the page's controls only.
+        area->setFocusPolicy(Qt::NoFocus);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        area->setWidgetResizable(true);
+        // A wheel notch is wheelScrollLines single steps.
+        area->verticalScrollBar()->setSingleStep(
+            std::max(RowStep / std::max(QApplication::wheelScrollLines(), 1), 1));
+        page->setMinimumHeight(bottom + PageDrop - page->y());
+        tallest = std::max(tallest, ClientHeight + page->minimumHeight() - area->height());
+        area->setWidget(page);
+        area->setVisible(index == DisplayPage);
+        dialog.pages[index] = area;
+    };
     BuildDisplay(dialog, dialog.pages[DisplayPage]);
+    scroll(DisplayPage, DisplayPageBottom);
     BuildGraphics(dialog, dialog.pages[GraphicsPage]);
-    QWidget* const controller = dialog.pages[ControllerPage];
-    BuildController(dialog, controller);
-    auto* const scroll = new QScrollArea{window};
-    scroll->setGeometry(controller->geometry());
-    scroll->setFrameShape(QFrame::NoFrame);
-    // Tab stops at the page's controls only.
-    scroll->setFocusPolicy(Qt::NoFocus);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setWidgetResizable(true);
-    scroll->hide();
-    controller->setMinimumHeight(ControllerPageBottom - controller->y());
-    scroll->setWidget(controller);
-    dialog.pages[ControllerPage] = scroll;
+    BuildController(dialog, dialog.pages[ControllerPage]);
+    scroll(ControllerPage, ControllerPageBottom);
     BuildMouse(dialog, dialog.pages[MousePage]);
-    BuildSound(dialog, dialog.pages[SoundPage]);
+    scroll(MousePage, MousePageBottom);
     BuildOnline(dialog, dialog.pages[OnlinePage]);
     BuildTrophies(dialog, dialog.pages[TrophiesPage]);
     BuildExtras(dialog, dialog.pages[ExtrasPage]);
@@ -1866,97 +2068,30 @@ void Build(Dialog& dialog) {
     QPushButton* const defaults = MakeButton(dialog, window, "Set To Default", DefaultsButton);
     QPushButton* const ok = MakeButton(dialog, window, "Ok", OkButton);
     QPushButton* const cancel = MakeButton(dialog, window, "Cancel", CancelButton);
+    window->setMaximumHeight(tallest);
+    // Stretches the frame and the pages down to the window's bottom, with the buttons below them.
+    std::array<QRect, PageCount> page_areas;
+    for (size_t i = 0; i < PageCount; ++i) {
+        page_areas[i] = dialog.pages[i]->geometry();
+    }
+    const QRect frame_area = frame->geometry();
+    const std::array<std::pair<QPushButton*, QRect>, 3> buttons{
+        {{defaults, defaults->geometry()}, {ok, ok->geometry()}, {cancel, cancel->geometry()}}};
+    window->installEventFilter(new ResizeWatch{
+        window, [&dialog, window, frame, frame_area, page_areas, buttons] {
+            const int extra = std::max(0, window->height() - ClientHeight);
+            frame->setGeometry(frame_area.adjusted(0, 0, 0, extra));
+            for (size_t i = 0; i < PageCount; ++i) {
+                dialog.pages[i]->setGeometry(page_areas[i].adjusted(0, 0, 0, extra));
+            }
+            for (const auto& [button, area] : buttons) {
+                button->setGeometry(area.translated(0, extra));
+            }
+        }});
 
-    dialog.monitors = ListMonitors();
-    for (const Monitor& monitor : dialog.monitors) {
-        AddText(dialog, dialog.monitor, monitor.label);
-    }
-    for (const std::string_view name : VSyncNames) {
-        AddText(dialog, dialog.vsync, name);
-    }
-    for (const u32 nits : Settings::HdrPeakLevels) {
-        AddText(dialog, dialog.hdr_peak, std::to_string(nits) + " nits");
-    }
-    for (const u32 nits : Settings::HdrPaperWhiteLevels) {
-        AddText(dialog, dialog.hdr_white, std::to_string(nits) + " nits");
-    }
-    for (const GamePatches::FrameRate& rate : GamePatches::FrameRates) {
-        AddText(dialog, dialog.frame_rate, std::to_string(rate.fps) + " FPS");
-    }
-    for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
-        AddText(dialog, dialog.aspect, aspect.name);
-    }
-    AddText(dialog, dialog.menu_style, "Original");
-    AddText(dialog, dialog.menu_style, "Remastered");
-    for (const auto& [name, prompts] : PromptChoices) {
-        if (prompts != KeyboardPrompts || PromptPacks::IsBuiltIn(prompts)) {
-            AddText(dialog, dialog.prompts, name);
-        }
-    }
-    for (const std::string_view name : AudioDevices::Backends) {
-        AddText(dialog, dialog.audio_backend, name);
-    }
-    // Each language is named in itself, whatever the language in use.
-    for (const int language : Language::Listed()) {
-        AddText(dialog, dialog.language, Phrase{"{0}", {Language::Name(language)}});
-    }
-    ShowLanguage(dialog, Language::Current());
-    Show(dialog, dialog.values.display);
-    ShowGame(dialog, dialog.values.game);
-    const u32 audio_backend = AudioDevices::Backend();
-    ShowAudioBackend(dialog, audio_backend, AudioDevices::Get(audio_backend));
-    dialog.volume->setValue(EmulatorSettings.GetVolumeSlider());
-    ShowGraphics(dialog, dialog.values);
-    ShowController(dialog);
-    ShowOnline(dialog);
-    ShowProxy(dialog, dialog.values.proxy);
-
-    QObject::connect(dialog.tab, &QTabBar::currentChanged, window, [&dialog](int shown) {
-        if (shown == ControllerPage) {
-            ShowPads(dialog);
-        }
-        if (shown == TrophiesPage) {
-            ShowTrophyButtons(dialog);
-        }
-        for (size_t i = 0; i < PageCount; ++i) {
-            dialog.pages[i]->setVisible(static_cast<int>(i) == shown);
-        }
-    });
-    for (QCheckBox* const check : {dialog.fullscreen, dialog.exclusive, dialog.hdr}) {
-        QObject::connect(check, &QCheckBox::clicked, window, [&dialog] { UpdateEnabled(dialog); });
-    }
-    QObject::connect(dialog.monitor, &QComboBox::activated, window, [&dialog](int monitor) {
-        const Settings::Display shown = Read(dialog);
-        if (monitor >= 0 && monitor < static_cast<int>(dialog.monitors.size())) {
-            dialog.modes = ListModes(dialog.monitors[monitor].id);
-        }
-        FillResolutions(dialog, shown);
-        FillRates(dialog, shown.refresh_rate);
-        FillRenderSizes(dialog, dialog.render_size->currentIndex());
-    });
-    QObject::connect(dialog.resolution, &QComboBox::activated, window,
-                     [&dialog] { FillRates(dialog, ShownRate(dialog)); });
-    QObject::connect(dialog.aspect, &QComboBox::activated, window, [&dialog] {
-        FillRenderSizes(dialog, dialog.render_size->currentIndex());
-        ShowPreset(dialog);
-    });
-    QObject::connect(dialog.render_size, &QComboBox::activated, window,
-                     [&dialog] { ShowPreset(dialog); });
-    for (QComboBox* const combo : dialog.graphics) {
-        QObject::connect(combo, &QComboBox::activated, window, [&dialog] { ShowPreset(dialog); });
-    }
-    QObject::connect(dialog.preset, &QComboBox::activated, window,
-                     [&dialog](int index) { ApplyPreset(dialog, index); });
-    QObject::connect(dialog.language, &QComboBox::activated, window, [&dialog](int chosen) {
-        const auto listed = Language::Listed();
-        if (chosen >= 0 && chosen < static_cast<int>(listed.size())) {
-            ShowLanguage(dialog, listed[chosen]);
-        }
-    });
-    QObject::connect(dialog.audio_backend, &QComboBox::activated, window, [&dialog](int chosen) {
-        const u32 backend = static_cast<u32>(chosen);
-        ShowAudioBackend(dialog, backend, AudioDevices::Get(backend));
-    });
+    FillLists(dialog);
+    ShowSaved(dialog);
+    ConnectControls(dialog);
     QObject::connect(defaults, &QPushButton::clicked, window, [&dialog] { SetDefaults(dialog); });
     QObject::connect(ok, &QPushButton::clicked, window, [&dialog] {
         Save(dialog);
@@ -1973,7 +2108,7 @@ void Build(Dialog& dialog) {
 } // namespace
 
 bool ShowSetup(QWidget* owner, const Art& art) {
-    // The monitors and their modes come from SDL, as the game's window finds them.
+    // The monitors, their modes and the GPU come from SDL, as the game's window finds them.
     const bool video_started = SDL_InitSubSystem(SDL_INIT_VIDEO);
     bool restart = false;
     {

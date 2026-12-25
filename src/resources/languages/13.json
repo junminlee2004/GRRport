@@ -59,7 +59,6 @@
     "Monitor": "Bildskärm",
     "Monitor Resolution": "Skärmupplösning",
     "Refresh Rate": "Uppdateringsfrekvens",
-    "Sound": "Ljud",
     "Audio Backend": "Ljudbackend",
     "Audio Device": "Ljudenhet",
     "DS4 Speaker Device": "DS4-högtalare",
@@ -316,6 +315,21 @@
     "High": "Hög",
     "Max": "Max",
     "Special Attack Camera Sensitivity": "Kamerakänslighet (Specialattack)",
-    "Gravity Slide Camera Sensitivity": "Kamerakänslighet (Gravity Slide)"
+    "Gravity Slide Camera Sensitivity": "Kamerakänslighet (Gravity Slide)",
+    "Auto ({0}, {1})": "Auto ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "Auto ({0} av RAM, {1})",
+    "Keyboard and Mouse": "Tangentbord och mus",
+    "More Settings": "Fler inställningar",
+    "Controller Sensitivity": "Handkontrollens känslighet",
+    "Screenshots": "Skärmbilder",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "Musen vrider kameran. Automatisk följer handkontrollen för spelare 1, eller tangentbordet när ingen är ansluten.",
+    "Speaker": "Högtalare",
+    "Play Test Sound": "Spela testljud",
+    "No sound plays: the DS4 Speaker Device is None.": "Inget ljud spelas: DS4-högtalare är Ingen.",
+    "Playing on the controller's speaker.": "Spelas upp i handkontrollens högtalare.",
+    "The sound could not play: {0}": "Ljudet kunde inte spelas upp: {0}",
+    "Playing on {0}.": "Spelas upp på {0}.",
+    "Playing on the default audio device, as the game does for this controller.": "Spelas upp på standardljudenheten, som spelet gör för den här handkontrollen.",
+    "{0} is not on one button.": "”{0}” ligger inte på en enda knapp."
   }
 }

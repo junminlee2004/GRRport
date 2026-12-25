@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <string>
+
+#include "common/types.h"
+
+namespace GrrPort::Launcher {
+
+struct VideoCard {
+    std::string name;
+    // Its own memory and the RAM the system lends it.
+    u64 bytes = 0;
+    u64 shared = 0;
+    // An integrated GPU, whose memory is all RAM.
+    bool integrated = false;
+};
+
+/// The GPU GRRport picks: the first that is not integrated, else the first; none when Vulkan lists
+/// no hardware GPU. SDL's video subsystem must be started.
+VideoCard FindVideoCard();
+
+/// The RAM the system manages, or 0 when it does not tell.
+u64 InstalledRam();
+
+} // namespace GrrPort::Launcher

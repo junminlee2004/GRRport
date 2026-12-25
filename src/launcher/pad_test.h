@@ -5,6 +5,7 @@
 
 #include <array>
 #include <chrono>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,8 +14,8 @@
 
 #include "common/types.h"
 
-// The Test Controller Input dialog's gamepad: it reads the pad's buttons,
-// sticks, triggers, touch pad and motion sensors, draws them through a Canvas and rumbles the pad.
+// The Test Controller Input dialog's gamepad, for both launchers: reads the pad, draws its state
+// through a Canvas, rumbles it, and plays a sound where the game plays its pad speaker port.
 namespace GrrPort::Launcher::PadTest {
 
 /// A rectangle in pixels at 96 DPI from the view's top left corner. Right and bottom are outside.
@@ -31,7 +32,7 @@ struct Color {
     u8 blue;
 };
 
-/// What the dialog draws the view with.
+/// What a launcher draws the view with.
 class Canvas {
 public:
     virtual void Box(const Area& area, Color fill, Color edge) = 0;
@@ -53,8 +54,11 @@ inline constexpr std::array<std::string_view, 20> Inputs{
     "options",   "back",         "pad_up",       "pad_down",    "pad_left",
     "pad_right", "lpaddle_high", "rpaddle_high", "lpaddle_low", "rpaddle_low"};
 
-/// Each of Inputs by the name the view shows.
+/// Each of Inputs as the button prompts name it.
 using Names = std::array<std::string, Inputs.size()>;
+
+/// The test sound on an audio device, which plays until the next one or the dialog's end.
+struct DeviceSound;
 
 struct Pad {
     SDL_JoystickID id;
@@ -83,9 +87,16 @@ public:
 
     /// Runs the large motor, or else the small one, for a second at full strength.
     void Rumble(bool large);
+    /// Plays the test sound where the game plays the pad speaker port with backend and device,
+    /// the Display tab's choices, and returns where it played, in the language in use.
+    std::string Play(u32 backend, const std::string& device);
 
     /// Whether OPTIONS and SHARE have been held together long enough to close the dialog.
     bool HeldToClose() const;
+
+    /// The prompts that name the buttons: prompts, the Button Prompts choice, or on Automatic
+    /// ("auto") the ones the game shows while the tested pad plays.
+    std::string NamesLayout(std::string_view prompts) const;
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -111,10 +122,12 @@ private:
     void Close();
 
     bool gamepads = false;
+    bool audio = false;
     SDL_Gamepad* pad = nullptr;
     Reading reading;
     std::optional<Clock::time_point> rumble_end;
     std::optional<Clock::time_point> held_since;
+    std::unique_ptr<DeviceSound> sound;
 };
 
 } // namespace GrrPort::Launcher::PadTest

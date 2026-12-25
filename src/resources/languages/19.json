@@ -59,7 +59,6 @@
     "Monitor": "Monitör",
     "Monitor Resolution": "Monitör Çözünürlüğü",
     "Refresh Rate": "Yenileme Hızı",
-    "Sound": "Ses",
     "Audio Backend": "Ses Arka Ucu",
     "Audio Device": "Ses Aygıtı",
     "DS4 Speaker Device": "DS4 Hoparlörü",
@@ -316,6 +315,21 @@
     "High": "Yüksek",
     "Max": "En yüksek",
     "Special Attack Camera Sensitivity": "Kamera Hassasiyeti (Özel Saldırı)",
-    "Gravity Slide Camera Sensitivity": "Kamera Hassasiyeti (Gravity Slide)"
+    "Gravity Slide Camera Sensitivity": "Kamera Hassasiyeti (Gravity Slide)",
+    "Auto ({0}, {1})": "Oto ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "Oto (RAM'in {0} kadarı, {1})",
+    "Keyboard and Mouse": "Klavye ve Fare",
+    "More Settings": "Diğer Ayarlar",
+    "Controller Sensitivity": "Kumanda Hassasiyeti",
+    "Screenshots": "Ekran Görüntüleri",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "Fare kamerayı döndürür. Otomatik, 1. oyuncunun kumandasını, hiçbiri bağlı değilse klavyeyi izler.",
+    "Speaker": "Hoparlör",
+    "Play Test Sound": "Test Sesi Çal",
+    "No sound plays: the DS4 Speaker Device is None.": "Ses çalınmaz: DS4 Hoparlörü Yok olarak ayarlı.",
+    "Playing on the controller's speaker.": "Kumandanın hoparlöründe çalınıyor.",
+    "The sound could not play: {0}": "Ses çalınamadı: {0}",
+    "Playing on {0}.": "{0} üzerinde çalınıyor.",
+    "Playing on the default audio device, as the game does for this controller.": "Varsayılan ses aygıtında çalınıyor; oyun da bu kumanda için bunu yapar.",
+    "{0} is not on one button.": "{0} tek bir düğmede değil."
   }
 }

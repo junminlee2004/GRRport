@@ -41,19 +41,13 @@ constexpr std::array<QRect, 3> FilterBoxes{
     QRect{QPoint{216, 32}, QPoint{425, 48}},
     QRect{QPoint{432, 32}, QPoint{629, 48}},
 };
-constexpr QRect ListArea{QPoint{10, 58}, QPoint{629, 397}};
-// The description of the trophy picked, which the list cuts where its column ends. It reaches down
-// to the button, since two lines of Noto Sans are taller than Tahoma's.
-constexpr QRect DetailLine{QPoint{10, 404}, QPoint{629, 437}};
+constexpr QRect ListArea{QPoint{10, 58}, QPoint{629, 428}};
 constexpr QRect OkButton{QPoint{557, 438}, QPoint{629, 459}};
 // The list's columns: the trophy's picture, name, description, time earned and grade.
 constexpr std::array<std::string_view, 5> Headers{"Trophy", "Name", "Description", "Time Unlocked",
                                                   "Type"};
 constexpr std::array<int, 5> ColumnWidths{68, 140, 228, 110, 52};
-constexpr int DetailColumn = 2;
-constexpr int TimeColumn = 3;
-constexpr int GradeColumn = 4;
-constexpr int RowHeight = 49;
+constexpr int RowHeight = 54;
 constexpr int IconSize = 48;
 constexpr int GradeSize = 32;
 constexpr std::array<char, 4> Grades{'B', 'S', 'G', 'P'};
@@ -75,7 +69,6 @@ struct Viewer {
     std::vector<QPixmap> pictures;
     std::array<QCheckBox*, Filters.size()> filters{};
     QTableWidget* list = nullptr;
-    QLabel* detail = nullptr;
 };
 
 // A picture for the list, drawn inner pixels across in the middle of a white square. A picture
@@ -135,13 +128,13 @@ void FillList(const Viewer& viewer) {
         QString detail = QString::fromStdString(trophy.detail);
         detail.replace(QLatin1Char('\n'), QLatin1Char(' '));
         detail.replace(QLatin1Char('\r'), QLatin1Char(' '));
-        viewer.list->setItem(row, DetailColumn, new QTableWidgetItem{detail});
+        viewer.list->setItem(row, 2, new QTableWidgetItem{detail});
         if (trophy.earned && trophy.earned_at != 0) {
             // In the player's short date and time formats.
             const QDateTime time =
                 QDateTime::fromSecsSinceEpoch(static_cast<qint64>(trophy.earned_at));
             viewer.list->setItem(
-                row, TimeColumn,
+                row, 3,
                 new QTableWidgetItem{QLocale::system().toString(time, QLocale::ShortFormat)});
         }
         size_t grade = 0;
@@ -150,15 +143,8 @@ void FillList(const Viewer& viewer) {
                 grade = g;
             }
         }
-        viewer.list->setItem(row, GradeColumn, PictureCell(viewer.pictures[grade]));
+        viewer.list->setItem(row, 4, PictureCell(viewer.pictures[grade]));
     }
-    viewer.detail->clear();
-}
-
-// Shows the description of the trophy picked under the list.
-void ShowDetail(const Viewer& viewer) {
-    const QModelIndexList picked = viewer.list->selectionModel()->selectedRows(DetailColumn);
-    viewer.detail->setText(picked.isEmpty() ? QString{} : picked.front().data().toString());
 }
 
 } // namespace
@@ -201,6 +187,8 @@ void ShowTrophies(QWidget* owner) {
     viewer.list->setSelectionMode(QAbstractItemView::SingleSelection);
     viewer.list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     viewer.list->setTabKeyNavigation(false);
+    viewer.list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    viewer.list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     viewer.list->setShowGrid(false);
     viewer.list->verticalHeader()->hide();
     viewer.list->verticalHeader()->setDefaultSectionSize(RowHeight);
@@ -211,11 +199,6 @@ void ShowTrophies(QWidget* owner) {
         viewer.list->setHorizontalHeaderItem(column, new QTableWidgetItem{Tr(Headers[i])});
         viewer.list->setColumnWidth(column, ColumnWidths[i]);
     }
-    viewer.detail = new QLabel{&dialog};
-    viewer.detail->setGeometry(DetailLine);
-    viewer.detail->setAlignment(Qt::AlignLeft | Qt::AlignAbsolute | Qt::AlignTop);
-    viewer.detail->setTextFormat(Qt::PlainText);
-    viewer.detail->setWordWrap(true);
     auto* const ok = new QPushButton{Tr("OK"), &dialog};
     ok->setGeometry(OkButton);
     ok->setDefault(true);
@@ -224,8 +207,6 @@ void ShowTrophies(QWidget* owner) {
     for (QCheckBox* const filter : viewer.filters) {
         QObject::connect(filter, &QCheckBox::toggled, &dialog, [&viewer] { FillList(viewer); });
     }
-    QObject::connect(viewer.list, &QTableWidget::itemSelectionChanged, &dialog,
-                     [&viewer] { ShowDetail(viewer); });
     QObject::connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
 
     viewer.list->setFocus();

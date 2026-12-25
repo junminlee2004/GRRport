@@ -60,7 +60,6 @@
     "Monitor": "显示器",
     "Monitor Resolution": "显示器分辨率",
     "Refresh Rate": "刷新率",
-    "Sound": "声音",
     "Audio Backend": "音频后端",
     "Audio Device": "音频设备",
     "DS4 Speaker Device": "DS4 扬声器设备",
@@ -347,6 +346,21 @@
     "Map & Menu": "地图 & 菜单",
     "Switch Tab": "切换标签",
     "High": "高",
-    "Max": "最高"
+    "Max": "最高",
+    "Auto ({0}, {1})": "自动（{0}，{1}）",
+    "Auto ({0} of RAM, {1})": "自动（RAM 中的 {0}，{1}）",
+    "Keyboard and Mouse": "键盘和鼠标",
+    "More Settings": "更多设置",
+    "Controller Sensitivity": "控制器灵敏度",
+    "Screenshots": "屏幕截图",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "鼠标用于转动镜头。“自动”会跟随玩家 1 的控制器，未连接控制器时则跟随键盘。",
+    "Speaker": "扬声器",
+    "Play Test Sound": "播放测试声音",
+    "No sound plays: the DS4 Speaker Device is None.": "不会播放声音：DS4 扬声器设备设为“无”。",
+    "Playing on the controller's speaker.": "正在控制器的扬声器上播放。",
+    "The sound could not play: {0}": "无法播放声音：{0}",
+    "Playing on {0}.": "正在 {0} 上播放。",
+    "Playing on the default audio device, as the game does for this controller.": "正在默认音频设备上播放，与游戏对此控制器的做法相同。",
+    "{0} is not on one button.": "“{0}”不是单个按钮。"
   }
 }

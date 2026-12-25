@@ -294,6 +294,8 @@ std::string_view LayoutOfValvePad(u16 product) {
     return {};
 }
 
+} // namespace
+
 std::string_view LayoutOfPad(SDL_JoystickID id) {
     const u16 vendor = SDL_GetGamepadVendorForID(id);
     const std::string_view valve =
@@ -318,6 +320,8 @@ std::string_view LayoutOfPad(SDL_JoystickID id) {
         return OwnPrompts;
     }
 }
+
+namespace {
 
 // The layout of the pad that plays as player 1, which is the one picked in the launcher, else the
 // first. The window has started SDL's gamepads before it reads the packs.

@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <array>
 #include <string>
-#include <string_view>
 #include <vector>
 #include <windows.h>
 // windows.h first
@@ -13,6 +11,7 @@
 #include "common/string_util.h"
 #include "core/language/language.h"
 #include "launcher/art.h"
+#include "launcher/key_bindings.h"
 #include "launcher/pad_commands.h"
 #include "launcher/pad_test.h"
 #include "launcher/pad_test_dialog.h"
@@ -23,15 +22,18 @@ namespace {
 
 // Pixels at 96 DPI in the dialog's client area.
 constexpr int ClientWidth = 560;
-constexpr int ClientHeight = 444;
+constexpr int ClientHeight = 464;
 // The pad list's area takes in its drop-down list.
 constexpr RECT PadList{10, 10, 550, 200};
 constexpr POINT ViewCorner{10, 42};
 constexpr RECT RumbleGroup{10, 352, 276, 404};
 constexpr RECT LargeMotorButton{22, 372, 142, 395};
 constexpr RECT SmallMotorButton{148, 372, 264, 395};
-constexpr RECT HintLine{10, 416, 467, 431};
-constexpr RECT OkButton{477, 412, 550, 434};
+constexpr RECT SpeakerGroup{284, 352, 550, 404};
+constexpr RECT PlayButton{296, 372, 438, 395};
+constexpr RECT StatusLine{10, 410, 550, 425};
+constexpr RECT HintLine{10, 436, 467, 451};
+constexpr RECT OkButton{477, 432, 550, 454};
 // How often the pad is read and the view drawn.
 constexpr UINT_PTR PollTimer = 1;
 constexpr UINT PollMs = 16;
@@ -41,6 +43,9 @@ enum Control : int {
     IdRumbleGroup,
     IdLargeMotor,
     IdSmallMotor,
+    IdSpeakerGroup,
+    IdPlay,
+    IdStatus,
     IdHint,
 };
 
@@ -48,6 +53,9 @@ struct Tester {
     PadTest::Session session;
     PadTest::Names names;
     std::string guid;
+    std::string prompts;
+    u32 backend = 0;
+    std::string speaker_device;
     // The pads listed, and the one tested: at first the pad with guid, then the one picked.
     std::vector<PadTest::Pad> pads;
     SDL_JoystickID tested = 0;
@@ -126,10 +134,16 @@ HWND MakeControl(const Tester& tester, HWND parent, const wchar_t* type, const s
     return control;
 }
 
-// The pad's own names of PadTest::Inputs.
-constexpr std::array<std::string_view, PadTest::Inputs.size()> InputNames{
-    "Cross",   "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "L3", "R3",
-    "OPTIONS", "SHARE",  "",       "",         "",   "",   "L4", "R4", "L5", "R5"};
+// Names the buttons, which on Automatic prompts follow the pad tested.
+void NameButtons(HWND window, Tester& tester) {
+    const std::string layout = tester.session.NamesLayout(tester.prompts);
+    for (size_t i = 0; i < tester.names.size(); ++i) {
+        tester.names[i] = Common::UTF16ToUTF8(CombinationText(PadTest::Inputs[i], true, layout));
+    }
+    SetDlgItemTextW(
+        window, IdHint,
+        Tr(L"Hold {0} to close.", {CombinationText("options,back", true, layout)}).c_str());
+}
 
 // Lists the pads connected now and tests the one shown: the one tested before while it is
 // connected, else the pad with wanted, else the first.
@@ -158,6 +172,7 @@ void ShowPads(HWND window, Tester& tester, const std::string& wanted) {
         tester.session.Open(picked);
         tester.tested = picked;
     }
+    NameButtons(window, tester);
 }
 
 // Reads the pad, lists the pads again when one comes or goes, and draws the view again.
@@ -170,6 +185,7 @@ void Look(HWND window, Tester& tester) {
     const bool rumble = tester.session.CanRumble();
     EnableWindow(GetDlgItem(window, IdLargeMotor), rumble);
     EnableWindow(GetDlgItem(window, IdSmallMotor), rumble);
+    EnableWindow(GetDlgItem(window, IdPlay), tester.session.Connected());
     const RECT view{Scaled(tester, ViewCorner.x), Scaled(tester, ViewCorner.y),
                     Scaled(tester, ViewCorner.x + PadTest::ViewWidth),
                     Scaled(tester, ViewCorner.y + PadTest::ViewHeight)};
@@ -207,10 +223,6 @@ void PaintView(HWND window, Tester& tester) {
 void Build(HWND window, Tester& tester) {
     SetWindowTextW(window, Tr(L"Test Controller Input").c_str());
     tester.dpi = GetDpiForWindow(window);
-    tester.font =
-        CreateFontW(-MulDiv(8, static_cast<int>(tester.dpi), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
-                    FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                    DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Tahoma");
     RECT frame{0, 0, Scaled(tester, ClientWidth), Scaled(tester, ClientHeight)};
     AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(GetWindowLongW(window, GWL_STYLE)), FALSE,
                              static_cast<DWORD>(GetWindowLongW(window, GWL_EXSTYLE)), tester.dpi);
@@ -221,6 +233,11 @@ void Build(HWND window, Tester& tester) {
     SetWindowPos(window, nullptr, (owner.left + owner.right - width) / 2,
                  (owner.top + owner.bottom - height) / 2, width, height,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+    // After the move, which can change the DPI.
+    tester.font =
+        CreateFontW(-MulDiv(8, static_cast<int>(tester.dpi), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
+                    FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                    DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Tahoma");
 
     MakeControl(tester, window, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
                 IdPadList, PadList);
@@ -229,13 +246,14 @@ void Build(HWND window, Tester& tester) {
                 IdLargeMotor, LargeMotorButton);
     MakeControl(tester, window, WC_BUTTONW, Tr(L"Small Motor"), BS_PUSHBUTTON | WS_TABSTOP,
                 IdSmallMotor, SmallMotorButton);
-    MakeControl(tester, window, WC_STATICW, Tr(L"Hold {0} to close.", {L"OPTIONS + SHARE"}),
-                SS_LEFT | SS_NOPREFIX, IdHint, HintLine);
+    MakeControl(tester, window, WC_BUTTONW, Tr(L"Speaker"), BS_GROUPBOX, IdSpeakerGroup,
+                SpeakerGroup);
+    MakeControl(tester, window, WC_BUTTONW, Tr(L"Play Test Sound"), BS_PUSHBUTTON | WS_TABSTOP,
+                IdPlay, PlayButton);
+    MakeControl(tester, window, WC_STATICW, L"", SS_LEFT | SS_NOPREFIX, IdStatus, StatusLine);
+    MakeControl(tester, window, WC_STATICW, {}, SS_LEFT | SS_NOPREFIX, IdHint, HintLine);
     MakeControl(tester, window, WC_BUTTONW, Tr(L"OK"), BS_DEFPUSHBUTTON | WS_TABSTOP, IDOK,
                 OkButton);
-    for (size_t i = 0; i < tester.names.size(); ++i) {
-        tester.names[i] = Language::Text(InputNames[i]);
-    }
     ShowPads(window, tester, tester.guid);
     Look(window, tester);
     SetTimer(window, PollTimer, PollMs, nullptr);
@@ -257,6 +275,10 @@ INT_PTR CALLBACK TesterProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLORBTN:
         return reinterpret_cast<INT_PTR>(GetStockObject(WHITE_BRUSH));
+    case WM_DPICHANGED:
+        // Windows sizes the window and its controls after this.
+        tester->dpi = HIWORD(wparam);
+        return FALSE;
     case WM_PAINT:
         PaintView(window, *tester);
         return TRUE;
@@ -279,6 +301,10 @@ INT_PTR CALLBACK TesterProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
             tester->session.Rumble(true);
         } else if (id == IdSmallMotor && code == BN_CLICKED) {
             tester->session.Rumble(false);
+        } else if (id == IdPlay && code == BN_CLICKED) {
+            const std::string played =
+                tester->session.Play(tester->backend, tester->speaker_device);
+            SetDlgItemTextW(window, IdStatus, Common::UTF8ToUTF16W(played).c_str());
         } else if (id == IdPadList && code == CBN_SELCHANGE) {
             const auto picked =
                 static_cast<int>(SendMessageW(reinterpret_cast<HWND>(lparam), CB_GETCURSEL, 0, 0));
@@ -286,6 +312,7 @@ INT_PTR CALLBACK TesterProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
                 tester->pads[picked].id != tester->tested) {
                 tester->tested = tester->pads[picked].id;
                 tester->session.Open(tester->tested);
+                NameButtons(window, *tester);
                 Look(window, *tester);
             }
         } else {
@@ -300,7 +327,8 @@ INT_PTR CALLBACK TesterProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
 
 } // namespace
 
-void TestPad(HWND owner, const std::string& guid) {
+void TestPad(HWND owner, const std::string& guid, std::string_view prompts, u32 backend,
+             const std::string& speaker_device) {
     struct alignas(4) Template {
         DLGTEMPLATE header;
         WORD menu;
@@ -315,6 +343,9 @@ void TestPad(HWND owner, const std::string& guid) {
     const PadCommands::Pause pause;
     Tester tester;
     tester.guid = guid;
+    tester.prompts = prompts;
+    tester.backend = backend;
+    tester.speaker_device = speaker_device;
     DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &dialog_template.header, owner, &TesterProc,
                             reinterpret_cast<LPARAM>(&tester));
     DeleteObject(tester.font);

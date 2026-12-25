@@ -59,7 +59,6 @@
     "Monitor": "จอภาพ",
     "Monitor Resolution": "ความละเอียดจอภาพ",
     "Refresh Rate": "อัตรารีเฟรช",
-    "Sound": "เสียง",
     "Audio Backend": "แบ็กเอนด์เสียง",
     "Audio Device": "อุปกรณ์เสียง",
     "DS4 Speaker Device": "ลำโพง DS4",
@@ -316,6 +315,21 @@
     "High": "สูง",
     "Max": "สูงสุด",
     "Special Attack Camera Sensitivity": "ความไวกล้อง (โจมตีพิเศษ)",
-    "Gravity Slide Camera Sensitivity": "ความไวกล้อง (Gravity Slide)"
+    "Gravity Slide Camera Sensitivity": "ความไวกล้อง (Gravity Slide)",
+    "Auto ({0}, {1})": "อัตโนมัติ ({0}, {1})",
+    "Auto ({0} of RAM, {1})": "อัตโนมัติ ({0} ของ RAM, {1})",
+    "Keyboard and Mouse": "คีย์บอร์ดและเมาส์",
+    "More Settings": "การตั้งค่าเพิ่มเติม",
+    "Controller Sensitivity": "ความไวของคอนโทรลเลอร์",
+    "Screenshots": "ภาพหน้าจอ",
+    "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "เมาส์ใช้หมุนกล้อง อัตโนมัติ จะตามคอนโทรลเลอร์ของผู้เล่น 1 หรือคีย์บอร์ดเมื่อไม่มีคอนโทรลเลอร์เชื่อมต่อ",
+    "Speaker": "ลำโพง",
+    "Play Test Sound": "เล่นเสียงทดสอบ",
+    "No sound plays: the DS4 Speaker Device is None.": "ไม่มีเสียงเล่น: ลำโพง DS4 ตั้งเป็น ไม่มี",
+    "Playing on the controller's speaker.": "กำลังเล่นที่ลำโพงของคอนโทรลเลอร์",
+    "The sound could not play: {0}": "ไม่สามารถเล่นเสียงได้: {0}",
+    "Playing on {0}.": "กำลังเล่นที่ {0}",
+    "Playing on the default audio device, as the game does for this controller.": "กำลังเล่นที่อุปกรณ์เสียงเริ่มต้น เช่นเดียวกับที่เกมทำกับคอนโทรลเลอร์นี้",
+    "{0} is not on one button.": "{0} ไม่ได้อยู่บนปุ่มเดียว"
   }
 }
