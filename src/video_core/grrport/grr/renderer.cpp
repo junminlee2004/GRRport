@@ -250,6 +250,12 @@ private:
                                 vk::PrimitiveTopology topology, Pass target = Pass::Scene,
                                 const PipelineStates* states = nullptr,
                                 std::span<const u32> geometry_code = {});
+    // Has another thread make pipeline, as CreatePipeline does. The vertex input must last until
+    // Pipelines::Wait returns.
+    void CreateLater(vk::Pipeline& pipeline, std::span<const u32> vertex_code,
+                     std::span<const u32> fragment_code,
+                     const vk::PipelineVertexInputStateCreateInfo& vertex_input, Pass target,
+                     const PipelineStates& states, std::span<const u32> geometry_code = {});
     bool CreateShadows();
     void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     bool CreatePipelines();
@@ -1095,6 +1101,18 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     return pipeline;
 }
 
+void Thread::CreateLater(vk::Pipeline& pipeline, std::span<const u32> vertex_code,
+                         std::span<const u32> fragment_code,
+                         const vk::PipelineVertexInputStateCreateInfo& vertex_input, Pass target,
+                         const PipelineStates& states, std::span<const u32> geometry_code) {
+    Pipelines::Later([this, &pipeline, vertex_code, fragment_code, &vertex_input, target, states,
+                      geometry_code] {
+        pipeline =
+            CreatePipeline(vertex_code, fragment_code, vertex_input,
+                           vk::PrimitiveTopology::eTriangleList, target, &states, geometry_code);
+    });
+}
+
 bool Thread::CreatePipelines() {
     const vk::PushConstantRange range{
         .stageFlags = vk::ShaderStageFlagBits::eVertex,
@@ -1409,13 +1427,9 @@ bool Thread::CreatePipelines() {
             .depth_test = test != 0,
             .depth_write = test == 2,
         };
-        effects[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
-                                    vk::PrimitiveTopology::eTriangleList, Pass::Over, &states);
-        late_effects[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
-                                         vk::PrimitiveTopology::eTriangleList, Pass::Late, &states);
-        if (!effects[i] || !late_effects[i]) {
-            return false;
-        }
+        CreateLater(effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Over, states);
+        CreateLater(late_effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Late,
+                    states);
     }
     // The distortion items: over the scene by their alpha, the scene's alpha kept
     // (FUN_00673a30's blend 4, 5, 0, 1).
@@ -1438,11 +1452,8 @@ bool Thread::CreatePipelines() {
             .depth_test = test != 0,
             .depth_write = test == 2,
         };
-        distortions[i] = CreatePipeline(GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input,
-                                        vk::PrimitiveTopology::eTriangleList, Pass::Over, &states);
-        if (!distortions[i]) {
-            return false;
-        }
+        CreateLater(distortions[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Over,
+                    states);
     }
     // The lists' mesh items: blend mode 0 and the depth written; the contour shells' front
     // faces culled.
@@ -1455,40 +1466,31 @@ bool Thread::CreatePipelines() {
         const auto list = [&](u32 state) -> vk::Pipeline& {
             return pipelines[EffectPipeline(state)];
         };
-        list(Scene::ListCharacterState) =
-            d.geometry_shaders
-                ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states,
-                                 GRR_CONTOUR_GEOM)
-                : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states);
-        list(Scene::ListContourState) =
-            d.geometry_shaders
-                ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states,
-                                 GRR_CONTOUR_GEOM)
-                : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states);
-        list(Scene::ListEnemyState) =
-            d.geometry_shaders
-                ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states,
-                                 GRR_ENEMY_GEOM)
-                : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &list_states);
-        list(Scene::ListEnemyContourState) =
-            d.geometry_shaders
-                ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states,
-                                 GRR_ENEMY_GEOM)
-                : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
-                                 vk::PrimitiveTopology::eTriangleList, pass, &shell_states);
-        if (!list(Scene::ListCharacterState) || !list(Scene::ListContourState) ||
-            !list(Scene::ListEnemyState) || !list(Scene::ListEnemyContourState)) {
-            return false;
-        }
+        const auto split = [&](u32 state, const PipelineStates& states) {
+            if (d.geometry_shaders) {
+                CreateLater(list(state), GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input, pass,
+                            states, GRR_CONTOUR_GEOM);
+            } else {
+                CreateLater(list(state), GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input, pass, states);
+            }
+        };
+        const auto enemy = [&](u32 state, const PipelineStates& states) {
+            if (d.geometry_shaders) {
+                CreateLater(list(state), GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input, pass,
+                            states, GRR_ENEMY_GEOM);
+            } else {
+                CreateLater(list(state), GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input, pass, states);
+            }
+        };
+        split(Scene::ListCharacterState, list_states);
+        split(Scene::ListContourState, shell_states);
+        enemy(Scene::ListEnemyState, list_states);
+        enemy(Scene::ListEnemyContourState, shell_states);
     }
-    return static_cast<bool>(sky_meshes);
+    Pipelines::Wait();
+    const auto made = [](vk::Pipeline pipeline) { return static_cast<bool>(pipeline); };
+    return std::ranges::all_of(effects, made) && std::ranges::all_of(late_effects, made) &&
+           std::ranges::all_of(distortions, made);
 }
 
 bool Thread::CreateBloom() {
