@@ -904,11 +904,14 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
-// The speed that moves a list by so far: each frame keeps that share of it, and the list stands
-// once it is below the least one.
-float ListSpeed(float distance, float least, float keep) {
-    return distance == 0.0f ? 0.0f
-                            : distance * (1.0f - keep) / keep + std::copysign(least, distance);
+// The speed of a list that goes on by so far: it falls by a tenth a frame, and the list stands once
+// it is below the least one.
+float ListSpeed(float speed, float distance, float least) {
+    if (distance == 0.0f) {
+        return speed;
+    }
+    return speed + distance / 9.0f +
+           (speed * distance <= 0.0f ? std::copysign(least, distance) : 0.0f);
 }
 
 // The wheel moves the column under the mouse by a card a notch.
@@ -930,8 +933,11 @@ void PS4_SYSV_ABI BeforeMissions(u32, const Hooks::Registers* registers, u64) {
     for (u32 column = 1; column < MissionsColumns; ++column) {
         nearest = away(column) < away(nearest) ? column : nearest;
     }
+    // The frame rate patch divides the way of a speed by a frame's ticks where there are more than
+    // one. A bit short of the least speed the game goes on to the next whole card by itself.
     const u64 speed = page + MissionsSpeeds + nearest * sizeof(float);
-    Write(speed, Read<float>(speed) + ListSpeed(-mouse.wheel, 0.02f, std::pow(0.9f, FrameTicks())));
+    Write(speed,
+          ListSpeed(Read<float>(speed), -mouse.wheel * std::max(FrameTicks(), 1.0f), 0.015f));
 }
 
 void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
@@ -941,8 +947,7 @@ void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
         return;
     }
     const float distance = -MenuMouse::Now().wheel * Read<float>(page + CustomizeRowHeight);
-    Write(page + CustomizeSpeed,
-          Read<float>(page + CustomizeSpeed) + ListSpeed(distance, 0.01f, 0.9f));
+    Write(page + CustomizeSpeed, ListSpeed(Read<float>(page + CustomizeSpeed), distance, 0.01f));
     // The row the lock is on comes whole into view. The tabs are left of the rows.
     const Target& row = g_lock.target;
     const float over = std::max(row.bottom - 540.0f, 0.0f) + std::min(row.top, 0.0f);
