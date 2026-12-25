@@ -14,14 +14,15 @@ class CodeGenerator;
 
 // The meshes of Gravity Rush Remastered's .gfx files in the renderer's memory. When the game builds
 // a mesh, its positions and indices are copied out; the render thread uploads them once into one
-// vertex buffer and one index buffer, which double when full. When the game frees a mesh, it stops
-// being drawn at once, and its memory is freed once no frame in flight draws it. A mesh is found
-// by the serial the game gave its index buffer, through a table of those serials: no game memory
-// is written.
+// vertex buffer and one index buffer, which grow by a quarter when full. When the game frees a
+// mesh, it stops being drawn at once, and its memory is freed once no frame in flight draws it. A
+// mesh is found by the serial the game gave its index buffer, through a table of those serials: no
+// game memory is written.
 namespace GrrPort::Grr::Meshes {
 
-/// The first sizes of the pools of the resident meshes' vertices and indices, which double when
-/// full (Episode 25's underground holds 161 MB and 55 MB), up to the device's largest buffer.
+/// The first sizes of the pools of the resident meshes' vertices and indices, which grow by a
+/// quarter when full (Episode 25's underground holds 161 MB and 55 MB, another mission 260 MB of
+/// vertices), up to the device's largest buffer.
 inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 

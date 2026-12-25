@@ -22,6 +22,7 @@
 #include "video_core/grrport/grr/meshes.h"
 #include "video_core/grrport/grr/scene_ring.h"
 #include "video_core/grrport/grr/serial_table.h"
+#include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
 
 // After vk_common.h, which sets the Vulkan header options.
@@ -120,6 +121,8 @@ constexpr u32 Chunks = 1u << 19;
 constexpr u64 StagingBytes = 32_MB;
 // The pools hold a multiple of this many units, so that a cache line's first vertex starts it.
 constexpr u64 PoolUnits = 64;
+// The frames an upload is tried again while no memory is left for its pool to grow.
+constexpr u32 UploadTries = 300;
 constexpr u32 LoggedRejects = 6;
 // The positions before a mesh's own: the least and the most of those its lists draw (cull.comp).
 constexpr u32 BoxVertices = 2;
@@ -324,6 +327,7 @@ struct Job {
     bool skinned;
     // The positions, then the indices.
     std::vector<u8> data;
+    u32 tries = 0;
 };
 
 SerialTable g_table;
@@ -348,8 +352,8 @@ std::atomic<u32> g_logged_rejects{0};
 // Render thread only.
 // A pool of device memory meshes take their place in, in units (a vertex, or a byte of indices):
 // its buffer, and its regions, each a virtual block of the units from its first on. When full, it
-// doubles: a buffer twice the size takes a copy of the old one and a region for its new half, and
-// the old buffer is freed once no frame in flight reads it.
+// grows by a quarter: a larger buffer takes a copy of the old one and a region for its new part,
+// and the old buffer is freed once no frame in flight reads it.
 struct Region {
     VmaVirtualBlock block;
     u64 first;
@@ -684,11 +688,11 @@ void Free(Pool& pool, Place& place) {
     }
 }
 
-// Doubles pool, or adds room for units more when they are more: copies the old buffer into the
+// Adds a quarter to pool, or room for units more when they are more: copies the old buffer into the
 // new one in cmd. False when the device has no buffer or memory that large.
 bool Grow(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame) {
     const auto& dl = g_device->dispatch;
-    const u64 added = Common::AlignUp(std::max(pool.units, units), PoolUnits);
+    const u64 added = Common::AlignUp(std::max(pool.units / 4, units), PoolUnits);
     const u64 bytes = (pool.units + added) * pool.unit_bytes;
     Buffer bigger;
     VmaVirtualBlock block = VK_NULL_HANDLE;
@@ -938,8 +942,9 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
     const Buffer& staging = g_staging[slot];
     u64 offset = 0;
     std::vector<const Job*> uploaded;
+    std::vector<Job> later;
     const u64 pools = g_vertices.units + g_indices.units;
-    for (const Job& job : jobs) {
+    for (Job& job : jobs) {
         // A mesh freed since its build is retired with the unloaded ones.
         if (g_table.Load(job.serial) != Entry(job.serial, job.handle)) {
             continue;
@@ -953,6 +958,12 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         if (!Allocate(g_vertices, job.vertices, cmd, frame, allocation.vertices, vertex_offset) ||
             !Allocate(g_indices, index_bytes, cmd, frame, allocation.indices, index_offset)) {
             Free(g_vertices, allocation.vertices);
+            if (job.tries < UploadTries) {
+                Textures::MakeRoom();
+                job.tries++;
+                later.push_back(std::move(job));
+                continue;
+            }
             {
                 std::scoped_lock lock{g_mutex};
                 g_counts.no_room++;
@@ -992,6 +1003,13 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         g_vertex_used += vertex_bytes;
         g_index_used += index_bytes;
         uploaded.push_back(&job);
+    }
+    if (!later.empty()) {
+        std::scoped_lock lock{g_mutex};
+        for (auto job = later.rbegin(); job != later.rend(); ++job) {
+            g_job_bytes += job->data.size();
+            g_jobs.push_front(std::move(*job));
+        }
     }
     // A grown pool's copy is read by this frame's draws too.
     if (uploaded.empty() && g_vertices.units + g_indices.units == pools) {
