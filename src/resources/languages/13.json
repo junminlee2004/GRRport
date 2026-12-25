@@ -32,6 +32,8 @@
     "Aspect Ratio": "Bildförhållande",
     "Render Resolution": "Renderingsupplösning",
     "Language": "Språk",
+    "HDR Peak Brightness": "HDR-toppljusstyrka",
+    "HDR Paper White": "HDR-pappersvitt",
     "Off": "Av",
     "Double Buffered": "Dubbelbuffrad",
     "Triple Buffered": "Trippelbuffrad",

@@ -32,6 +32,8 @@
     "Aspect Ratio": "Seitenverhältnis",
     "Render Resolution": "Renderauflösung",
     "Language": "Sprache",
+    "HDR Peak Brightness": "HDR-Spitzenhelligkeit",
+    "HDR Paper White": "HDR-Papierweiß",
     "Off": "Aus",
     "Double Buffered": "Doppelpufferung",
     "Triple Buffered": "Dreifachpufferung",

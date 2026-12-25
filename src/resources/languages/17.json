@@ -32,6 +32,8 @@
     "Aspect Ratio": "Proporção de tela",
     "Render Resolution": "Resolução de renderização",
     "Language": "Idioma",
+    "HDR Peak Brightness": "Brilho máximo HDR",
+    "HDR Paper White": "Branco de papel HDR",
     "Off": "Desativado",
     "Double Buffered": "Buffer duplo",
     "Triple Buffered": "Buffer triplo",

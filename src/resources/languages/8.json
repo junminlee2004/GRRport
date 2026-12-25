@@ -32,6 +32,8 @@
     "Aspect Ratio": "Соотношение сторон",
     "Render Resolution": "Разрешение рендеринга",
     "Language": "Язык",
+    "HDR Peak Brightness": "Пиковая яркость HDR",
+    "HDR Paper White": "Яркость белого HDR",
     "Off": "Выкл.",
     "Double Buffered": "Двойная буферизация",
     "Triple Buffered": "Тройная буферизация",

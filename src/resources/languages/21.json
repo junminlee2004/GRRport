@@ -32,6 +32,8 @@
     "Aspect Ratio": "‫نسبة العرض إلى الارتفاع‬",
     "Render Resolution": "‫دقة التصيير‬",
     "Language": "‫اللغة‬",
+    "HDR Peak Brightness": "‫ذروة سطوع HDR‬",
+    "HDR Paper White": "‫أبيض الورق HDR‬",
     "Off": "‫إيقاف‬",
     "Double Buffered": "‫تخزين مؤقت مزدوج‬",
     "Triple Buffered": "‫تخزين مؤقت ثلاثي‬",

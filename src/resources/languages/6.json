@@ -32,6 +32,8 @@
     "Aspect Ratio": "Beeldverhouding",
     "Render Resolution": "Renderresolutie",
     "Language": "Taal",
+    "HDR Peak Brightness": "HDR-piekhelderheid",
+    "HDR Paper White": "HDR-papierwit",
     "Off": "Uit",
     "Double Buffered": "Dubbel gebufferd",
     "Triple Buffered": "Drievoudig gebufferd",

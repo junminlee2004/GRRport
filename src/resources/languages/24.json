@@ -32,6 +32,8 @@
     "Aspect Ratio": "Képarány",
     "Render Resolution": "Renderelési felbontás",
     "Language": "Nyelv",
+    "HDR Peak Brightness": "HDR csúcsfényerő",
+    "HDR Paper White": "HDR papírfehér",
     "Off": "Ki",
     "Double Buffered": "Dupla pufferelés",
     "Triple Buffered": "Tripla pufferelés",

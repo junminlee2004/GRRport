@@ -81,6 +81,11 @@ enum Control : int {
     IdRefresh,
     IdVSyncLabel,
     IdVSync,
+    IdHdr,
+    IdHdrPeakLabel,
+    IdHdrPeak,
+    IdHdrWhiteLabel,
+    IdHdrWhite,
     IdFrameRateLabel,
     IdFrameRate,
     IdAspectLabel,
@@ -287,6 +292,15 @@ constexpr std::array SoundRows{
 };
 constexpr int VolumeTop = 186;
 constexpr int MaxVolume = 500; // The volume hotkeys' limit.
+// The HDR settings right of the rows, on their lines: a check box, then each list below its label.
+constexpr int HdrLeft = 433;
+constexpr int HdrWidth = 144;
+constexpr int HdrTop = 184;
+constexpr int HdrListDrop = 29;
+constexpr std::array HdrRows{
+    Row{IdHdrPeakLabel, IdHdrPeak, L"HDR Peak Brightness", 212},
+    Row{IdHdrWhiteLabel, IdHdrWhite, L"HDR Paper White", 270},
+};
 
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
@@ -540,6 +554,13 @@ int Selected(HWND combo) {
 
 void Select(HWND combo, int index) {
     SendMessageW(combo, CB_SETCURSEL, static_cast<WPARAM>(index), 0);
+}
+
+// The place of a value among its choices, or -1, which selects none, for one the list lacks.
+template <size_t Count>
+int ChoiceOf(const std::array<u32, Count>& choices, u32 value) {
+    const auto found = std::ranges::find(choices, value);
+    return found != choices.end() ? static_cast<int>(found - choices.begin()) : -1;
 }
 
 bool Checked(const Dialog& dialog, int id) {
@@ -903,6 +924,10 @@ void UpdateEnabled(const Dialog& dialog) {
     EnableWindow(Item(dialog, IdResolution), !fullscreen || exclusive);
     EnableWindow(Item(dialog, IdRefreshLabel), exclusive);
     EnableWindow(Item(dialog, IdRefresh), exclusive);
+    for (const Row& row : HdrRows) {
+        EnableWindow(Item(dialog, row.label), Checked(dialog, IdHdr));
+        EnableWindow(Item(dialog, row.combo), Checked(dialog, IdHdr));
+    }
 }
 
 // A frame rate the list does not hold shows as the game's own, which it runs at.
@@ -979,6 +1004,10 @@ void Show(Dialog& dialog, const Settings::Display& display) {
     FillResolutions(dialog, display.width, display.height);
     FillRates(dialog, display.refresh_rate);
     Select(Item(dialog, IdVSync), static_cast<int>(display.vsync));
+    Check(dialog, IdHdr, display.hdr);
+    Select(Item(dialog, IdHdrPeak), ChoiceOf(Settings::HdrPeakLevels, display.hdr_peak_nits));
+    Select(Item(dialog, IdHdrWhite),
+           ChoiceOf(Settings::HdrPaperWhiteLevels, display.hdr_paper_white_nits));
     UpdateEnabled(dialog);
 }
 
@@ -1005,6 +1034,13 @@ Settings::Display Read(const Dialog& dialog) {
     const int vsync = Selected(Item(dialog, IdVSync));
     if (vsync >= 0 && vsync < static_cast<int>(VSyncNames.size())) {
         display.vsync = static_cast<Settings::VSync>(vsync);
+    }
+    display.hdr = Checked(dialog, IdHdr);
+    if (const int peak = Selected(Item(dialog, IdHdrPeak)); peak >= 0) {
+        display.hdr_peak_nits = Settings::HdrPeakLevels[peak];
+    }
+    if (const int white = Selected(Item(dialog, IdHdrWhite)); white >= 0) {
+        display.hdr_paper_white_nits = Settings::HdrPaperWhiteLevels[white];
     }
     return display;
 }
@@ -1152,6 +1188,18 @@ void Build(HWND window, Dialog& dialog) {
         page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_COMBOBOXW, L"",
                                          CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, row.combo,
                                          ComboLeft, row.top, ComboWidth, ComboListHeight));
+    }
+    page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_BUTTONW, L"HDR",
+                                     BS_AUTOCHECKBOX | WS_TABSTOP, IdHdr, HdrLeft, HdrTop, HdrWidth,
+                                     CheckHeight));
+    for (const Row& row : HdrRows) {
+        page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_STATICW, row.text,
+                                         SS_LEFT | SS_CENTERIMAGE, row.label, HdrLeft, row.top,
+                                         HdrWidth, ComboHeight));
+        page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_COMBOBOXW, L"",
+                                         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, row.combo,
+                                         HdrLeft, row.top + HdrListDrop, HdrWidth,
+                                         ComboListHeight));
     }
     KeepTabOrder(page_order);
 
@@ -1322,6 +1370,12 @@ void Build(HWND window, Dialog& dialog) {
     for (const wchar_t* name : VSyncNames) {
         AddText(Item(dialog, IdVSync), name);
     }
+    for (const u32 nits : Settings::HdrPeakLevels) {
+        AddText(Item(dialog, IdHdrPeak), std::to_wstring(nits) + L" nits");
+    }
+    for (const u32 nits : Settings::HdrPaperWhiteLevels) {
+        AddText(Item(dialog, IdHdrWhite), std::to_wstring(nits) + L" nits");
+    }
     for (const GamePatches::FrameRate& rate : GamePatches::FrameRates) {
         AddText(Item(dialog, IdFrameRate), std::to_wstring(rate.fps) + L" FPS");
     }
@@ -1354,6 +1408,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
     switch (id) {
     case IdFullscreen:
     case IdExclusive:
+    case IdHdr:
         if (code == BN_CLICKED) {
             UpdateEnabled(dialog);
         }

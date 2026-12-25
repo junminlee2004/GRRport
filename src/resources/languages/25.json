@@ -32,6 +32,8 @@
     "Aspect Ratio": "Αναλογία εικόνας",
     "Render Resolution": "Ανάλυση απόδοσης",
     "Language": "Γλώσσα",
+    "HDR Peak Brightness": "Μέγιστη φωτεινότητα HDR",
+    "HDR Paper White": "Λευκό χαρτιού HDR",
     "Off": "Ανενεργό",
     "Double Buffered": "Διπλό buffer",
     "Triple Buffered": "Τριπλό buffer",

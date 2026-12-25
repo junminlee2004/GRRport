@@ -32,6 +32,8 @@
     "Aspect Ratio": "Poměr stran",
     "Render Resolution": "Rozlišení vykreslování",
     "Language": "Jazyk",
+    "HDR Peak Brightness": "Špičkový jas HDR",
+    "HDR Paper White": "Papírová bílá HDR",
     "Off": "Vypnuto",
     "Double Buffered": "Dvojitá vyrovnávací paměť",
     "Triple Buffered": "Trojitá vyrovnávací paměť",

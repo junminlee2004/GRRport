@@ -32,6 +32,8 @@
     "Aspect Ratio": "Kuvasuhde",
     "Render Resolution": "Renderöintitarkkuus",
     "Language": "Kieli",
+    "HDR Peak Brightness": "HDR-huippukirkkaus",
+    "HDR Paper White": "HDR-paperinvalkoinen",
     "Off": "Pois",
     "Double Buffered": "Kaksoispuskurointi",
     "Triple Buffered": "Kolmoispuskurointi",
