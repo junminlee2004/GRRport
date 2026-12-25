@@ -17,6 +17,7 @@
     "HUD Health Bar": "HUD 體力條",
     "HUD Crosshair": "HUD 準星",
     "Exit to Desktop": "返回桌面",
+    "Compiling shaders {0}%": "正在編譯著色器 {0}%",
     "Some changes take effect the next time the game starts.": "部分變更將在下次啟動遊戲時生效。",
     "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "提示：若畫面看起來模糊，請將啟動器「{1}」分頁中的「{0}」調整為與您的螢幕相同",
     "Are you sure you want to quit to desktop?": "確定要結束遊戲並返回桌面嗎？",

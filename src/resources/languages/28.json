@@ -17,6 +17,7 @@
     "HUD Health Bar": "HUD: thanh máu",
     "HUD Crosshair": "HUD: tâm ngắm",
     "Exit to Desktop": "Thoát ra màn hình nền",
+    "Compiling shaders {0}%": "Đang biên dịch shader: {0}%",
     "Some changes take effect the next time the game starts.": "Một số thay đổi sẽ có hiệu lực vào lần khởi động trò chơi tiếp theo.",
     "Are you sure you want to quit to desktop?": "Bạn có chắc muốn thoát ra màn hình nền không?",
     "Show Trophy Pop-ups": "Hiện thông báo cúp",

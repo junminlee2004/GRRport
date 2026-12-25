@@ -5,21 +5,25 @@
 
 #include <array>
 #include <chrono>
+#include <optional>
 #include <thread>
+#include <vector>
 
 #include "video_core/grrport/memory.h"
+#include "video_core/grrport/splash_text.h"
 
 namespace GrrPort {
 
 class Swapchain;
 
 /// The game's boot picture, sce_sys/pic1.png, in the window while the pipelines are built, with a
-/// bar that fills as they are made. A thread of its own presents it, so that a pipeline the
-/// driver takes long over does not hold the window back.
+/// bar that fills as they are made and their share in percent over it. A thread of its own presents
+/// it, so that a pipeline the driver takes long over does not hold the window back.
 class Splash {
 public:
     /// Render thread, with a swapchain and the device idle. Until the splash is destroyed its
-    /// thread alone uses the queue and the swapchain. Without a picture there is only the bar.
+    /// thread alone uses the queue and the swapchain. Without a picture there are only the bar and
+    /// the text.
     Splash(const Device& device, Memory& memory, Swapchain& swapchain);
     ~Splash();
 
@@ -59,6 +63,10 @@ private:
     };
 
     void Load();
+    /// Makes room for the text, and keeps the part of the picture, RGBA or null, that is under it.
+    void PlaceText(const u8* picture_rgba, vk::Extent2D size);
+    /// Writes the text for the pipelines made so far into the label's buffer.
+    void WriteText();
     void Run(std::stop_token stop);
     bool Draw(bool first);
 
@@ -68,6 +76,14 @@ private:
     const Colours colours;
     Buffer pixels;
     Buffer bar;
+    // The text over the part of the picture under it, whose sRGB colours under holds.
+    std::optional<SplashText> text;
+    Buffer label;
+    vk::Rect2D box;
+    std::vector<u8> under;
+    std::vector<u8> letters;
+    std::vector<u8> rim;
+    u32 percent = UINT32_MAX;
     Image picture;
     vk::CommandPool pool;
     vk::CommandBuffer cmd;

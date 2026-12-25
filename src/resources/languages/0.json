@@ -17,6 +17,7 @@
     "HUD Health Bar": "HUD 体力ゲージ",
     "HUD Crosshair": "HUD 照準",
     "Exit to Desktop": "デスクトップへ",
+    "Compiling shaders {0}%": "シェーダーをコンパイル中 {0}%",
     "Some changes take effect the next time the game starts.": "一部の変更は次回ゲーム起動時に反映されます。",
     "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "ヒント：画面がぼやけて見える場合は、ランチャーの「{1}」タブの「{0}」をモニターに合わせてください",
     "Are you sure you want to quit to desktop?": "ゲームを終了してデスクトップへ戻りますか？",

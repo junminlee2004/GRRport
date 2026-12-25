@@ -17,6 +17,7 @@
     "HUD Health Bar": "Полоса здоровья (HUD)",
     "HUD Crosshair": "Прицел (HUD)",
     "Exit to Desktop": "Выйти на рабочий стол",
+    "Compiling shaders {0}%": "Компиляция шейдеров: {0}%",
     "Some changes take effect the next time the game starts.": "Некоторые изменения вступят в силу при следующем запуске игры.",
     "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "СОВЕТ: если картинка размыта, задайте в лаунчере на вкладке «{1}» параметр «{0}» как у вашего монитора",
     "Are you sure you want to quit to desktop?": "Вы уверены, что хотите выйти на рабочий стол?",

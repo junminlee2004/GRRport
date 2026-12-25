@@ -27,6 +27,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/settings.h
     ${CMAKE_CURRENT_LIST_DIR}/splash.cpp
     ${CMAKE_CURRENT_LIST_DIR}/splash.h
+    ${CMAKE_CURRENT_LIST_DIR}/splash_text.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/splash_text.h
     ${CMAKE_CURRENT_LIST_DIR}/start_error.cpp
     ${CMAKE_CURRENT_LIST_DIR}/start_error.h
     ${CMAKE_CURRENT_LIST_DIR}/swapchain.cpp

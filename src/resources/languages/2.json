@@ -17,6 +17,7 @@
     "HUD Health Bar": "Barre de vie (HUD)",
     "HUD Crosshair": "Réticule (HUD)",
     "Exit to Desktop": "Quitter vers le bureau",
+    "Compiling shaders {0}%": "Compilation des shaders : {0} %",
     "Some changes take effect the next time the game starts.": "Certaines modifications prendront effet au prochain lancement du jeu.",
     "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "ASTUCE : si l'image est floue, réglez « {0} » dans l'onglet {1} du lanceur sur la résolution de votre écran",
     "Are you sure you want to quit to desktop?": "Veux-tu vraiment revenir au bureau ?",

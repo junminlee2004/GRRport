@@ -17,6 +17,7 @@
     "HUD Health Bar": "Смуга здоров’я (HUD)",
     "HUD Crosshair": "Приціл (HUD)",
     "Exit to Desktop": "Вийти на робочий стіл",
+    "Compiling shaders {0}%": "Компіляція шейдерів: {0}%",
     "Some changes take effect the next time the game starts.": "Деякі зміни наберуть чинності під час наступного запуску гри.",
     "Are you sure you want to quit to desktop?": "Ви впевнені, що хочете вийти на робочий стіл?",
     "Show Trophy Pop-ups": "Показувати сповіщення про призи",

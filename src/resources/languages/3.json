@@ -17,6 +17,7 @@
     "HUD Health Bar": "Barra de salud (HUD)",
     "HUD Crosshair": "Punto de mira (HUD)",
     "Exit to Desktop": "Salir al escritorio",
+    "Compiling shaders {0}%": "Compilando sombreadores: {0} %",
     "Some changes take effect the next time the game starts.": "Algunos cambios se aplicarán la próxima vez que se inicie el juego.",
     "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "CONSEJO: si la imagen se ve borrosa, ajusta «{0}» en la pestaña {1} del lanzador a la de tu monitor",
     "Are you sure you want to quit to desktop?": "¿Seguro que quieres salir al escritorio?",

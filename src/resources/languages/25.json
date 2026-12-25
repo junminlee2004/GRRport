@@ -17,6 +17,7 @@
     "HUD Health Bar": "HUD: μπάρα υγείας",
     "HUD Crosshair": "HUD: σταυρόνημα",
     "Exit to Desktop": "Έξοδος στην επιφάνεια εργασίας",
+    "Compiling shaders {0}%": "Μεταγλώττιση shader: {0}%",
     "Some changes take effect the next time the game starts.": "Ορισμένες αλλαγές θα ισχύσουν την επόμενη φορά που θα ξεκινήσει το παιχνίδι.",
     "Are you sure you want to quit to desktop?": "Θέλετε σίγουρα να κάνετε έξοδο στην επιφάνεια εργασίας;",
     "Show Trophy Pop-ups": "Εμφάνιση ειδοποιήσεων τροπαίων",

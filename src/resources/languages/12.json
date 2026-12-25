@@ -17,6 +17,7 @@
     "HUD Health Bar": "HUD: terveyspalkki",
     "HUD Crosshair": "HUD: tähtäin",
     "Exit to Desktop": "Poistu työpöydälle",
+    "Compiling shaders {0}%": "Käännetään varjostimia: {0} %",
     "Some changes take effect the next time the game starts.": "Osa muutoksista tulee voimaan, kun peli käynnistetään seuraavan kerran.",
     "Are you sure you want to quit to desktop?": "Haluatko varmasti poistua työpöydälle?",
     "Show Trophy Pop-ups": "Näytä trophy-ilmoitukset",

@@ -17,6 +17,7 @@
     "HUD Health Bar": "HUD-Lebensleiste",
     "HUD Crosshair": "HUD-Fadenkreuz",
     "Exit to Desktop": "Zum Desktop beenden",
+    "Compiling shaders {0}%": "Shader werden kompiliert: {0} %",
     "Some changes take effect the next time the game starts.": "Einige Änderungen werden erst beim nächsten Spielstart wirksam.",
     "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "TIPP: Wirkt das Bild unscharf? Stelle „{0}“ im Launcher unter „{1}“ auf die Auflösung deines Monitors ein",
     "Are you sure you want to quit to desktop?": "Möchtest du das Spiel wirklich zum Desktop beenden?",
