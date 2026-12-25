@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
+#include <thread>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
@@ -16,6 +18,7 @@
 #include "common/io_file.h"
 #include "common/logging/formatter.h"
 #include "common/scope_exit.h"
+#include "common/thread.h"
 #include "core/debug_state.h"
 #include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
@@ -82,12 +85,6 @@ static OrbisPadButtonDataOffset SDLGamepadToOrbisButton(u8 button) {
     default:
         return OPBDO::None;
     }
-}
-
-static Uint32 SDLCALL PollController(void* userdata, SDL_TimerID timer_id, Uint32 interval) {
-    auto* controller = reinterpret_cast<Input::GameController*>(userdata);
-    controller->PollState();
-    return interval;
 }
 
 static Uint32 SDLCALL PollControllerLightColour(void* userdata, SDL_TimerID timer_id,
@@ -363,9 +360,16 @@ void WindowSDL::WaitEvent() {
 }
 
 void WindowSDL::InitTimers() {
-    for (int i = 0; i < 4; ++i) {
-        SDL_AddTimer(4, &PollController, controllers[i]);
-    }
+    // Not SDL timers: those spin through the last millisecond of each wait.
+    poll_thread = std::jthread([this](std::stop_token stop) {
+        Common::SetCurrentThreadName("GRRport:PadPoll");
+        while (!stop.stop_requested()) {
+            for (int i = 0; i < 4; ++i) {
+                controllers[i]->PollState();
+            }
+            Common::AccurateSleep(std::chrono::milliseconds{4}, nullptr, false);
+        }
+    });
     SDL_AddTimer(33, Input::MousePolling, (void*)controllers[0]);
 }
 
