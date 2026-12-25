@@ -2726,7 +2726,8 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
     }
 }
 
-// The scene captured at the 3D frame's start, published at the frame's end.
+// The scene captured at the 3D frame's start, published as the 2D pass ends: after it the game
+// waits for the flip before.
 Scene::Header g_pending_header;
 u8* g_pending_slot = nullptr;
 
@@ -3287,6 +3288,7 @@ void PS4_SYSV_ABI OnScreenPassBegin(u32, const Hooks::Registers*, u64) {
 
 void PS4_SYSV_ABI OnScreenPass(u32, const Hooks::Arguments*, u64) {
     Screen::End();
+    PublishPending();
 }
 
 void PS4_SYSV_ABI OnRenderFrameEnd(u32, const Hooks::Arguments*, u64) {
