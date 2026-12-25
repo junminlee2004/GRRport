@@ -2422,6 +2422,10 @@ bool Thread::Init() {
         return false;
     }
     swapchain = std::make_unique<Swapchain>(d);
+    // A minimised window has no size to create a swapchain with.
+    while ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{50});
+    }
     const Window::Size size = Window::PixelSize();
     if (!swapchain->Create(size.width, size.height)) {
         LOG_ERROR(Render_Vulkan, "GRRport: no swapchain for the renderer's window");
@@ -3654,7 +3658,8 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "GRRport: the renderer's submit failed: {}",
                   vk::to_string(result));
-        lost = result == vk::Result::eErrorDeviceLost;
+        // Any failed submit leaves the slot's fence unsignalled: the next wait on it never ends.
+        lost = true;
         if (!again) {
             SceneRing::Release(packet.slot);
         }
