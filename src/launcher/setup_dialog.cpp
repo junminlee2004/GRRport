@@ -3,12 +3,9 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
-#include <charconv>
 #include <cwchar>
 #include <cwctype>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <set>
 #include <span>
@@ -324,8 +321,6 @@ constexpr int SliderTop = 16;
 constexpr int SliderHeight = 26;
 constexpr int SliderOverhang = 6;
 constexpr int SliderValueWidth = 36;
-constexpr int DeadzoneLow = 1;
-constexpr int DeadzoneHigh = 127;
 constexpr RECT PadTestButton{300, 622, 577, 645};
 
 struct Toggle {
@@ -369,17 +364,15 @@ struct Slider {
 struct Stick {
     int group;
     const wchar_t* text;
-    std::string_view name;
     RECT area;
     std::array<Slider, 2> sliders;
 };
 
-// The input config's "analog_deadzone = leftjoystick, min, max" lines, with their labels and the
-// defaults of the input config the game writes.
+// The axes of AxisNames in their order, with their labels and the defaults of the input config the
+// game writes.
 constexpr std::array Sticks{
     Stick{IdLeftStickGroup,
           L"Left Stick Deadzone",
-          "leftjoystick",
           {18, 288, 290, 396},
           {Slider{IdLeftMinLabel, IdLeftMin, IdLeftMinValue, L"Min Deadzone (def:25 max:127)", 25,
                   306},
@@ -387,7 +380,6 @@ constexpr std::array Sticks{
                   348}}},
     Stick{IdRightStickGroup,
           L"Right Stick Deadzone",
-          "rightjoystick",
           {300, 288, 577, 396},
           {Slider{IdRightMinLabel, IdRightMin, IdRightMinValue, L"Min Deadzone (def:15 max:127)",
                   15, 306},
@@ -395,7 +387,6 @@ constexpr std::array Sticks{
                   127, 348}}},
     Stick{IdLeftTriggerGroup,
           L"Left Trigger Deadzone",
-          "l2",
           {18, 402, 290, 510},
           {Slider{IdLeftTriggerMinLabel, IdLeftTriggerMin, IdLeftTriggerMinValue,
                   L"Min Deadzone (def:1 max:126)", 1, 420, 126},
@@ -403,7 +394,6 @@ constexpr std::array Sticks{
                   L"Max Deadzone (def:127 max:127)", 127, 462}}},
     Stick{IdRightTriggerGroup,
           L"Right Trigger Deadzone",
-          "r2",
           {300, 402, 577, 510},
           {Slider{IdRightTriggerMinLabel, IdRightTriggerMin, IdRightTriggerMinValue,
                   L"Min Deadzone (def:1 max:126)", 1, 420, 126},
@@ -414,11 +404,9 @@ constexpr std::array Sticks{
 constexpr RECT GyroDeadzoneGroup{18, 516, 290, 582};
 constexpr int GyroDeadzoneTop = 534;
 
-// The back paddles by the input config's two names each.
+// The back paddles, in the order of PaddleNames.
 struct Paddle {
     const wchar_t* text;
-    std::string_view name;
-    std::string_view short_name;
     int left;
     int top;
 };
@@ -427,36 +415,18 @@ constexpr RECT PaddleGroup{300, 516, 577, 582};
 constexpr int PaddleLabelWidth = 22;
 constexpr int PaddleWidth = 98;
 constexpr std::array Paddles{
-    Paddle{L"L4", "lpaddle_high", "l4", 312, 531},
-    Paddle{L"R4", "rpaddle_high", "r4", 445, 531},
-    Paddle{L"L5", "lpaddle_low", "l5", 312, 556},
-    Paddle{L"R5", "rpaddle_low", "r5", 445, 556},
+    Paddle{L"L4", 312, 531},
+    Paddle{L"R4", 445, 531},
+    Paddle{L"L5", 312, 556},
+    Paddle{L"R5", 445, 556},
 };
-static_assert(Paddles.size() == IdPaddle - IdPaddleLabel);
+static_assert(Paddles.size() == PaddleNames.size() && Paddles.size() == IdPaddle - IdPaddleLabel);
 
-// What a paddle can press: nothing, or a PlayStation button by the input config's name.
-constexpr std::array<std::pair<std::string_view, const wchar_t*>, 17> PaddleButtons{{
-    {"", L"None"},
-    {"cross", L"Cross"},
-    {"circle", L"Circle"},
-    {"square", L"Square"},
-    {"triangle", L"Triangle"},
-    {"l1", L"L1"},
-    {"r1", L"R1"},
-    {"l2", L"L2"},
-    {"r2", L"R2"},
-    {"l3", L"L3"},
-    {"r3", L"R3"},
-    {"options", L"OPTIONS"},
-    {"touchpad_center", L"Touch Pad"},
-    {"pad_up", L"D-pad up"},
-    {"pad_down", L"D-pad down"},
-    {"pad_left", L"D-pad left"},
-    {"pad_right", L"D-pad right"},
-}};
-
-// Each paddle's place in PaddleButtons.
-using PaddleBindings = std::array<int, Paddles.size()>;
+// In the order of PaddleButtons.
+constexpr std::array<const wchar_t*, PaddleButtons.size()> PaddleTexts{
+    L"None",      L"Cross",    L"Circle",     L"Square",     L"Triangle",   L"L1",
+    L"R1",        L"L2",       L"R2",         L"L3",         L"R3",         L"OPTIONS",
+    L"Touch Pad", L"D-pad up", L"D-pad down", L"D-pad left", L"D-pad right"};
 
 // The button prompts, below the paddles: Settings::Game::button_prompts and its choices.
 constexpr int PromptsTop = 592;
@@ -475,8 +445,7 @@ constexpr std::array<std::pair<const wchar_t*, std::string_view>, 7> PromptChoic
 // The page scrolls down to it.
 constexpr int ControllerPageBottom = 653;
 
-// The minimum and maximum deadzone of each stick and trigger.
-using Deadzones = std::array<std::array<int, 2>, Sticks.size()>;
+static_assert(Sticks.size() == AxisNames.size());
 
 // The Mouse && Keyboard tab.
 constexpr int TouchSwipeTop = 88;
@@ -1097,188 +1066,6 @@ void ImportSave(HWND window) {
     }
 }
 
-// A config line without its comment and spaces, as the input config parser reads it.
-std::string Compact(std::string_view line) {
-    std::string compact(line.substr(0, line.find('#')));
-    std::erase_if(compact, [](unsigned char c) { return std::isspace(c) != 0; });
-    return compact;
-}
-
-std::string DeadzonePrefix(const Stick& stick) {
-    return "analog_deadzone=" + std::string(stick.name) + ",";
-}
-
-// A stick without a deadzone line keeps the parser's 1 and 127.
-Deadzones ReadDeadzones(const std::filesystem::path& file) {
-    Deadzones deadzones;
-    deadzones.fill({DeadzoneLow, DeadzoneHigh});
-    std::ifstream in(file);
-    for (std::string line; std::getline(in, line);) {
-        const std::string compact = Compact(line);
-        for (size_t i = 0; i < Sticks.size(); ++i) {
-            const std::string prefix = DeadzonePrefix(Sticks[i]);
-            if (!compact.starts_with(prefix)) {
-                continue;
-            }
-            const char* const last = compact.data() + compact.size();
-            int low = 0;
-            int high = 0;
-            const auto [comma, low_error] =
-                std::from_chars(compact.data() + prefix.size(), last, low);
-            if (low_error != std::errc{} || comma == last || *comma != ',') {
-                continue;
-            }
-            const auto [end, high_error] = std::from_chars(comma + 1, last, high);
-            if (high_error == std::errc{} && end == last) {
-                deadzones[i] = {std::clamp(low, DeadzoneLow, DeadzoneHigh),
-                                std::clamp(high, DeadzoneLow, DeadzoneHigh)};
-            }
-        }
-    }
-    return deadzones;
-}
-
-// A line of the input config to write: the start of the line it replaces, as Compact gives it,
-// and the line.
-struct ConfigLine {
-    std::string prefix;
-    std::string line;
-};
-
-// Rewrites the input config's lines that start with each prefix and adds the missing ones at its
-// end.
-bool SaveConfigLines(const std::filesystem::path& file, const std::vector<ConfigLine>& changes) {
-    std::vector<std::string> lines;
-    {
-        std::ifstream in(file);
-        for (std::string line; std::getline(in, line);) {
-            lines.push_back(std::move(line));
-        }
-    }
-    std::vector<bool> written(changes.size());
-    for (std::string& line : lines) {
-        const std::string compact = Compact(line);
-        for (size_t i = 0; i < changes.size(); ++i) {
-            if (compact.starts_with(changes[i].prefix)) {
-                line = changes[i].line;
-                written[i] = true;
-            }
-        }
-    }
-    for (size_t i = 0; i < changes.size(); ++i) {
-        if (!written[i]) {
-            lines.push_back(changes[i].line);
-        }
-    }
-    std::ofstream out(file, std::ios::trunc);
-    for (const std::string& line : lines) {
-        out << line << '\n';
-    }
-    return !out.fail();
-}
-
-std::vector<ConfigLine> DeadzoneLines(const Deadzones& deadzones) {
-    std::vector<ConfigLine> lines;
-    for (size_t i = 0; i < Sticks.size(); ++i) {
-        lines.push_back(
-            {DeadzonePrefix(Sticks[i]), "analog_deadzone = " + std::string(Sticks[i].name) + ", " +
-                                            std::to_string(deadzones[i][0]) + ", " +
-                                            std::to_string(deadzones[i][1])});
-    }
-    return lines;
-}
-
-// The paddle and the button of a line such as "cross=l4", or nothing for any other line.
-std::optional<std::pair<size_t, int>> PaddleLine(std::string_view compact) {
-    const size_t equals = compact.find('=');
-    if (equals == std::string_view::npos || equals == 0) {
-        return std::nullopt;
-    }
-    const std::string_view input = compact.substr(equals + 1);
-    const auto paddle = std::ranges::find_if(Paddles, [&](const Paddle& candidate) {
-        return input == candidate.name || input == candidate.short_name;
-    });
-    const auto button = std::ranges::find(PaddleButtons, compact.substr(0, equals),
-                                          [](const auto& candidate) { return candidate.first; });
-    if (paddle == Paddles.end() || button == PaddleButtons.end()) {
-        return std::nullopt;
-    }
-    return std::pair{static_cast<size_t>(paddle - Paddles.begin()),
-                     static_cast<int>(button - PaddleButtons.begin())};
-}
-
-// A paddle's first line counts.
-PaddleBindings ReadPaddles(const std::filesystem::path& file) {
-    PaddleBindings paddles{};
-    std::ifstream in(file);
-    for (std::string line; std::getline(in, line);) {
-        const auto bound = PaddleLine(Compact(line));
-        if (bound && paddles[bound->first] == 0) {
-            paddles[bound->first] = bound->second;
-        }
-    }
-    return paddles;
-}
-
-// Puts the paddles' lines at the input config's end, beside the buttons' own lines.
-bool SavePaddles(const std::filesystem::path& file, const PaddleBindings& paddles) {
-    std::vector<std::string> lines;
-    {
-        std::ifstream in(file);
-        if (!in) {
-            return false;
-        }
-        for (std::string line; std::getline(in, line);) {
-            if (!PaddleLine(Compact(line))) {
-                lines.push_back(std::move(line));
-            }
-        }
-    }
-    for (size_t i = 0; i < paddles.size(); ++i) {
-        if (paddles[i] > 0) {
-            lines.push_back(std::string(PaddleButtons[paddles[i]].first) + " = " +
-                            std::string(Paddles[i].name));
-        }
-    }
-    std::ofstream out(file, std::ios::trunc);
-    for (const std::string& line : lines) {
-        out << line << '\n';
-    }
-    return !out.fail();
-}
-
-constexpr std::string_view TouchSwipePrefix = "touchpad_swipe_enabled=";
-
-// Whether the input config turns touch pad swipes on: its last touchpad_swipe_enabled line.
-bool ReadTouchSwipe(const std::filesystem::path& file) {
-    bool on = false;
-    std::ifstream in(file);
-    for (std::string line; std::getline(in, line);) {
-        const std::string compact = Compact(line);
-        if (compact.starts_with(TouchSwipePrefix)) {
-            const std::string_view value =
-                std::string_view{compact}.substr(TouchSwipePrefix.size());
-            on = value == "true" || value == "1";
-        }
-    }
-    return on;
-}
-
-constexpr std::string_view TrophyButtonsPrefix = "hotkey_trophy_list_pad=";
-
-// The global input config's pad buttons for the trophy list: its last line of them.
-std::string ReadTrophyButtons(const std::filesystem::path& file) {
-    std::string inputs;
-    std::ifstream in(file);
-    for (std::string line; std::getline(in, line);) {
-        const std::string compact = Compact(line);
-        if (compact.starts_with(TrophyButtonsPrefix)) {
-            inputs = compact.substr(TrophyButtonsPrefix.size());
-        }
-    }
-    return inputs == "unmapped" ? std::string{} : inputs;
-}
-
 Deadzones DefaultDeadzones() {
     Deadzones deadzones{};
     for (size_t i = 0; i < Sticks.size(); ++i) {
@@ -1408,8 +1195,8 @@ void ChangeTrophyButtons(HWND window, Dialog& dialog) {
         inputs);
     const PaddleBindings paddles = ShownPaddles(dialog);
     for (size_t i = 0; i < paddles.size(); ++i) {
-        if (paddles[i] > 0 && inputs == Paddles[i].name) {
-            use = Language::Text(PaddleButtons[paddles[i]].second);
+        if (paddles[i] > 0 && inputs == PaddleNames[i].name) {
+            use = Language::Text(PaddleTexts[paddles[i]]);
         }
     }
     if (!use.empty()) {
@@ -1545,8 +1332,7 @@ void SaveController(HWND window, const Dialog& dialog) {
     }
     const bool touch_swipe = Checked(dialog, IdTouchSwipe);
     if (touch_swipe != dialog.touch_swipe) {
-        lines.push_back({std::string(TouchSwipePrefix), std::string("touchpad_swipe_enabled = ") +
-                                                            (touch_swipe ? "true" : "false")});
+        lines.push_back(TouchSwipeLine(touch_swipe));
     }
     const PaddleBindings paddles = ShownPaddles(dialog);
     if ((!lines.empty() && !SaveConfigLines(dialog.input_config, lines)) ||
@@ -1577,20 +1363,9 @@ void ShowAudioBackend(Dialog& dialog, u32 backend, const AudioDevices::Chosen& c
 }
 
 bool SaveHotkeys(const Dialog& dialog) {
-    std::vector<ConfigLine> lines;
-    for (size_t i = 0; i < dialog.hotkeys.size(); ++i) {
-        const std::string name(Input::KeyboardHotkeys[i].name);
-        const std::string& inputs = dialog.hotkeys[i];
-        // An unchanged hotkey keeps its lines: a config may give it several.
-        if (inputs == dialog.hotkeys_saved[i]) {
-            continue;
-        }
-        lines.push_back({name + "=", name + " = " + (inputs.empty() ? "unmapped" : inputs)});
-    }
+    std::vector<ConfigLine> lines = HotkeyLines(dialog.hotkeys, dialog.hotkeys_saved);
     if (dialog.trophy_buttons != dialog.trophy_buttons_saved) {
-        lines.push_back({std::string(TrophyButtonsPrefix),
-                         "hotkey_trophy_list_pad = " +
-                             (dialog.trophy_buttons.empty() ? "unmapped" : dialog.trophy_buttons)});
+        lines.push_back(TrophyButtonsLine(dialog.trophy_buttons));
     }
     return lines.empty() || SaveConfigLines(dialog.global_config, lines);
 }
@@ -2190,7 +1965,7 @@ void Build(HWND window, Dialog& dialog) {
         const HWND combo =
             add(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPaddle + id,
                 {left, paddle.top, left + PaddleWidth, paddle.top + ComboListHeight});
-        for (const auto& [name, text] : PaddleButtons) {
+        for (const wchar_t* const text : PaddleTexts) {
             AddText(combo, text);
         }
         controller_order.push_back(combo);

@@ -9,6 +9,8 @@ if (WIN32)
         ${CMAKE_CURRENT_LIST_DIR}/audio_devices.h
         ${CMAKE_CURRENT_LIST_DIR}/folder_picker.cpp
         ${CMAKE_CURRENT_LIST_DIR}/folder_picker.h
+        ${CMAKE_CURRENT_LIST_DIR}/input_config.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/input_config.h
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.cpp
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.h
         ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp

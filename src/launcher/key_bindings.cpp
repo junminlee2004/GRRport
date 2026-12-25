@@ -5,9 +5,7 @@
 #include <array>
 #include <cctype>
 #include <cwctype>
-#include <fstream>
 #include <optional>
-#include <ranges>
 #include <set>
 #include <string_view>
 #include <SDL3/SDL_gamepad.h>
@@ -78,13 +76,6 @@ std::wstring Wide(std::string_view text) {
 
 int Scaled(const Editor& editor, int value) {
     return MulDiv(value, static_cast<int>(editor.dpi), USER_DEFAULT_SCREEN_DPI);
-}
-
-// A config line without its comment and spaces, as the input config parser reads it.
-std::string Compact(std::string_view line) {
-    std::string compact(line.substr(0, line.find('#')));
-    std::erase_if(compact, [](unsigned char c) { return std::isspace(c) != 0; });
-    return compact;
 }
 
 // --------------------------------------------------------------------------------- key names
@@ -161,17 +152,6 @@ std::wstring KeyText(std::string_view name) {
         text[0] = std::towupper(text[0]);
     }
     return text;
-}
-
-// The keys of "lctrl,lshift,end".
-std::vector<std::string> KeysOf(std::string_view inputs) {
-    std::vector<std::string> keys;
-    for (const auto key : std::views::split(inputs, ',')) {
-        if (!key.empty()) {
-            keys.emplace_back(key.begin(), key.end());
-        }
-    }
-    return keys;
 }
 
 // The keys of a hotkey as "Left Ctrl + Left Shift + End".
@@ -285,36 +265,6 @@ std::string KeyName(WPARAM key, LPARAM flags) {
 
 // ------------------------------------------------------------------------------- pad buttons
 
-// A pad button by the input config's input name; triggers are axes.
-struct PadInput {
-    std::string_view name;
-    SDL_GamepadButton button;
-    SDL_GamepadAxis axis;
-};
-
-constexpr std::array<PadInput, 20> PadInputs{{
-    {"cross", SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_AXIS_INVALID},
-    {"circle", SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_AXIS_INVALID},
-    {"square", SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_AXIS_INVALID},
-    {"triangle", SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_AXIS_INVALID},
-    {"l1", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_AXIS_INVALID},
-    {"r1", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_AXIS_INVALID},
-    {"l2", SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_AXIS_LEFT_TRIGGER},
-    {"r2", SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER},
-    {"l3", SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_AXIS_INVALID},
-    {"r3", SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_AXIS_INVALID},
-    {"options", SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_AXIS_INVALID},
-    {"back", SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_AXIS_INVALID},
-    {"pad_up", SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_AXIS_INVALID},
-    {"pad_down", SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_AXIS_INVALID},
-    {"pad_left", SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_AXIS_INVALID},
-    {"pad_right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_AXIS_INVALID},
-    {"lpaddle_high", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, SDL_GAMEPAD_AXIS_INVALID},
-    {"rpaddle_high", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, SDL_GAMEPAD_AXIS_INVALID},
-    {"lpaddle_low", SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, SDL_GAMEPAD_AXIS_INVALID},
-    {"rpaddle_low", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, SDL_GAMEPAD_AXIS_INVALID},
-}};
-
 // A pad button's name as the layout's prompts show it: the face buttons by position, the rest by
 // their print on that pad.
 std::wstring PadText(std::string_view layout, std::string_view name) {
@@ -373,17 +323,6 @@ std::wstring PadText(std::string_view layout, std::string_view name) {
         return L"R5";
     }
     return Wide(name);
-}
-
-// The PlayStation button the Button Bindings dialog binds for a function, or empty for the left
-// stick's. The gravity slide holds R2 too, which is Evade's.
-std::string_view GameButton(const Game::Function& function) {
-    if (function.name == "gr2_gravity_slide") {
-        return "l2";
-    }
-    const auto buttons = Input::PadBindings::GameButtons();
-    return std::ranges::find(buttons, function.output) != buttons.end() ? function.output
-                                                                        : std::string_view{};
 }
 
 // The functions the dialog lists, in its order.
@@ -740,28 +679,6 @@ int SelectedRow(const Editor& editor) {
         SendMessageW(editor.list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
 }
 
-// The English label of the row other than skip that has the same keys in any order, a hotkey or,
-// for a hotkey, a function; empty when none has them. A key moves between functions, but never to
-// or from a hotkey.
-std::string_view InputOwner(const Editor& editor, std::string_view inputs, size_t skip) {
-    const auto functions = Game::Functions();
-    std::vector<std::string> wanted = KeysOf(inputs);
-    std::ranges::sort(wanted);
-    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
-        std::vector<std::string> keys = KeysOf(editor.hotkeys[i]);
-        std::ranges::sort(keys);
-        if (functions.size() + i != skip && keys == wanted) {
-            return Input::KeyboardHotkeys[i].label;
-        }
-    }
-    for (size_t i = 0; skip >= functions.size() && i < functions.size(); ++i) {
-        if (editor.keys[i] == inputs) {
-            return functions[i].label;
-        }
-    }
-    return {};
-}
-
 // Takes up to three keys held together for a hotkey, unless something else has them.
 void ChangeHotkey(HWND window, Editor& editor, size_t index) {
     const std::wstring label = Tr(Wide(Input::KeyboardHotkeys[index].label));
@@ -770,7 +687,8 @@ void ChangeHotkey(HWND window, Editor& editor, size_t index) {
         ShowStatus(window, Tr(L"No key was pressed; {0} keeps its key.", {label}));
         return;
     }
-    if (const std::string_view owner = InputOwner(editor, inputs, Game::Functions().size() + index);
+    if (const std::string_view owner =
+            InputOwner(editor.keys, editor.hotkeys, inputs, Game::Functions().size() + index);
         !owner.empty()) {
         ShowStatus(window, Tr(L"{0} is already used by {1}; {2} keeps its key.",
                               {CombinationText(inputs), Tr(Wide(owner)), label}));
@@ -831,7 +749,8 @@ void ChangeKey(HWND window, Editor& editor) {
         ShowStatus(window, Tr(L"No key was pressed; {0} keeps its key.", {label}));
         return;
     }
-    if (const std::string_view owner = InputOwner(editor, key, row); !owner.empty()) {
+    if (const std::string_view owner = InputOwner(editor.keys, editor.hotkeys, key, row);
+        !owner.empty()) {
         ShowStatus(window, Tr(L"{0} is already used by {1}; {2} keeps its key.",
                               {KeyText(key), Tr(Wide(owner)), label}));
         return;
@@ -984,145 +903,6 @@ INT_PTR CALLBACK EditorProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
 }
 
 } // namespace
-
-KeyBindings DefaultKeyBindings() {
-    KeyBindings keys;
-    for (const Game::Function& function : Game::Functions()) {
-        keys.emplace_back(function.key);
-    }
-    return keys;
-}
-
-KeyBindings ReadKeyBindings(const std::filesystem::path& file) {
-    const auto functions = Game::Functions();
-    KeyBindings keys = DefaultKeyBindings();
-    // The keys older configs have on the pad's buttons, for the functions without a line.
-    KeyBindings pad_keys(functions.size());
-    std::vector<bool> has_line(functions.size());
-    bool any = false;
-    std::ifstream in(file);
-    for (std::string line; std::getline(in, line);) {
-        const std::string compact = Compact(line);
-        const auto equal = compact.find('=');
-        if (equal == std::string::npos || equal == 0) {
-            continue;
-        }
-        const Game::Function* const function = Game::Find(compact.substr(0, equal));
-        if (function == nullptr) {
-            const std::string input = compact.substr(equal + 1);
-            const auto pressed =
-                std::ranges::find(functions, compact.substr(0, equal), &Game::Function::output);
-            if (pressed != functions.end() &&
-                Input::string_to_keyboard_key_map.contains(input.substr(0, input.find(',')))) {
-                pad_keys[pressed - functions.begin()] = input;
-            }
-            continue;
-        }
-        has_line[function - functions.data()] = true;
-        if (!any) {
-            any = true;
-            keys.assign(functions.size(), {});
-        }
-        std::string& key = keys[function - functions.data()];
-        if (key.empty() && compact.substr(equal + 1) != "unmapped") {
-            key = compact.substr(equal + 1);
-        }
-    }
-    for (size_t i = 0; i < functions.size(); ++i) {
-        if (!has_line[i] && !pad_keys[i].empty()) {
-            keys[i] = pad_keys[i];
-        }
-    }
-    return keys;
-}
-
-HotkeyInputs DefaultHotkeys() {
-    HotkeyInputs inputs;
-    for (const Input::KeyboardHotkey& hotkey : Input::KeyboardHotkeys) {
-        inputs.push_back(Compact(hotkey.input));
-    }
-    return inputs;
-}
-
-HotkeyInputs ReadHotkeys(const std::filesystem::path& file) {
-    HotkeyInputs inputs = DefaultHotkeys();
-    std::ifstream in(file);
-    for (std::string line; std::getline(in, line);) {
-        const std::string compact = Compact(line);
-        for (size_t i = 0; i < inputs.size(); ++i) {
-            const std::string prefix = std::string(Input::KeyboardHotkeys[i].name) + "=";
-            if (compact.starts_with(prefix)) {
-                const std::string input = compact.substr(prefix.size());
-                inputs[i] = input == "unmapped" ? std::string{} : input;
-            }
-        }
-    }
-    return inputs;
-}
-
-bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys) {
-    const auto functions = Game::Functions();
-    // The pad inputs the functions bind, and L2 and L3, which earlier configs gave keys.
-    std::set<std::string_view> pad_outputs{"l2", "l3"};
-    for (const Game::Function& function : functions) {
-        if (!function.output.empty()) {
-            pad_outputs.insert(function.output);
-        }
-    }
-    const auto keyboard_only = [](std::string_view inputs) {
-        while (!inputs.empty()) {
-            const auto comma = inputs.find(',');
-            if (!Input::string_to_keyboard_key_map.contains(std::string(inputs.substr(0, comma)))) {
-                return false;
-            }
-            if (comma == std::string_view::npos) {
-                break;
-            }
-            inputs.remove_prefix(comma + 1);
-        }
-        return true;
-    };
-    const auto blank = [](std::string_view line) {
-        return std::ranges::all_of(line, [](unsigned char c) { return std::isspace(c) != 0; });
-    };
-    // The removed lines leave no runs of blank lines.
-    std::vector<std::string> lines;
-    std::optional<size_t> block_at;
-    {
-        std::ifstream in(file);
-        for (std::string line; std::getline(in, line);) {
-            const std::string compact = Compact(line);
-            const auto equal = compact.find('=');
-            if (equal != std::string::npos) {
-                const std::string output = compact.substr(0, equal);
-                if (output.starts_with("gr2_") ||
-                    (pad_outputs.contains(output) && keyboard_only(compact.substr(equal + 1)))) {
-                    block_at = block_at.value_or(lines.size());
-                    continue;
-                }
-            }
-            if (blank(line) && !lines.empty() && blank(lines.back())) {
-                continue;
-            }
-            lines.push_back(std::move(line));
-        }
-    }
-    std::vector<std::string> block;
-    for (size_t i = 0; i < functions.size(); ++i) {
-        const std::string& key = i < keys.size() ? keys[i] : std::string{};
-        block.push_back(std::string(functions[i].name) + " = " + (key.empty() ? "unmapped" : key));
-    }
-    const size_t at = block_at.value_or(lines.size());
-    if (at < lines.size() && !blank(lines[at])) {
-        block.emplace_back();
-    }
-    lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(at), block.begin(), block.end());
-    std::ofstream out(file, std::ios::trunc);
-    for (const std::string& line : lines) {
-        out << line << '\n';
-    }
-    return !out.fail();
-}
 
 // Shows the dialog over owner. Returns whether OK closed it.
 static bool Edit(HWND owner, Editor& editor) {
