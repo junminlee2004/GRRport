@@ -6,6 +6,8 @@
 #include <atomic>
 #include <bit>
 #include <charconv>
+#include <cstddef>
+#include <initializer_list>
 #include <numeric>
 #include <span>
 #include <string_view>
@@ -119,22 +121,42 @@ constexpr u64 Renderer = 0x22a9e88;
 constexpr u64 RendererPacket = 0x1ee78;
 constexpr u64 CullStart = 0x1eeb8;
 constexpr u64 DrawStart = 0x1eec8;
-// Of the visible emitters, which are all known before the particles' job starts, and of the
-// threads' ends, which only FUN_00426690 waits for: a semaphore whose first word is 0 is neither
-// signalled nor waited for.
+// Of the visible emitters, whose number says as much, and of the threads' ends, which only
+// FUN_00426690 waits for: a semaphore whose first word is 0 is neither signalled nor waited for.
 constexpr std::array<u64, 3> NoSemaphores{0x1eee8, 0x1eef8, 0x1ef08};
 constexpr std::array<u64, 2> JobEnds{0x1f0a8, 0x1f0b8};
 constexpr s32 ThreadsEach = 3;
-constexpr u64 ParticleJob = 0x66d990;
-constexpr u64 EmitterCount = 0x2ac0;
-constexpr u64 EmitterEnd = 0x2acc;
-constexpr u64 EmitterRoom = 0x2ad8;
+// The particles of the visible models' emitters, made as in FUN_0066d990.
+constexpr u64 ResetParticles = 0x6a5ef0;
+constexpr u64 BeginParticles = 0x6a5f30;
+constexpr u64 EndParticles = 0x6a62c0;
+constexpr u64 MakeEmitter = 0x66db40;
+constexpr u64 Emitters = 0x2ab8;
+constexpr u64 EmitterCount = 0x2ac8;
+// The packet's frame, by number.
+constexpr u64 PacketFrame = 0x2c00;
 // What a model puts in place of its materials' parameters and textures while its items are made,
 // two lists, goes into one of the four copies that each material keeps. The game's draw threads use
 // the first three, Main the first; the last holds what the materials were made with.
 constexpr u64 ModelParameters = 0x178;
 constexpr u64 ModelTextures = 0x188;
 constexpr u32 UntouchedCopy = 3;
+
+// Main's walks before the job, where each step waits for the memory: the models of a scene
+// (FUN_00679b30, one in r15), the tasks of a list (FUN_0054cf40, a node in rcx, which its object
+// holds at +0x48), the boxes in a cell near a point (FUN_005ea300, one in rbx) and the free blocks
+// of the physics (FUN_008ca3e0, one in rdx).
+constexpr Hooks::Entry SceneWalk{
+    0x679ba0, 10, {0x4d, 0x89, 0xfe, 0x4d, 0x8b, 0xbe, 0x48, 0x01, 0x00, 0x00}};
+constexpr Hooks::Entry TaskWalk{
+    0x54cfdd, 10, {0x48, 0x8b, 0x41, 0x10, 0x41, 0xbf, 0x00, 0x00, 0x00, 0x00}};
+constexpr Hooks::Entry NearWalk{0x5ea67d, 5, {0xc5, 0xf9, 0x6f, 0x43, 0x10}};
+constexpr Hooks::Entry FreeWalk{0x8ca4a0, 6, {0x48, 0x8b, 0x32, 0x48, 0x85, 0xf6}};
+// Before the loops of FUN_00436a60 over a model's parts (r12) and of FUN_00423b10 over a
+// skeleton's bones (r14, their number in ebx).
+constexpr Hooks::Entry PartBoxes{0x437221, 5, {0x41, 0x8b, 0x44, 0x24, 0x18}};
+constexpr Hooks::Entry BonePlaces{0x423b5a, 8, {0x49, 0x8b, 0x46, 0x38, 0x48, 0x8b, 0x49, 0x20}};
+constexpr u64 DrawerBox = 0x30;
 
 // The boxes of a model's bones in the world, in FUN_00436a60: the loop over a box's eight corners.
 constexpr Hooks::Entry BoxCorners{0x4377e0, 6, {0xc5, 0x7a, 0x7e, 0x44, 0x18, 0x08}};
@@ -260,7 +282,7 @@ struct Chunk {
 };
 
 // Visible models whose items are yet to be made.
-constexpr u32 VisibleAhead = 8;
+constexpr u32 VisibleAhead = 5;
 
 // What a cull thread holds while it makes a frame's items, packet 0 on other threads.
 struct ItemMaker {
@@ -372,6 +394,10 @@ void Call(u64 address, Args... args) {
     reinterpret_cast<void PS4_SYSV_ABI (*)(Args...)>(Image(address))(args...);
 }
 
+// The last frame whose particles the draw thread has sorted: by where their effects are at that
+// moment (FUN_00889a40), so the next frame's job may not move them before.
+std::atomic<u32> g_particles_sorted{};
+
 void PS4_SYSV_ABI OnDrawFrame(u32* result, u64 renderer, u64 packet) {
     u32 ignored;
     Call(Exposure, &ignored, renderer + RendererExposure, packet);
@@ -390,6 +416,7 @@ void PS4_SYSV_ABI OnDrawFrame(u32* result, u64 renderer, u64 packet) {
         Call(Distortion, system, packet, system + DistortionAfter);
     }
     copied = copies ? 1 : 0;
+    g_particles_sorted = At<u32>(packet + PacketFrame);
     *result = Drawn;
 }
 
@@ -483,6 +510,11 @@ alignas(64) std::atomic<u32> g_given{};
 std::atomic<u32> g_taken{};
 std::atomic<s32> g_running{};
 std::atomic<s32> g_busy{};
+// Whether a thread makes particles now, whether any has this frame, and the emitters whose
+// particles are made.
+std::atomic<bool> g_in_particles{};
+bool g_particles_begun = false;
+std::atomic<u32> g_emitters_made{};
 
 u32 GivenModels() {
     return std::min<u32>(g_given.load(), g_shared.size());
@@ -557,6 +589,45 @@ void ToColumns(const Planes& planes, PlaneColumns& columns) {
 void Fetch(u64 address) {
     // Not _mm_prefetch, whose hints mean others with the Windows headers.
     __builtin_prefetch(reinterpret_cast<const void*>(address));
+}
+
+// The addresses a walk of Main's came by, this frame's over the last one's. They are only asked
+// for, never read: what was there may be gone.
+constexpr u32 WalkKept = 16384;
+constexpr u32 WalkAhead = 8;
+struct Walk {
+    u64 place;
+    std::array<u64, WalkKept + WalkAhead> seen;
+};
+alignas(64) std::array<Walk, 4> g_walks{};
+
+// Notes where the walk is and asks for the lines of what came some steps later the last time.
+// Changes r8 to r10 and the flags.
+void WriteWalk(Xbyak::CodeGenerator& c, Walk& walk, const Xbyak::Reg64& one,
+               std::initializer_list<int> lines) {
+    using namespace Xbyak::util;
+    constexpr int Seen = offsetof(Walk, seen);
+    c.mov(r8, reinterpret_cast<u64>(&walk));
+    c.mov(r9, ptr[r8]);
+    c.mov(r10, ptr[r8 + r9 * 8 + Seen + WalkAhead * 8]);
+    c.mov(ptr[r8 + r9 * 8 + Seen], one);
+    c.inc(r9d);
+    c.and_(r9d, WalkKept - 1);
+    c.mov(ptr[r8], r9);
+    for (const int line : lines) {
+        c.prefetcht0(ptr[r10 + line]);
+    }
+}
+
+// The boxes of a model's drawers, which FUN_00436a60 reads one by one with much work between.
+void PS4_SYSV_ABI OnPartBoxes(u64 model) {
+    const u64 parts = At<u64>(model + ModelTables) + At<s32>(model + ModelParts);
+    const u32 count = std::min(At<u32>(model + ModelPartCount), 64u);
+    for (u32 i = 0; i < count; i++) {
+        const u64 drawer = At<u64>(parts + i * PartStride);
+        Fetch(drawer + DrawerBox);
+        Fetch(drawer + DrawerBox + 0x1f);
+    }
 }
 
 // What FUN_0066dd30 reads of a visible model's first parts, a step further along their pointers
@@ -738,6 +809,31 @@ bool HasModel(ModelList& list) {
            g_taken.load() < GivenModels();
 }
 
+bool HasEmitter(u64 packet) {
+    return g_emitters_made.load(std::memory_order_relaxed) <
+           std::atomic_ref{At<u32>(packet + EmitterCount)}.load(std::memory_order_acquire);
+}
+
+// Makes the particles of the emitters found so far, unless another thread does.
+bool MakeParticles(u64 packet) {
+    if (g_in_particles.load(std::memory_order_relaxed) ||
+        g_in_particles.exchange(true, std::memory_order_acquire)) {
+        return false;
+    }
+    if (!g_particles_begun) {
+        g_particles_begun = true;
+        Call(ResetParticles, packet + ParticleSystem);
+        Call(BeginParticles, packet + ParticleSystem);
+    }
+    while (HasEmitter(packet)) {
+        u32 ignored;
+        Call(MakeEmitter, &ignored, packet, At<u64*>(packet + Emitters)[g_emitters_made]);
+        g_emitters_made++;
+    }
+    g_in_particles.store(false, std::memory_order_release);
+    return true;
+}
+
 void PS4_SYSV_ABI OnModels(u64 packet) {
     ModelList& list = At<ModelList>(packet + CullList);
     ItemMaker& maker = t_maker;
@@ -758,8 +854,14 @@ void PS4_SYSV_ABI OnModels(u64 packet) {
         // that none takes it takes itself before it stops being busy.
         bool ended = false;
         for (u32 waits = 1; !HasModel(list) && !ended; waits++) {
-            ended = std::atomic_ref{list.claimed}.load() >= std::atomic_ref{list.end}.load() &&
-                    g_busy.load() == 0;
+            const bool listed =
+                std::atomic_ref{list.claimed}.load() >= std::atomic_ref{list.end}.load();
+            ended = listed && g_busy.load() == 0;
+            // Without them sorted yet the last thread makes all of this frame's.
+            if (listed && g_particles_sorted.load() + 1 == At<u32>(packet + PacketFrame) &&
+                HasEmitter(packet) && MakeParticles(packet)) {
+                continue;
+            }
             for (u32 i = 0; i < std::min(waits, 8u); i++) {
                 _mm_pause();
             }
@@ -775,6 +877,8 @@ void PS4_SYSV_ABI OnModels(u64 packet) {
     GiveKeys(maker);
     maker.packet = 0;
     maker.number = 0;
+    maker.pushed = 0;
+    maker.made = 0;
     maker.items = {};
     maker.constants = {};
     // The next job can begin as soon as the last has woken Main.
@@ -784,12 +888,10 @@ void PS4_SYSV_ABI OnModels(u64 packet) {
     for (PlaneColumns& columns : g_job_planes) {
         columns.of = nullptr;
     }
-    const u64 renderer = At<u64>(Image(Renderer));
-    At<u32>(packet + EmitterEnd) =
-        std::min(At<u32>(packet + EmitterCount), At<u32>(packet + EmitterRoom));
-    Call(ParticleJob, packet);
+    MakeParticles(packet);
+    Call(EndParticles, packet + ParticleSystem);
     for (const u64 semaphore : JobEnds) {
-        Call(Signal, renderer + semaphore, 1);
+        Call(Signal, At<u64>(Image(Renderer)) + semaphore, 1);
     }
 }
 
@@ -802,8 +904,14 @@ void PS4_SYSV_ABI OnStartJob(u64 renderer) {
     g_given = 0;
     g_taken = 0;
     g_numbers = 0;
+    for (Walk& walk : g_walks) {
+        walk.place = 0;
+    }
+    g_particles_begun = false;
+    g_emitters_made = 0;
+    const u64 packet = At<u64>(renderer + RendererPacket);
     for (u32 i = 0; i < JobPlanes.size(); i++) {
-        ToColumns(At<Planes>(At<u64>(renderer + RendererPacket) + JobPlanes[i]), g_job_planes[i]);
+        ToColumns(At<Planes>(packet + JobPlanes[i]), g_job_planes[i]);
     }
     Call(Signal, renderer + CullStart, ThreadsEach);
     Call(Signal, renderer + DrawStart, ThreadsEach);
@@ -1177,6 +1285,37 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
               Xbyak::CodeGenerator::T_NEAR);
         replace(sine, code);
     }
+    // Runs code before the instructions at an entry, which follow it unchanged.
+    const auto before = [&](const Hooks::Entry& entry, auto&& write) {
+        const u8* const code = c.getCurr();
+        write();
+        for (u32 i = 0; i < entry.size; i++) {
+            c.db(entry.bytes[i]);
+        }
+        c.jmp(reinterpret_cast<const void*>(Image(entry.address + entry.size)),
+              Xbyak::CodeGenerator::T_NEAR);
+        replace(entry, code);
+    };
+    before(PartBoxes, [&] {
+        c.mov(rdi, r12);
+        c.mov(rax, reinterpret_cast<u64>(&OnPartBoxes));
+        c.call(rax);
+    });
+    before(SceneWalk, [&] { WriteWalk(c, g_walks[0], r15, {0x148, 0x190, 0x1c0}); });
+    before(TaskWalk, [&] { WriteWalk(c, g_walks[1], rcx, {-0x48, -0x2c, 0x10, 0x20}); });
+    before(NearWalk, [&] { WriteWalk(c, g_walks[2], rbx, {0x10, 0x30}); });
+    before(FreeWalk, [&] { WriteWalk(c, g_walks[3], rdx, {0}); });
+    before(BonePlaces, [&] {
+        Xbyak::Label next;
+        c.mov(r8, ptr[r14 + 0x38]);
+        c.xor_(r9d, r9d);
+        c.L(next);
+        c.mov(r10, ptr[r8 + r9 * 8]);
+        c.prefetcht0(ptr[r10 + 0x28]);
+        c.inc(r9d);
+        c.cmp(r9d, ebx);
+        c.jb(next);
+    });
 }
 
 } // namespace GrrPort::Grr::GameWork

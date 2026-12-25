@@ -39,6 +39,13 @@ namespace GrrPort::Grr::FrameCapture {
 
 namespace {
 
+// Asks for bytes from address on.
+void Fetch(u64 address, u32 bytes) {
+    for (u64 line = address & ~63ull; line < address + bytes; line += 64) {
+        __builtin_prefetch(reinterpret_cast<const void*>(line));
+    }
+}
+
 // Whether value is one of a few, tested in place: the library's find is a call for each.
 template <typename T, size_t N>
 bool Holds(const std::array<T, N>& few, T value) {
@@ -1534,13 +1541,8 @@ struct Ahead {
 // wait for the memory unless it is asked for some items ahead of key i.
 void FetchAhead(Ahead& ahead, u64 keys, u64 items, u32 i, u32 count,
                 const std::array<u64, 2>& blocks) {
-    const auto fetch = [](u64 address, u32 bytes) {
-        for (u64 line = address & ~63ull; line < address + bytes; line += 64) {
-            __builtin_prefetch(reinterpret_cast<const void*>(line));
-        }
-    };
     if (i + 2 * KeysAhead < count) {
-        fetch(ItemOf(keys, items, i + 2 * KeysAhead), 192);
+        Fetch(ItemOf(keys, items, i + 2 * KeysAhead), 192);
     }
     if (const u32 at = i % KeysAhead; i + KeysAhead < count) {
         const u64 item = ItemOf(keys, items, i + KeysAhead);
@@ -1554,12 +1556,12 @@ void FetchAhead(Ahead& ahead, u64 keys, u64 items, u32 i, u32 count,
             known != nullptr && known->texture != 0 ? Read<u64>(item + known->texture) : 0;
         ahead.draw_objects[at] = draw_object;
         ahead.textures[at] = texture;
-        fetch(draw_object + DrawMesh, DrawIndexCount + 4 - DrawMesh);
-        fetch(texture + Textures::SerialOffset, 1);
+        Fetch(draw_object + DrawMesh, DrawIndexCount + 4 - DrawMesh);
+        Fetch(texture + Textures::SerialOffset, 1);
         for (const auto& [place, most] :
              {std::pair{ItemConstants, 192u}, {ItemPixelConstants, 128u}}) {
             if (const u64 block = Read<u64>(item + place); block != 0 && Holds(blocks, block)) {
-                fetch(Read<u64>(block) + Read<s32>(item + place + 8),
+                Fetch(Read<u64>(block) + Read<s32>(item + place + 8),
                       std::min(Read<u32>(item + place + 12), most));
             }
         }
@@ -1567,7 +1569,7 @@ void FetchAhead(Ahead& ahead, u64 keys, u64 items, u32 i, u32 count,
     if (const u32 at = (i + 4) % KeysAhead; i + 4 < count) {
         const u64 draw_object = ahead.draw_objects[at];
         ahead.meshes[at] = draw_object != 0 ? Read<u64>(draw_object + DrawMesh) : 0;
-        fetch(ahead.meshes[at] + Meshes::SerialOffset, 1);
+        Fetch(ahead.meshes[at] + Meshes::SerialOffset, 1);
         if (const u64 texture = ahead.textures[at]; texture != 0) {
             Textures::FetchEntry(texture);
         }
@@ -1629,6 +1631,9 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
         if (header.casters == out.room.casters) {
             header.full |= Scene::FullCasters;
             break;
+        }
+        if (n + 8 < instances) {
+            Fetch(address + first + (n + 8) * stride, sizeof(Matrix));
         }
         const Matrix world = Read<Matrix>(address + first + n * stride);
         if (!IsAffine(world)) {
@@ -3161,7 +3166,20 @@ void Capture(u64 packet, u64 renderer) {
     out.solid_casters = header.casters = solid.casters;
     header.caster_items = solid.caster_items;
     header.solid_casters = header.cascade_commands = solid.commands;
-    for (const u32 i : solid.others) {
+    for (size_t n = 0; n < solid.others.size(); n++) {
+        if (n + 8 < solid.others.size()) {
+            Fetch(ItemOf(keys, items, solid.others[n + 8]), 192);
+        }
+        if (n + 4 < solid.others.size()) {
+            const u64 item = ItemOf(keys, items, solid.others[n + 4]);
+            for (const u64 place : {ItemConstants, ItemPixelConstants}) {
+                if (const u64 of = Read<u64>(item + place); of != 0 && Holds(blocks, of)) {
+                    Fetch(Read<u64>(of) + Read<s32>(item + place + 8),
+                          std::min(Read<u32>(item + place + 12), 832u));
+                }
+            }
+        }
+        const u32 i = solid.others[n];
         const u64 item = ItemOf(keys, items, i);
         const u64 constants = Read<u64>(item + ItemConstants);
         if (constants == 0 || !Holds(blocks, constants)) {
