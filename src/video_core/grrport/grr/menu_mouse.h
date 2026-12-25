@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "common/types.h"
@@ -44,6 +46,9 @@ void Look(bool has_mouse);
 
 /// Game's thread: whether the right button was pressed since the last time, which goes back.
 bool TakeBack();
+
+/// Any thread: where the cursor is on the game's screen while the mouse does not show it.
+void Point(std::optional<std::array<float, 2>> at);
 
 /// Main thread, for every event: where the mouse is, and whether the player uses it.
 void Watch(const SDL_Event& event);

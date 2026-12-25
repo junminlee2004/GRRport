@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "common/logging/log.h"
 #include "common/singleton.h"
@@ -39,6 +43,34 @@ constexpr u64 OptionsState = 0x1a8;
 constexpr s32 OptionsLoaded = 2;
 constexpr u32 TouchedBack = 1;
 constexpr u32 TouchedReset = 2;
+// The page's sliders, a switch being one of two steps. A slider's comic has its name at +0x20, a
+// string that holds short ones itself.
+constexpr u64 OptionsSliders = 0x140;
+constexpr u32 SliderCount = 6;
+constexpr u64 SliderComic = 0x10;
+constexpr u64 SliderLeft = 0x2c;
+constexpr u64 SliderRight = 0x30;
+constexpr u64 SliderValue = 0x34;
+constexpr u64 SliderSteps = 0x38;
+constexpr u64 SliderStep = 0x3c;
+constexpr u64 SliderMeasured = 0x48;
+constexpr u64 ComicName = 0x20;
+constexpr u64 ComicNameRoom = 0x38;
+// void FUN_012bd720(slider): finds its ends. void FUN_012bd610(float x, slider): what a finger at x
+// does to it.
+constexpr u64 MeasureSlider = 0x12bd720;
+constexpr u64 SetSlider = 0x12bd610;
+// bool FUN_005b39a0(const float box[6], const float matrix[16], touch, node): whether the finger is
+// on a part of a comic. It asks for each part that takes touch, with or without a finger. The box
+// is x, x, y, y, z, z.
+constexpr Hooks::Entry TestTouch{0x5b39a0, 6, Hooks::FramePrologue};
+// More than this for a comic that takes none now.
+constexpr u64 TouchHit = 0x20;
+constexpr u32 TouchAsked = 0xffff0000;
+constexpr u64 TouchNames = 0x30;
+constexpr u64 TouchComic = 0x38;
+constexpr u64 NodeName = 0x8;
+constexpr u32 NoName = 0xffffffff;
 // void FUN_005dfbd0(map, bool hides): a frame of the map, for which it adds the speed to the zoom.
 constexpr Hooks::Entry UpdateMap{0x5dfbd0, 6, Hooks::FramePrologue};
 constexpr u64 MapState = 0x144;
@@ -86,12 +118,19 @@ constexpr u64 PlayerUsers = 0x22ef900;
 constexpr u64 PlayerBytes = 0x260;
 constexpr u64 PadState = 0x40f490;
 constexpr u64 PadPressed = 0x4;
+constexpr u64 PadStick = 0x6c;
+constexpr u32 ButtonUp = 0x10;
+constexpr u32 ButtonRight = 0x20;
+constexpr u32 ButtonDown = 0x40;
+constexpr u32 ButtonLeft = 0x80;
+constexpr u32 Directions = ButtonUp | ButtonRight | ButtonDown | ButtonLeft;
 constexpr u32 ButtonTriangle = 0x1000;
 constexpr u32 ButtonL2 = 0x100;
 constexpr u32 ButtonR2 = 0x200;
 constexpr u32 ButtonR1 = 0x800;
 constexpr u32 ButtonTouchPad = 0x100000;
-// The number of the bit of the button that goes back.
+// The numbers of the bits of the button that confirms and of the one that goes back.
+constexpr u64 ConfirmButton = 0x19e83b8;
 constexpr u64 CancelButton = 0x19e83bc;
 
 // The bubbles of pause.lua take the pad's buttons alone. A touch does what their button does.
@@ -174,6 +213,56 @@ u32 g_open_select = 0;
 // Whether the menus take input, and no question over them.
 bool g_free = false;
 
+// Something a touch works on. What it belongs to and what it is of that tell it from the others.
+// Its area is on a screen of 960 x 540, and may be off it.
+struct Target {
+    u64 owner;
+    u64 part;
+    float left;
+    float top;
+    float right;
+    float bottom;
+    // One of the options page's sliders.
+    std::optional<u32> slider = std::nullopt;
+    float value = 0.0f;
+
+    float X() const {
+        return (left + right) / 2;
+    }
+    float Y() const {
+        return (top + bottom) / 2;
+    }
+    bool Is(const Target& other) const {
+        return owner == other.owner && part == other.part;
+    }
+    bool Holds(float x, float y) const {
+        return x >= left && x <= right && y >= top && y <= bottom;
+    }
+};
+
+// What the pad and the keys are on. The left stick and the D-pad move it from target to target.
+struct Lock {
+    bool on = false;
+    Target target{};
+    // Frames without the target, and those the finger still stays on it.
+    u32 missing = 0;
+    u32 taps = 0;
+};
+
+struct Slider {
+    u64 comic = 0;
+    float value = 0.0f;
+    s32 steps = 0;
+};
+
+// The game's thread: what the comics have shown since the last frame, and the options page's
+// sliders while it takes input.
+std::vector<Target> g_parts;
+std::optional<std::array<Slider, SliderCount>> g_sliders;
+Lock g_lock;
+// The slider to move, and by how many steps.
+std::optional<std::pair<u32, s32>> g_slide;
+
 template <typename T>
 T Read(u64 at) {
     T value;
@@ -206,6 +295,10 @@ u64 Pressed() {
     return Pad() + PadPressed;
 }
 
+u32 ConfirmBit() {
+    return 1u << (Load<u32>(ConfirmButton) & 31);
+}
+
 u32 CancelBit() {
     return 1u << (Load<u32>(CancelButton) & 31);
 }
@@ -215,20 +308,211 @@ bool ComicOpen(const char* name) {
     return reinterpret_cast<Function>(g_base + IsOpen - Hooks::CodeBase)(name) != 0;
 }
 
-// Puts the finger where the mouse's button holds it, for a frame at least after each click.
+// The direction to go in this frame, at once and then again and again while it is held.
+u32 Direction() {
+    constexpr float Tilted = 0.5f;
+    constexpr std::chrono::milliseconds First{400};
+    constexpr std::chrono::milliseconds Next{130};
+    static u32 last = 0;
+    static Clock::time_point repeats;
+    const u64 pad = Pad();
+    const auto [x, y] = Read<std::array<float, 2>>(pad + PadStick);
+    u32 held = Read<u32>(pad) & Directions;
+    if (std::max(std::abs(x), std::abs(y)) > Tilted) {
+        held = std::abs(x) > std::abs(y) ? (x > 0.0f ? ButtonRight : ButtonLeft)
+                                         : (y > 0.0f ? ButtonUp : ButtonDown);
+    }
+    const u32 direction = held & (~held + 1);
+    const Clock::time_point now = Clock::now();
+    if (direction == 0 || (direction == last && now < repeats)) {
+        last = direction;
+        return 0;
+    }
+    repeats = now + (direction == last ? Next : First);
+    last = direction;
+    return direction;
+}
+
+// The targets of the last frame. Of two areas in each other the inner one counts: the outer one is
+// what the inner one lies on.
+std::vector<Target> TakeTargets() {
+    std::vector<Target> parts;
+    for (Target& part : g_parts) {
+        for (u32 i = 0; g_sliders && i < SliderCount; ++i) {
+            if ((*g_sliders)[i].comic == part.owner) {
+                part.part = 0;
+                part.slider = i;
+                part.value = (*g_sliders)[i].value;
+            }
+        }
+        const auto same = std::ranges::find_if(parts, [&](const Target& t) { return t.Is(part); });
+        if (same == parts.end()) {
+            parts.push_back(part);
+            continue;
+        }
+        same->left = std::min(same->left, part.left);
+        same->top = std::min(same->top, part.top);
+        same->right = std::max(same->right, part.right);
+        same->bottom = std::max(same->bottom, part.bottom);
+    }
+    std::vector<Target> targets;
+    for (const Target& part : parts) {
+        if (std::ranges::none_of(parts, [&](const Target& other) {
+                const bool holds =
+                    part.Holds(other.left, other.top) && part.Holds(other.right, other.bottom);
+                const bool held =
+                    other.Holds(part.left, part.top) && other.Holds(part.right, part.bottom);
+                return holds && (!held || &other < &part);
+            })) {
+            targets.push_back(part);
+        }
+    }
+    g_parts.clear();
+    return targets;
+}
+
+const Target* Nearest(const std::vector<Target>& targets, const Target& from) {
+    const auto away = [&](const Target& to) {
+        return std::hypot(to.X() - from.X(), to.Y() - from.Y());
+    };
+    const auto nearest = std::ranges::min_element(targets, {}, away);
+    return nearest == targets.end() ? nullptr : &*nearest;
+}
+
+// The nearest target in a direction, where one off to the side counts as further away.
+const Target* Toward(const std::vector<Target>& targets, const Target& from, u32 direction) {
+    constexpr float Least = 8.0f;
+    const bool vertical = (direction & (ButtonUp | ButtonDown)) != 0;
+    const float sign = (direction & (ButtonRight | ButtonDown)) != 0 ? 1.0f : -1.0f;
+    const Target* best = nullptr;
+    float best_away = 0.0f;
+    for (const Target& to : targets) {
+        const float x = to.X() - from.X();
+        const float y = to.Y() - from.Y();
+        const float along = sign * (vertical ? y : x);
+        const float aside = std::abs(vertical ? x : y);
+        const float away = along + 2.0f * aside;
+        if (!to.Is(from) && along >= Least && aside <= 3.0f * along &&
+            (best == nullptr || away < best_away)) {
+            best = &to;
+            best_away = away;
+        }
+    }
+    return best;
+}
+
+// Whether the target is the lowest one of the options page's right column, below which the port's
+// settings come.
+bool Lowest(const std::vector<Target>& targets, const Target& from) {
+    return g_sliders && from.X() >= 480.0f && std::ranges::none_of(targets, [&](const Target& to) {
+               return !to.Is(from) && to.Y() > from.Y() + 8.0f && to.left < from.right &&
+                      to.right > from.left;
+           });
+}
+
+// Where the finger touches a target, and the cursor rests on it.
+std::array<float, 2> Middle(const Target& target) {
+    const float x = target.slider ? std::lerp(target.left, target.right, target.value) : target.X();
+    return {std::clamp(x, 4.0f, 955.0f), std::clamp(target.Y(), 4.0f, 535.0f)};
+}
+
+void MoveLock(bool allowed) {
+    // The way to the port's settings waits for the release: they would go on with the direction.
+    static bool leaves = false;
+    // A menu that changes has no targets for a while.
+    constexpr u32 Patience = 15;
+    // Enough for the game to see the finger down, held and lifted.
+    constexpr u32 TapFrames = 4;
+    const std::vector<Target> targets = TakeTargets();
+    const u32 direction = Direction();
+    const u64 pad = Pad();
+    const auto [x, y] = Read<std::array<float, 2>>(pad + PadStick);
+    g_slide.reset();
+    if (!allowed) {
+        leaves = false;
+        g_lock.taps = 0;
+        MenuMouse::Point(std::nullopt);
+        return;
+    }
+    const MenuMouse::State& mouse = MenuMouse::Now();
+    if (mouse.moved || mouse.pressed || mouse.held || mouse.wheel != 0.0f) {
+        // The pad goes on from where the mouse is.
+        g_lock = {.target = {.left = mouse.x, .top = mouse.y, .right = mouse.x, .bottom = mouse.y}};
+        leaves = false;
+    }
+    if (leaves && direction == 0 && (Read<u32>(pad) & Directions) == 0 &&
+        std::max(std::abs(x), std::abs(y)) <= 0.5f) {
+        leaves = false;
+        SettingsPage::EnterOwnRows();
+        MenuMouse::Point(std::nullopt);
+        return;
+    }
+    const Target* at = nullptr;
+    if (g_lock.on && g_lock.taps == 0) {
+        const auto same =
+            std::ranges::find_if(targets, [](const Target& t) { return t.Is(g_lock.target); });
+        at = same != targets.end() ? &*same : nullptr;
+        g_lock.missing = at != nullptr ? 0 : g_lock.missing + 1;
+        if (g_lock.missing > Patience) {
+            at = Nearest(targets, g_lock.target);
+        }
+    }
+    if (direction != 0 && g_lock.taps == 0) {
+        if (!g_lock.on) {
+            at = Nearest(targets, g_lock.target);
+        } else if (at != nullptr && at->slider && (direction & (ButtonLeft | ButtonRight)) != 0) {
+            g_slide = {*at->slider, direction == ButtonRight ? 1 : -1};
+        } else if (at != nullptr && direction == ButtonDown && Lowest(targets, *at)) {
+            leaves = true;
+        } else if (at != nullptr) {
+            const Target* const next = Toward(targets, *at, direction);
+            at = next != nullptr ? next : at;
+        }
+    }
+    if (at != nullptr) {
+        g_lock.on = true;
+        g_lock.target = *at;
+        g_lock.missing = 0;
+    }
+    if (!g_lock.on || g_lock.missing > Patience) {
+        MenuMouse::Point(std::nullopt);
+        return;
+    }
+    // The button is the lock's alone, also while the lock waits for its target.
+    const u64 pressed = pad + PadPressed;
+    const bool confirms = (Read<u32>(pressed) & ConfirmBit()) != 0;
+    Write(pressed, Read<u32>(pressed) & ~ConfirmBit());
+    if (confirms && at != nullptr) {
+        if (!at->slider) {
+            g_lock.taps =
+                at->Holds(std::clamp(at->X(), 0.0f, 960.0f), std::clamp(at->Y(), 0.0f, 540.0f))
+                    ? TapFrames
+                    : 0;
+        } else if ((*g_sliders)[*at->slider].steps == 2) {
+            g_slide = {*at->slider, at->value < 0.5f ? 1 : -1};
+        }
+    }
+    MenuMouse::Point(at != nullptr || g_lock.taps != 0 ? std::optional{Middle(g_lock.target)}
+                                                       : std::nullopt);
+}
+
+// Puts the finger where the mouse's button holds it, for a frame at least after each click, or
+// where the lock taps.
 void PlaceFinger(bool allowed) {
-    static MenuMouse::State last;
+    static std::array<float, 2> last;
     static bool down = false;
     const MenuMouse::State& mouse = MenuMouse::Now();
-    const bool was_down = std::exchange(down, allowed && (mouse.pressed || mouse.held));
+    const bool taps = g_lock.taps != 0;
+    g_lock.taps -= taps ? 1 : 0;
+    const bool was_down = std::exchange(down, allowed && (taps || mouse.pressed || mouse.held));
     if (down) {
-        last = mouse;
+        last = taps ? Middle(g_lock.target) : std::array{mouse.x, mouse.y};
     }
     if (down || was_down) {
         // It is lifted where it was.
         (*Common::Singleton<Input::GameControllers>::Instance())[0]->SetTouchpadState(
-            0, down, std::clamp(last.x / 960.0f, 0.0f, 1.0f),
-            std::clamp(last.y / 540.0f, 0.0f, 1.0f));
+            0, down, std::clamp(last[0] / 960.0f, 0.0f, 1.0f),
+            std::clamp(last[1] / 540.0f, 0.0f, 1.0f));
     }
 }
 
@@ -285,6 +569,11 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     const bool free = g_free = open && Load<s32>(Questions) <= 0;
     // The options page may show the port's rows, which take the mouse themselves.
     MenuMouse::Look(free);
+    if (!open) {
+        g_lock = {};
+    }
+    MoveLock(free && !SettingsPage::ShowsOwnRows());
+    g_sliders.reset();
     PlaceFinger(free && !SettingsPage::ShowsOwnRows());
     FollowMap(select, pause);
     if (!free) {
@@ -300,12 +589,81 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     }
 }
 
+// Keeps what the lock wants to know of the sliders, and does with them what it asked for.
+void FollowSliders(u64 page) {
+    std::array<Slider, SliderCount>& sliders = g_sliders.emplace();
+    for (u32 i = 0; i < SliderCount; ++i) {
+        const u64 slider = Read<u64>(page + OptionsSliders + i * sizeof(u64));
+        const s32 steps = Read<s32>(slider + SliderSteps);
+        if (g_slide && g_slide->first == i && steps > 1) {
+            if (Read<u8>(slider + SliderMeasured) == 0) {
+                using Measure = void PS4_SYSV_ABI (*)(u64);
+                reinterpret_cast<Measure>(g_base + MeasureSlider - Hooks::CodeBase)(slider);
+            }
+            const s32 step =
+                std::clamp(Read<s32>(slider + SliderStep) + g_slide->second, 0, steps - 1);
+            const float value = static_cast<float>(step) / static_cast<float>(steps - 1);
+            using Move = void PS4_SYSV_ABI (*)(float, u64);
+            reinterpret_cast<Move>(g_base + SetSlider - Hooks::CodeBase)(
+                std::lerp(Read<float>(slider + SliderLeft), Read<float>(slider + SliderRight),
+                          value),
+                slider);
+        }
+        const u64 comic = Read<u64>(slider + SliderComic);
+        const u64 name = comic + ComicName;
+        sliders[i] = {
+            .comic = Read<u64>(comic + ComicNameRoom) > 15 ? Read<u64>(name) : name,
+            .value = Read<float>(slider + SliderValue),
+            .steps = steps,
+        };
+    }
+    g_slide.reset();
+}
+
+// Adds a part of a comic that takes touch now.
+void PS4_SYSV_ABI OnTouchTest(u32, const Hooks::Registers* registers, u64) {
+    const u64 touch = registers->rdx;
+    const u32 name = Read<u32>(registers->rcx + NodeName);
+    if (!g_free || Read<u32>(touch + TouchHit) > TouchAsked || name == NoName) {
+        return;
+    }
+    const auto box = Read<std::array<float, 6>>(registers->rdi);
+    const auto matrix = Read<std::array<float, 16>>(registers->rsi);
+    Target target{Read<u64>(touch + TouchComic),        Read<u64>(touch + TouchNames) + name,
+                  std::numeric_limits<float>::max(),    std::numeric_limits<float>::max(),
+                  std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+    for (u32 corner = 0; corner < 8; ++corner) {
+        const auto at = [&](u32 column) {
+            return box[corner & 1] * matrix[column] +
+                   box[2 + (corner >> 1 & 1)] * matrix[4 + column] +
+                   box[4 + (corner >> 2)] * matrix[8 + column] + matrix[12 + column];
+        };
+        const float w = at(3);
+        if (!(w > 0.0f)) {
+            return;
+        }
+        const float x = 480.0f + 480.0f * at(0) / w;
+        const float y = 270.0f - 270.0f * at(1) / w;
+        target.left = std::min(target.left, x);
+        target.right = std::max(target.right, x);
+        target.top = std::min(target.top, y);
+        target.bottom = std::max(target.bottom, y);
+    }
+    // A list goes on for a row above and below the screen.
+    constexpr float Beyond = 200.0f;
+    if (target.right > 0.0f && target.left < 960.0f && target.bottom > -Beyond &&
+        target.top < 540.0f + Beyond) {
+        g_parts.push_back(target);
+    }
+}
+
 void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     const u64 page = registers->rdi;
     if (Read<u8>(page + OptionsShow) == 0 || Read<s32>(page + OptionsState) != OptionsLoaded ||
         Read<s32>(page + OptionsChosen) != -1 || Load<s32>(Questions) > 0) {
         return;
     }
+    FollowSliders(page);
     const u32 pressed = Read<u32>(Pressed());
     if ((pressed & CancelBit()) != 0) {
         Set(page + OptionsTouched, TouchedBack);
@@ -386,6 +744,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     };
     if (!ok(Hooks::ObserveEntry(module_base, UpdateComics, c, capacity, &BeforeComics, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateOptions, c, capacity, &BeforeOptions, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, TestTouch, c, capacity, &OnTouchTest, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateMap, c, capacity, &BeforeMap, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateMissions, c, capacity, &BeforeMissions, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateCustomize, c, capacity, &BeforeCustomize, 0))) {

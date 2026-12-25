@@ -23,8 +23,8 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/menu_mouse.h"
-#include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/pause_menu.h"
+#include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/grr/vita_menus.h"
 #include "video_core/grrport/hooks.h"
@@ -159,6 +159,8 @@ constexpr s64 Gone = 1000;
 std::atomic<float> g_x{0.0f};
 std::atomic<float> g_y{0.0f};
 std::atomic<bool> g_shown{false};
+// Where the PS Vita menus have the cursor without the mouse.
+std::atomic<std::optional<std::array<float, 2>>> g_point{};
 std::atomic<bool> g_moved{false};
 std::atomic<bool> g_held{false};
 std::atomic<bool> g_pressed{false};
@@ -830,6 +832,10 @@ bool TakeBack() {
     return g_back.exchange(false);
 }
 
+void Point(std::optional<std::array<float, 2>> at) {
+    g_point = at;
+}
+
 void Watch(const SDL_Event& event) {
     constexpr int Tilted = 16000;
     switch (event.type) {
@@ -903,12 +909,15 @@ std::vector<Screen::Point> Cursor() {
         SDL_RunOnMainThread(open ? &Free : &Hold, nullptr, false);
     }
     std::vector<Screen::Point> points;
-    if (freed && g_shown) {
-        const std::array<float, 2> at = Screen::FromWindow(g_x, g_y);
+    std::optional<std::array<float, 2>> at = g_point;
+    if (g_shown) {
+        at = Screen::FromWindow(g_x, g_y);
+    }
+    if (freed && at) {
         // A pixel's height.
         const float rim = Screen::FromWindow(0.0f, 1.0f)[1] - Screen::FromWindow(0.0f, 0.0f)[1];
-        Add(points, Ink, at, 0.0f, rim);
-        Add(points, Paper, at, 1.0f, rim);
+        Add(points, Ink, *at, 0.0f, rim);
+        Add(points, Paper, *at, 1.0f, rim);
     }
     return points;
 }
