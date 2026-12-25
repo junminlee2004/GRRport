@@ -142,6 +142,7 @@
     "No {} folder found beside {}. GRRport needs the game as well as its update: put the game beside it as {}, or copy the update over the game folder.\n\n{}": "{} 폴더가 {} 폴더와 같은 위치에 없습니다. GRRport에는 업데이트뿐 아니라 게임 본편도 필요합니다. 게임을 {} 폴더로 같은 위치에 두거나, 업데이트를 게임 폴더에 덮어쓰세요.\n\n{}",
     "{} cannot be opened. Your game files may be corrupted.": "{} 폴더를 열 수 없습니다. 게임 파일이 손상되었을 수 있습니다.",
     "No eboot.bin found. Your game files may be corrupted.": "eboot.bin을 찾을 수 없습니다. 게임 파일이 손상되었을 수 있습니다.",
+    "Gravity Rush Remastered is already running.": "Gravity Rush Remastered가 이미 실행 중입니다.",
     "No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. Please dump the game and the update again.": "다음 위치에서 sce_sys\\npbind.dat 파일을 찾을 수 없습니다:\n{}\n\n트로피를 획득할 수 없습니다. 게임과 업데이트를 다시 덤프해 주세요.",
     "sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. Please dump the game and the update again.": "{} 폴더의 sce_sys\\npbind.dat 파일이 손상되었습니다. 트로피를 획득할 수 없습니다. 게임과 업데이트를 다시 덤프해 주세요.",
     "{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If its files are one folder deeper, move them up a level.\n\n{}": "{} 폴더 바로 안에 sce_sys\\param.sfo가 없어서 GRRport가 이 폴더를 사용할 수 없습니다. 파일이 한 단계 더 안쪽 폴더에 있다면 한 단계 위로 옮기세요.\n\n{}",

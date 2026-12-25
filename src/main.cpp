@@ -153,6 +153,10 @@ int main(int argc, char* argv[]) {
     EmulatorSettings.Load();
     UserSettings.Load();
 
+    if (!GrrPort::GameCheck::HoldUserFolder()) {
+        return 1;
+    }
+
     // GRRport starts only Gravity Rush Remastered beside the executable, checked at every start.
     const std::optional<GrrPort::GameCheck::Game> game = GrrPort::GameCheck::Find();
     if (!game) {

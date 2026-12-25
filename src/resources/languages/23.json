@@ -141,6 +141,7 @@
     "No {} folder found beside {}. GRRport needs the game as well as its update: put the game beside it as {}, or copy the update over the game folder.\n\n{}": "Složka {} nebyla nalezena vedle {}. GRRport potřebuje hru i její aktualizaci: umístěte hru vedle ní jako {}, nebo zkopírujte aktualizaci přes složku hry.\n\n{}",
     "{} cannot be opened. Your game files may be corrupted.": "{} nelze otevřít. Soubory hry mohou být poškozené.",
     "No eboot.bin found. Your game files may be corrupted.": "Soubor eboot.bin nebyl nalezen. Soubory hry mohou být poškozené.",
+    "Gravity Rush Remastered is already running.": "Gravity Rush Remastered už běží.",
     "No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. Please dump the game and the update again.": "Soubor sce_sys\\npbind.dat nebyl nalezen v:\n{}\n\nNebudete moci získávat trofeje. Vytvořte dump hry i aktualizace znovu.",
     "sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. Please dump the game and the update again.": "Soubor sce_sys\\npbind.dat v {} je poškozený. Nebudete moci získávat trofeje. Vytvořte dump hry i aktualizace znovu.",
     "{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If its files are one folder deeper, move them up a level.\n\n{}": "Složka {} nemá přímo uvnitř sce_sys\\param.sfo, takže ji GRRport nemůže použít. Pokud jsou její soubory o složku hlouběji, přesuňte je o úroveň výš.\n\n{}",

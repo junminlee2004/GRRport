@@ -141,6 +141,7 @@
     "No {} folder found beside {}. GRRport needs the game as well as its update: put the game beside it as {}, or copy the update over the game folder.\n\n{}": "Không tìm thấy thư mục {} cạnh {}. GRRport cần cả trò chơi lẫn bản cập nhật: đặt trò chơi cạnh nó với tên {}, hoặc chép bản cập nhật đè lên thư mục trò chơi.\n\n{}",
     "{} cannot be opened. Your game files may be corrupted.": "Không thể mở {}. Tệp trò chơi của bạn có thể đã hỏng.",
     "No eboot.bin found. Your game files may be corrupted.": "Không tìm thấy eboot.bin. Tệp trò chơi của bạn có thể đã hỏng.",
+    "Gravity Rush Remastered is already running.": "Gravity Rush Remastered hiện đang chạy.",
     "No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. Please dump the game and the update again.": "Không tìm thấy sce_sys\\npbind.dat trong:\n{}\n\nBạn sẽ không thể nhận cúp. Vui lòng dump lại trò chơi và bản cập nhật.",
     "sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. Please dump the game and the update again.": "Tệp sce_sys\\npbind.dat trong {} đã hỏng. Bạn sẽ không thể nhận cúp. Vui lòng dump lại trò chơi và bản cập nhật.",
     "{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If its files are one folder deeper, move them up a level.\n\n{}": "Thư mục {} không có sce_sys\\param.sfo nằm ngay bên trong nên GRRport không dùng được. Nếu các tệp của nó nằm sâu hơn một thư mục, hãy chuyển chúng lên một cấp.\n\n{}",

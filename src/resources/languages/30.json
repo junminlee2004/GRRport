@@ -141,6 +141,7 @@
     "No {} folder found beside {}. GRRport needs the game as well as its update: put the game beside it as {}, or copy the update over the game folder.\n\n{}": "Папку {} не знайдено поруч із {}. Для GRRport потрібні і гра, і оновлення до неї: покладіть гру поруч під назвою {} або скопіюйте оновлення поверх папки з грою.\n\n{}",
     "{} cannot be opened. Your game files may be corrupted.": "Не вдалося відкрити {}. Можливо, файли гри пошкоджено.",
     "No eboot.bin found. Your game files may be corrupted.": "Файл eboot.bin не знайдено. Можливо, файли гри пошкоджено.",
+    "Gravity Rush Remastered is already running.": "Гру Gravity Rush Remastered вже запущено.",
     "No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. Please dump the game and the update again.": "Файл sce_sys\\npbind.dat не знайдено в:\n{}\n\nВи не зможете отримувати призи. Зробіть дамп гри та оновлення заново.",
     "sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. Please dump the game and the update again.": "Файл sce_sys\\npbind.dat у {} пошкоджено. Ви не зможете отримувати призи. Зробіть дамп гри та оновлення заново.",
     "{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If its files are one folder deeper, move them up a level.\n\n{}": "У папці {} немає sce_sys\\param.sfo безпосередньо всередині, тому GRRport не може її використати. Якщо її файли лежать на одну папку глибше, перемістіть їх на рівень вище.\n\n{}",

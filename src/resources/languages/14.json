@@ -141,6 +141,7 @@
     "No {} folder found beside {}. GRRport needs the game as well as its update: put the game beside it as {}, or copy the update over the game folder.\n\n{}": "Ingen mappe {} fundet ved siden af {}. GRRport skal bruge både spillet og dets opdatering: læg spillet ved siden af som {}, eller kopiér opdateringen oven i spilmappen.\n\n{}",
     "{} cannot be opened. Your game files may be corrupted.": "{} kan ikke åbnes. Dine spilfiler er muligvis beskadigede.",
     "No eboot.bin found. Your game files may be corrupted.": "Ingen eboot.bin fundet. Dine spilfiler er muligvis beskadigede.",
+    "Gravity Rush Remastered is already running.": "Gravity Rush Remastered kører allerede.",
     "No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. Please dump the game and the update again.": "Ingen sce_sys\\npbind.dat fundet i:\n{}\n\nDu vil ikke kunne optjene trofæer. Dump spillet og opdateringen igen.",
     "sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. Please dump the game and the update again.": "sce_sys\\npbind.dat i {} er beskadiget. Du vil ikke kunne optjene trofæer. Dump spillet og opdateringen igen.",
     "{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If its files are one folder deeper, move them up a level.\n\n{}": "Mappen {} har ingen sce_sys\\param.sfo direkte i sig, så GRRport kan ikke bruge den. Hvis dens filer ligger en mappe dybere, så flyt dem et niveau op.\n\n{}",

@@ -141,6 +141,7 @@
     "No {} folder found beside {}. GRRport needs the game as well as its update: put the game beside it as {}, or copy the update over the game folder.\n\n{}": "ไม่พบโฟลเดอร์ {} ข้าง {} GRRport ต้องใช้ทั้งเกมและอัปเดต: วางเกมไว้ข้างกันในชื่อ {} หรือคัดลอกอัปเดตทับโฟลเดอร์เกม\n\n{}",
     "{} cannot be opened. Your game files may be corrupted.": "ไม่สามารถเปิด {} ได้ ไฟล์เกมของคุณอาจเสียหาย",
     "No eboot.bin found. Your game files may be corrupted.": "ไม่พบ eboot.bin ไฟล์เกมของคุณอาจเสียหาย",
+    "Gravity Rush Remastered is already running.": "Gravity Rush Remastered กำลังทำงานอยู่แล้ว",
     "No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. Please dump the game and the update again.": "ไม่พบ sce_sys\\npbind.dat ใน:\n{}\n\nคุณจะไม่สามารถรับถ้วยรางวัลได้ โปรดดัมพ์เกมและอัปเดตใหม่อีกครั้ง",
     "sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. Please dump the game and the update again.": "sce_sys\\npbind.dat ใน {} เสียหาย คุณจะไม่สามารถรับถ้วยรางวัลได้ โปรดดัมพ์เกมและอัปเดตใหม่อีกครั้ง",
     "{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If its files are one folder deeper, move them up a level.\n\n{}": "โฟลเดอร์ {} ไม่มี sce_sys\\param.sfo อยู่ด้านในโดยตรง GRRport จึงใช้งานไม่ได้ หากไฟล์อยู่ลึกลงไปอีกหนึ่งโฟลเดอร์ ให้ย้ายขึ้นมาหนึ่งระดับ\n\n{}",

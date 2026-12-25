@@ -22,6 +22,10 @@ struct Game {
 /// returns nothing.
 std::optional<Game> Find();
 
+/// Holds the user folder for this process: copies of the game share its saves and its log. When
+/// another copy holds it, tells the player and returns false.
+bool HoldUserFolder();
+
 /// The title ID of the game Find found, such as CUSA01130.
 std::string TitleId();
 

@@ -141,6 +141,7 @@
     "No {} folder found beside {}. GRRport needs the game as well as its update: put the game beside it as {}, or copy the update over the game folder.\n\n{}": "Niciun dosar {} găsit lângă {}. GRRport are nevoie de joc și de actualizarea sa: pune jocul lângă ea ca {} sau copiază actualizarea peste dosarul jocului.\n\n{}",
     "{} cannot be opened. Your game files may be corrupted.": "{} nu poate fi deschis. Fișierele jocului ar putea fi corupte.",
     "No eboot.bin found. Your game files may be corrupted.": "Niciun eboot.bin găsit. Fișierele jocului ar putea fi corupte.",
+    "Gravity Rush Remastered is already running.": "Gravity Rush Remastered rulează deja.",
     "No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. Please dump the game and the update again.": "Nu s-a găsit sce_sys\\npbind.dat în:\n{}\n\nNu veți putea obține trofee. Faceți din nou dump-ul jocului și al actualizării.",
     "sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. Please dump the game and the update again.": "Fișierul sce_sys\\npbind.dat din {} este corupt. Nu veți putea obține trofee. Faceți din nou dump-ul jocului și al actualizării.",
     "{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If its files are one folder deeper, move them up a level.\n\n{}": "Dosarul {} nu are sce_sys\\param.sfo direct în el, așa că GRRport nu îl poate folosi. Dacă fișierele lui sunt cu un dosar mai jos, mută-le un nivel mai sus.\n\n{}",
