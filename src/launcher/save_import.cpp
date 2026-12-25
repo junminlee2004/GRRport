@@ -14,6 +14,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr int SearchDepth = 5;
+// The search runs in the launcher's own thread, so a whole drive must not hold it for long.
+constexpr size_t SearchFolders = 20000;
 
 // Whether a savedata folder holds saves of the title.
 bool HoldsTitle(const fs::path& saves, const std::string& title) {
@@ -35,11 +37,15 @@ fs::path SavesOf(const fs::path& user, const Titles& titles) {
 // The saves of the user folder nearest to top, in it or up to SearchDepth folders below it.
 fs::path FindBelow(const fs::path& top, const Titles& titles) {
     std::vector<fs::path> level{top};
+    size_t searched = 0;
     for (int depth = 0; depth <= SearchDepth && !level.empty(); ++depth) {
         std::vector<fs::path> below;
         for (const fs::path& folder : level) {
             if (fs::path saves = SavesOf(folder / "user", titles); !saves.empty()) {
                 return saves;
+            }
+            if (++searched == SearchFolders) {
+                return {};
             }
             if (depth == SearchDepth) {
                 continue;
