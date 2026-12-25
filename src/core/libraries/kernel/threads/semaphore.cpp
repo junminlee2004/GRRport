@@ -5,6 +5,7 @@
 #include <limits>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <semaphore>
 
 #include "core/libraries/kernel/sync/semaphore.h"
@@ -20,6 +21,15 @@
 #include "graphics/grrport/grr/low_latency.h"
 
 namespace Libraries::Kernel {
+
+// A thread waits on one semaphore at a time, so its waits share one kernel object. A wait in a
+// guest signal handler that runs during another wait gets its own.
+static BinarySemaphore& ThreadSemaphore() {
+    thread_local BinarySemaphore sem{0};
+    return sem;
+}
+
+static thread_local u32 t_waits = 0;
 
 class OrbisSem {
 public:
@@ -71,7 +81,7 @@ public:
             it = wait_list.erase(it);
             token_count -= waiter->need_count;
             waiter->was_signaled = true;
-            waiter->sem.release();
+            waiter->sem->release();
         }
 
         return true;
@@ -84,7 +94,7 @@ public:
         }
         for (auto* waiter : wait_list) {
             waiter->was_canceled = true;
-            waiter->sem.release();
+            waiter->sem->release();
         }
         wait_list.clear();
         token_count = set_count < 0 ? init_count : set_count;
@@ -95,30 +105,36 @@ public:
         std::scoped_lock lk{mutex};
         for (auto* waiter : wait_list) {
             waiter->was_deleted = true;
-            waiter->sem.release();
+            waiter->sem->release();
         }
         wait_list.clear();
     }
 
 public:
     struct WaitingThread {
-        BinarySemaphore sem;
+        std::optional<BinarySemaphore> own;
+        BinarySemaphore* sem;
         u32 priority;
         s32 need_count;
-        std::string thr_name;
         bool was_signaled{};
         bool was_deleted{};
         bool was_canceled{};
 
         explicit WaitingThread(s32 need_count, bool is_fifo)
-            : sem{0}, priority{0}, need_count{need_count} {
+            : sem{t_waits++ == 0 ? &ThreadSemaphore() : &own.emplace(0)}, priority{0},
+              need_count{need_count} {
             // Retrieve calling thread priority for sorting into waiting threads list.
             if (!is_fifo) {
                 priority = g_curthread->attr.prio;
             }
-
-            thr_name = g_curthread->name;
         }
+
+        ~WaitingThread() {
+            --t_waits;
+        }
+
+        WaitingThread(const WaitingThread&) = delete;
+        WaitingThread& operator=(const WaitingThread&) = delete;
 
         [[nodiscard]] s32 GetResult() const {
             if (was_signaled) {
@@ -137,16 +153,20 @@ public:
             lk.unlock();
             if (!timeout) {
                 // Wait indefinitely until we are woken up.
-                sem.acquire();
+                sem->acquire();
                 lk.lock();
             } else {
                 // Wait until timeout runs out, recording how much remaining time there was.
                 const auto start = std::chrono::high_resolution_clock::now();
-                sem.try_acquire_for(std::chrono::microseconds(*timeout));
+                const bool acquired = sem->try_acquire_for(std::chrono::microseconds(*timeout));
                 const auto end = std::chrono::high_resolution_clock::now();
                 const auto time =
                     std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
                 lk.lock();
+                // A wake after the timeout leaves its permit on the thread's semaphore.
+                if (!acquired && (was_signaled || was_deleted || was_canceled)) {
+                    sem->try_acquire_pending();
+                }
                 if (was_signaled) {
                     *timeout -= time;
                 } else {
