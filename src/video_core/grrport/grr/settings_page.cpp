@@ -432,7 +432,7 @@ Pad& ReadPad() {
 // The direction to go in this frame, at once and then again and again while it is held.
 u32 Direction(const Pad& pad, Clock::time_point now) {
     constexpr float Tilted = 0.5f;
-    constexpr std::chrono::milliseconds First{350};
+    constexpr std::chrono::milliseconds First{450};
     constexpr std::chrono::milliseconds Next{90};
     u32 held = pad.held & Directions;
     held |= pad.x > Tilted ? ButtonRight : pad.x < -Tilted ? ButtonLeft : 0u;

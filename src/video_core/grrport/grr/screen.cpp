@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <xbyak/xbyak.h>
@@ -322,13 +323,11 @@ struct Page {
 };
 std::mutex g_page_mutex;
 Page g_next_page;
-// This pass's: the page's own draws come first, then its header's, before which the boxes go and
-// room for the texts on them, whose draws come last.
+// This pass's. The texts on its boxes are drawn first, then the page's own draws, then its
+// header's, before which the boxes and those texts belong.
 Page g_page;
 bool g_page_drawn = false;
-u32 g_text_slot = 0;
-u32 g_text_slots = 0;
-constexpr u32 TextSlots = 160;
+std::vector<std::pair<Scene::ScreenDraw, Scene::ScreenCall>> g_page_texts;
 // The rows between the header and the caption.
 constexpr std::array<float, 2> PageRows{83.0f, 490.0f};
 u32 g_peak_draws = 0;
@@ -596,6 +595,18 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
     return flat && !covers && !wide;
 }
 
+// Writes a draw into the slot, if there is room.
+void AddDraw(const Scene::ScreenDraw& draw, const Scene::ScreenCall& call) {
+    Scene::Header& header = *g_header;
+    if (header.screen_draws == header.layout.size.screen_draws) {
+        header.full |= Scene::FullScreenDraws;
+        return;
+    }
+    const u32 n = header.screen_draws++;
+    std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
+    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
+}
+
 // Draws a plain rectangle, given on the game's screen of 960 x 540.
 void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
     Scene::Header& header = *g_header;
@@ -631,31 +642,17 @@ void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
         .blend = Scene::ScreenBlendNone,
         .scrolled = true,
     };
-    const u32 n = header.screen_draws++;
-    std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
-    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
+    AddDraw(draw, call);
 }
 
-// Draws the page's boxes and keeps room for the texts on them.
+// Draws the page's boxes and the texts on them.
 void DrawPage() {
     g_page_drawn = true;
     for (const Box& box : g_page.boxes) {
         DrawRectangle(box.area, box.colour);
     }
-    if (g_page.scroll == 0.0f) {
-        return;
-    }
-    Scene::Header& header = *g_header;
-    g_text_slot = header.screen_draws;
-    g_text_slots = std::min(TextSlots, header.layout.size.screen_draws - header.screen_draws);
-    constexpr Scene::ScreenDraw NoDraw{};
-    constexpr Scene::ScreenCall NoCall{.target = Scene::ScreenTargetBack};
-    for (u32 i = 0; i < g_text_slots; i++) {
-        const u32 n = header.screen_draws++;
-        std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(NoDraw), &NoDraw,
-                    sizeof(NoDraw));
-        std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(NoCall), &NoCall,
-                    sizeof(NoCall));
+    for (const auto& [draw, call] : g_page_texts) {
+        AddDraw(draw, call);
     }
 }
 
@@ -666,18 +663,6 @@ enum class Part {
     // One of the port's own texts.
     Text,
 };
-
-constexpr float TextShift = OwnTextShift / 480.0f;
-
-// Whether a draw's vertices, in clip space, are those of one of the port's texts.
-bool IsOwnText(u64 vertex_data, u32 vertices, u32 stride) {
-    for (u32 v = 0; v < vertices; v++) {
-        if (Read<float>(vertex_data + u64{v} * stride) > -TextShift / 2) {
-            return false;
-        }
-    }
-    return true;
-}
 
 // Moves the constants of a draw of the menu's page, which holds more than fits its rows. The
 // page's border and what lies behind it span the screen and stay; the header starts with the
@@ -708,6 +693,10 @@ Part Scroll(std::array<u8, MaxBlockBytes>& constants, u64 vertex_data, u32 verti
         }
         std::memcpy(constants.data(), m.data(), sizeof(m));
     };
+    if (right < -OwnTextShift / 2) {
+        move(OwnTextShift, 0.0f);
+        return Part::Text;
+    }
     constexpr std::array<float, 2> HeaderLine{45.0f, 92.0f};
     if (!g_page_drawn && top >= HeaderLine[0] && bottom <= HeaderLine[1] && right - left > 100.0f) {
         DrawPage();
@@ -913,11 +902,6 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         }
     }
 
-    if (g_page.scroll != 0.0f && vertex < Scene::ScreenVertex3DMap1Color &&
-        IsOwnText(vertex_data, vertices, stride)) {
-        part = Part::Text;
-    }
-
     const u64 skin_bytes = skinned ? u64{vertices} * SkinBytes : 0;
     const u64 bone_bytes = u64{bones} * BoneRows * 16;
     const u64 words = u64{Words(u64{count} * index_bytes)} + Words(u64{vertices} * stride) +
@@ -929,13 +913,6 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     }
     const u32 index_word = indexed ? Append(indices, u64{count} * index_bytes) : 0;
     const u32 vertex_word = Append(vertex_data, u64{vertices} * stride);
-    if (part == Part::Text) {
-        for (u32 v = 0; v < vertices; v++) {
-            auto at = Read<std::array<float, 2>>(vertex_data + u64{v} * stride);
-            at = {(at[0] + TextShift) * g_fit[0], at[1] * g_fit[1]};
-            Write(vertex_word + v * stride / 4, at.data(), sizeof(at));
-        }
-    }
     const u32 vertex_constants = Append(vertex_block.data, vertex_block.bytes);
     const u32 pixel_constants = Append(pixel_block.data, pixel_block.bytes);
     const u32 skin_word = skinned ? Append(skin_data, skin_bytes) : 0;
@@ -992,15 +969,11 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         header.queued_screen_draws++;
     }
     header.screen_held |= texture == Scene::ScreenTextureHeld;
-    u32 n = header.screen_draws;
-    if (part == Part::Text && g_text_slots != 0) {
-        n = g_text_slot++;
-        g_text_slots--;
+    if (part == Part::Text && !g_page_drawn) {
+        g_page_texts.emplace_back(draw, call);
     } else {
-        header.screen_draws++;
+        AddDraw(draw, call);
     }
-    std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
-    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
     return Kept;
 }
 
@@ -1450,7 +1423,7 @@ void Begin(u8* slot, Scene::Header& header) {
     g_active = true;
     g_passes++;
     g_page_drawn = false;
-    g_text_slots = 0;
+    g_page_texts.clear();
     std::scoped_lock lock{g_page_mutex};
     if (g_next_page.passes != 0) {
         g_next_page.passes--;
