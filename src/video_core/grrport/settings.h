@@ -76,6 +76,8 @@ struct Graphics {
     bool depth_of_field{true};
     bool bloom{true};
     bool antialiasing{true};
+
+    bool operator==(const Graphics&) const = default;
 };
 
 /// A quality preset of the launcher: the passes it sets.
@@ -152,6 +154,12 @@ struct Values {
     /// fewer mip levels.
     u32 texture_streaming_mb{0};
 };
+
+/// The settings with the preset's own in place of theirs.
+Values WithPreset(Values values, const Preset& preset);
+
+/// The index in Presets of the preset the settings match, or Presets.size() for none.
+size_t MatchPreset(const Values& values);
 
 /// Any thread: the settings, read from config.json on first use.
 Values Get();

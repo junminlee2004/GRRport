@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -197,6 +198,34 @@ bool Write(const Values& values) {
 }
 
 } // namespace
+
+Values WithPreset(Values values, const Preset& preset) {
+    Graphics& graphics = values.graphics;
+    graphics.shadows = preset.shadows;
+    graphics.ambient_occlusion = preset.ambient_occlusion;
+    graphics.depth_of_field = preset.depth_of_field;
+    graphics.bloom = preset.bloom;
+    graphics.antialiasing = preset.antialiasing;
+    if (!preset.aspect.empty()) {
+        values.game.aspect = preset.aspect;
+        values.game.render_size = preset.render_size;
+    }
+    if (preset.handheld) {
+        values.display.vsync = VSync::Off;
+        values.texture_streaming_mb = HandheldStreaming;
+    }
+    return values;
+}
+
+size_t MatchPreset(const Values& values) {
+    const auto matches = [&](const Preset& preset) {
+        const Values set = WithPreset(values, preset);
+        return set.graphics == values.graphics && set.game.aspect == values.game.aspect &&
+               set.game.render_size == values.game.render_size &&
+               set.texture_streaming_mb == values.texture_streaming_mb;
+    };
+    return std::ranges::find_if(Presets, matches) - Presets.begin();
+}
 
 Values Get() {
     std::scoped_lock lock{g_mutex};

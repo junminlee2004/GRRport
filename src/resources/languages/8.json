@@ -202,6 +202,22 @@
     "No": "Нет",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Игре не удалось запустить графику. Обновите драйвер видеокарты. Чего не хватает, указано в журнале.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport не может отобразить эту версию игры. Отличающийся код указан в журнале.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Видеокарта перестала отвечать, поэтому игра будет закрыта. Прогресс после последнего сохранения потерян."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Видеокарта перестала отвечать, поэтому игра будет закрыта. Прогресс после последнего сохранения потерян.",
+    "Graphics": "Графика",
+    "On": "Вкл.",
+    "PS4 Original": "Как на PS4",
+    "Medium": "Среднее",
+    "Low": "Низкое",
+    "Lowest": "Минимальное",
+    "Custom": "Пользовательское",
+    "Preset": "Предустановка",
+    "Shadows": "Тени",
+    "Ambient Occlusion": "Фоновое затенение",
+    "Depth of Field": "Глубина резкости",
+    "Bloom": "Свечение",
+    "Anti-Aliasing": "Сглаживание",
+    "Texture Streaming": "Потоковая загрузка текстур",
+    "Auto": "Авто",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck также задает на вкладке «Экран»: «Соотношение сторон» — 16:10, «Разрешение рендеринга» — 720p (1280 x 800), «Вертикальная синхронизация» — «Выкл.», а на вкладке «Контроллер» включает «Обмен рыскания/крена» и «Инверсия рыскания гироскопа». При изменении любого параметра предустановка становится «Пользовательское». Если «Потоковая загрузка текстур» меньше памяти GPU, текстуры хранят меньше MIP-уровней: сначала те, что давно не отображались, затем самые большие."
   }
 }

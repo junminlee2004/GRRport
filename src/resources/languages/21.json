@@ -171,6 +171,22 @@
     "D-pad left": "‫زر الاتجاهات لليسار‬",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "تعذّر على اللعبة تشغيل الرسومات. حدّث برنامج تشغيل بطاقة الرسومات. يذكر السجل ما هو مفقود.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "لا يستطيع GRRport عرض هذا الإصدار من اللعبة. يذكر السجل الشيفرة المختلفة.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "توقفت بطاقة الرسومات عن الاستجابة، لذا يجب إغلاق اللعبة. سيضيع التقدم منذ آخر حفظ."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "توقفت بطاقة الرسومات عن الاستجابة، لذا يجب إغلاق اللعبة. سيضيع التقدم منذ آخر حفظ.",
+    "Graphics": "‫الرسومات‬",
+    "On": "‫تشغيل‬",
+    "PS4 Original": "‫الأصلي في PS4‬",
+    "Medium": "‫متوسط‬",
+    "Low": "‫منخفض‬",
+    "Lowest": "‫الأدنى‬",
+    "Custom": "‫مخصص‬",
+    "Preset": "‫الإعداد المسبق‬",
+    "Shadows": "‫الظلال‬",
+    "Ambient Occlusion": "‫الإطباق المحيطي‬",
+    "Depth of Field": "عمق الميدان",
+    "Bloom": "‫التوهج‬",
+    "Anti-Aliasing": "‫تنعيم الحواف‬",
+    "Texture Streaming": "‫تدفق الخامات‬",
+    "Auto": "‫تلقائي‬",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "‫يضبط Steam Deck أيضًا نسبة العرض إلى الارتفاع على 16:10 و دقة التصيير على 720p (1280 x 800) و VSync على إيقاف في تبويب العرض، ويفعّل تبديل انعراج/دوران الجيروسكوب و عكس انعراج الجيروسكوب في تبويب يد التحكم. تغيير أي خيار يجعل الإعداد المسبق مخصص. عندما يكون تدفق الخامات أقل من ذاكرة GPU، تحتفظ الخامات بمستويات mip أقل: أولًا التي لم تُرسم منذ فترة، ثم الأكبر.‬"
   }
 }

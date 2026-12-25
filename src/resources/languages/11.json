@@ -202,6 +202,22 @@
     "No": "否",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "游戏无法启动图形功能。请更新显卡驱动程序。日志会列出缺少的内容。",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport 无法显示此版本的游戏。日志会列出不同的代码。",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "显卡停止响应，游戏必须关闭。上次存档后的进度将会丢失。"
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "显卡停止响应，游戏必须关闭。上次存档后的进度将会丢失。",
+    "Graphics": "图形",
+    "On": "开启",
+    "PS4 Original": "PS4 原版",
+    "Medium": "中",
+    "Low": "低",
+    "Lowest": "最低",
+    "Custom": "自定义",
+    "Preset": "预设",
+    "Shadows": "阴影",
+    "Ambient Occlusion": "环境光遮蔽",
+    "Depth of Field": "景深",
+    "Bloom": "泛光",
+    "Anti-Aliasing": "抗锯齿",
+    "Texture Streaming": "纹理流送",
+    "Auto": "自动",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "“Steam Deck”还会将“显示”选项卡的“宽高比”设为 16:10、“渲染分辨率”设为 720p (1280 x 800)、“垂直同步”设为“关闭”，并开启“控制器”选项卡的“交换陀螺仪偏航/翻滚”和“反转陀螺仪偏航”。更改任一选项后，预设会变为“自定义”。当“纹理流送”低于 GPU 显存时，纹理保留的 Mip 级别会减少：先从一段时间未绘制的纹理开始，然后是最大的纹理。"
   }
 }

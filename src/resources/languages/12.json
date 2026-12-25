@@ -171,6 +171,22 @@
     "D-pad left": "Suuntanäppäin vasemmalle",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Peli ei voinut käynnistää grafiikkaansa. Päivitä näytönohjaimen ajuri. Loki kertoo, mitä puuttuu.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport ei voi näyttää tätä pelin versiota. Loki kertoo poikkeavan koodin.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Näytönohjain lakkasi vastaamasta, joten peli on suljettava. Edistyminen viimeisen tallennuksen jälkeen menetetään."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Näytönohjain lakkasi vastaamasta, joten peli on suljettava. Edistyminen viimeisen tallennuksen jälkeen menetetään.",
+    "Graphics": "Grafiikka",
+    "On": "Päällä",
+    "PS4 Original": "PS4:n alkuperäinen",
+    "Medium": "Keskitaso",
+    "Low": "Matala",
+    "Lowest": "Matalin",
+    "Custom": "Mukautettu",
+    "Preset": "Esiasetus",
+    "Shadows": "Varjot",
+    "Ambient Occlusion": "Ympäristövarjostus",
+    "Depth of Field": "Syväterävyys",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Reunanpehmennys",
+    "Texture Streaming": "Tekstuurien suoratoisto",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck asettaa myös Näyttö-välilehdellä: Kuvasuhde 16:10, Renderöintitarkkuus 720p (1280 x 800) ja VSync Pois, sekä Ohjain-välilehdellä Vaihda gyron kierto/kallistus ja Käänteinen gyron kierto. Valinnan muuttaminen vaihtaa esiasetukseksi Mukautettu. Kun Tekstuurien suoratoisto on alle GPU:n muistin, tekstuurit säilyttävät vähemmän mip-tasoja: ensin ne, joita ei ole piirretty hetkeen, sitten suurimmat."
   }
 }

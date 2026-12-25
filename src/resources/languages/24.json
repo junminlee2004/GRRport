@@ -171,6 +171,22 @@
     "D-pad left": "Iránygomb balra",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "A játék nem tudta elindítani a grafikát. Frissítsd a videokártya illesztőprogramját. A napló megadja, mi hiányzik.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "A GRRport nem tudja megjeleníteni a játék ezen verzióját. A napló megadja az eltérő kódot.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "A videokártya nem válaszol, ezért a játéknak be kell zárulnia. Az utolsó mentés óta elért haladás elveszik."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "A videokártya nem válaszol, ezért a játéknak be kell zárulnia. Az utolsó mentés óta elért haladás elveszik.",
+    "Graphics": "Grafika",
+    "On": "Be",
+    "PS4 Original": "Eredeti PS4",
+    "Medium": "Közepes",
+    "Low": "Alacsony",
+    "Lowest": "Legalacsonyabb",
+    "Custom": "Egyéni",
+    "Preset": "Előbeállítás",
+    "Shadows": "Árnyékok",
+    "Ambient Occlusion": "Környezeti takarás",
+    "Depth of Field": "Mélységélesség",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Élsimítás",
+    "Texture Streaming": "Textúra-streamelés",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "A Steam Deck a Kijelző lapon a Képarány értékét 16:10-re, a Renderelési felbontás értékét 720p-re (1280 x 800), a VSync értékét Ki állásba is állítja, a Kontroller lapon pedig bekapcsolja a Giroszkóp legyezés/orsózás cseréje és a Giroszkóp legyezés megfordítása beállítást. Egy beállítás módosítása után az előbeállítás Egyéni lesz. Ha a Textúra-streamelés a GPU memóriája alatt van, a textúrák kevesebb mip-szintet tartanak meg: előbb a régóta nem rajzoltak, aztán a legnagyobbak."
   }
 }

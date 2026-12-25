@@ -202,6 +202,22 @@
     "No": "Nee",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Het spel kon de grafische weergave niet starten. Werk je grafische stuurprogramma bij. Het logboek vermeldt wat er ontbreekt.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport kan deze versie van het spel niet weergeven. Het logboek vermeldt de afwijkende code.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "De grafische kaart reageert niet meer, dus het spel moet sluiten. De voortgang sinds de laatste keer opslaan gaat verloren."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "De grafische kaart reageert niet meer, dus het spel moet sluiten. De voortgang sinds de laatste keer opslaan gaat verloren.",
+    "Graphics": "Grafisch",
+    "On": "Aan",
+    "PS4 Original": "PS4-origineel",
+    "Medium": "Gemiddeld",
+    "Low": "Laag",
+    "Lowest": "Zeer laag",
+    "Custom": "Aangepast",
+    "Preset": "Voorinstelling",
+    "Shadows": "Schaduwen",
+    "Ambient Occlusion": "Ambient occlusion",
+    "Depth of Field": "Scherptediepte",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Anti-aliasing",
+    "Texture Streaming": "Textuurstreaming",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck stelt op het tabblad Weergave ook Beeldverhouding in op 16:10, Renderresolutie op 720p (1280 x 800) en VSync op Uit, en schakelt op het tabblad Controller ‘Gyro: gieren/rollen verwisselen’ en ‘Gyro: gieren omkeren’ in. Als je een keuze wijzigt, wordt de voorinstelling Aangepast. Staat Textuurstreaming lager dan het geheugen van de GPU, dan behouden texturen minder mipniveaus: eerst de texturen die een tijd niet zijn getekend, daarna de grootste."
   }
 }

@@ -202,6 +202,22 @@
     "No": "Nie",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Gra nie mogła uruchomić grafiki. Zaktualizuj sterownik karty graficznej. Dziennik podaje, czego brakuje.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport nie może wyświetlić tej wersji gry. Dziennik podaje kod, który się różni.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Karta graficzna przestała odpowiadać, więc gra musi zostać zamknięta. Postęp od ostatniego zapisu zostanie utracony."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Karta graficzna przestała odpowiadać, więc gra musi zostać zamknięta. Postęp od ostatniego zapisu zostanie utracony.",
+    "Graphics": "Grafika",
+    "On": "Wł.",
+    "PS4 Original": "Jak na PS4",
+    "Medium": "Średnie",
+    "Low": "Niskie",
+    "Lowest": "Najniższe",
+    "Custom": "Niestandardowe",
+    "Preset": "Zestaw ustawień",
+    "Shadows": "Cienie",
+    "Ambient Occlusion": "Okluzja otoczenia",
+    "Depth of Field": "Głębia ostrości",
+    "Bloom": "Poświata",
+    "Anti-Aliasing": "Antyaliasing",
+    "Texture Streaming": "Strumieniowanie tekstur",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck ustawia też na karcie „Ekran”: „Proporcje obrazu” – 16:10, „Rozdzielczość renderowania” – 720p (1280 x 800), „Synchronizacja pionowa” – „Wył.”, a na karcie „Kontroler” włącza opcje „Zamień odchylenie/przechylenie” i „Odwróć odchylenie żyroskopu”. Zmiana dowolnej opcji zmienia zestaw ustawień na „Niestandardowe”. Gdy „Strumieniowanie tekstur” ma wartość mniejszą niż pamięć GPU, tekstury zachowują mniej poziomów mipmap: najpierw te, których dawno nie rysowano, potem największe."
   }
 }

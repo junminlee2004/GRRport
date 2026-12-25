@@ -202,6 +202,22 @@
     "No": "Não",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "O jogo não conseguiu iniciar os gráficos. Atualize o driver de vídeo. O log indica o que falta.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "O GRRport não consegue exibir esta versão do jogo. O log indica o código diferente.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "A placa de vídeo parou de responder, então o jogo precisa ser fechado. O progresso desde o último salvamento será perdido."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "A placa de vídeo parou de responder, então o jogo precisa ser fechado. O progresso desde o último salvamento será perdido.",
+    "Graphics": "Gráficos",
+    "On": "Ativado",
+    "PS4 Original": "Original do PS4",
+    "Medium": "Médio",
+    "Low": "Baixo",
+    "Lowest": "Mínimo",
+    "Custom": "Personalizado",
+    "Preset": "Predefinição",
+    "Shadows": "Sombras",
+    "Ambient Occlusion": "Oclusão de ambiente",
+    "Depth of Field": "Profundidade de campo",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Anti-aliasing",
+    "Texture Streaming": "Streaming de texturas",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "O Steam Deck também define Proporção de tela como 16:10, Resolução de renderização como 720p (1280 x 800) e VSync como Desativado na aba Tela, e ativa Trocar guinada/rolagem do giroscópio e Inverter guinada do giroscópio na aba Controle. Alterar uma opção torna a predefinição Personalizado. Com Streaming de texturas abaixo da memória da GPU, as texturas mantêm menos níveis de mip: primeiro as não desenhadas há algum tempo, depois as maiores."
   }
 }

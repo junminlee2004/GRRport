@@ -171,6 +171,22 @@
     "D-pad left": "Směrové tlačítko vlevo",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Hra nemohla spustit grafiku. Aktualizujte ovladač grafické karty. V protokolu je uvedeno, co chybí.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport nedokáže zobrazit tuto verzi hry. V protokolu je uveden odlišný kód.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Grafická karta přestala odpovídat, proto se hra musí ukončit. Postup od posledního uložení bude ztracen."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Grafická karta přestala odpovídat, proto se hra musí ukončit. Postup od posledního uložení bude ztracen.",
+    "Graphics": "Grafika",
+    "On": "Zapnuto",
+    "PS4 Original": "Jako na PS4",
+    "Medium": "Střední",
+    "Low": "Nízká",
+    "Lowest": "Nejnižší",
+    "Custom": "Vlastní",
+    "Preset": "Předvolba",
+    "Shadows": "Stíny",
+    "Ambient Occlusion": "Ambientní okluze",
+    "Depth of Field": "Hloubka ostrosti",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Vyhlazování hran",
+    "Texture Streaming": "Streamování textur",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck také nastaví na kartě „Obraz“: „Poměr stran“ – 16:10, „Rozlišení vykreslování“ – 720p (1280 x 800), „Vertikální synchronizace“ – „Vypnuto“, a na kartě „Ovladač“ zapne volby „Prohodit zatáčení/klonění“ a „Invertovat zatáčení gyroskopu“. Změnou kterékoli volby se předvolba změní na „Vlastní“. Je-li „Streamování textur“ nižší než paměť GPU, textury si ponechají méně úrovní mipmap: nejprve ty, které se delší dobu nevykreslovaly, potom ty největší."
   }
 }

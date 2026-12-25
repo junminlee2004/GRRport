@@ -171,6 +171,22 @@
     "D-pad left": "ปุ่มทิศทางซ้าย",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "เกมไม่สามารถเริ่มระบบกราฟิกได้ โปรดอัปเดตไดรเวอร์กราฟิก บันทึกจะระบุสิ่งที่ขาดไป",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport ไม่สามารถแสดงผลเกมเวอร์ชันนี้ได้ บันทึกจะระบุโค้ดที่แตกต่าง",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "การ์ดจอหยุดตอบสนอง เกมจึงต้องปิดตัวลง ความคืบหน้าหลังจากบันทึกครั้งล่าสุดจะหายไป"
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "การ์ดจอหยุดตอบสนอง เกมจึงต้องปิดตัวลง ความคืบหน้าหลังจากบันทึกครั้งล่าสุดจะหายไป",
+    "Graphics": "กราฟิก",
+    "On": "เปิด",
+    "PS4 Original": "ต้นฉบับ PS4",
+    "Medium": "ปานกลาง",
+    "Low": "ต่ำ",
+    "Lowest": "ต่ำสุด",
+    "Custom": "กำหนดเอง",
+    "Preset": "พรีเซ็ต",
+    "Shadows": "เงา",
+    "Ambient Occlusion": "Ambient Occlusion",
+    "Depth of Field": "ระยะชัดลึก",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "ลบรอยหยัก",
+    "Texture Streaming": "การสตรีมเท็กซ์เจอร์",
+    "Auto": "อัตโนมัติ",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck ยังตั้ง อัตราส่วนภาพ เป็น 16:10, ความละเอียดการเรนเดอร์ เป็น 720p (1280 x 800) และ VSync เป็น ปิด ในแท็บ การแสดงผล และเปิด สลับ Yaw/Roll ของไจโร กับ กลับทิศ Yaw ของไจโร ในแท็บ คอนโทรลเลอร์ การเปลี่ยนตัวเลือกจะทำให้พรีเซ็ตเป็น กำหนดเอง เมื่อ การสตรีมเท็กซ์เจอร์ ต่ำกว่าหน่วยความจำของ GPU เท็กซ์เจอร์จะเก็บระดับ mip น้อยลง: เริ่มจากอันที่ไม่ได้วาดมาสักพัก แล้วจึงเป็นอันที่ใหญ่ที่สุด"
   }
 }

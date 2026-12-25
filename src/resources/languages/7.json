@@ -111,6 +111,10 @@
     "GRRport cannot draw this version of the game. The log names the code that differs.": "O GRRport não consegue mostrar esta versão do jogo. O registo indica o código diferente.",
     "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "A placa gráfica deixou de responder, por isso o jogo tem de fechar. O progresso desde a última gravação perde-se.",
     "Show Earned Trophies": "Mostrar troféus obtidos",
-    "Show Not Earned Trophies": "Mostrar troféus não obtidos"
+    "Show Not Earned Trophies": "Mostrar troféus não obtidos",
+    "PS4 Original": "Original da PS4",
+    "Ambient Occlusion": "Oclusão ambiental",
+    "Depth of Field": "Profundidade de campo",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "O Steam Deck também define Proporção do ecrã para 16:10, Resolução de renderização para 720p (1280 x 800) e VSync para Desativado no separador Ecrã, e ativa Trocar guinada/rolagem do giroscópio e Inverter guinada do giroscópio no separador Comando. Alterar uma opção torna a predefinição Personalizado. Com Streaming de texturas abaixo da memória da GPU, as texturas mantêm menos níveis de mip: primeiro as não desenhadas há algum tempo, depois as maiores."
   }
 }

@@ -171,6 +171,22 @@
     "D-pad left": "Riktningsknapp vänster",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Spelet kunde inte starta sin grafik. Uppdatera grafikdrivrutinen. Loggen anger vad som saknas.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport kan inte visa den här versionen av spelet. Loggen anger den kod som skiljer sig.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Grafikkortet svarar inte längre, så spelet måste stängas. Framsteg sedan den senaste sparningen går förlorade."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Grafikkortet svarar inte längre, så spelet måste stängas. Framsteg sedan den senaste sparningen går förlorade.",
+    "Graphics": "Grafik",
+    "On": "På",
+    "PS4 Original": "PS4-original",
+    "Medium": "Medel",
+    "Low": "Låg",
+    "Lowest": "Lägst",
+    "Custom": "Anpassad",
+    "Preset": "Förinställning",
+    "Shadows": "Skuggor",
+    "Ambient Occlusion": "Ambient occlusion",
+    "Depth of Field": "Skärpedjup",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Kantutjämning",
+    "Texture Streaming": "Texturströmning",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck ställer också in Bildförhållande på 16:10, Renderingsupplösning på 720p (1280 x 800) och VSync på Av på fliken Skärm, och aktiverar ”Byt plats på gyrots gir/roll” och ”Invertera gyrots gir” på fliken Handkontroll. Om du ändrar ett val blir förinställningen Anpassad. När Texturströmning är lägre än GPU:ns minne behåller texturerna färre mip-nivåer: först de som inte har ritats på ett tag, sedan de största."
   }
 }

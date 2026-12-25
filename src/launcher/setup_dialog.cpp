@@ -165,12 +165,28 @@ enum Control : int {
     IdMouseDpiValue,
     IdMouseDpi,
     IdKeyBindings,
+    IdPresetLabel,
+    IdPreset,
+    IdShadowsLabel,
+    IdShadows,
+    IdOcclusionLabel,
+    IdOcclusion,
+    IdDepthOfFieldLabel,
+    IdDepthOfField,
+    IdBloomLabel,
+    IdBloom,
+    IdAntialiasLabel,
+    IdAntialias,
+    IdTextureStreamingLabel,
+    IdTextureStreaming,
+    IdGraphicsNote,
     IdExtras,
     IdDefaults,
 };
 
 enum Page : size_t {
     DisplayPage,
+    GraphicsPage,
     ControllerPage,
     MousePage,
     SoundPage,
@@ -182,8 +198,8 @@ enum Page : size_t {
 
 // Tab controls draw a single ampersand as an underline.
 constexpr std::array<const wchar_t*, PageCount> PageNames{
-    L"Display", L"Controller", L"Mouse && Keyboard", L"Sound",
-    L"Online",  L"Trophies",   L"Cheats && Extras"};
+    L"Display", L"Graphics", L"Controller", L"Mouse && Keyboard",
+    L"Sound",   L"Online",   L"Trophies",   L"Cheats && Extras"};
 
 constexpr RECT ExtrasList{18, 88, 577, 424};
 constexpr int OnlineIdTop = 121;
@@ -399,6 +415,91 @@ constexpr std::array HdrRows{
 
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
+
+// The Graphics tab: the preset across the top, each setting's choice in two columns of rows 26
+// pixels apart, then the note.
+constexpr int PresetTop = 88;
+constexpr int PassTop = 118;
+constexpr int PassStep = 26;
+constexpr int GraphicsNoteTop = 342;
+
+struct GraphicsColumn {
+    int label_left;
+    int label_width;
+    int combo_left;
+    int combo_width;
+};
+
+// Each column's labels fit their longest translation, 130 and 170 pixels.
+constexpr GraphicsColumn LeftColumn{LabelLeft, 130, 152, 122};
+constexpr GraphicsColumn RightColumn{280, 170, 454, 123};
+
+// In the order of Settings::Quality.
+constexpr std::array<const wchar_t*, 4> QualityChoices{L"PS4 Original", L"Medium", L"Low", L"Off"};
+constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
+// In MB; 0 for the memory the driver gives.
+constexpr std::array<u32, 9> TextureStreamingSizes{0,    1024, 2048,  3072, 4096,
+                                                   6144, 8192, 12288, 16384};
+constexpr std::array<const wchar_t*, 9> TextureStreamingChoices{
+    L"Auto", L"1 GB", L"2 GB", L"3 GB", L"4 GB", L"6 GB", L"8 GB", L"12 GB", L"16 GB"};
+
+// The index of value in values, or -1, for which a combo box shows nothing.
+template <typename Value, size_t Count>
+constexpr int IndexOf(const std::array<Value, Count>& values, Value value) {
+    const auto found = std::ranges::find(values, value);
+    return found != values.end() ? static_cast<int>(found - values.begin()) : -1;
+}
+
+// A setting's choice in a list, and the setting for a choice.
+struct GraphicsRow {
+    int label;
+    int combo;
+    const wchar_t* text;
+    GraphicsColumn column;
+    int row;
+    std::span<const wchar_t* const> choices;
+    int (*get)(const Settings::Values&);
+    void (*set)(Settings::Values&, int);
+};
+
+template <bool Settings::Graphics::* Switch>
+constexpr GraphicsRow SwitchRow(int label, int combo, const wchar_t* text, GraphicsColumn column,
+                                int row) {
+    return {label,
+            combo,
+            text,
+            column,
+            row,
+            SwitchChoices,
+            [](const Settings::Values& values) { return values.graphics.*Switch ? 0 : 1; },
+            [](Settings::Values& values, int choice) { values.graphics.*Switch = choice == 0; }};
+}
+
+using Settings::Graphics;
+
+constexpr std::array GraphicsRows{
+    GraphicsRow{
+        IdShadowsLabel, IdShadows, L"Shadows", LeftColumn, 0, QualityChoices,
+        [](const Settings::Values& values) { return static_cast<int>(values.graphics.shadows); },
+        [](Settings::Values& values, int choice) {
+            values.graphics.shadows = static_cast<Settings::Quality>(choice);
+        }},
+    SwitchRow<&Graphics::ambient_occlusion>(IdOcclusionLabel, IdOcclusion, L"Ambient Occlusion",
+                                            LeftColumn, 1),
+    SwitchRow<&Graphics::depth_of_field>(IdDepthOfFieldLabel, IdDepthOfField, L"Depth of Field",
+                                         LeftColumn, 2),
+    SwitchRow<&Graphics::bloom>(IdBloomLabel, IdBloom, L"Bloom", LeftColumn, 3),
+    SwitchRow<&Graphics::antialiasing>(IdAntialiasLabel, IdAntialias, L"Anti-Aliasing", LeftColumn,
+                                       4),
+    GraphicsRow{IdTextureStreamingLabel, IdTextureStreaming, L"Texture Streaming", RightColumn, 0,
+                TextureStreamingChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(TextureStreamingSizes, values.texture_streaming_mb);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.texture_streaming_mb = TextureStreamingSizes[choice];
+                }},
+};
 
 struct Monitor {
     std::wstring device;
@@ -1186,6 +1287,46 @@ Settings::Game ReadGame(const Dialog& dialog) {
     return game;
 }
 
+// The settings as the Display and Graphics tabs show them, for their preset.
+Settings::Values ReadGraphics(const Dialog& dialog) {
+    Settings::Values values = dialog.values;
+    values.game = ReadGame(dialog);
+    for (const GraphicsRow& row : GraphicsRows) {
+        if (const int choice = Selected(Item(dialog, row.combo)); choice >= 0) {
+            row.set(values, choice);
+        }
+    }
+    return values;
+}
+
+// The preset the choices match, or Custom, the entry after the presets.
+void ShowPreset(const Dialog& dialog) {
+    Select(Item(dialog, IdPreset), static_cast<int>(Settings::MatchPreset(ReadGraphics(dialog))));
+}
+
+void ShowGraphics(const Dialog& dialog, const Settings::Values& values) {
+    for (const GraphicsRow& row : GraphicsRows) {
+        Select(Item(dialog, row.combo), row.get(values));
+    }
+    ShowPreset(dialog);
+}
+
+// Shows a preset's choices, on the other tabs as well for a handheld's.
+void ApplyPreset(const Dialog& dialog, int index) {
+    if (index >= 0 && index < static_cast<int>(Settings::Presets.size())) {
+        const Settings::Preset& preset = Settings::Presets[index];
+        const Settings::Values values = Settings::WithPreset(ReadGraphics(dialog), preset);
+        ShowGame(dialog, values.game);
+        if (preset.handheld) {
+            Select(Item(dialog, IdVSync), static_cast<int>(values.display.vsync));
+            Check(dialog, IdGyroSwap, true);
+            Check(dialog, IdGyroYaw, true);
+        }
+        ShowGraphics(dialog, values);
+    }
+    ShowPreset(dialog);
+}
+
 void Show(Dialog& dialog, const Settings::Display& display) {
     Check(dialog, IdFullscreen, display.fullscreen);
     Check(dialog, IdExclusive, display.exclusive);
@@ -1413,6 +1554,40 @@ void Build(HWND window, Dialog& dialog) {
                                          ComboListHeight));
     }
     KeepTabOrder(page_order);
+
+    const HWND graphics_page = dialog.pages[GraphicsPage];
+    std::vector<HWND> graphics_order;
+    const auto add_choice = [&](int label, int combo, const wchar_t* text,
+                                const GraphicsColumn& column, int top) {
+        graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_STATICW, text,
+                                             SS_LEFT | SS_CENTERIMAGE, label, column.label_left,
+                                             top, column.label_width, ComboHeight));
+        graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_COMBOBOXW, L"",
+                                             CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, combo,
+                                             column.combo_left, top, column.combo_width,
+                                             ComboListHeight));
+    };
+    add_choice(IdPresetLabel, IdPreset, L"Preset", LeftColumn, PresetTop);
+    for (const Settings::Preset& preset : Settings::Presets) {
+        AddText(Item(dialog, IdPreset), Wide(preset.name));
+    }
+    AddText(Item(dialog, IdPreset), L"Custom");
+    for (const GraphicsRow& row : GraphicsRows) {
+        add_choice(row.label, row.combo, row.text, row.column, PassTop + row.row * PassStep);
+        for (const wchar_t* choice : row.choices) {
+            AddText(Item(dialog, row.combo), choice);
+        }
+    }
+    graphics_order.push_back(MakeControl(
+        dialog, graphics_page, page_origin, WC_STATICW,
+        L"Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and "
+        L"VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the "
+        L"Controller tab. Changing a choice makes the preset Custom. With Texture Streaming "
+        L"below the GPU's memory, textures keep fewer mip levels: first those not drawn for a "
+        L"while, then the largest.",
+        SS_LEFT, IdGraphicsNote, LabelLeft, GraphicsNoteTop, ExtrasList.right - LabelLeft,
+        5 * InfoHeight));
+    KeepTabOrder(graphics_order);
 
     const HWND controller_page = dialog.pages[ControllerPage];
     const auto add = [&](const wchar_t* type, const wchar_t* text, DWORD style, int id,
@@ -1653,6 +1828,7 @@ void Build(HWND window, Dialog& dialog) {
     const u32 audio_backend = AudioDevices::Backend();
     ShowAudioBackend(dialog, audio_backend, AudioDevices::Get(audio_backend));
     ShowVolume(dialog, EmulatorSettings.GetVolumeSlider());
+    ShowGraphics(dialog, dialog.values);
     ShowController(dialog);
     ShowOnline(dialog);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
@@ -1660,6 +1836,11 @@ void Build(HWND window, Dialog& dialog) {
 }
 
 void Command(HWND window, Dialog& dialog, int id, int code) {
+    if (code == CBN_SELCHANGE && (id == IdAspect || id == IdRenderSize ||
+                                  std::ranges::contains(GraphicsRows, id, &GraphicsRow::combo))) {
+        ShowPreset(dialog);
+        return;
+    }
     switch (id) {
     case IdFullscreen:
     case IdExclusive:
@@ -1699,12 +1880,18 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             }
         }
         break;
+    case IdPreset:
+        if (code == CBN_SELCHANGE) {
+            ApplyPreset(dialog, Selected(Item(dialog, IdPreset)));
+        }
+        break;
     case IdDefaults:
         if (code == BN_CLICKED) {
             Show(dialog, Settings::Display{});
             ShowGame(dialog, Settings::Game{});
             ShowAudioBackend(dialog, AudioSettings{}.audio_backend.value, {});
             ShowVolume(dialog, GeneralSettings{}.volume_slider.value);
+            ShowGraphics(dialog, Settings::Values{});
             for (const Toggle& toggle : Toggles) {
                 Check(dialog, toggle.id, toggle.fallback);
             }
@@ -1748,8 +1935,8 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         }
         break;
     case IDOK: {
+        dialog.values = ReadGraphics(dialog);
         dialog.values.display = Read(dialog);
-        dialog.values.game = ReadGame(dialog);
         Settings::Set(dialog.values);
         // The game starts in the language the launcher shows; SaveController saves it, the
         // audio backend and devices and the volume.

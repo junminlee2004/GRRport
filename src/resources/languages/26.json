@@ -171,6 +171,22 @@
     "D-pad left": "Buton direcțional stânga",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Jocul nu și-a putut porni grafica. Actualizați driverul plăcii video. Jurnalul arată ce lipsește.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport nu poate afișa această versiune a jocului. Jurnalul arată codul diferit.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Placa video nu mai răspunde, așa că jocul trebuie închis. Progresul de la ultima salvare se pierde."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Placa video nu mai răspunde, așa că jocul trebuie închis. Progresul de la ultima salvare se pierde.",
+    "Graphics": "Grafică",
+    "On": "Activat",
+    "PS4 Original": "Original PS4",
+    "Medium": "Mediu",
+    "Low": "Scăzut",
+    "Lowest": "Minim",
+    "Custom": "Personalizat",
+    "Preset": "Presetare",
+    "Shadows": "Umbre",
+    "Ambient Occlusion": "Ocluzie ambientală",
+    "Depth of Field": "Profunzime de câmp",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Anti-aliasing",
+    "Texture Streaming": "Streaming de texturi",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck setează și Raport de aspect la 16:10, Rezoluție de redare la 720p (1280 x 800) și VSync la Dezactivat în fila Afișaj, și activează Schimbă girație/ruliu giroscop și Inversează girația giroscopului în fila Controler. Schimbarea unei opțiuni face presetarea Personalizat. Cu Streaming de texturi sub memoria GPU-ului, texturile păstrează mai puține niveluri mip: întâi cele nedesenate de ceva timp, apoi cele mai mari."
   }
 }

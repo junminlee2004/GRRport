@@ -202,6 +202,22 @@
     "No": "No",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "El juego no pudo iniciar los gráficos. Actualiza el controlador gráfico. El registro indica qué falta.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport no puede mostrar esta versión del juego. El registro indica el código que difiere.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "La tarjeta gráfica ha dejado de responder, así que el juego debe cerrarse. Se pierde el progreso desde el último guardado."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "La tarjeta gráfica ha dejado de responder, así que el juego debe cerrarse. Se pierde el progreso desde el último guardado.",
+    "Graphics": "Gráficos",
+    "On": "Activado",
+    "PS4 Original": "Original de PS4",
+    "Medium": "Medio",
+    "Low": "Bajo",
+    "Lowest": "Mínimo",
+    "Custom": "Personalizado",
+    "Preset": "Preajuste",
+    "Shadows": "Sombras",
+    "Ambient Occlusion": "Oclusión ambiental",
+    "Depth of Field": "Profundidad de campo",
+    "Bloom": "Resplandor",
+    "Anti-Aliasing": "Antialiasing",
+    "Texture Streaming": "Streaming de texturas",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck también pone Relación de aspecto en 16:10, Resolución de renderizado en 720p (1280 x 800) y Sincronización vertical en Desactivado en la pestaña Pantalla, y activa Intercambiar guiñada/alabeo e Invertir guiñada del giroscopio en la pestaña Mando. Al cambiar una opción, el preajuste pasa a Personalizado. Con Streaming de texturas por debajo de la memoria de la GPU, las texturas conservan menos niveles de mip: primero las que llevan un tiempo sin dibujarse y después las más grandes."
   }
 }

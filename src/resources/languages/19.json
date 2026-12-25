@@ -171,6 +171,22 @@
     "D-pad left": "Yön tuşu sol",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Oyun grafiklerini başlatamadı. Grafik sürücünüzü güncelleyin. Eksik olan günlükte belirtilir.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport oyunun bu sürümünü görüntüleyemiyor. Farklı olan kod günlükte belirtilir.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Ekran kartı yanıt vermeyi durdurdu, bu yüzden oyunun kapanması gerekiyor. Son kayıttan sonraki ilerleme kaybolur."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Ekran kartı yanıt vermeyi durdurdu, bu yüzden oyunun kapanması gerekiyor. Son kayıttan sonraki ilerleme kaybolur.",
+    "Graphics": "Grafik",
+    "On": "Açık",
+    "PS4 Original": "PS4 Orijinali",
+    "Medium": "Orta",
+    "Low": "Düşük",
+    "Lowest": "En Düşük",
+    "Custom": "Özel",
+    "Preset": "Ön Ayar",
+    "Shadows": "Gölgeler",
+    "Ambient Occlusion": "Ortam Perdeleme",
+    "Depth of Field": "Alan Derinliği",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Kenar Yumuşatma",
+    "Texture Streaming": "Doku Akışı",
+    "Auto": "Oto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck ayrıca Ekran sekmesinde En Boy Oranı değerini 16:10, İşleme Çözünürlüğü değerini 720p (1280 x 800) ve VSync değerini Kapalı yapar, Kumanda sekmesinde de Jiro Sapma/Yatış Takası ile Jiro Sapmayı Ters Çevir seçeneklerini açar. Bir seçimi değiştirmek ön ayarı Özel yapar. Doku Akışı GPU belleğinin altındayken dokular daha az mip düzeyi tutar: önce bir süredir çizilmeyenler, sonra en büyükler."
   }
 }

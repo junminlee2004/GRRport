@@ -202,6 +202,22 @@
     "No": "아니요",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "게임의 그래픽을 시작할 수 없습니다. 그래픽 드라이버를 업데이트하세요. 부족한 항목은 로그에 나와 있습니다.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport는 이 버전의 게임을 표시할 수 없습니다. 다른 코드는 로그에 나와 있습니다.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "그래픽 카드가 응답하지 않아 게임을 종료해야 합니다. 마지막 저장 이후의 진행 상황은 사라집니다."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "그래픽 카드가 응답하지 않아 게임을 종료해야 합니다. 마지막 저장 이후의 진행 상황은 사라집니다.",
+    "Graphics": "그래픽",
+    "On": "켬",
+    "PS4 Original": "PS4 원본",
+    "Medium": "중간",
+    "Low": "낮음",
+    "Lowest": "최저",
+    "Custom": "사용자 지정",
+    "Preset": "프리셋",
+    "Shadows": "그림자",
+    "Ambient Occlusion": "앰비언트 오클루전",
+    "Depth of Field": "피사계 심도",
+    "Bloom": "블룸",
+    "Anti-Aliasing": "안티앨리어싱",
+    "Texture Streaming": "텍스처 스트리밍",
+    "Auto": "자동",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "'Steam Deck' 프리셋은 '디스플레이' 탭의 '화면 비율'을 16:10, '렌더링 해상도'를 720p (1280 x 800), '수직 동기화'를 '끔'으로 설정하고, '컨트롤러' 탭의 '자이로 요/롤 서로 바꾸기(휴대용 기기)'와 '자이로 요 반전'도 켭니다. 항목을 변경하면 프리셋이 '사용자 지정'으로 바뀝니다. '텍스처 스트리밍'이 GPU 메모리보다 작으면 텍스처의 밉 레벨이 줄어듭니다. 한동안 그려지지 않은 텍스처부터, 그다음에는 가장 큰 텍스처부터 줄입니다."
   }
 }

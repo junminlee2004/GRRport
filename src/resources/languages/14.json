@@ -171,6 +171,22 @@
     "D-pad left": "Retningsknap venstre",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Spillet kunne ikke starte sin grafik. Opdater grafikdriveren. Loggen angiver, hvad der mangler.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport kan ikke vise denne version af spillet. Loggen angiver den kode, der afviger.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Grafikkortet svarer ikke længere, så spillet skal lukkes. Fremskridt siden sidste lagring går tabt."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Grafikkortet svarer ikke længere, så spillet skal lukkes. Fremskridt siden sidste lagring går tabt.",
+    "Graphics": "Grafik",
+    "On": "Til",
+    "PS4 Original": "PS4-original",
+    "Medium": "Mellem",
+    "Low": "Lav",
+    "Lowest": "Lavest",
+    "Custom": "Brugerdefineret",
+    "Preset": "Forudindstilling",
+    "Shadows": "Skygger",
+    "Ambient Occlusion": "Ambient occlusion",
+    "Depth of Field": "Dybdeskarphed",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Anti-aliasing",
+    "Texture Streaming": "Teksturstreaming",
+    "Auto": "Auto",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck sætter også Billedformat til 16:10, Gengivelsesopløsning til 720p (1280 x 800) og VSync til Fra på fanen Skærm, og aktiverer ”Byt gyroens krøjning/rulning” og ”Invertér gyroens krøjning” på fanen Controller. Hvis du ændrer et valg, bliver forudindstillingen Brugerdefineret. Når Teksturstreaming er lavere end GPU'ens hukommelse, beholder teksturerne færre mip-niveauer: først dem, der ikke er tegnet i et stykke tid, derefter de største."
   }
 }

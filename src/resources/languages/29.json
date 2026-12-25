@@ -171,6 +171,22 @@
     "D-pad left": "Tombol arah kiri",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Game tidak dapat memulai grafisnya. Perbarui driver grafis Anda. Log menyebutkan apa yang kurang.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport tidak dapat menampilkan versi game ini. Log menyebutkan kode yang berbeda.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Kartu grafis berhenti merespons, jadi game harus ditutup. Kemajuan sejak penyimpanan terakhir akan hilang."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Kartu grafis berhenti merespons, jadi game harus ditutup. Kemajuan sejak penyimpanan terakhir akan hilang.",
+    "Graphics": "Grafis",
+    "On": "Nyala",
+    "PS4 Original": "Asli PS4",
+    "Medium": "Sedang",
+    "Low": "Rendah",
+    "Lowest": "Terendah",
+    "Custom": "Kustom",
+    "Preset": "Preset",
+    "Shadows": "Bayangan",
+    "Ambient Occlusion": "Ambient Occlusion",
+    "Depth of Field": "Kedalaman Bidang",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Anti-Aliasing",
+    "Texture Streaming": "Streaming Tekstur",
+    "Auto": "Otomatis",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck juga mengatur Rasio Aspek ke 16:10, Resolusi Render ke 720p (1280 x 800), dan VSync ke Mati di tab Tampilan, serta mengaktifkan Tukar Yaw/Roll Giro dan Balik Yaw Giro di tab Kontroler. Mengubah satu pilihan menjadikan preset Kustom. Dengan Streaming Tekstur di bawah memori GPU, tekstur menyimpan lebih sedikit level mip: pertama yang sudah lama tidak digambar, lalu yang terbesar."
   }
 }

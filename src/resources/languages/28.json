@@ -171,6 +171,22 @@
     "D-pad left": "Phím điều hướng trái",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Trò chơi không thể khởi động đồ họa. Hãy cập nhật trình điều khiển đồ họa. Nhật ký cho biết còn thiếu gì.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "GRRport không thể hiển thị phiên bản này của trò chơi. Nhật ký cho biết đoạn mã khác biệt.",
-    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Card đồ họa đã ngừng phản hồi nên trò chơi phải đóng. Tiến trình từ lần lưu cuối sẽ bị mất."
+    "The graphics card stopped responding, so the game has to close. Progress since the last save is lost.": "Card đồ họa đã ngừng phản hồi nên trò chơi phải đóng. Tiến trình từ lần lưu cuối sẽ bị mất.",
+    "Graphics": "Đồ họa",
+    "On": "Bật",
+    "PS4 Original": "Gốc PS4",
+    "Medium": "Trung bình",
+    "Low": "Thấp",
+    "Lowest": "Thấp nhất",
+    "Custom": "Tùy chỉnh",
+    "Preset": "Thiết lập sẵn",
+    "Shadows": "Đổ bóng",
+    "Ambient Occlusion": "Ambient Occlusion",
+    "Depth of Field": "Độ sâu trường ảnh",
+    "Bloom": "Bloom",
+    "Anti-Aliasing": "Khử răng cưa",
+    "Texture Streaming": "Truyền phát texture",
+    "Auto": "Tự động",
+    "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "Steam Deck cũng đặt Tỷ lệ khung hình thành 16:10, Độ phân giải kết xuất thành 720p (1280 x 800) và VSync thành Tắt trên tab Hiển thị, đồng thời bật Đổi Yaw/Roll con quay và Đảo Yaw con quay trên tab Tay cầm. Thay đổi một lựa chọn sẽ chuyển thiết lập sẵn thành Tùy chỉnh. Khi Truyền phát texture thấp hơn bộ nhớ GPU, texture giữ ít mức mip hơn: trước tiên là những texture lâu chưa được vẽ, sau đó là những texture lớn nhất."
   }
 }
