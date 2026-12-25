@@ -35,6 +35,7 @@
 #include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/grr/tilt.h"
 #include "video_core/grrport/grr/title_exit.h"
+#include "video_core/grrport/grr/vita_menus.h"
 #include "video_core/grrport/grrport.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/window.h"
@@ -239,8 +240,9 @@ void Install(VAddr module_base, std::string_view name) {
     if (Grr::Texts::Install(module_base, c, StubAreaSize)) {
         Grr::LoadingTip::Install(module_base, c, StubAreaSize);
         Grr::SettingsPage::Install(module_base, c, StubAreaSize);
-        // It asks for changes to a script, so it comes before the scripts.
+        // They ask for changes to scripts, so they come before the scripts.
         Grr::TitleExit::Install(module_base, c, StubAreaSize);
+        Grr::VitaMenus::Install(module_base, c, StubAreaSize);
         Grr::Scripts::Install(module_base, c, StubAreaSize);
     }
     Grr::FieldOfView::Install(module_base, c, StubAreaSize);

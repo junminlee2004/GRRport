@@ -38,6 +38,16 @@ const State& Now();
 /// Any thread: whether the game has updated the menu lately and it is not closing.
 bool MenuOpen();
 
+/// Where the left button holds a finger on the PS Vita menus, on the game's screen of 960 x 540.
+struct Finger {
+    bool down = false;
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+/// Game's thread, once a frame: down for a frame at least after each click.
+Finger TakeFinger();
+
 /// Main thread, for every event: where the mouse is, and whether the player uses it.
 void Watch(const SDL_Event& event);
 

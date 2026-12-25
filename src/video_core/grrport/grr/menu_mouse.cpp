@@ -26,6 +26,7 @@
 #include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/grr/texts.h"
+#include "video_core/grrport/grr/vita_menus.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/window.h"
 
@@ -40,6 +41,8 @@ constexpr Hooks::Entry UpdateMenu{0x6031e0, 6, Hooks::FramePrologue};
 // void FUN_012c7bb0(view): an update of a question, which reads the pad. The view shows while +0x19
 // is set, and +0x1fc is not 0 once it is answered.
 constexpr Hooks::Entry UpdateQuestion{0x12c7bb0, 6, Hooks::FramePrologue};
+// void FUN_012b16b0(view): the same for a question of the PS Vita menus.
+constexpr Hooks::Entry UpdateVitaQuestion{0x12b16b0, 6, Hooks::FramePrologue};
 constexpr u64 QuestionShows = 0x19;
 constexpr u64 QuestionAnswer = 0x1fc;
 // void FUN_0046b8e0(float x, float y, float* width, float* height, style, key): draws the text of a
@@ -159,6 +162,7 @@ std::atomic<bool> g_shown{false};
 std::atomic<bool> g_moved{false};
 std::atomic<bool> g_held{false};
 std::atomic<bool> g_pressed{false};
+std::atomic<bool> g_tapped{false};
 std::atomic<bool> g_back{false};
 std::atomic<float> g_wheel{0.0f};
 // The player used a pad last.
@@ -173,7 +177,7 @@ float Density(SDL_Window* window) {
 }
 
 void Forget() {
-    g_moved = g_held = g_pressed = g_back = false;
+    g_moved = g_held = g_pressed = g_tapped = g_back = false;
     g_wheel = 0.0f;
 }
 
@@ -656,9 +660,9 @@ bool Asking() {
     return Milliseconds() - g_asked < Fresh;
 }
 
-void PS4_SYSV_ABI BeforeQuestion(u32, const Hooks::Registers* registers, u64) {
+void PS4_SYSV_ABI BeforeQuestion(u32 vita, const Hooks::Registers* registers, u64) {
     const u64 view = registers->rdi;
-    if (!MenuOpen() || Load<u8>(view + QuestionShows) == 0 ||
+    if (!MenuOpen() || (vita != 0 && !VitaMenus::Open()) || Load<u8>(view + QuestionShows) == 0 ||
         Load<s32>(view + QuestionAnswer) != 0) {
         return;
     }
@@ -671,7 +675,12 @@ void PS4_SYSV_ABI BeforeQuestion(u32, const Hooks::Registers* registers, u64) {
     u32 buttons = g_back.exchange(false) ? Bit(CancelButton) : 0;
     if (g_pressed.exchange(false)) {
         const auto [x, y] = Screen::FromWindow(g_x, g_y);
-        if (y >= 457.0f && y < 515.0f) {
+        if (vita != 0) {
+            // shortcut: the lower corners stand for the bubbles there, whose places are not known.
+            if (y >= 270.0f && std::abs(x - 480.0f) >= 40.0f) {
+                buttons = Bit(x < 480.0f ? CancelButton : ConfirmButton);
+            }
+        } else if (y >= 457.0f && y < 515.0f) {
             if (x >= 27.0f && x < 320.0f) {
                 buttons = Bit(CancelButton);
             } else if (x >= 637.0f && x < 935.0f) {
@@ -803,7 +812,12 @@ const State& Now() {
 }
 
 bool MenuOpen() {
-    return Milliseconds() - g_updated.load(std::memory_order_relaxed) < Gone;
+    return Milliseconds() - g_updated.load(std::memory_order_relaxed) < Gone || VitaMenus::Open();
+}
+
+Finger TakeFinger() {
+    const auto [x, y] = Screen::FromWindow(g_x, g_y);
+    return {.down = g_tapped.exchange(false) || g_held, .x = x, .y = y};
 }
 
 void Watch(const SDL_Event& event) {
@@ -866,6 +880,7 @@ bool Take(const SDL_Event& event) {
     } else if (event.button.button == SDL_BUTTON_LEFT) {
         g_held = true;
         g_pressed = true;
+        g_tapped = true;
     } else if (event.button.button == SDL_BUTTON_RIGHT) {
         g_back = true;
     }
@@ -902,7 +917,11 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     if (!ok(Hooks::ObserveEntry(module_base, DrawLabel, c, capacity, &OnLabel, 0)) ||
         !ok(Hooks::ObserveReturn(module_base, UpdateQuestion, c, capacity, &AfterQuestion, 0)) ||
-        !ok(Hooks::ObserveEntry(module_base, UpdateQuestion, c, capacity, &BeforeQuestion, 0))) {
+        !ok(Hooks::ObserveEntry(module_base, UpdateQuestion, c, capacity, &BeforeQuestion, 0)) ||
+        !ok(Hooks::ObserveReturn(module_base, UpdateVitaQuestion, c, capacity, &AfterQuestion,
+                                 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, UpdateVitaQuestion, c, capacity, &BeforeQuestion,
+                                1))) {
         LOG_ERROR(Input, "GRRport: the pause menu's texts are not the expected code");
     }
 }

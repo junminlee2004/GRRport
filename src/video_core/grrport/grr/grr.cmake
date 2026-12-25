@@ -69,7 +69,9 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/title_comic.cpp
     ${CMAKE_CURRENT_LIST_DIR}/title_comic.h
     ${CMAKE_CURRENT_LIST_DIR}/title_exit.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/title_exit.h)
+    ${CMAKE_CURRENT_LIST_DIR}/title_exit.h
+    ${CMAKE_CURRENT_LIST_DIR}/vita_menus.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/vita_menus.h)
 
 set(GRR_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(GRR_SHADER_DIR ${GRRPORT_SHADER_INCLUDE}/video_core/grrport/grr/shaders)
