@@ -13,10 +13,7 @@ class SymbolsResolver;
 
 namespace Libraries::LibcInternal {
 
-s32 PS4_SYSV_ABI internal__Mtxinit(Libraries::Kernel::PthreadMutexT* mtx, const char* name);
 s32 PS4_SYSV_ABI internal__Mtxlock(Libraries::Kernel::PthreadMutexT* mtx);
 s32 PS4_SYSV_ABI internal__Mtxunlock(Libraries::Kernel::PthreadMutexT* mtx);
-s32 PS4_SYSV_ABI internal__Mtxdst(Libraries::Kernel::PthreadMutexT* mtx);
 
-void RegisterlibSceLibcInternalThreads(Core::Loader::SymbolsResolver* sym);
 } // namespace Libraries::LibcInternal

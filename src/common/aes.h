@@ -257,15 +257,6 @@ inline void xor_data(unsigned char data[kStateSize], const unsigned char v[kStat
 }
 
 /** increment counter (128-bit int) by 1 */
-inline void incr_counter(unsigned char counter[kStateSize]) {
-    unsigned n = kStateSize, c = 1;
-    do {
-        --n;
-        c += counter[n];
-        counter[n] = c;
-        c >>= 8;
-    } while (n);
-}
 
 inline void encrypt_state(const RoundKeys& rkeys, const unsigned char data[16],
                           unsigned char encrypted[16]) {
@@ -309,13 +300,6 @@ inline void decrypt_state(const RoundKeys& rkeys, const unsigned char data[16],
     copy_state_to_bytes(s, decrypted);
 }
 
-template <int KeyLen>
-std::vector<unsigned char> key_from_string(const char (*key_str)[KeyLen]) {
-    std::vector<unsigned char> key(KeyLen - 1);
-    memcpy(&key[0], *key_str, KeyLen - 1);
-    return key;
-}
-
 inline bool is_valid_key_size(const std::size_t key_size) {
     if (key_size != 16 && key_size != 24 && key_size != 32) {
         return false;
@@ -326,16 +310,12 @@ inline bool is_valid_key_size(const std::size_t key_size) {
 
 namespace gcm {
 
-const int kBlockBitSize = 128;
-const int kBlockByteSize = kBlockBitSize / 8;
-
 /**
  * @private
  * GCM operation unit as bit.
  * This library handles 128 bit little endian bit array.
  * e.g. 0^127 || 1 == "000...0001" (bit string) == 1
  */
-typedef std::bitset<kBlockBitSize> bitset128;
 
 /**
  * @private
@@ -378,16 +358,6 @@ public:
 
     inline const unsigned char* data() const {
         return v_;
-    }
-
-    inline std::bitset<128> to_bits() const {
-        std::bitset<128> bits;
-        for (int i = 0; i < 16; ++i) {
-            bits <<= 8;
-            bits |= v_[i];
-        }
-
-        return bits;
     }
 
     inline Block operator^(const Block& b) const {
@@ -438,131 +408,20 @@ std::bitset<N1 + N2> operator||(const std::bitset<N1>& v1, const std::bitset<N2>
     return ret;
 }
 
-template <std::size_t S, std::size_t N>
-std::bitset<S> lsb(const std::bitset<N>& X) {
-    std::bitset<S> r;
-    for (std::size_t i = 0; i < S; ++i) {
-        r[i] = X[i];
-    }
-    return r;
-}
-
-template <std::size_t S, std::size_t N>
-std::bitset<S> msb(const std::bitset<N>& X) {
-    std::bitset<S> r;
-    for (std::size_t i = 0; i < S; ++i) {
-        r[S - 1 - i] = X[X.size() - 1 - i];
-    }
-    return r;
-}
-
-template <std::size_t N>
-std::bitset<N> inc32(const std::bitset<N> X) {
-    const std::size_t S = 32;
-
-    const auto a = msb<N - S>(X);
-    const std::bitset<S> b(
-        (lsb<S>(X).to_ulong() + 1)); // % (2^32);
-                                     // lsb<32> is low 32-bit value
-                                     // Spec.'s "mod 2^S" is not necessary when S is 32 (inc32).
-                                     // ...and 2^32 is over 32-bit integer.
-
-    return a || b;
-}
-
 #ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wself-assign"
 #endif // __clang__
 
 /** Algorithm 1 @private */
-inline Block mul_blocks(const Block X, const Block Y) {
-    const bitset128 R = (std::bitset<8>("11100001") || std::bitset<120>());
-
-    bitset128 X_bits = X.to_bits();
-    bitset128 Z;
-    bitset128 V = Y.to_bits();
-    for (int i = 127; i >= 0; --i) {
-        // Z
-        if (X_bits[i] == false) {
-            Z = Z;
-        } else {
-            Z = Z ^ V;
-        }
-
-        // V
-        if (V[0] == false) {
-            V = V >> 1;
-        } else {
-            V = (V >> 1) ^ R;
-        }
-    }
-
-    return Z;
-}
 
 #ifdef __clang__
 #pragma clang diagnostic pop
 #endif // __clang__
 
 /** Algorithm 2 @private */
-inline Block ghash(const Block& H, const std::vector<unsigned char>& X) {
-    const std::size_t m = X.size() / kBlockByteSize;
-    Block Ym;
-    for (std::size_t i = 0; i < m; ++i) {
-        const Block Xi(&X[i * kBlockByteSize], kBlockByteSize);
-        Ym = mul_blocks((Ym ^ Xi), H);
-    }
-
-    return Ym;
-}
-
-template <std::size_t N>
-std::bitset<N> make_bitset(const unsigned char* bytes, const std::size_t bytes_size) {
-    std::bitset<N> bits;
-    for (auto i = 0u; i < bytes_size; ++i) {
-        bits <<= 8;
-        bits |= bytes[i];
-    }
-    return bits;
-}
 
 /** Algorithm 3 @private */
-inline std::vector<unsigned char> gctr(const detail::RoundKeys& rkeys, const Block& ICB,
-                                       const unsigned char* X, const std::size_t X_size) {
-    if (!X || X_size == 0) {
-        return std::vector<unsigned char>();
-    } else {
-        const unsigned long n = ceil(X_size * 8.0 / kBlockBitSize);
-        std::vector<unsigned char> Y(X_size);
-
-        Block CB;
-        for (std::size_t i = 0; i < n; ++i) {
-            // CB
-            if (i == 0) { // first
-                CB = ICB;
-            } else {
-                CB = inc32(CB.to_bits());
-            }
-
-            // CIPH
-            Block eCB;
-            encrypt_state(rkeys, CB.data(), eCB.data());
-
-            // Y
-            int op_size = 0;
-            if (i < n - 1) {
-                op_size = kBlockByteSize;
-            } else { // last
-                op_size = (X_size % kBlockByteSize) ? (X_size % kBlockByteSize) : kBlockByteSize;
-            }
-            const Block Yi = Block(X + i * kBlockBitSize / 8, op_size) ^ eCB;
-            memcpy(&Y[i * kBlockByteSize], Yi.data(), op_size);
-        }
-
-        return Y;
-    }
-}
 
 inline void push_back(std::vector<unsigned char>& bytes, const unsigned char* data,
                       const std::size_t data_size) {
@@ -576,78 +435,7 @@ inline void push_back(std::vector<unsigned char>& bytes, const std::bitset<64>& 
     }
 }
 
-inline void push_back_zero_bits(std::vector<unsigned char>& bytes,
-                                const std::size_t zero_bits_size) {
-    const std::vector<unsigned char> zero_bytes(zero_bits_size / 8);
-    bytes.insert(bytes.end(), zero_bytes.begin(), zero_bytes.end());
-}
-
-inline Block calc_H(const RoundKeys& rkeys) {
-    std::vector<unsigned char> H_raw(gcm::kBlockByteSize);
-    encrypt_state(rkeys, &H_raw[0], &H_raw[0]);
-    return gcm::Block(H_raw);
-}
-
-inline Block calc_J0(const Block& H, const unsigned char* iv, const std::size_t iv_size) {
-    if (iv_size == 12) {
-        const std::bitset<96> iv_bits = gcm::make_bitset<96>(iv, iv_size);
-        return iv_bits || std::bitset<31>() || std::bitset<1>(1);
-    } else {
-        const auto len_iv = iv_size * 8;
-        const auto s = 128 * gcm::ceil(len_iv / 128.0) - len_iv;
-        std::vector<unsigned char> ghash_in;
-        gcm::push_back(ghash_in, iv, iv_size);
-        gcm::push_back_zero_bits(ghash_in, s + 64);
-        gcm::push_back(ghash_in, std::bitset<64>(len_iv));
-
-        return gcm::ghash(H, ghash_in);
-    }
-}
-
-inline void calc_gcm_tag(const unsigned char* data, const std::size_t data_size,
-                         const unsigned char* aadata, const std::size_t aadata_size,
-                         const unsigned char* key, const std::size_t key_size,
-                         const unsigned char* iv, const std::size_t iv_size, unsigned char* tag,
-                         const std::size_t tag_size) {
-    const detail::RoundKeys rkeys = detail::expand_key(key, static_cast<int>(key_size));
-    const gcm::Block H = gcm::calc_H(rkeys);
-    const gcm::Block J0 = gcm::calc_J0(H, iv, iv_size);
-
-    const auto lenC = data_size * 8;
-    const auto lenA = aadata_size * 8;
-    const std::size_t u = 128 * gcm::ceil(lenC / 128.0) - lenC;
-    const std::size_t v = 128 * gcm::ceil(lenA / 128.0) - lenA;
-
-    std::vector<unsigned char> ghash_in;
-    ghash_in.reserve((aadata_size + v / 8) + (data_size + u / 8) + 8 + 8);
-    gcm::push_back(ghash_in, aadata, aadata_size);
-    gcm::push_back_zero_bits(ghash_in, v);
-    gcm::push_back(ghash_in, data, data_size);
-    gcm::push_back_zero_bits(ghash_in, u);
-    gcm::push_back(ghash_in, std::bitset<64>(lenA));
-    gcm::push_back(ghash_in, std::bitset<64>(lenC));
-    const gcm::Block S = gcm::ghash(H, ghash_in);
-    const std::vector<unsigned char> T = gcm::gctr(rkeys, J0, S.data(), gcm::kBlockByteSize);
-
-    // return
-    memcpy(tag, &T[0], (std::min)(tag_size, static_cast<std::size_t>(16)));
-}
-
 /** Algorithm 4 and 5 @private */
-inline void crypt_gcm(const unsigned char* data, const std::size_t data_size,
-                      const unsigned char* key, const std::size_t key_size, const unsigned char* iv,
-                      const std::size_t iv_size, unsigned char* crypted) {
-    const detail::RoundKeys rkeys = detail::expand_key(key, static_cast<int>(key_size));
-    const gcm::Block H = gcm::calc_H(rkeys);
-    const gcm::Block J0 = gcm::calc_J0(H, iv, iv_size);
-
-    const std::vector<unsigned char> C =
-        gcm::gctr(rkeys, gcm::inc32(J0.to_bits()), data, data_size);
-
-    if (crypted) {
-        memcpy(crypted, &C[0], data_size);
-    }
-}
 
 } // namespace gcm
 
@@ -658,19 +446,10 @@ inline void crypt_gcm(const unsigned char* data, const std::size_t data_size,
  * @{ */
 
 /** Create 128-bit key from string. */
-inline std::vector<unsigned char> key_from_string(const char (*key_str)[17]) {
-    return detail::key_from_string<17>(key_str);
-}
 
 /** Create 192-bit key from string. */
-inline std::vector<unsigned char> key_from_string(const char (*key_str)[25]) {
-    return detail::key_from_string<25>(key_str);
-}
 
 /** Create 256-bit key from string. */
-inline std::vector<unsigned char> key_from_string(const char (*key_str)[33]) {
-    return detail::key_from_string<33>(key_str);
-}
 
 /** Calculates encrypted data size when padding is enabled. */
 inline unsigned long get_padded_encrypted_size(const unsigned long data_size) {
@@ -761,25 +540,6 @@ inline bool check_padding(const unsigned long padding, const unsigned char data[
     return true;
 }
 
-inline Error check_gcm_cond(const std::size_t key_size, const std::size_t iv_size,
-                            const std::size_t tag_size) {
-    // check key size
-    if (!detail::is_valid_key_size(key_size)) {
-        return kErrorInvalidKeySize;
-    }
-
-    if (iv_size < 1) {
-        return kErrorInvalidIvSize;
-    }
-
-    // check tag size
-    if ((tag_size < 12 || 16 < tag_size) && (tag_size != 8) && (tag_size != 4)) {
-        return kErrorInvalidTagSize;
-    }
-
-    return kErrorOk;
-}
-
 } // namespace detail
 
 /** @defgroup ECB ECB
@@ -801,36 +561,6 @@ inline Error check_gcm_cond(const std::size_t key_size, const std::size_t iv_siz
  *  So the data is multiple of 16, encrypted data size needs additonal 16 bytes.
  * @since 1.0.0
  */
-inline Error encrypt_ecb(const unsigned char* data, const unsigned long data_size,
-                         const unsigned char* key, const unsigned long key_size,
-                         unsigned char* encrypted, const unsigned long encrypted_size,
-                         const bool pads) {
-    const Error e = detail::check_encrypt_cond(data_size, key_size, encrypted_size, pads);
-    if (e != kErrorOk) {
-        return e;
-    }
-
-    const detail::RoundKeys rkeys = detail::expand_key(key, static_cast<int>(key_size));
-
-    const unsigned long bc = data_size / detail::kStateSize;
-    for (unsigned long i = 0; i < bc; ++i) {
-        detail::encrypt_state(rkeys, data + (i * detail::kStateSize),
-                              encrypted + (i * detail::kStateSize));
-    }
-
-    if (pads) {
-        const int rem = data_size % detail::kStateSize;
-        const char pad_v = detail::kStateSize - rem;
-
-        std::vector<unsigned char> ib(detail::kStateSize, pad_v), ob(detail::kStateSize);
-        memcpy(&ib[0], data + data_size - rem, rem);
-
-        detail::encrypt_state(rkeys, &ib[0], &ob[0]);
-        memcpy(encrypted + (data_size - rem), &ob[0], detail::kStateSize);
-    }
-
-    return kErrorOk;
-}
 
 /**
  * Decrypts data with ECB mode.
@@ -845,43 +575,6 @@ inline Error encrypt_ecb(const unsigned char* data, const unsigned long data_siz
  *  and returns padded size using padded_size.
  * @since 1.0.0
  */
-inline Error decrypt_ecb(const unsigned char* data, const unsigned long data_size,
-                         const unsigned char* key, const unsigned long key_size,
-                         unsigned char* decrypted, const unsigned long decrypted_size,
-                         unsigned long* padded_size) {
-    const Error e = detail::check_decrypt_cond(data_size, key_size, decrypted_size, padded_size);
-    if (e != kErrorOk) {
-        return e;
-    }
-
-    const detail::RoundKeys rkeys = detail::expand_key(key, static_cast<int>(key_size));
-
-    const unsigned long bc = data_size / detail::kStateSize - 1;
-    for (unsigned long i = 0; i < bc; ++i) {
-        detail::decrypt_state(rkeys, data + (i * detail::kStateSize),
-                              decrypted + (i * detail::kStateSize));
-    }
-
-    unsigned char last[detail::kStateSize] = {};
-    detail::decrypt_state(rkeys, data + (bc * detail::kStateSize), last);
-
-    if (padded_size) {
-        *padded_size = last[detail::kStateSize - 1];
-        const unsigned long cs = detail::kStateSize - *padded_size;
-
-        if (!detail::check_padding(*padded_size, last)) {
-            return kErrorInvalidKey;
-        } else if (decrypted_size >= (bc * detail::kStateSize) + cs) {
-            memcpy(decrypted + (bc * detail::kStateSize), last, cs);
-        } else {
-            return kErrorInvalidBufferSize;
-        }
-    } else {
-        memcpy(decrypted + (bc * detail::kStateSize), last, sizeof(last));
-    }
-
-    return kErrorOk;
-}
 
 /** @} */
 
@@ -1043,22 +736,6 @@ inline Error decrypt_cbc(const unsigned char* data, const unsigned long data_siz
  * @returns kErrorInvalidIvSize
  * @returns kErrorInvalidTagSize
  */
-inline Error encrypt_gcm(unsigned char* data, const std::size_t data_size,
-                         const unsigned char* aadata, const std::size_t aadata_size,
-                         const unsigned char* key, const std::size_t key_size,
-                         const unsigned char* iv, const std::size_t iv_size, unsigned char* tag,
-                         const std::size_t tag_size) {
-    const Error err = detail::check_gcm_cond(key_size, iv_size, tag_size);
-    if (err != kErrorOk) {
-        return err;
-    }
-
-    detail::gcm::crypt_gcm(data, data_size, key, key_size, iv, iv_size, data);
-    detail::gcm::calc_gcm_tag(data, data_size, aadata, aadata_size, key, key_size, iv, iv_size, tag,
-                              tag_size);
-
-    return kErrorOk;
-}
 
 /**
  * Encrypts data with GCM mode and gets an authentication tag.
@@ -1077,12 +754,6 @@ inline Error encrypt_gcm(unsigned char* data, const std::size_t data_size,
  * @returns kErrorOk
  * @returns kErrorInvalidKeySize
  */
-inline Error encrypt_gcm(unsigned char* data, const std::size_t data_size,
-                         const unsigned char* aadata, const std::size_t aadata_size,
-                         const unsigned char* key, const std::size_t key_size,
-                         const unsigned char (*iv)[12], unsigned char (*tag)[16]) {
-    return encrypt_gcm(data, data_size, aadata, aadata_size, key, key_size, *iv, 12, *tag, 16);
-}
 
 /**
  * Decrypts data with GCM mode and checks an authentication tag.
@@ -1096,29 +767,6 @@ inline Error encrypt_gcm(unsigned char* data, const std::size_t data_size,
  * @returns kErrorInvalidTagSize
  * @returns kErrorInvalidTag
  */
-inline Error decrypt_gcm(unsigned char* data, const std::size_t data_size,
-                         const unsigned char* aadata, const std::size_t aadata_size,
-                         const unsigned char* key, const std::size_t key_size,
-                         const unsigned char* iv, const std::size_t iv_size,
-                         const unsigned char* tag, const std::size_t tag_size) {
-    const Error err = detail::check_gcm_cond(key_size, iv_size, tag_size);
-    if (err != kErrorOk) {
-        return err;
-    }
-
-    unsigned char* C = data;
-    const auto C_size = data_size;
-    unsigned char tagd[16] = {};
-    detail::gcm::calc_gcm_tag(C, C_size, aadata, aadata_size, key, key_size, iv, iv_size, tagd, 16);
-
-    if (memcmp(tag, tagd, tag_size) != 0) {
-        return kErrorInvalidTag;
-    } else {
-        detail::gcm::crypt_gcm(C, C_size, key, key_size, iv, iv_size, C);
-
-        return kErrorOk;
-    }
-}
 
 /**
  * Decrypts data with GCM mode and checks an authentication tag.
@@ -1138,12 +786,6 @@ inline Error decrypt_gcm(unsigned char* data, const std::size_t data_size,
  * @returns kErrorInvalidKeySize
  * @returns kErrorInvalidTag
  */
-inline Error decrypt_gcm(unsigned char* data, const std::size_t data_size,
-                         const unsigned char* aadata, const std::size_t aadata_size,
-                         const unsigned char* key, const std::size_t key_size,
-                         const unsigned char (*iv)[12], const unsigned char (*tag)[16]) {
-    return decrypt_gcm(data, data_size, aadata, aadata_size, key, key_size, *iv, 12, *tag, 16);
-}
 
 /** @} */
 
@@ -1166,29 +808,6 @@ inline Error decrypt_gcm(unsigned char* data, const std::size_t data_size,
  * @returns kErrorInvalidKeySize
  * @since 1.0.0
  */
-inline Error crypt_ctr(unsigned char* data, const std::size_t data_size, const unsigned char* key,
-                       const std::size_t key_size, const unsigned char (*nonce)[16]) {
-    if (!detail::is_valid_key_size(key_size))
-        return kErrorInvalidKeySize;
-    const detail::RoundKeys rkeys = detail::expand_key(key, static_cast<int>(key_size));
-
-    unsigned long pos = 0;
-    unsigned long blkpos = detail::kStateSize;
-    unsigned char blk[detail::kStateSize] = {};
-    unsigned char counter[detail::kStateSize] = {};
-    memcpy(counter, nonce, 16);
-
-    while (pos < data_size) {
-        if (blkpos == detail::kStateSize) {
-            detail::encrypt_state(rkeys, counter, blk);
-            detail::incr_counter(counter);
-            blkpos = 0;
-        }
-        data[pos++] ^= blk[blkpos++];
-    }
-
-    return kErrorOk;
-}
 
 /** @} */
 

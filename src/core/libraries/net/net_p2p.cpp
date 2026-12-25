@@ -192,32 +192,6 @@ int ChannelRecvFrom(size_t channel, void* buf, u32 len, u32* from_addr, u16* fro
 
 } // namespace
 
-void ConfigureP2P(u16 udp_port, u32 advertised_addr) {
-    auto& state = P2PStateInstance();
-    std::scoped_lock lock{state.mutex};
-    state.configured_port = udp_port;
-    state.advertised_addr = advertised_addr;
-    const u32 ip = sceNetNtohl(advertised_addr);
-    LOG_INFO(Lib_Net, "P2P configured: UDP port {}, advertised address {}.{}.{}.{}", udp_port,
-             ip >> 24, (ip >> 16) & 0xff, (ip >> 8) & 0xff, ip & 0xff);
-}
-
-u16 StartP2P(u16 udp_port) {
-    StopP2P();
-    auto& state = P2PStateInstance();
-    u16 started = 0;
-    {
-        std::scoped_lock lock{state.mutex};
-        started = StartLocked(state, udp_port, false);
-        state.retry_after = {};
-    }
-    const auto hooks = GetSystemHooks();
-    if (started != 0 && hooks.p2p_started) {
-        hooks.p2p_started(started);
-    }
-    return started;
-}
-
 void StopP2P() {
     auto& state = P2PStateInstance();
     u16 stopped = 0;
@@ -237,12 +211,6 @@ void StopP2P() {
     if (stopped != 0 && hooks.p2p_stopped) {
         hooks.p2p_stopped(stopped);
     }
-}
-
-std::shared_ptr<P2P::Keyring> GetP2PKeyring() {
-    auto& state = P2PStateInstance();
-    std::scoped_lock lock{state.mutex};
-    return state.keyring;
 }
 
 bool EnsureP2PTransport() {
@@ -301,14 +269,6 @@ int P2PControlSendTo(const void* data, u32 len, u32 dest_addr, u16 dest_port) {
 
 int P2PControlRecvFrom(void* buf, u32 len, u32* from_addr, u16* from_port) {
     return ChannelRecvFrom(Control, buf, len, from_addr, from_port);
-}
-
-int P2PMatching2SendTo(const void* data, u32 len, u32 dest_addr, u16 dest_port) {
-    return ChannelSendTo(data, len, dest_addr, dest_port);
-}
-
-int P2PMatching2RecvFrom(void* buf, u32 len, u32* from_addr, u16* from_port) {
-    return ChannelRecvFrom(Matching2, buf, len, from_addr, from_port);
 }
 
 } // namespace Libraries::Net

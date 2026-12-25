@@ -129,12 +129,6 @@ public:
         return m_cv.wait(lock, std::move(stop), std::move(pred));
     }
 
-    template <class Pred, class Rep, class Period>
-    bool WaitFor(std::chrono::duration<Rep, Period> timeout, Pred pred) {
-        std::unique_lock lock(m_mutex);
-        return m_cv.wait_for(lock, timeout, std::move(pred));
-    }
-
     void Notify() {
         std::unique_lock lock(m_mutex);
         m_cv.notify_all();

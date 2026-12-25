@@ -12,20 +12,15 @@
 #include "core/libraries/disc_map/disc_map.h"
 #include "core/libraries/font/font.h"
 #include "core/libraries/font/fontft.h"
-#include "core/libraries/jpeg/jpegenc.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/libc_internal/libc_internal.h"
-#include "core/libraries/libpng/pngdec.h"
-#include "core/libraries/libpng/pngenc.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/ngs2/ngs2.h"
 #include "core/libraries/rtc/rtc.h"
-#include "core/libraries/rudp/rudp.h"
 #include "core/libraries/sysmodule/sysmodule_error.h"
 #include "core/libraries/sysmodule/sysmodule_internal.h"
 #include "core/libraries/sysmodule/sysmodule_table.h"
-#include "core/libraries/system_gesture/system_gesture.h"
 #include "core/linker.h"
 
 namespace Libraries::SysModule {
@@ -49,36 +44,6 @@ s32 getModuleHandle(s32 id, s32* handle) {
         return ORBIS_OK;
     }
     return ORBIS_SYSMODULE_INVALID_ID;
-}
-
-bool shouldHideName(const char* module_name) {
-    for (u64 i = 0; i < g_num_modules; i++) {
-        OrbisSysmoduleModuleInternal mod = g_modules_array[i];
-        if ((mod.flags & OrbisSysmoduleModuleInternalFlags::IsGame) == 0) {
-            continue;
-        }
-        u64 name_length = std::strlen(mod.name);
-        char name_copy[0x100];
-        std::strncpy(name_copy, mod.name, sizeof(name_copy));
-        // Module table stores names without extensions, so check with .prx appended to the name.
-        std::strncpy(&name_copy[name_length], ".prx", 4);
-        s32 result = std::strncmp(module_name, name_copy, sizeof(name_copy));
-        if (result == 0) {
-            return true;
-        }
-
-        // libSceFios2 and libc are checked as both sprx or prx modules.
-        if (i == 3) {
-            result = std::strncmp(module_name, "libSceFios2.sprx", sizeof(name_copy));
-        } else if (i == 4) {
-            result = std::strncmp(module_name, "libc.sprx", sizeof(name_copy));
-        }
-
-        if (result == 0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 bool isDebugModule(s32 id) {
@@ -198,9 +163,9 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libSceAvPlayerStreaming.sprx", nullptr},
              {"libSceRtc.sprx", &Libraries::Rtc::RegisterLib},
              {"libSceJpegDec.sprx", nullptr},
-             {"libSceJpegEnc.sprx", &Libraries::JpegEnc::RegisterLib},
-             {"libScePngDec.sprx", &Libraries::PngDec::RegisterLib},
-             {"libScePngEnc.sprx", &Libraries::PngEnc::RegisterLib},
+             {"libSceJpegEnc.sprx", nullptr},
+             {"libScePngDec.sprx", nullptr},
+             {"libScePngEnc.sprx", nullptr},
              {"libSceJson.sprx", nullptr},
              {"libSceJson2.sprx", nullptr},
              {"libSceCesCs.sprx", nullptr},
@@ -219,13 +184,13 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
              {"libSceBeisobmf.sprx", nullptr},
              {"libSceBemp2sys.sprx", nullptr},
              {"libSceVideoNativeExtEssential.sprx", nullptr},
-             {"libSceRudp.sprx", &Libraries::Rudp::RegisterLib},
+             {"libSceRudp.sprx", nullptr},
              {"libSceWkFontConfig.sprx", nullptr},
              {"libScePsmKitSystem.sprx", nullptr},
              {"libSceDepth.sprx", nullptr},
              {"libScePadTracker.sprx", nullptr},
              {"libSceMoveTracker.sprx", nullptr},
-             {"libSceSystemGesture.sprx", &Libraries::SystemGesture::RegisterLib},
+             {"libSceSystemGesture.sprx", nullptr},
              {"libSceXml.sprx", nullptr}});
 
         // Iterate through the allowed array

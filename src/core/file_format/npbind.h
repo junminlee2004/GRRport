@@ -55,25 +55,9 @@ public:
     const NpBindHeader& Header() const {
         return m_header;
     }
-    const std::vector<NPBindBody>& Bodies() const {
-        return m_bodies;
-    }
-    const u8* Digest() const {
-        return m_digest;
-    }
 
     // Get npcommid data
     std::vector<std::string> GetNpCommIds() const;
-
-    // Get specific body
-    const NPBindBody& GetBody(size_t index) const {
-        return m_bodies.at(index);
-    }
-
-    // Get number of bodies
-    u64 BodyCount() const {
-        return m_bodies.size();
-    }
 
     // Check if file was loaded successfully
     bool IsValid() const {

@@ -16,11 +16,8 @@ using OrbisUserServiceUserId = s32;
 struct Param;
 
 CommonDialog::Error PS4_SYSV_ABI sceErrorDialogClose();
-CommonDialog::Status PS4_SYSV_ABI sceErrorDialogGetStatus();
 CommonDialog::Error PS4_SYSV_ABI sceErrorDialogInitialize();
 CommonDialog::Error PS4_SYSV_ABI sceErrorDialogOpen(const Param* param);
-int PS4_SYSV_ABI sceErrorDialogOpenDetail();
-int PS4_SYSV_ABI sceErrorDialogOpenWithReport();
 CommonDialog::Error PS4_SYSV_ABI sceErrorDialogTerminate();
 CommonDialog::Status PS4_SYSV_ABI sceErrorDialogUpdateStatus();
 

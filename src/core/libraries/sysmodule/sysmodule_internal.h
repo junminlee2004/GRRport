@@ -11,7 +11,6 @@ namespace Libraries::SysModule {
 extern bool g_need_scelibc, g_need_fios2;
 
 s32 getModuleHandle(s32 id, s32* handle);
-bool shouldHideName(const char* module_name);
 bool isDebugModule(s32 id);
 u32 validateModuleId(s32 id);
 s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out);

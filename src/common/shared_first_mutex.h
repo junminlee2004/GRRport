@@ -24,8 +24,7 @@ namespace Common {
  * would appear only off Linux.
  *
  * mtx and cv are the contended slow path only; an uncontended lock_shared is a
- * load plus a CAS, which matters because the GPU command thread takes this lock
- * thousands of times per frame.
+ * load plus a CAS.
  */
 class SharedFirstMutex {
 public:

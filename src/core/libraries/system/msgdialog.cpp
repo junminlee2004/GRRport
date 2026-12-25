@@ -43,11 +43,6 @@ Error PS4_SYSV_ABI sceMsgDialogGetResult(DialogResult* result) {
     return Error::OK;
 }
 
-Status PS4_SYSV_ABI sceMsgDialogGetStatus() {
-    LOG_TRACE(Lib_MsgDlg, "called status={}", magic_enum::enum_name(g_status));
-    return g_status;
-}
-
 Error PS4_SYSV_ABI sceMsgDialogInitialize() {
     LOG_DEBUG(Lib_MsgDlg, "called");
     if (!CommonDialog::g_isInitialized) {
@@ -84,53 +79,6 @@ Error PS4_SYSV_ABI sceMsgDialogOpen(const OrbisParam* param) {
     return Error::OK;
 }
 
-Error PS4_SYSV_ABI sceMsgDialogProgressBarInc(OrbisMsgDialogProgressBarTarget target, u32 delta) {
-    LOG_DEBUG(Lib_MsgDlg, "called");
-    if (g_status != Status::RUNNING) {
-        return Error::NOT_RUNNING;
-    }
-    if (g_state.GetMode() != MsgDialogMode::PROGRESS_BAR) {
-        return Error::NOT_SUPPORTED;
-    }
-    if (target != OrbisMsgDialogProgressBarTarget::DEFAULT) {
-        return Error::PARAM_INVALID;
-    }
-    g_state.GetState<MsgDialogState::ProgressState>().progress += delta;
-    return Error::OK;
-}
-
-Error PS4_SYSV_ABI sceMsgDialogProgressBarSetMsg(OrbisMsgDialogProgressBarTarget target,
-                                                 const char* msg) {
-    LOG_DEBUG(Lib_MsgDlg, "called");
-    if (g_status != Status::RUNNING) {
-        return Error::NOT_RUNNING;
-    }
-    if (g_state.GetMode() != MsgDialogMode::PROGRESS_BAR) {
-        return Error::NOT_SUPPORTED;
-    }
-    if (target != OrbisMsgDialogProgressBarTarget::DEFAULT) {
-        return Error::PARAM_INVALID;
-    }
-    g_state.GetState<MsgDialogState::ProgressState>().msg = msg;
-    return Error::OK;
-}
-
-Error PS4_SYSV_ABI sceMsgDialogProgressBarSetValue(OrbisMsgDialogProgressBarTarget target,
-                                                   u32 value) {
-    LOG_DEBUG(Lib_MsgDlg, "called");
-    if (g_status != Status::RUNNING) {
-        return Error::NOT_RUNNING;
-    }
-    if (g_state.GetMode() != MsgDialogMode::PROGRESS_BAR) {
-        return Error::NOT_SUPPORTED;
-    }
-    if (target != OrbisMsgDialogProgressBarTarget::DEFAULT) {
-        return Error::PARAM_INVALID;
-    }
-    g_state.GetState<MsgDialogState::ProgressState>().progress = value;
-    return Error::OK;
-}
-
 Error PS4_SYSV_ABI sceMsgDialogTerminate() {
     LOG_DEBUG(Lib_MsgDlg, "called");
     if (g_status == Status::RUNNING) {
@@ -150,17 +98,9 @@ Status PS4_SYSV_ABI sceMsgDialogUpdateStatus() {
 }
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("HTrcDKlFKuM", "libSceMsgDialog", 1, "libSceMsgDialog", sceMsgDialogClose);
     LIB_FUNCTION("Lr8ovHH9l6A", "libSceMsgDialog", 1, "libSceMsgDialog", sceMsgDialogGetResult);
-    LIB_FUNCTION("CWVW78Qc3fI", "libSceMsgDialog", 1, "libSceMsgDialog", sceMsgDialogGetStatus);
     LIB_FUNCTION("lDqxaY1UbEo", "libSceMsgDialog", 1, "libSceMsgDialog", sceMsgDialogInitialize);
     LIB_FUNCTION("b06Hh0DPEaE", "libSceMsgDialog", 1, "libSceMsgDialog", sceMsgDialogOpen);
-    LIB_FUNCTION("Gc5k1qcK4fs", "libSceMsgDialog", 1, "libSceMsgDialog",
-                 sceMsgDialogProgressBarInc);
-    LIB_FUNCTION("6H-71OdrpXM", "libSceMsgDialog", 1, "libSceMsgDialog",
-                 sceMsgDialogProgressBarSetMsg);
-    LIB_FUNCTION("wTpfglkmv34", "libSceMsgDialog", 1, "libSceMsgDialog",
-                 sceMsgDialogProgressBarSetValue);
     LIB_FUNCTION("ePw-kqZmelo", "libSceMsgDialog", 1, "libSceMsgDialog", sceMsgDialogTerminate);
     LIB_FUNCTION("6fIC3XKt2k0", "libSceMsgDialog", 1, "libSceMsgDialog", sceMsgDialogUpdateStatus);
 };

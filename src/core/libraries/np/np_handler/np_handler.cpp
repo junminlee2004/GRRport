@@ -448,19 +448,6 @@ void NpHandler::DisconnectUser(s32 user_id) {
     LOG_INFO(NpHandler, "user_id={} disconnected", user_id);
 }
 
-void NpHandler::OnUserLoggedIn(s32 user_id) {
-    if (ConnectUserById(user_id))
-        StartWorker();
-}
-
-void NpHandler::OnUserLoggedOut(s32 user_id) {
-    {
-        std::lock_guard lock(m_mutex_clients);
-        m_reconnect.erase(user_id); // do not auto-reconnect
-    }
-    DisconnectUser(user_id);
-}
-
 void NpHandler::WorkerThread() {
     constexpr auto INTERVAL = std::chrono::milliseconds(500);
 
@@ -539,14 +526,6 @@ bool NpHandler::IsPsnSignedIn(s32 user_id) const {
     return it != m_clients.end() && it->second->IsAuthenticated();
 }
 
-bool NpHandler::IsAnySignedIn() const {
-    std::lock_guard lock(m_mutex_clients);
-    for (auto& [_, client] : m_clients)
-        if (client->IsAuthenticated())
-            return true;
-    return false;
-}
-
 bool NpHandler::NeedsSignIn(s32 user_id) const {
     const User* const user = UserManagement.GetUserByID(user_id);
     if (user == nullptr || !user->shadnet_enabled || user->shadnet_npid.empty() ||
@@ -567,12 +546,6 @@ OrbisNpOnlineId NpHandler::GetOnlineId(s32 user_id) const {
     return GetNpId(user_id).handle;
 }
 
-std::string NpHandler::GetAvatarUrl(s32 user_id) const {
-    std::lock_guard lock(m_mutex_clients);
-    auto it = m_clients.find(user_id);
-    return it != m_clients.end() ? it->second->GetAvatarUrl() : std::string{};
-}
-
 OrbisNpAccountId NpHandler::GetAccountId(s32 user_id) const {
     std::lock_guard lock(m_mutex_clients);
     auto it = m_clients.find(user_id);
@@ -585,21 +558,6 @@ std::string NpHandler::GetBearerToken(s32 user_id) const {
     return it != m_clients.end() ? it->second->GetBearerToken() : std::string{};
 }
 
-u32 NpHandler::GetLocalIpAddr(s32 user_id) const {
-    std::lock_guard lock(m_mutex_clients);
-    auto it = m_clients.find(user_id);
-    return it != m_clients.end() ? it->second->GetAddrLocal() : 0;
-}
-
-s32 NpHandler::GetUserIdByAccountId(u64 account_id) const {
-    std::lock_guard lock(m_mutex_clients);
-    for (auto& [uid, client] : m_clients) {
-        if (static_cast<u64>(client->GetUserId()) == account_id)
-            return uid;
-    }
-    return -1;
-}
-
 s32 NpHandler::GetUserIdByOnlineId(const OrbisNpOnlineId& online_id) const {
     std::lock_guard lock(m_mutex_clients);
     for (auto& [uid, np_id] : m_np_ids) {
@@ -609,29 +567,12 @@ s32 NpHandler::GetUserIdByOnlineId(const OrbisNpOnlineId& online_id) const {
     return -1;
 }
 
-std::vector<s32> NpHandler::GetConnectedUsers() const {
-    std::vector<s32> out;
-    std::lock_guard lock(m_mutex_clients);
-    out.reserve(m_clients.size());
-    for (const auto& [uid, c] : m_clients) {
-        out.push_back(uid);
-    }
-    return out;
-}
-
 // state callbacks
 s32 NpHandler::RegisterStateCallback(StateCallback cb, void* userdata) {
     std::lock_guard lock(m_mutex_cbs);
     const s32 h = m_next_handle++;
     m_state_cbs.push_back({h, std::move(cb), userdata});
     return h;
-}
-
-void NpHandler::UnregisterStateCallback(s32 handle) {
-    std::lock_guard lock(m_mutex_cbs);
-    m_state_cbs.erase(std::remove_if(m_state_cbs.begin(), m_state_cbs.end(),
-                                     [handle](const CbEntry& e) { return e.handle == handle; }),
-                      m_state_cbs.end());
 }
 
 void NpHandler::FireStateCallback(s32 user_id, NpManager::OrbisNpState state) {

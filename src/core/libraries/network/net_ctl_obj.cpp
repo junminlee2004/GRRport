@@ -29,43 +29,4 @@ s32 NetCtlInternal::RegisterCallback(OrbisNetCtlCallback func, void* arg) {
     return next_id;
 }
 
-s32 NetCtlInternal::RegisterNpToolkitCallback(OrbisNetCtlCallbackForNpToolkit func, void* arg) {
-    std::scoped_lock lock{m_mutex};
-
-    // Find the next available slot
-    const auto it = std::ranges::find(nptool_callbacks, nullptr, &NetCtlCallbackForNpToolkit::func);
-    if (it == nptool_callbacks.end()) {
-        return ORBIS_NET_CTL_ERROR_CALLBACK_MAX;
-    }
-
-    const int next_id = std::distance(nptool_callbacks.begin(), it);
-    nptool_callbacks[next_id].func = func;
-    nptool_callbacks[next_id].arg = arg;
-    return next_id;
-}
-
-void NetCtlInternal::CheckCallback() {
-    std::scoped_lock lock{m_mutex};
-    const auto event = EmulatorSettings.IsConnectedToNetwork()
-                           ? ORBIS_NET_CTL_EVENT_TYPE_IPOBTAINED
-                           : ORBIS_NET_CTL_EVENT_TYPE_DISCONNECTED;
-    for (const auto [func, arg] : callbacks) {
-        if (func != nullptr) {
-            func(event, arg);
-        }
-    }
-}
-
-void NetCtlInternal::CheckNpToolkitCallback() {
-    std::scoped_lock lock{m_mutex};
-    const auto event = EmulatorSettings.IsConnectedToNetwork()
-                           ? ORBIS_NET_CTL_EVENT_TYPE_IPOBTAINED
-                           : ORBIS_NET_CTL_EVENT_TYPE_DISCONNECTED;
-    for (const auto [func, arg] : nptool_callbacks) {
-        if (func != nullptr) {
-            func(event, arg);
-        }
-    }
-}
-
 } // namespace Libraries::NetCtl

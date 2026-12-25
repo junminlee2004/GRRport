@@ -74,18 +74,12 @@ inline constexpr std::array RenderSizes{
     RenderSize{"5K", 2880},    RenderSize{"8K", 4320},
 };
 
-/// GR2 online is always on, with these servers, whatever the config files say.
+/// Online play is always on, with these servers, whatever the config files say.
 inline constexpr std::string_view ShadNetServer = "srv.shadps4.net:31313";
 inline constexpr std::string_view ShadNetWebApiServer = "http://srv.shadps4.net:31315";
 inline constexpr int P2pPort = 3658;
-/// The game's own server.
-inline constexpr std::string_view GameServerHost = "45.76.253.42";
 inline constexpr std::string_view ShadNetSignUp = "https://shadps4.net/shadnet/register/";
 inline constexpr std::string_view ShadNetTrophies = "https://shadnet.shadps4.net/#/trophies";
-
-inline constexpr std::string_view DlcPatch = "Unlock All DLC";
-inline constexpr std::string_view LooseFilesPatch =
-    "Boot with loose files exclusively (READ NOTES)";
 
 struct Extra {
     std::string name;
@@ -93,8 +87,8 @@ struct Extra {
     bool listed_on;
 };
 
-/// The patches the Cheats & extras tab lists, in the patch file's order: all but the frame rate,
-/// resolution, DLC and loose-files patches.
+/// The patches the Cheats & extras tab lists, in the patch file's order: all but the frame rate
+/// and resolution patches.
 std::vector<Extra> Extras();
 
 /// Whether the built-in patch named name, of category category, applies. listed_on is its flag in
@@ -102,13 +96,7 @@ std::vector<Extra> Extras();
 bool IsEnabled(std::string_view name, std::string_view category, bool listed_on);
 
 /// After the game's own settings load: sets the vblank to the chosen frame rate's, raises the
-/// extra direct memory to what the chosen resolution's patch needs, and turns GR2 online on.
+/// extra direct memory to what the chosen resolution's patch needs, and turns online play on.
 void ApplySettings();
-
-/// The chosen aspect's width over height.
-float AspectRatio();
-
-/// Whether the Halloween photo items mod pack is on.
-bool HalloweenItems();
 
 } // namespace GrrPort::GamePatches

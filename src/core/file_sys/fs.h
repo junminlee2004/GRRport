@@ -60,7 +60,6 @@ public:
     void Mount(const std::filesystem::path& host_folder, const std::string& guest_folder,
                bool read_only = false);
     void Unmount(const std::string& guest_folder);
-    void UnmountAll();
 
     std::filesystem::path GetHostPath(std::string_view guest_directory,
                                       bool* is_read_only = nullptr,
@@ -95,14 +94,6 @@ public:
 
     /// Normalizes and validates a guest path (resolves dot and dot-dot components).
     static std::optional<std::string> SanitizeGuestPath(std::string_view path);
-
-    const MntPair* GetMountFromHostPath(const std::string& host_path) {
-        std::scoped_lock lock{m_mutex};
-        const auto it = std::ranges::find_if(m_mnt_pairs, [&](const MntPair& mount) {
-            return host_path.starts_with(std::string{fmt::UTF(mount.host_path.u8string()).data});
-        });
-        return it == m_mnt_pairs.end() ? nullptr : &*it;
-    }
 
     const MntPair* GetMount(std::string_view guest_path) {
         std::string normalized;
@@ -147,10 +138,6 @@ struct File {
     std::mutex m_mutex;
     std::shared_ptr<Directories::BaseDirectory> directory; // only valid for type == Directory
     std::shared_ptr<Devices::BaseDevice> device;           // only valid for type == Device
-
-    bool IsBackendOpen() const {
-        return handle && handle->IsOpen();
-    }
 
     s64 Read(void* dst, u64 size) {
         return handle ? handle->Read(dst, size) : -1;
@@ -197,13 +184,9 @@ public:
     int CreateHandle();
     void DeleteHandle(int d);
     File* GetFile(int d);
-    File* GetSocket(int d);
-    std::vector<int> GetSocketHandles();
     File* GetFile(const std::filesystem::path& host_name);
-    int GetFileDescriptor(File* file);
 
     void CreateStdHandles();
-    void FlushAll();
 
 private:
     std::vector<File*> m_files;

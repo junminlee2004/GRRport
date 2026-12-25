@@ -72,21 +72,6 @@ static int InitStatic(Pthread* thread, PthreadCondT* cond) {
         cvp = *cond;                                                                               \
     }
 
-int PS4_SYSV_ABI posix_pthread_cond_init(PthreadCondT* cond, const PthreadCondAttrT* cond_attr) {
-    *cond = nullptr;
-    return CondInit(cond, cond_attr, nullptr);
-}
-
-int PS4_SYSV_ABI posix_pthread_cond_setname_np(PthreadCondT* cond, const char* name) {
-    if (!name) {
-        return POSIX_EINVAL;
-    }
-    if (*cond) {
-        (*cond)->name = name;
-    }
-    return 0;
-}
-
 int PS4_SYSV_ABI scePthreadCondInit(PthreadCondT* cond, const PthreadCondAttrT* cond_attr,
                                     const char* name) {
     *cond = nullptr;
@@ -115,7 +100,6 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
 
     Pthread* curthread = g_curthread;
     ASSERT_MSG(curthread->wchan == nullptr, "Thread was already on queue.");
-    PthreadTestCancel();
     SleepqLock(this);
 
     /*
@@ -146,14 +130,10 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
     int error = 0;
     bool first_sleep = true;
     for (;;) {
-        curthread->cancel_point = true;
         curthread->ClearWake();
-        const bool cancel_pending = curthread->ShouldCancel();
         SleepqUnlock(this);
 
-        if (cancel_pending) {
-            error = 0;
-        } else if (!is_reltime) {
+        if (!is_reltime) {
             error = curthread->Sleep(abstime, usec, clock_id) ? 0 : POSIX_ETIMEDOUT;
         } else if (first_sleep) {
             first_sleep = false;
@@ -174,19 +154,6 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
         if (curthread->wchan == nullptr) {
             error = 0;
             break;
-        } else if (curthread->ShouldCancel()) {
-            if (SleepQueue* sq = SleepqLookup(this); sq != nullptr) {
-                has_user_waiters = SleepqRemove(sq, curthread);
-            } else {
-                ASSERT_MSG(false, "Cancelled condition-variable waiter has no sleep queue");
-                has_user_waiters = false;
-            }
-            SleepqUnlock(this);
-            curthread->mutex_obj = nullptr;
-            mp->CvLock(recurse);
-            curthread->cancel_point = false;
-            PthreadTestCancel();
-            return 0;
         } else if (error == POSIX_ETIMEDOUT) {
             if (SleepQueue* sq = SleepqLookup(this); sq != nullptr) {
                 has_user_waiters = SleepqRemove(sq, curthread);
@@ -200,8 +167,6 @@ int PthreadCond::Wait(PthreadMutexT* mutex, const OrbisKernelTimespec* abstime, 
     SleepqUnlock(this);
     curthread->mutex_obj = nullptr;
     const int error2 = mp->CvLock(recurse);
-    curthread->cancel_point = false;
-    PthreadCancelInterrupt();
     if (error == 0) {
         error = error2;
     }
@@ -212,18 +177,6 @@ int PS4_SYSV_ABI posix_pthread_cond_wait(PthreadCondT* cond, PthreadMutexT* mute
     PthreadCond* cvp{};
     CHECK_AND_INIT_COND
     return cvp->Wait(mutex, nullptr);
-}
-
-int PS4_SYSV_ABI posix_pthread_cond_timedwait(PthreadCondT* cond, PthreadMutexT* mutex,
-                                              const OrbisKernelTimespec* abstime) {
-    if (abstime == nullptr || abstime->tv_sec < 0 || abstime->tv_nsec < 0 ||
-        abstime->tv_nsec >= 1000000000) {
-        return POSIX_EINVAL;
-    }
-
-    PthreadCond* cvp{};
-    CHECK_AND_INIT_COND
-    return cvp->Wait(mutex, abstime);
 }
 
 int PS4_SYSV_ABI posix_pthread_cond_reltimedwait_np(PthreadCondT* cond, PthreadMutexT* mutex,
@@ -347,12 +300,6 @@ int PS4_SYSV_ABI posix_pthread_cond_signal(PthreadCondT* cond) {
     return cvp->Signal(nullptr);
 }
 
-int PS4_SYSV_ABI posix_pthread_cond_signalto_np(PthreadCondT* cond, Pthread* thread) {
-    PthreadCond* cvp{};
-    CHECK_AND_INIT_COND
-    return cvp->Signal(thread);
-}
-
 int PS4_SYSV_ABI posix_pthread_cond_broadcast(PthreadCondT* cond) {
     PthreadCond* cvp{};
     CHECK_AND_INIT_COND
@@ -379,96 +326,19 @@ int PS4_SYSV_ABI posix_pthread_condattr_destroy(PthreadCondAttrT* attr) {
     return 0;
 }
 
-int PS4_SYSV_ABI posix_pthread_condattr_getclock(const PthreadCondAttrT* attr, ClockId* clock_id) {
-    if (attr == nullptr || *attr == nullptr) {
-        return POSIX_EINVAL;
-    }
-    *clock_id = (*attr)->c_clockid;
-    return 0;
-}
-
-int PS4_SYSV_ABI posix_pthread_condattr_setclock(PthreadCondAttrT* attr, ClockId clock_id) {
-    if (attr == nullptr || *attr == nullptr) {
-        return POSIX_EINVAL;
-    }
-    if (clock_id != ClockId::Realtime && clock_id != ClockId::Virtual &&
-        clock_id != ClockId::Prof && clock_id != ClockId::Monotonic) {
-        return POSIX_EINVAL;
-    }
-    (*attr)->c_clockid = clock_id;
-    return 0;
-}
-
-int PS4_SYSV_ABI posix_pthread_condattr_getpshared(const PthreadCondAttrT* attr, int* pshared) {
-    if (attr == nullptr || *attr == nullptr) {
-        return POSIX_EINVAL;
-    }
-    *pshared = 0;
-    return 0;
-}
-
-int PS4_SYSV_ABI posix_pthread_condattr_setpshared(PthreadCondAttrT* attr, int pshared) {
-    if (attr == nullptr || *attr == nullptr) {
-        return POSIX_EINVAL;
-    }
-    if (pshared != 0) {
-        return POSIX_EINVAL;
-    }
-    return 0;
-}
-
 void RegisterCond(Core::Loader::SymbolsResolver* sym) {
     // Posix
-    LIB_FUNCTION("mKoTx03HRWA", "libScePosix", 1, "libkernel", posix_pthread_condattr_init);
-    LIB_FUNCTION("3BpP850hBT4", "libScePosix", 1, "libkernel", posix_pthread_condattr_setpshared);
-    LIB_FUNCTION("EjllaAqAPZo", "libScePosix", 1, "libkernel", posix_pthread_condattr_setclock);
-    LIB_FUNCTION("h0qUqSuOmC8", "libScePosix", 1, "libkernel", posix_pthread_condattr_getpshared);
-    LIB_FUNCTION("cTDYxTUNPhM", "libScePosix", 1, "libkernel", posix_pthread_condattr_getclock);
-    LIB_FUNCTION("dJcuQVn6-Iw", "libScePosix", 1, "libkernel", posix_pthread_condattr_destroy);
-    LIB_FUNCTION("0TyVk4MSLt0", "libScePosix", 1, "libkernel", posix_pthread_cond_init);
-    LIB_FUNCTION("K953PF5u6Pc", "libScePosix", 1, "libkernel", posix_pthread_cond_reltimedwait_np);
-    LIB_FUNCTION("27bAgiJmOh0", "libScePosix", 1, "libkernel", posix_pthread_cond_timedwait);
-    LIB_FUNCTION("Op8TBGY5KHg", "libScePosix", 1, "libkernel", posix_pthread_cond_wait);
-    LIB_FUNCTION("2MOy+rUfuhQ", "libScePosix", 1, "libkernel", posix_pthread_cond_signal);
-    LIB_FUNCTION("CI6Qy73ae10", "libScePosix", 1, "libkernel", posix_pthread_cond_signalto_np);
-    LIB_FUNCTION("mkx2fVhNMsg", "libScePosix", 1, "libkernel", posix_pthread_cond_broadcast);
-    LIB_FUNCTION("RXXqi4CtF8w", "libScePosix", 1, "libkernel", posix_pthread_cond_destroy);
 
     // Posix-Kernel
-    LIB_FUNCTION("mKoTx03HRWA", "libkernel", 1, "libkernel", posix_pthread_condattr_init);
-    LIB_FUNCTION("3BpP850hBT4", "libkernel", 1, "libkernel", posix_pthread_condattr_setpshared);
-    LIB_FUNCTION("EjllaAqAPZo", "libkernel", 1, "libkernel", posix_pthread_condattr_setclock);
-    LIB_FUNCTION("h0qUqSuOmC8", "libkernel", 1, "libkernel", posix_pthread_condattr_getpshared);
-    LIB_FUNCTION("cTDYxTUNPhM", "libkernel", 1, "libkernel", posix_pthread_condattr_getclock);
-    LIB_FUNCTION("dJcuQVn6-Iw", "libkernel", 1, "libkernel", posix_pthread_condattr_destroy);
-    LIB_FUNCTION("0TyVk4MSLt0", "libkernel", 1, "libkernel", posix_pthread_cond_init);
-    LIB_FUNCTION("K953PF5u6Pc", "libkernel", 1, "libkernel", posix_pthread_cond_reltimedwait_np);
-    LIB_FUNCTION("27bAgiJmOh0", "libkernel", 1, "libkernel", posix_pthread_cond_timedwait);
-    LIB_FUNCTION("Op8TBGY5KHg", "libkernel", 1, "libkernel", posix_pthread_cond_wait);
-    LIB_FUNCTION("2MOy+rUfuhQ", "libkernel", 1, "libkernel", posix_pthread_cond_signal);
-    LIB_FUNCTION("CI6Qy73ae10", "libkernel", 1, "libkernel", posix_pthread_cond_signalto_np);
-    LIB_FUNCTION("mkx2fVhNMsg", "libkernel", 1, "libkernel", posix_pthread_cond_broadcast);
-    LIB_FUNCTION("RXXqi4CtF8w", "libkernel", 1, "libkernel", posix_pthread_cond_destroy);
-    LIB_FUNCTION("EZ8h70dtFLg", "libkernel", 1, "libkernel", posix_pthread_cond_setname_np);
-    LIB_FUNCTION("EZ8h70dtFLg", "libkernel_psmkit", 1, "libkernel", posix_pthread_cond_setname_np);
 
     // Orbis
     LIB_FUNCTION("m5-2bsNfv7s", "libkernel", 1, "libkernel", ORBIS(posix_pthread_condattr_init));
-    LIB_FUNCTION("6xMew9+rZwI", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_setpshared));
-    LIB_FUNCTION("c-bxj027czs", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_setclock));
-    LIB_FUNCTION("Dn-DRWi9t54", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_getpshared));
-    LIB_FUNCTION("6qM3kO5S3Oo", "libkernel", 1, "libkernel",
-                 ORBIS(posix_pthread_condattr_getclock));
     LIB_FUNCTION("waPcxYiR3WA", "libkernel", 1, "libkernel", ORBIS(posix_pthread_condattr_destroy));
     LIB_FUNCTION("2Tb92quprl0", "libkernel", 1, "libkernel", ORBIS(scePthreadCondInit));
     LIB_FUNCTION("BmMjYxmew1w", "libkernel", 1, "libkernel",
                  ORBIS(posix_pthread_cond_reltimedwait_np));
     LIB_FUNCTION("WKAXJ4XBPQ4", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_wait));
     LIB_FUNCTION("kDh-NfxgMtE", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_signal));
-    LIB_FUNCTION("o69RpYO-Mu0", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_signalto_np));
     LIB_FUNCTION("JGgj7Uvrl+A", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_broadcast));
     LIB_FUNCTION("g+PZd2hiacg", "libkernel", 1, "libkernel", ORBIS(posix_pthread_cond_destroy));
 }

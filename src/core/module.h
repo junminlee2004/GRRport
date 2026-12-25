@@ -136,7 +136,6 @@ struct DynamicModuleInfo {
     std::string filename;
 };
 
-using ModuleFunc = int (*)(size_t, const void*);
 class MemoryManager;
 
 class Module {
@@ -153,16 +152,8 @@ public:
         return base_virtual_addr + elf.GetElfEntry();
     }
 
-    OrbisKernelModuleInfo GetModuleInfo() const noexcept {
-        return info;
-    }
-
     bool IsValid() const noexcept {
         return base_virtual_addr != 0;
-    }
-
-    bool IsSharedLib() const noexcept {
-        return elf.IsSharedLib();
     }
 
     template <typename T = VAddr>

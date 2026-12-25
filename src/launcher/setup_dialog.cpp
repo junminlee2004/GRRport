@@ -31,7 +31,6 @@
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
 #include "core/language/language.h"
-#include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
 #include "input/input_handler.h"
 #include "input/selected_pad.h"
@@ -89,8 +88,6 @@ enum Control : int {
     IdRenderSize,
     IdLanguageLabel,
     IdLanguage,
-    IdDlc,
-    IdHalloween,
     IdSignUp,
     IdOnlineIdLabel,
     IdOnlineId,
@@ -105,7 +102,6 @@ enum Control : int {
     IdGyroRoll,
     IdVibration,
     IdBackgroundInput,
-    IdKeyboard,
     IdActivePadGroup,
     IdActivePad,
     IdActivePadId,
@@ -128,55 +124,17 @@ enum Control : int {
     IdRightMaxLabel,
     IdRightMax,
     IdRightMaxValue,
-    IdFootGroup,
-    IdFootHorizontalLabel,
-    IdFootHorizontal,
-    IdFootHorizontalValue,
-    IdFootVerticalLabel,
-    IdFootVertical,
-    IdFootVerticalValue,
-    IdShiftGroup,
-    IdShiftHorizontalLabel,
-    IdShiftHorizontal,
-    IdShiftHorizontalValue,
-    IdShiftVerticalLabel,
-    IdShiftVertical,
-    IdShiftVerticalValue,
-    IdPromptsLabel,
-    IdPrompts,
-    IdPadPromptsLabel,
-    IdPadPrompts,
-    IdMouseNote,
     IdTouchSwipe,
     IdTouchSwipeNote,
     IdKeyBindings,
     IdExtras,
-    IdPresetLabel,
-    IdPreset,
-    IdShadowsLabel,
-    IdShadows,
-    IdFogLabel,
-    IdFog,
-    IdOcclusionLabel,
-    IdOcclusion,
-    IdMotionBlurLabel,
-    IdMotionBlur,
-    IdAntialiasLabel,
-    IdAntialias,
-    IdBloomLabel,
-    IdBloom,
-    IdTextureStreamingLabel,
-    IdTextureStreaming,
-    IdGraphicsNote,
     IdDefaults,
 };
 
 enum Page : size_t {
     DisplayPage,
-    GraphicsPage,
     ControllerPage,
     MousePage,
-    DlcPage,
     OnlinePage,
     TrophiesPage,
     ExtrasPage,
@@ -185,19 +143,13 @@ enum Page : size_t {
 
 // Tab controls draw a single ampersand as an underline.
 constexpr std::array<const wchar_t*, PageCount> PageNames{
-    L"Display", L"Graphics", L"Controller", L"Mouse && Keyboard",
-    L"DLC",     L"Online",   L"Trophies",   L"Cheats && Extras"};
-
-// The tabs shown, in order. The Graphics tab's passes and the DLC patch are Gravity Rush 2's, so
-// those pages stay hidden and keep their settings as saved.
-constexpr std::array ShownPages{DisplayPage, ControllerPage, MousePage,
-                                OnlinePage,  TrophiesPage,   ExtrasPage};
+    L"Display", L"Controller", L"Mouse && Keyboard", L"Online", L"Trophies", L"Cheats && Extras"};
 
 constexpr RECT ExtrasList{18, 88, 577, 424};
 constexpr int OnlineIdTop = 121;
 constexpr int PasswordTop = 150;
 
-// The Controller tab: GR2Launcher's controller settings in two columns of group boxes.
+// The Controller tab: the controller settings in two columns of group boxes.
 constexpr RECT ControllerGroup{18, 88, 290, 280};
 constexpr RECT ActivePadGroup{300, 88, 577, 154};
 constexpr RECT DefaultPadGroup{300, 160, 577, 280};
@@ -226,7 +178,7 @@ struct Toggle {
     bool fallback;
 };
 
-// GR2Launcher's controller check boxes, the settings they show and those settings' defaults.
+// The controller check boxes, the settings they show and those settings' defaults.
 constexpr std::array Toggles{
     Toggle{IdMotion, L"Enable Motion Controls", &EmulatorSettingsImpl::IsMotionControlsEnabled,
            &EmulatorSettingsImpl::SetMotionControlsEnabled, true},
@@ -243,8 +195,6 @@ constexpr std::array Toggles{
     Toggle{IdBackgroundInput, L"Enable Background Controller Input",
            &EmulatorSettingsImpl::IsBackgroundControllerInput,
            &EmulatorSettingsImpl::SetBackgroundControllerInput, false},
-    Toggle{IdKeyboard, L"Use Keyboard as Keyboard", &EmulatorSettingsImpl::IsKeyboardUsedAsKeyboard,
-           &EmulatorSettingsImpl::SetKeyboardUsedAsKeyboard, false},
 };
 
 struct Slider {
@@ -264,8 +214,8 @@ struct Stick {
     std::array<Slider, 2> sliders;
 };
 
-// The input config's "analog_deadzone = leftjoystick, min, max" lines, with GR2Launcher's labels
-// and defaults.
+// The input config's "analog_deadzone = leftjoystick, min, max" lines, with their labels and
+// defaults.
 constexpr std::array Sticks{
     Stick{
         IdLeftStickGroup,
@@ -288,61 +238,10 @@ constexpr std::array Sticks{
 // The minimum and maximum deadzone of each stick.
 using Deadzones = std::array<std::array<int, 2>, Sticks.size()>;
 
-// The Mouse && Keyboard tab: each camera's mouse look speeds, in percent of the base speed.
-constexpr int SpeedLow = 10;
-constexpr int SpeedHigh = 300;
-constexpr int PromptsTop = 226;
-// The Controller tab shows the same setting below the sticks.
-constexpr int PadPromptsTop = 402;
-constexpr int MouseNoteTop = 280;
-// The switch shown at the top while the camera speeds above it are hidden.
+// The Mouse && Keyboard tab.
 constexpr int TouchSwipeTop = 88;
 constexpr int TouchSwipeNoteTop = 108;
 constexpr RECT KeyBindingsButton{18, 396, 178, 419};
-
-// The button prompts setting's values, in the order of the combo box.
-constexpr std::array<std::pair<const wchar_t*, std::string_view>, 7> PromptChoices{{
-    {L"Automatic", "auto"},
-    {L"PlayStation", "playstation"},
-    {L"Xbox", "xbox"},
-    {L"Nintendo Switch", "switch"},
-    {L"Steam Deck", "steamdeck"},
-    {L"Steam Controller", "steamcontroller"},
-    {L"Keyboard and Mouse", "keyboard"},
-}};
-
-struct Speed {
-    int label;
-    int bar;
-    int value;
-    const wchar_t* text;
-    int top;
-    u32 Settings::Mouse::* setting;
-};
-
-struct Camera {
-    int group;
-    const wchar_t* text;
-    RECT area;
-    std::array<Speed, 2> speeds;
-};
-
-constexpr std::array Cameras{
-    Camera{IdFootGroup,
-           L"On Foot Camera",
-           {18, 88, 290, 212},
-           {Speed{IdFootHorizontalLabel, IdFootHorizontal, IdFootHorizontalValue,
-                  L"Horizontal Sensitivity", 106, &Settings::Mouse::foot_horizontal},
-            Speed{IdFootVerticalLabel, IdFootVertical, IdFootVerticalValue, L"Vertical Sensitivity",
-                  154, &Settings::Mouse::foot_vertical}}},
-    Camera{IdShiftGroup,
-           L"Gravity Shift Camera",
-           {300, 88, 577, 212},
-           {Speed{IdShiftHorizontalLabel, IdShiftHorizontal, IdShiftHorizontalValue,
-                  L"Horizontal Sensitivity", 106, &Settings::Mouse::shift_horizontal},
-            Speed{IdShiftVerticalLabel, IdShiftVertical, IdShiftVerticalValue,
-                  L"Vertical Sensitivity", 154, &Settings::Mouse::shift_vertical}}},
-};
 
 struct Pad {
     std::wstring name;
@@ -370,36 +269,6 @@ constexpr std::array Rows{
 
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
-
-// The Graphics tab: the preset, then each pass's choice. Quality choices are in the order of
-// Settings::Quality; switches put On first.
-constexpr int PresetTop = 88;
-constexpr int TextureStreamingTop = 302;
-constexpr int GraphicsNoteTop = 345;
-// The Texture Streaming choices after Auto, in MB. One at least the GPU's memory keeps within the
-// driver's budget, as Auto does.
-constexpr std::array<u32, 13> TextureStreamingSizes{1024,  1536,  2048,  3072,  4096,  6144, 8192,
-                                                    10240, 11264, 12288, 16384, 24576, 32768};
-constexpr std::array<const wchar_t*, 4> QualityChoices{L"PS4 Original", L"Medium", L"Low", L"Off"};
-constexpr std::array<const wchar_t*, 3> FogChoices{L"PS4 Original", L"Medium", L"Low"};
-constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
-
-struct GraphicsRow {
-    int label;
-    int combo;
-    const wchar_t* text;
-    int top;
-    std::span<const wchar_t* const> choices;
-};
-
-constexpr std::array GraphicsRows{
-    GraphicsRow{IdShadowsLabel, IdShadows, L"Shadows", 128, QualityChoices},
-    GraphicsRow{IdFogLabel, IdFog, L"Volumetric Fog", 157, FogChoices},
-    GraphicsRow{IdOcclusionLabel, IdOcclusion, L"Ambient Occlusion", 186, SwitchChoices},
-    GraphicsRow{IdMotionBlurLabel, IdMotionBlur, L"Motion Blur", 215, SwitchChoices},
-    GraphicsRow{IdAntialiasLabel, IdAntialias, L"Anti-Aliasing", 244, SwitchChoices},
-    GraphicsRow{IdBloomLabel, IdBloom, L"Bloom", 273, SwitchChoices},
-};
 
 struct Monitor {
     std::wstring device;
@@ -449,8 +318,6 @@ struct Dialog {
     bool touch_swipe = false;
     // The keys of the game's functions as the Key Bindings dialog left them, to save on Ok.
     std::optional<KeyBindings> key_bindings;
-    // The MB of each Texture Streaming choice; 0 for Auto.
-    std::vector<u32> texture_streaming;
 };
 
 int Scaled(const Dialog& dialog, int value) {
@@ -795,10 +662,6 @@ Deadzones ShownDeadzones(const Dialog& dialog) {
     return deadzones;
 }
 
-std::wstring Percent(LRESULT value) {
-    return std::to_wstring(value) + L"%";
-}
-
 // The number beside a slider follows it.
 void ShowSliderValue(const Dialog& dialog, HWND bar) {
     const LRESULT value = SendMessageW(bar, TBM_GETPOS, 0, 0);
@@ -809,66 +672,6 @@ void ShowSliderValue(const Dialog& dialog, HWND bar) {
             }
         }
     }
-    for (const Camera& camera : Cameras) {
-        for (const Speed& speed : camera.speeds) {
-            if (speed.bar == GetDlgCtrlID(bar)) {
-                SetWindowTextW(Item(dialog, speed.value), Percent(value).c_str());
-            }
-        }
-    }
-}
-
-void ShowMouse(const Dialog& dialog, const Settings::Mouse& mouse) {
-    const auto prompts = std::ranges::find(PromptChoices, std::string_view{mouse.prompts},
-                                           &std::pair<const wchar_t*, std::string_view>::second);
-    for (const int combo : {IdPrompts, IdPadPrompts}) {
-        Select(Item(dialog, combo), prompts != PromptChoices.end()
-                                        ? static_cast<int>(prompts - PromptChoices.begin())
-                                        : 0);
-    }
-    for (const Camera& camera : Cameras) {
-        for (const Speed& speed : camera.speeds) {
-            const int value =
-                std::clamp(static_cast<int>(mouse.*speed.setting), SpeedLow, SpeedHigh);
-            SendMessageW(Item(dialog, speed.bar), TBM_SETPOS, TRUE, value);
-            SetWindowTextW(Item(dialog, speed.value), Percent(value).c_str());
-        }
-    }
-}
-
-// The Automatic choice names the prompts it starts the game with, from the pads connected now.
-void ShowAutomaticPrompts(const Dialog& dialog) {
-    const std::string layout = PromptPacks::AutomaticLayout();
-    const std::string_view setting = layout == "off" ? "playstation" : std::string_view{layout};
-    const auto choice = std::ranges::find(PromptChoices, setting,
-                                          &std::pair<const wchar_t*, std::string_view>::second);
-    const std::wstring name = choice != PromptChoices.end() ? choice->first : L"PlayStation";
-    const Phrase text{L"Automatic ({0})", {Language::Text(name)}};
-    for (const int id : {IdPrompts, IdPadPrompts}) {
-        const HWND combo = Item(dialog, id);
-        const int selected = Selected(combo);
-        SendMessageW(combo, CB_DELETESTRING, 0, 0);
-        SendMessageW(combo, CB_INSERTSTRING, 0, reinterpret_cast<LPARAM>(text.Shown().c_str()));
-        Select(combo, selected);
-        if (auto& items = g_items[combo]; !items.empty()) {
-            items.front() = text;
-        }
-    }
-}
-
-Settings::Mouse ReadMouse(const Dialog& dialog) {
-    Settings::Mouse mouse = dialog.values.mouse;
-    const int prompts = Selected(Item(dialog, IdPrompts));
-    if (prompts >= 0 && prompts < static_cast<int>(PromptChoices.size())) {
-        mouse.prompts = std::string(PromptChoices[prompts].second);
-    }
-    for (const Camera& camera : Cameras) {
-        for (const Speed& speed : camera.speeds) {
-            mouse.*speed.setting =
-                static_cast<u32>(SendMessageW(Item(dialog, speed.bar), TBM_GETPOS, 0, 0));
-        }
-    }
-    return mouse;
 }
 
 // The gamepads connected now, in SDL's order.
@@ -888,7 +691,7 @@ std::vector<Pad> ListPads() {
     return pads;
 }
 
-// GR2Launcher shows the last 16 digits of a GUID.
+// The last 16 digits of a GUID.
 Phrase PadId(std::string_view guid) {
     return {L"ID: {0}", {Wide(guid.substr(guid.size() > 16 ? guid.size() - 16 : 0))}};
 }
@@ -1068,8 +871,6 @@ void ShowGame(const Dialog& dialog, const Settings::Game& game) {
     Select(Item(dialog, IdRenderSize),
            static_cast<int>((size != GamePatches::RenderSizes.end() ? size : own_size) -
                             GamePatches::RenderSizes.begin()));
-    Check(dialog, IdDlc, game.dlc_entitlements);
-    Check(dialog, IdHalloween, game.halloween_items);
     const HWND list = Item(dialog, IdExtras);
     for (size_t i = 0; i < dialog.extras.size(); ++i) {
         const auto chosen = game.extras.find(dialog.extras[i].name);
@@ -1093,8 +894,6 @@ Settings::Game ReadGame(const Dialog& dialog) {
     if (size >= 0 && size < static_cast<int>(GamePatches::RenderSizes.size())) {
         game.render_size = std::string(GamePatches::RenderSizes[size].name);
     }
-    game.dlc_entitlements = Checked(dialog, IdDlc);
-    game.halloween_items = Checked(dialog, IdHalloween);
     game.extras.clear();
     const HWND list = Item(dialog, IdExtras);
     for (size_t i = 0; i < dialog.extras.size(); ++i) {
@@ -1104,178 +903,6 @@ Settings::Game ReadGame(const Dialog& dialog) {
         }
     }
     return game;
-}
-
-void ShowGraphics(const Dialog& dialog, const Settings::Graphics& graphics) {
-    Select(Item(dialog, IdShadows), static_cast<int>(graphics.shadows));
-    Select(Item(dialog, IdFog),
-           std::min(static_cast<int>(graphics.fog), static_cast<int>(FogChoices.size()) - 1));
-    Select(Item(dialog, IdOcclusion), graphics.ambient_occlusion ? 0 : 1);
-    Select(Item(dialog, IdMotionBlur), graphics.motion_blur ? 0 : 1);
-    Select(Item(dialog, IdAntialias), graphics.antialiasing ? 0 : 1);
-    Select(Item(dialog, IdBloom), graphics.bloom ? 0 : 1);
-}
-
-// The passes as shown, with the preset they and the Display tab's sizes match.
-Settings::Graphics ReadGraphics(const Dialog& dialog) {
-    Settings::Graphics graphics = dialog.values.graphics;
-    const int shadows = Selected(Item(dialog, IdShadows));
-    if (shadows >= 0 && shadows < static_cast<int>(QualityChoices.size())) {
-        graphics.shadows = static_cast<Settings::Quality>(shadows);
-    }
-    const int fog = Selected(Item(dialog, IdFog));
-    if (fog >= 0 && fog < static_cast<int>(FogChoices.size())) {
-        graphics.fog = static_cast<Settings::Quality>(fog);
-    }
-    graphics.ambient_occlusion = Selected(Item(dialog, IdOcclusion)) != 1;
-    graphics.motion_blur = Selected(Item(dialog, IdMotionBlur)) != 1;
-    graphics.antialiasing = Selected(Item(dialog, IdAntialias)) != 1;
-    graphics.bloom = Selected(Item(dialog, IdBloom)) != 1;
-    const int texture_streaming = Selected(Item(dialog, IdTextureStreaming));
-    if (texture_streaming >= 0 &&
-        texture_streaming < static_cast<int>(dialog.texture_streaming.size())) {
-        graphics.texture_streaming_mb = dialog.texture_streaming[texture_streaming];
-    }
-    graphics.preset = std::string(Settings::MatchPreset(ReadGame(dialog), graphics));
-    return graphics;
-}
-
-// The preset the choices match, or Custom, the entry after the presets.
-void ShowPreset(const Dialog& dialog) {
-    const std::string preset = ReadGraphics(dialog).preset;
-    const auto found =
-        std::ranges::find(Settings::Presets, std::string_view{preset}, &Settings::Preset::key);
-    Select(Item(dialog, IdPreset), static_cast<int>(found - Settings::Presets.begin()));
-}
-
-// Shows a preset's passes and, for the one that sets them, its aspect and render size and its
-// handheld settings.
-void ApplyPreset(const Dialog& dialog, int index) {
-    if (index < 0 || index >= static_cast<int>(Settings::Presets.size())) {
-        return;
-    }
-    const Settings::Preset& preset = Settings::Presets[index];
-    ShowGraphics(dialog, Settings::FromPreset(preset));
-    const auto aspect =
-        std::ranges::find(GamePatches::Aspects, preset.aspect, &GamePatches::Aspect::name);
-    if (aspect != GamePatches::Aspects.end()) {
-        Select(Item(dialog, IdAspect), static_cast<int>(aspect - GamePatches::Aspects.begin()));
-    }
-    const auto size = std::ranges::find(GamePatches::RenderSizes, preset.render_size,
-                                        &GamePatches::RenderSize::name);
-    if (size != GamePatches::RenderSizes.end()) {
-        Select(Item(dialog, IdRenderSize),
-               static_cast<int>(size - GamePatches::RenderSizes.begin()));
-    }
-    if (preset.handheld) {
-        Select(Item(dialog, IdVSync), static_cast<int>(Settings::VSync::Off));
-        Check(dialog, IdGyroSwap, true);
-        Check(dialog, IdGyroYaw, true);
-    }
-}
-
-struct VideoCard {
-    std::wstring name;
-    // Its own memory and the RAM the system lends it.
-    u64 bytes = 0;
-    u64 shared = 0;
-    // An integrated GPU, whose memory is all RAM.
-    bool integrated = false;
-};
-
-// Whether the adapter's memory is the system's RAM.
-bool Integrated(IDXGIAdapter1* adapter) {
-    ID3D11Device* device = nullptr;
-    if (FAILED(D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0,
-                                 D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
-        return false;
-    }
-    D3D11_FEATURE_DATA_D3D11_OPTIONS2 options{};
-    const bool unified = SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2,
-                                                               &options, sizeof(options))) &&
-                         options.UnifiedMemoryArchitecture;
-    device->Release();
-    return unified;
-}
-
-// The GPU GRRport draws with, as it picks one: the first that is not integrated, else the first;
-// none when DXGI lists no hardware adapter.
-VideoCard FindVideoCard() {
-    IDXGIFactory1* factory = nullptr;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-        return {};
-    }
-    std::optional<VideoCard> first;
-    std::optional<VideoCard> discrete;
-    IDXGIAdapter1* adapter = nullptr;
-    for (UINT i = 0; !discrete && SUCCEEDED(factory->EnumAdapters1(i, &adapter)); i++) {
-        DXGI_ADAPTER_DESC1 desc{};
-        if (SUCCEEDED(adapter->GetDesc1(&desc)) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0) {
-            const VideoCard card{desc.Description, desc.DedicatedVideoMemory,
-                                 desc.SharedSystemMemory, Integrated(adapter)};
-            if (!first) {
-                first = card;
-            }
-            if (!card.integrated) {
-                discrete = card;
-            }
-        }
-        adapter->Release();
-    }
-    factory->Release();
-    return discrete.value_or(first.value_or(VideoCard{}));
-}
-
-// The installed RAM, which includes what firmware keeps for an integrated GPU.
-u64 InstalledRam() {
-    ULONGLONG kilobytes = 0;
-    if (GetPhysicallyInstalledSystemMemory(&kilobytes)) {
-        return u64{kilobytes} << 10;
-    }
-    MEMORYSTATUSEX status{.dwLength = sizeof(MEMORYSTATUSEX)};
-    return GlobalMemoryStatusEx(&status) ? status.ullTotalPhys : 0;
-}
-
-// A size in MB as GB with at most one decimal.
-std::wstring Gigabytes(u64 megabytes) {
-    const u64 tenths = (megabytes * 10 + 512) / 1024;
-    std::wstring text = std::to_wstring(tenths / 10);
-    if (tenths % 10 != 0) {
-        text += L"." + std::to_wstring(tenths % 10);
-    }
-    return text + L" GB";
-}
-
-// Auto, naming the GPU and its memory, or for an integrated GPU its share of RAM, then the
-// sizes, then saved when it is none of them.
-void FillTextureStreaming(Dialog& dialog, u32 saved) {
-    const HWND combo = Item(dialog, IdTextureStreaming);
-    const VideoCard card = FindVideoCard();
-    Phrase automatic = L"Auto";
-    if (card.integrated) {
-        const u64 share = std::min(card.bytes + card.shared, Settings::RamShare(InstalledRam()));
-        automatic = {L"Auto ({0} of RAM, {1})", {Gigabytes(share >> 20), card.name}};
-    } else if (card.bytes != 0) {
-        automatic = {L"Auto ({0}, {1})", {Gigabytes(card.bytes >> 20), card.name}};
-    }
-    dialog.texture_streaming = {0};
-    AddText(combo, automatic);
-    for (const u32 size : TextureStreamingSizes) {
-        dialog.texture_streaming.push_back(size);
-        AddText(combo, Gigabytes(size));
-    }
-    if (std::ranges::find(dialog.texture_streaming, saved) == dialog.texture_streaming.end()) {
-        dialog.texture_streaming.push_back(saved);
-        AddText(combo, Gigabytes(saved));
-    }
-}
-
-void ShowTextureStreaming(const Dialog& dialog, u32 megabytes) {
-    const auto found = std::ranges::find(dialog.texture_streaming, megabytes);
-    Select(Item(dialog, IdTextureStreaming),
-           found != dialog.texture_streaming.end()
-               ? static_cast<int>(found - dialog.texture_streaming.begin())
-               : 0);
 }
 
 void Show(Dialog& dialog, const Settings::Display& display) {
@@ -1380,14 +1007,13 @@ void Retranslate(const Dialog& dialog) {
         }
         Select(combo, selected);
     }
-    for (size_t i = 0; i < ShownPages.size(); ++i) {
-        std::wstring name = Language::Text(PageNames[ShownPages[i]]);
+    for (size_t i = 0; i < PageCount; ++i) {
+        std::wstring name = Language::Text(PageNames[i]);
         TCITEMW tab_item{};
         tab_item.mask = TCIF_TEXT;
         tab_item.pszText = name.data();
         SendMessageW(dialog.tab, TCM_SETITEMW, i, reinterpret_cast<LPARAM>(&tab_item));
     }
-    ShowAutomaticPrompts(dialog);
 }
 
 // Picks a console language in the Language list and shows the texts in it.
@@ -1436,8 +1062,8 @@ void Build(HWND window, Dialog& dialog) {
                         tab_height, window, nullptr, instance, nullptr);
     SendMessageW(tab, WM_SETFONT, reinterpret_cast<WPARAM>(dialog.font), FALSE);
     dialog.tab = tab;
-    for (size_t i = 0; i < ShownPages.size(); ++i) {
-        std::wstring name = Language::Text(PageNames[ShownPages[i]]);
+    for (size_t i = 0; i < PageCount; ++i) {
+        std::wstring name = Language::Text(PageNames[i]);
         TCITEMW tab_item{};
         tab_item.mask = TCIF_TEXT;
         tab_item.pszText = name.data();
@@ -1472,49 +1098,6 @@ void Build(HWND window, Dialog& dialog) {
                                          ComboLeft, row.top, ComboWidth, ComboListHeight));
     }
     KeepTabOrder(page_order);
-
-    const HWND graphics_page = dialog.pages[GraphicsPage];
-    std::vector<HWND> graphics_order;
-    graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_STATICW, L"Preset",
-                                         SS_LEFT | SS_CENTERIMAGE, IdPresetLabel, LabelLeft,
-                                         PresetTop, LabelWidth, ComboHeight));
-    graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_COMBOBOXW, L"",
-                                         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPreset,
-                                         ComboLeft, PresetTop, ComboWidth, ComboListHeight));
-    for (const GraphicsRow& row : GraphicsRows) {
-        graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_STATICW,
-                                             row.text, SS_LEFT | SS_CENTERIMAGE, row.label,
-                                             LabelLeft, row.top, LabelWidth, ComboHeight));
-        graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_COMBOBOXW, L"",
-                                             CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, row.combo,
-                                             ComboLeft, row.top, ComboWidth, ComboListHeight));
-        for (const wchar_t* choice : row.choices) {
-            AddText(Item(dialog, row.combo), choice);
-        }
-    }
-    graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_STATICW,
-                                         L"Texture Streaming", SS_LEFT | SS_CENTERIMAGE,
-                                         IdTextureStreamingLabel, LabelLeft, TextureStreamingTop,
-                                         LabelWidth, ComboHeight));
-    graphics_order.push_back(MakeControl(dialog, graphics_page, page_origin, WC_COMBOBOXW, L"",
-                                         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                                         IdTextureStreaming, ComboLeft, TextureStreamingTop,
-                                         ComboWidth, ComboListHeight));
-    FillTextureStreaming(dialog, dialog.values.graphics.texture_streaming_mb);
-    graphics_order.push_back(MakeControl(
-        dialog, graphics_page, page_origin, WC_STATICW,
-        L"Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and "
-        L"VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the "
-        L"Controller tab. Changing a choice makes the preset Custom. With Texture Streaming "
-        L"below the GPU's memory, textures keep fewer mip levels: first those not drawn for a "
-        L"while, then the largest.",
-        SS_LEFT, IdGraphicsNote, LabelLeft, GraphicsNoteTop, ExtrasList.right - LabelLeft,
-        5 * InfoHeight));
-    KeepTabOrder(graphics_order);
-    for (const Settings::Preset& preset : Settings::Presets) {
-        AddText(Item(dialog, IdPreset), Wide(preset.name));
-    }
-    AddText(Item(dialog, IdPreset), L"Custom");
 
     const HWND controller_page = dialog.pages[ControllerPage];
     const auto add = [&](const wchar_t* type, const wchar_t* text, DWORD style, int id,
@@ -1575,12 +1158,6 @@ void Build(HWND window, Dialog& dialog) {
             controller_order.push_back(bar);
         }
     }
-    controller_order.push_back(
-        add(WC_STATICW, L"Button Prompts", SS_LEFT | SS_CENTERIMAGE, IdPadPromptsLabel,
-            {LabelLeft, PadPromptsTop, LabelLeft + LabelWidth, PadPromptsTop + ComboHeight}));
-    controller_order.push_back(
-        add(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPadPrompts,
-            {ComboLeft, PadPromptsTop, ComboLeft + ComboWidth, PadPromptsTop + ComboListHeight}));
     KeepTabOrder(controller_order);
 
     const HWND mouse_page = dialog.pages[MousePage];
@@ -1590,44 +1167,6 @@ void Build(HWND window, Dialog& dialog) {
                            area.top, area.right - area.left, area.bottom - area.top);
     };
     std::vector<HWND> mouse_order;
-    for (const Camera& camera : Cameras) {
-        mouse_order.push_back(
-            add_mouse(WC_BUTTONW, camera.text, BS_GROUPBOX, camera.group, camera.area));
-        const int left = camera.area.left + GroupInset;
-        const int right = camera.area.right - GroupInset;
-        for (const Speed& speed : camera.speeds) {
-            mouse_order.push_back(
-                add_mouse(WC_STATICW, speed.text, SS_LEFT, speed.label,
-                          {left, speed.top, right - SliderValueWidth, speed.top + InfoHeight}));
-            mouse_order.push_back(
-                add_mouse(WC_STATICW, L"", SS_RIGHT, speed.value,
-                          {right - SliderValueWidth, speed.top, right, speed.top + InfoHeight}));
-            const int bar_top = speed.top + SliderTop;
-            const HWND bar = add_mouse(
-                TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, speed.bar,
-                {left - SliderOverhang, bar_top, right + SliderOverhang, bar_top + SliderHeight});
-            SendMessageW(bar, TBM_SETRANGE, FALSE, MAKELPARAM(SpeedLow, SpeedHigh));
-            SendMessageW(bar, TBM_SETPAGESIZE, 0, 10);
-            mouse_order.push_back(bar);
-        }
-    }
-    mouse_order.push_back(
-        add_mouse(WC_STATICW, L"Button Prompts", SS_LEFT | SS_CENTERIMAGE, IdPromptsLabel,
-                  {LabelLeft, PromptsTop, LabelLeft + LabelWidth, PromptsTop + ComboHeight}));
-    mouse_order.push_back(
-        add_mouse(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPrompts,
-                  {ComboLeft, PromptsTop, ComboLeft + ComboWidth, PromptsTop + ComboListHeight}));
-    for (const int combo : {IdPrompts, IdPadPrompts}) {
-        for (const auto& [name, value] : PromptChoices) {
-            AddText(Item(dialog, combo), name);
-        }
-    }
-    mouse_order.push_back(add_mouse(
-        WC_STATICW,
-        L"The mouse turns the camera. The game's Camera Sensitivity option scales both. "
-        L"Automatic follows the controller of player 1, or the keyboard when none is connected.",
-        SS_LEFT, IdMouseNote,
-        {LabelLeft, MouseNoteTop, ExtrasList.right, MouseNoteTop + 3 * InfoHeight}));
     mouse_order.push_back(add_mouse(
         WC_BUTTONW, L"Touchscreen to Touch Pad Swipes", BS_AUTOCHECKBOX | WS_TABSTOP, IdTouchSwipe,
         {LabelLeft, TouchSwipeTop, ExtrasList.right, TouchSwipeTop + CheckHeight}));
@@ -1640,16 +1179,6 @@ void Build(HWND window, Dialog& dialog) {
     mouse_order.push_back(add_mouse(WC_BUTTONW, L"Key Bindings...", BS_PUSHBUTTON | WS_TABSTOP,
                                     IdKeyBindings, KeyBindingsButton));
     KeepTabOrder(mouse_order);
-
-    const HWND dlc_page = dialog.pages[DlcPage];
-    KeepTabOrder({
-        MakeControl(dialog, dlc_page, page_origin, WC_BUTTONW, L"Enable DLC Entitlements",
-                    BS_AUTOCHECKBOX | WS_TABSTOP, IdDlc, CheckLeft, FullscreenTop, CheckWidth,
-                    CheckHeight),
-        MakeControl(dialog, dlc_page, page_origin, WC_BUTTONW, L"Halloween Photo Items",
-                    BS_AUTOCHECKBOX | WS_TABSTOP, IdHalloween, CheckLeft, ExclusiveTop, CheckWidth,
-                    CheckHeight),
-    });
 
     const HWND online_page = dialog.pages[OnlinePage];
     const Phrase sign_up{L"Sign up for shadNet: <a href=\"{0}\">{0}</a>",
@@ -1724,19 +1253,10 @@ void Build(HWND window, Dialog& dialog) {
     for (const int language : Language::Listed()) {
         AddText(Item(dialog, IdLanguage), Phrase{L"{0}", {Language::WideName(language)}});
     }
-    // The mouse camera and Button Prompts are Gravity Rush 2's: hidden, they keep their settings as
-    // saved. IdFootGroup to IdMouseNote are the camera speeds, the prompts and the mouse note.
-    for (int id = IdFootGroup; id <= IdMouseNote; ++id) {
-        ShowWindow(Item(dialog, id), SW_HIDE);
-    }
     ShowLanguage(dialog, Language::Current());
     Show(dialog, dialog.values.display);
     ShowGame(dialog, dialog.values.game);
-    ShowGraphics(dialog, dialog.values.graphics);
-    ShowTextureStreaming(dialog, dialog.values.graphics.texture_streaming_mb);
-    ShowPreset(dialog);
     ShowController(dialog);
-    ShowMouse(dialog, dialog.values.mouse);
     ShowOnline(dialog);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
     SetFocus(GetDlgItem(window, IDOK));
@@ -1775,47 +1295,17 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             }
         }
         break;
-    case IdPreset:
-        if (code == CBN_SELCHANGE) {
-            ApplyPreset(dialog, Selected(Item(dialog, IdPreset)));
-            ShowPreset(dialog);
-        }
-        break;
-    case IdShadows:
-    case IdFog:
-    case IdOcclusion:
-    case IdMotionBlur:
-    case IdAntialias:
-    case IdBloom:
-    case IdAspect:
-    case IdRenderSize:
-        if (code == CBN_SELCHANGE) {
-            ShowPreset(dialog);
-        }
-        break;
     case IdDefaults:
         if (code == BN_CLICKED) {
             Show(dialog, Settings::Display{});
             ShowGame(dialog, Settings::Game{});
-            ShowGraphics(dialog, Settings::Graphics{});
-            ShowTextureStreaming(dialog, Settings::Graphics{}.texture_streaming_mb);
-            ShowPreset(dialog);
             for (const Toggle& toggle : Toggles) {
                 Check(dialog, toggle.id, toggle.fallback);
             }
             ShowDeadzones(dialog, DefaultDeadzones());
-            ShowMouse(dialog, Settings::Mouse{});
             Check(dialog, IdTouchSwipe, false);
             dialog.key_bindings = DefaultKeyBindings();
             ShowLanguage(dialog, GeneralSettings{}.console_language.value);
-        }
-        break;
-    case IdPrompts:
-    case IdPadPrompts:
-        // Both tabs show the one setting.
-        if (code == CBN_SELCHANGE) {
-            Select(Item(dialog, id == IdPrompts ? IdPadPrompts : IdPrompts),
-                   Selected(Item(dialog, id)));
         }
         break;
     case IdActivePad:
@@ -1851,8 +1341,6 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
     case IDOK:
         dialog.values.display = Read(dialog);
         dialog.values.game = ReadGame(dialog);
-        dialog.values.graphics = ReadGraphics(dialog);
-        dialog.values.mouse = ReadMouse(dialog);
         Settings::Set(dialog.values);
         // The game starts in the language the launcher shows; SaveController saves it.
         EmulatorSettings.SetConsoleLanguage(Language::Current());
@@ -1914,12 +1402,9 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
         const auto* header = reinterpret_cast<const NMHDR*>(lparam);
         if (header->hwndFrom == dialog->tab && header->code == TCN_SELCHANGE) {
             const size_t shown =
-                ShownPages[static_cast<size_t>(SendMessageW(dialog->tab, TCM_GETCURSEL, 0, 0))];
+                static_cast<size_t>(SendMessageW(dialog->tab, TCM_GETCURSEL, 0, 0));
             if (shown == ControllerPage) {
                 ShowPads(*dialog);
-            }
-            if (shown == ControllerPage || shown == MousePage) {
-                ShowAutomaticPrompts(*dialog);
             }
             for (size_t i = 0; i < PageCount; ++i) {
                 ShowWindow(dialog->pages[i], i == shown ? SW_SHOW : SW_HIDE);

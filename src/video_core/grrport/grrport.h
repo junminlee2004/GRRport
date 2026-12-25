@@ -7,12 +7,11 @@
 
 #include "common/types.h"
 
-// A renderer for Gravity Rush 2 that draws the game's scene with its own device, memory and
-// shaders, apart from the emulated GPU.
+// A renderer for Gravity Rush Remastered that draws the game's scene with its own device, memory
+// and shaders.
 namespace GrrPort {
 
-/// Installs the hooks when the module is the Gravity Rush 2 or Gravity Rush Remastered executable,
-/// or Gravity Rush Remastered's file library.
+/// Installs the hooks when the module is the game's executable or its file library.
 void Install(VAddr module_base, std::string_view name);
 
 } // namespace GrrPort

@@ -38,6 +38,5 @@ public:
     bool RetrieveDefaultGateway();
     bool RetrieveNetmask();
     bool RetrieveIp();
-    int ResolveHostname(const char* hostname, Libraries::Net::OrbisNetInAddr* addr);
 };
 } // namespace NetUtil

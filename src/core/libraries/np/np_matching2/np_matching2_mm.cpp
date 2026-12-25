@@ -875,37 +875,6 @@ void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
     client->onRoomMessage = [](const ShadNet::NotifyRoomMessage& n) { HandleRoomMessage(n); };
 }
 
-void ClearMmShadNetClient() {
-    std::shared_ptr<ShadNet::ShadNetClient> old_client;
-    {
-        std::lock_guard lock(g_mm.mutex);
-        old_client = std::move(g_mm.client);
-        g_mm.server_addr = 0;
-        g_mm.server_udp_port = 0;
-        g_mm.matching2_enabled = false;
-    }
-    Net::UPnPClient::Instance().SetP2PFeaturesEnabled(false);
-    if (old_client) {
-        old_client->onRoomEvent = nullptr;
-        old_client->onRoomMessage = nullptr;
-    }
-    NpSignaling::Transport::SetTransportHooks({});
-    NpSignaling::Transport::SetPeerResolver(nullptr);
-    NpSignaling::Transport::SetMatching2Enabled(false);
-    NpSignaling::Transport::SetMmServerEndpoint(0, 0);
-    StopMatching2SignalingRuntime();
-    {
-        std::lock_guard lock(g_mm.pending_mutex);
-        g_mm.pending.clear();
-    }
-    g_mm.sig_cv.notify_all();
-}
-
-bool IsMmClientRunning() {
-    std::lock_guard lock(g_mm.mutex);
-    return g_mm.client && g_mm.client->IsAuthenticated();
-}
-
 void MmContextStart(OrbisNpMatching2ContextId ctx_id) {
     shadnet::ContextStartRequest req;
     req.set_ctx_id(ctx_id);
@@ -1063,71 +1032,6 @@ s32 MmCreateJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId
                            MmCommand::CreateRoom, MakeProtoPayload(req));
 }
 
-s32 MmCreateJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
-                      const OrbisNpMatching2CreateJoinRoomRequestA& request) {
-    shadnet::CreateRoomRequest req;
-    req.set_req_id(req_id);
-    req.set_max_slots(request.maxSlot);
-    req.set_team_id(request.teamId);
-    req.set_world_id(request.worldId);
-    req.set_lobby_id(static_cast<u32>(request.lobbyId));
-    req.set_flags(request.flags);
-    req.set_group_config_count(static_cast<u32>(request.groupConfigs));
-    req.set_allowed_user_count(static_cast<u32>(request.allowedUsers));
-    req.set_blocked_user_count(static_cast<u32>(request.blockedUsers));
-    req.set_internal_bin_attr_count(static_cast<u32>(request.internalBinAttrs));
-    LOG_INFO(Lib_NpMatching2,
-             "ctx={} reqId={} maxSlot={} world={} lobby={} flags={:#x} "
-             "internalBin={} searchInt={} searchBin={} extBin={} memberBin={}",
-             ctx_id, req_id, request.maxSlot, request.worldId, request.lobbyId, request.flags,
-             request.internalBinAttrs, request.externalSearchIntAttrs,
-             request.externalSearchBinAttrs, request.externalBinAttrs,
-             request.memberInternalBinAttrs);
-    AppendCreateJoinRoomCommon(req, request.roomPasswd, request.passwdSlotMask, request.groupConfig,
-                               request.groupConfigs, request.joinGroupLabel);
-    req.set_user_id_kind(shadnet::MATCHING_USER_ID_ACCOUNT_ID);
-    if (request.allowedUser) {
-        for (u64 i = 0; i < request.allowedUsers; ++i) {
-            req.add_allowed_account_ids(request.allowedUser[i]);
-        }
-    }
-    if (request.blockedUser) {
-        for (u64 i = 0; i < request.blockedUsers; ++i) {
-            req.add_blocked_account_ids(request.blockedUser[i]);
-        }
-    }
-    for (u64 i = 0; i < request.internalBinAttrs; ++i) {
-        LogBinAttr("  createInternalBinA", i, request.internalBinAttr[i]);
-        AppendCreateRoomBinAttrById(req, request.internalBinAttr[i], "internalBinAttrA");
-    }
-    for (u64 i = 0; i < request.externalSearchIntAttrs; ++i) {
-        LogIntAttr("  createExternalSearchIntA", i, request.externalSearchIntAttr[i]);
-        AppendIntAttr(req.add_external_search_int_attrs(), request.externalSearchIntAttr[i]);
-    }
-    for (u64 i = 0; i < request.externalSearchBinAttrs; ++i) {
-        LogBinAttr("  createExternalSearchBinA", i, request.externalSearchBinAttr[i]);
-        AppendCreateRoomBinAttrById(req, request.externalSearchBinAttr[i],
-                                    "externalSearchBinAttrA");
-    }
-    for (u64 i = 0; i < request.externalBinAttrs; ++i) {
-        LogBinAttr("  createExternalBinA", i, request.externalBinAttr[i]);
-        AppendCreateRoomBinAttrById(req, request.externalBinAttr[i], "externalBinAttrA");
-    }
-    for (u64 i = 0; i < request.memberInternalBinAttrs; ++i) {
-        LogBinAttr("  createMemberInternalBinA", i, request.memberInternalBinAttr[i]);
-        AppendBinAttr(req.add_member_bin_attrs(), request.memberInternalBinAttr[i]);
-    }
-    req.set_join_group_label_present(request.joinGroupLabel != nullptr);
-    req.set_room_password_present(request.roomPasswd != nullptr);
-    if (request.signalingParam) {
-        req.set_sig_type(request.signalingParam->type);
-        req.set_sig_flag(request.signalingParam->flag);
-        req.set_sig_main_member(request.signalingParam->memberId);
-    }
-    return MmSubmitRequest(ctx_id, req_id, ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM_A,
-                           MmCommand::CreateRoom, MakeProtoPayload(req), true);
-}
-
 s32 MmJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                const OrbisNpMatching2JoinRoomRequest& request) {
     shadnet::JoinRoomRequest req;
@@ -1149,29 +1053,6 @@ s32 MmJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_i
     req.set_join_group_label_present(request.joinGroupLabel != nullptr);
     return MmSubmitRequest(ctx_id, req_id, ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM,
                            MmCommand::JoinRoom, MakeProtoPayload(req));
-}
-
-s32 MmJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
-                const OrbisNpMatching2JoinRoomRequestA& request) {
-    shadnet::JoinRoomRequest req;
-    req.set_room_id(request.roomId);
-    req.set_req_id(req_id);
-    req.set_team_id(request.teamId);
-    req.set_join_flags(request.flags);
-    req.set_blocked_user_count(static_cast<u32>(request.blockedUsers));
-    req.set_user_id_kind(shadnet::MATCHING_USER_ID_ACCOUNT_ID);
-    if (request.blockedUser) {
-        for (u64 i = 0; i < request.blockedUsers; ++i) {
-            req.add_blocked_account_ids(request.blockedUser[i]);
-        }
-    }
-    for (u64 i = 0; i < request.roomMemberBinInternalAttrNum; ++i) {
-        AppendBinAttr(req.add_member_bin_attrs(), request.roomMemberBinInternalAttr[i]);
-    }
-    req.set_room_password_present(request.roomPasswd != nullptr);
-    req.set_join_group_label_present(request.joinGroupLabel != nullptr);
-    return MmSubmitRequest(ctx_id, req_id, ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A,
-                           MmCommand::JoinRoom, MakeProtoPayload(req), true);
 }
 
 s32 MmLeaveRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
@@ -1256,19 +1137,6 @@ s32 MmGetRoomDataExternalList(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2
                                ? ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_DATA_EXTERNAL_LIST_A
                                : ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_DATA_EXTERNAL_LIST,
                            MmCommand::GetRoomDataExternalList, MakeProtoPayload(req), a_variant);
-}
-
-s32 MmGetRoomMemberDataExternalList(
-    OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
-    const OrbisNpMatching2GetRoomMemberDataExternalListRequest& request, bool a_variant) {
-    shadnet::GetRoomMemberDataExternalListRequest req;
-    req.set_room_id(request.roomId);
-    LOG_DEBUG(Lib_NpMatching2, "getRoomMemberDataExternalList room={}", request.roomId);
-    return MmSubmitRequest(
-        ctx_id, req_id,
-        a_variant ? ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_MEMBER_DATA_EXTERNAL_LIST_A
-                  : ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_MEMBER_DATA_EXTERNAL_LIST,
-        MmCommand::GetRoomMemberDataExternalList, MakeProtoPayload(req), a_variant);
 }
 
 s32 MmGetUserInfoList(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
@@ -1408,16 +1276,6 @@ s32 MmKickoutRoomMember(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2Reques
     req.set_block_kick_flag(request.blockKickFlag);
     return MmSubmitRequest(ctx_id, req_id, ORBIS_NP_MATCHING2_REQUEST_EVENT_KICKOUT_ROOM_MEMBER,
                            MmCommand::KickoutRoomMember, MakeProtoPayload(req));
-}
-
-u32 GetMmServerAddr() {
-    std::lock_guard lock(g_mm.mutex);
-    return g_mm.server_addr;
-}
-
-u16 GetMmServerUdpPort() {
-    std::lock_guard lock(g_mm.mutex);
-    return g_mm.server_udp_port;
 }
 
 bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16* out_port) {

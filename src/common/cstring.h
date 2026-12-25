@@ -162,12 +162,6 @@ public:
 static_assert(sizeof(CString<13>) == sizeof(char[13])); // Ensure size still matches a simple array
 static_assert(std::weakly_incrementable<CString<13>::Iterator>);
 
-template <size_t N>
-using CWString = CString<N, wchar_t>;
-
-template <size_t N>
-using CU16String = CString<N, char16_t>;
-
 #pragma clang diagnostic pop
 
 } // namespace Common

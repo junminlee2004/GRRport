@@ -18,7 +18,6 @@
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
-#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/settings.h"
 
@@ -29,10 +28,6 @@ namespace GrrPort {
 
 namespace {
 
-// Device-local memory the renderer leaves free for the emulated GPU's renderer, which allocates
-// more when the game opens its pause menu while it runs, and less while it is off.
-constexpr u64 ForkHeadroom = 512_MB;
-constexpr u64 OffHeadroom = 64_MB;
 // Small blocks keep the memory the allocator holds close to what the renderer uses.
 constexpr u64 BlockSize = 32_MB;
 // Device-local allocations at least this large are logged with the code that made them.
@@ -83,14 +78,14 @@ bool Memory::Create() {
         .preferredLargeHeapBlockSize = BlockSize,
         .pVulkanFunctions = &functions,
         .instance = d.instance,
-        .vulkanApiVersion = d.api_version,
+        .vulkanApiVersion = VK_API_VERSION_1_2,
     };
     if (vmaCreateAllocator(&info, &allocator) != VK_SUCCESS) {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory allocator");
         return false;
     }
     // The Texture Streaming setting, or GRRPORT_VRAM_MB in the environment, which tests set.
-    u64 megabytes = Settings::Get().graphics.texture_streaming_mb;
+    u64 megabytes = Settings::Get().texture_streaming_mb;
     if (const char* forced = std::getenv("GRRPORT_VRAM_MB"); forced != nullptr) {
         megabytes = std::strtoull(forced, nullptr, 10);
     }
@@ -168,25 +163,6 @@ void Memory::Refresh(u64 frame) {
         device_budget.own += budgets[i].statistics.blockBytes;
     }
     device_budget.budget = std::min(device_budget.budget, forced_budget);
-    reserved = 0;
-}
-
-u64 Memory::Headroom() const {
-    return EmulatedGpu::On() ? ForkHeadroom : OffHeadroom;
-}
-
-bool Memory::Reserve(u64 bytes) {
-    if (device_budget.usage + reserved + bytes + Headroom() > device_budget.budget) {
-        if (!logged_full) {
-            logged_full = true;
-            LOG_WARNING(Render_Vulkan,
-                        "GRRport: device memory is {} of {} MB; uploads wait for room",
-                        device_budget.usage >> 20, device_budget.budget >> 20);
-        }
-        return false;
-    }
-    reserved += bytes;
-    return true;
 }
 
 void Memory::Destroy(Buffer& buffer) {
@@ -234,48 +210,6 @@ Image Memory::CreateImage(vk::Format format, vk::Extent2D extent, vk::ImageUsage
         .viewType = layers > 1 ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D,
         .format = format,
         .subresourceRange = {aspect, 0, levels, 0, layers},
-    };
-    image.view = d.device.createImageView(view_info, nullptr, d.dispatch).value;
-    return image;
-}
-
-Image Memory::CreateVolume(vk::Format format, vk::Extent3D extent, vk::ImageUsageFlags usage,
-                           std::source_location where) {
-    const VkImageCreateInfo image_info{
-        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-        .imageType = VK_IMAGE_TYPE_3D,
-        .format = static_cast<VkFormat>(format),
-        .extent = {extent.width, extent.height, extent.depth},
-        .mipLevels = 1,
-        .arrayLayers = 1,
-        .samples = VK_SAMPLE_COUNT_1_BIT,
-        .tiling = VK_IMAGE_TILING_OPTIMAL,
-        .usage = static_cast<VkImageUsageFlags>(usage),
-        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-    };
-    const VmaAllocationCreateInfo allocation_info{
-        .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-    };
-    Image image{.format = format, .extent = {extent.width, extent.height}};
-    VkImage handle = VK_NULL_HANDLE;
-    VmaAllocationInfo result{};
-    if (vmaCreateImage(allocator, &image_info, &allocation_info, &handle, &image.allocation,
-                       &result) != VK_SUCCESS) {
-        LOG_ERROR(Render_Vulkan, "GRRport: no memory for a {}x{}x{} {} volume", extent.width,
-                  extent.height, extent.depth, vk::to_string(format));
-        return {};
-    }
-    image.image = handle;
-    image.size = result.size;
-    LogLarge(where, image.size,
-             fmt::format("a {}x{}x{} {} volume", extent.width, extent.height, extent.depth,
-                         vk::to_string(format)));
-    const vk::ImageViewCreateInfo view_info{
-        .image = image.image,
-        .viewType = vk::ImageViewType::e3D,
-        .format = format,
-        .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
     };
     image.view = d.device.createImageView(view_info, nullptr, d.dispatch).value;
     return image;

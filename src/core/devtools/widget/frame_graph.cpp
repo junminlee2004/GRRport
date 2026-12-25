@@ -1,4 +1,5 @@
 //  SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 //  SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "frame_graph.h"
@@ -77,8 +78,6 @@ void FrameGraph::Draw() {
     if (Begin("Video debug info", &is_open)) {
         const auto& ctx = *GImGui;
         const auto& io = ctx.IO;
-        const auto& window = *ctx.CurrentWindow;
-        auto& draw_list = *window.DrawList;
 
         auto isSystemPaused = DebugState.IsGuestThreadsPaused();
 
@@ -93,16 +92,8 @@ void FrameGraph::Draw() {
         SeparatorText("Renderer info");
 
         Text("Frame time: %.3f ms (%.1f FPS)", deltaTime, frameRate);
-        Text("Presenter time: %.3f ms (%.1f FPS)", io.DeltaTime * 1000.0f, 1.0f / io.DeltaTime);
-        Text("Flip frame: %d Gnm submit frame: %d", DebugState.flip_frame_count.load(),
-             DebugState.gnm_frame_count.load());
-        Text("Draw calls: %.0f   Dispatches: %.0f", DebugState.GetDrawCallsAvg(),
-             DebugState.GetDispatchesAvg());
-        Text("Game Res: %dx%d", DebugState.game_resolution.first,
-             DebugState.game_resolution.second);
-        Text("Output Res: %dx%d", DebugState.output_resolution.first,
-             DebugState.output_resolution.second);
-        Text("FSR: %s", DebugState.is_using_fsr ? "on" : "off");
+        Text("Frame time: %.3f ms (%.1f FPS)", io.DeltaTime * 1000.0f, 1.0f / io.DeltaTime);
+        Text("Flip frame: %d", DebugState.flip_frame_count.load());
     }
     End();
 }

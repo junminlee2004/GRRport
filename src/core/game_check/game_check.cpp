@@ -127,10 +127,6 @@ std::optional<Game> Find() {
     return std::nullopt;
 }
 
-bool LooseFiles() {
-    return false;
-}
-
 std::string TitleId() {
     return g_title_id;
 }

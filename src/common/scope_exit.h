@@ -30,11 +30,6 @@ public:
     ScopeGuard& operator=(ScopeGuard&& rhs) = delete;
 };
 
-template <class F>
-constexpr ScopeGuard<F> MakeScopeGuard(F f) {
-    return ScopeGuard<F>(std::move(f));
-}
-
 enum class ScopeGuardOnExit {};
 
 template <typename F>

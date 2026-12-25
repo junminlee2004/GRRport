@@ -46,21 +46,7 @@ struct KeyEntry {
 
 class Keyring {
 public:
-    // Replaces the peer's key. The same key again just adds a reference,
-    // since NP installs it once per user.
-    void AddPeerKey(const Endpoint& peer, const KeyEntry& entry);
-    // Drops a reference. False if that key and id aren't installed.
-    bool ReleasePeerKey(const Endpoint& peer, const P2PKey& key, u8 id);
-    void RemoveKeysWithId(u8 id);
-    void SetPeerKey(const Endpoint& peer, const P2PKey& key);
-    void RemovePeerKey(const Endpoint& peer);
-    void SetWildcardKey(std::optional<P2PKey> key);
-    std::optional<P2PKey> GetWildcardKey() const;
-    void SetDefaultKey(std::optional<P2PKey> key);
-    std::optional<P2PKey> GetDefaultKey() const;
     std::optional<P2PKey> Find(const Endpoint& peer) const;
-    std::optional<KeyEntry> FindPeerEntry(const Endpoint& peer) const;
-    void SetCommunicationId(std::optional<CommunicationId> id);
     std::optional<CommunicationId> GetCommunicationId() const;
 
 private:

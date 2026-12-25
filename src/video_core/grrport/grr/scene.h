@@ -49,22 +49,6 @@ struct Draw {
 inline constexpr u32 NoBones = ~0u;
 inline constexpr u32 NoConstants = ~0u;
 static_assert(sizeof(Draw) == 128);
-/// Flags above the queue category's 8 bits. A contour shell (G_CH_Contour): its back faces, pushed
-/// out along the normals, draw a character's outline. A draw whose pixel shader takes its
-/// texture's colour without the alpha (G_CH_Main_2). A sky or cloud draw, whose vertex program
-/// (G_BG_Sky_vso, G_BG_Cloud_vso) puts every vertex at the depth fixed_depth: clip z = k w. An
-/// effect (G_EF_Main), whose 8 bits hold its programs' byte in place of a category (FUN_01253b70:
-/// bits 0 to 2 the vertex program, Skin, Tex and Fresnel; bits 1 to 4 the pixel program, Tex,
-/// Fresnel, AS and Discard). A glow whose pixel rows hold its texture coordinates' transform
-/// (GlowRows). A leaf (G_BG_Leaf_PT_*_fso). A leaf or character that takes the point lights (its PL
-/// program). A character with a reflection (G_CH_Main_2_ReflectionM / ReflectionA): its second
-/// texture mixed in, or added (ReflectionRows). A smoke effect (G_EF_Smoke, with DrawEffect), whose
-/// 8 bits hold its programs' bits (bit 0 Skin, 1 Normal, 2 Fresnel, 3 AS, 4 Line) and whose pixel
-/// rows are SmokeRows. Kat's veins (G_CH_Vein, with DrawEffect), whose pixel rows are VeinRows. A
-/// leaf the wind bends (G_BG_Leaf_*_Wind_vso):
-/// contour_plane holds the wind's direction in the mesh's space and its strength, the contour's
-/// widths, cut and fixed_depth its record's first row.
-inline constexpr u32 CategoryBits = 0xff;
 inline constexpr u32 DrawContour = 1u << 31;
 inline constexpr u32 DrawOpaque = 1u << 30;
 inline constexpr u32 DrawFixedDepth = 1u << 29;
@@ -85,7 +69,6 @@ inline constexpr u32 DrawBlend = 1u << 19;
 /// transform (rows 4 and 5: u's and v's factors of u, of v, and their offsets in w) and the
 /// colour (row 6).
 inline constexpr u32 DrawDistortion = 1u << 18;
-inline constexpr u32 DistortionRows = 4;
 /// A draw whose back faces the opaque pass culls (the game's cull value 2): its pixel program
 /// leaves them out.
 inline constexpr u32 DrawCull = 1u << 16;
@@ -93,7 +76,6 @@ inline constexpr u32 DrawCull = 1u << 16;
 /// (its vertex constants' word 0x24), the normal's turn into the view (rows 4, 5 and 6: x and y)
 /// and the colour (row 8).
 inline constexpr u32 DrawRefraction = 1u << 17;
-inline constexpr u32 RefractionRows = 5;
 /// An enemy's rows (G_EN_Main): its pixel constants (the ramp's scale, the alpha); its
 /// displacement map's coordinates' transform (vertex rows 4, 5 and 7); the eye in the mesh's
 /// space with the displacement's scale (row 8); then the normal's lean, the split's curve and
@@ -297,12 +279,8 @@ struct ScreenDraw {
 };
 static_assert(sizeof(ScreenDraw) == 52);
 inline constexpr u32 ScreenSkinWords = 5;
-inline constexpr u32 ScreenBoneWords = 16;
 inline constexpr u32 ScreenBoneCountShift = 24;
-inline constexpr u32 ScreenVertexScreen = 0;
-inline constexpr u32 ScreenVertex2DColor = 1;
 inline constexpr u32 ScreenVertex3DMap1Color = 2;
-inline constexpr u32 ScreenVertex3D = 3;
 inline constexpr u32 ScreenVertex3DMap1ColorSkin = 4;
 inline constexpr u32 ScreenPixelColour = 0;
 inline constexpr u32 ScreenPixelTexture = 1;
@@ -488,6 +466,8 @@ struct Header {
     std::array<float, 16> view_proj{};
     std::array<float, 16> clip_to_world{};
     std::array<float, 4> eye{};
+    /// What the capture took of the draw thread, for the F10 counter.
+    float capture_ms = 0.0f;
     /// The colour the game clears the scene to (frame packet +0x14, made linear) and the
     /// composite's exposure factors and variant.
     std::array<float, 3> clear_colour{};

@@ -55,7 +55,6 @@ constexpr u64 TIMING_RESYNC_THRESHOLD_US = 100000; // Resync if >100ms behind
 
 // OpenAL constants
 constexpr ALsizei NUM_BUFFERS = 6;
-constexpr ALsizei BUFFER_QUEUE_THRESHOLD = 2; // Queue more buffers when below this
 
 // Channel positions
 enum ChannelPos : u8 {
@@ -210,10 +209,6 @@ public:
             LOG_ERROR(Lib_AudioOut, "Failed to set OpenAL source gain: {}",
                       GetALErrorString(error));
         }
-    }
-
-    u64 GetLastOutputTime() const {
-        return last_output_time.load(std::memory_order_acquire);
     }
 
 private:

@@ -27,9 +27,6 @@ public:
     ~NetCtlInternal();
 
     s32 RegisterCallback(OrbisNetCtlCallback func, void* arg);
-    s32 RegisterNpToolkitCallback(OrbisNetCtlCallbackForNpToolkit func, void* arg);
-    void CheckCallback();
-    void CheckNpToolkitCallback();
 
 public:
     std::array<NetCtlCallbackForNpToolkit, 8> nptool_callbacks{};

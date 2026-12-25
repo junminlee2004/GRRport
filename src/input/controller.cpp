@@ -315,16 +315,6 @@ void GameController::SetLightBarRGB(Colour const c) {
     SetLightBarRGB(c.r, c.g, c.b);
 }
 
-Colour GameController::GetLightBarRGB() {
-    return colour;
-}
-
-void GameController::PollLightColour() {
-    if (m_sdl_gamepad != nullptr) {
-        SDL_SetGamepadLED(m_sdl_gamepad, colour.r, colour.g, colour.b);
-    }
-}
-
 void GameControllers::ResetLightbarColors() {
     for (auto& c : controllers) {
         auto const* u = UserManagement.GetUserByID(c->user_id);
@@ -460,21 +450,6 @@ u8 GameControllers::GetGamepadIndexFromJoystickId(SDL_JoystickID id) {
     }
     // LOG_TRACE(Input, "Gamepad index: {}", index);
     return -1;
-}
-
-std::optional<u8> GameControllers::GetControllerIndexFromUserID(s32 user_id) {
-    auto const u = UserManagement.GetUserByID(user_id);
-    if (!u) {
-        return std::nullopt;
-    }
-    return u->player_index - 1;
-}
-
-std::optional<u8> GameControllers::GetControllerIndexFromControllerID(s32 controller_id) {
-    if (controller_id < 1 || controller_id > 5) {
-        return std::nullopt;
-    }
-    return controller_id - 1;
 }
 
 } // namespace Input

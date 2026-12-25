@@ -94,27 +94,13 @@ s32 PS4_SYSV_ABI sceFiberInitialize(OrbisFiber* fiber, const char* name, OrbisFi
                                     u64 arg_on_initialize, void* addr_context, u64 size_context,
                                     const OrbisFiberOptParam* opt_param, u32 build_version);
 
-s32 PS4_SYSV_ABI sceFiberOptParamInitialize(OrbisFiberOptParam* opt_param);
-
 s32 PS4_SYSV_ABI sceFiberFinalize(OrbisFiber* fiber);
 
 s32 PS4_SYSV_ABI sceFiberRun(OrbisFiber* fiber, u64 arg_on_run_to, u64* arg_on_return);
 
 s32 PS4_SYSV_ABI sceFiberSwitch(OrbisFiber* fiber, u64 arg_on_run_to, u64* arg_on_run);
 
-s32 PS4_SYSV_ABI sceFiberGetSelf(OrbisFiber** fiber);
-
 s32 PS4_SYSV_ABI sceFiberReturnToThread(u64 arg_on_return, u64* arg_on_run);
-
-s32 PS4_SYSV_ABI sceFiberGetInfo(OrbisFiber* fiber, OrbisFiberInfo* fiber_info);
-
-s32 PS4_SYSV_ABI sceFiberStartContextSizeCheck(u32 flags);
-
-s32 PS4_SYSV_ABI sceFiberStopContextSizeCheck(void);
-
-s32 PS4_SYSV_ABI sceFiberRename(OrbisFiber* fiber, const char* name);
-
-s32 PS4_SYSV_ABI sceFiberGetThreadFramePointerAddress(u64* addr_frame_pointer);
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 } // namespace Libraries::Fiber

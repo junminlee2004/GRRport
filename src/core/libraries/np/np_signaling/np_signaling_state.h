@@ -17,15 +17,10 @@
 #include "common/types.h"
 #include "core/libraries/kernel/threads.h"
 #include "core/libraries/np/np_common.h"
-#include "core/libraries/np/np_signaling/np_signaling.h"
 #include "core/libraries/np/np_types.h"
+#include "core/libraries/np/np_types2.h"
 
 namespace Libraries::Np::NpSignaling {
-
-constexpr s64 kActivateCooldownUs = 6'000'000;
-constexpr s64 kActivateBudgetMaxUs = 600'000'000;
-constexpr u32 kSigRetryMs = 500;
-constexpr u32 kSigPingMs = 5'000;
 
 #pragma pack(push, 1)
 struct StunPing {
@@ -234,8 +229,6 @@ struct QueuedDispatch {
     void* callback_arg = nullptr;
 };
 
-constexpr u32 kPeerNetInfoRequestIdPrefix = 0x21000000;
-
 struct PeerNetInfoResult {
     OrbisNpSignalingContextId ctx_id = 0;
     OrbisNpSignalingConnectionId conn_id = 0;
@@ -280,18 +273,6 @@ struct NpSignalingState {
     std::condition_variable activation_cv;
     std::thread activation_thread;
     u32 context_refs = 0;
-
-    void ResetSig1Data() {
-        contexts.clear();
-        connections.clear();
-        npid_to_conn.clear();
-        peer_netinfo_results.clear();
-        pending_activations.clear();
-        peer_netinfo_next_id = 1;
-        peak_connection_count = 0;
-        last_assigned_context_id = 0;
-        connection_id_seed = 0;
-    }
 };
 
 struct SignalingMutexGuard {
@@ -307,44 +288,15 @@ private:
 long long NowMs();
 s64 NowUs();
 std::string OnlineIdToString(const OrbisNpOnlineId& online_id_in);
-std::string OnlineIdFromNpId(const OrbisNpId& np_id);
 OrbisNpId NpIdFromOnlineId(const OrbisNpOnlineId& online_id);
 bool OnlineIdEqualsString(const OrbisNpOnlineId& online_id, std::string_view value);
-bool IsValidNpId(const OrbisNpId& np_id);
-s32 NormalizeNpId(const void* np_id, OrbisNpId* out_npid, OrbisNpOnlineId* out_online_id = nullptr);
 CtxNpIdKey MakeCtxNpIdKey(OrbisNpSignalingContextId ctx_id, const OrbisNpId& npid);
 
-bool IsContextValidLocked(OrbisNpSignalingContextId ctx_id);
-OrbisNpSignalingContextId AllocateContextIdLocked();
 OrbisNpSignalingConnectionId AllocateConnectionIdLocked();
 void RemoveConnectionLocked(OrbisNpSignalingConnectionId conn_id);
-void RemoveContextConnectionsLocked(OrbisNpSignalingContextId ctx_id);
-
-s32 ConnectionStateFromStatus(s32 status);
-
-u32 CaptureCompiledSdkVersion();
-
-u32 ParseIpv4Nbo(const std::string& dotted);
-
-s32 GetConnectionInfoInternal(OrbisNpSignalingContextId ctx_id,
-                              OrbisNpSignalingConnectionId conn_id, s32 info_code, void* out_a,
-                              void* out_b);
-
-bool ConsumeActivationBudgetGatedLocked(NpSignalingContext& ctx);
-
-void SnapshotConnectionStatisticsLocked(u32* out_peak, u32* out_active, u32* out_transient,
-                                        u32* out_established);
-
-OrbisNpSignalingRequestId StagePeerNetInfoResultLocked(OrbisNpSignalingContextId ctx_id);
-bool TakePeerNetInfoResultLocked(OrbisNpSignalingContextId ctx_id, s32 req_or_conn_id,
-                                 PeerNetInfoResult* out);
-bool DropPeerNetInfoResultLocked(OrbisNpSignalingContextId ctx_id, s32 req_or_conn_id);
 
 void DispatchConnectionEvent(OrbisNpSignalingConnectionId conn_id, s32 event_type, s32 event_data);
 
 void DispatchPeerActivatedEvent(OrbisNpSignalingConnectionId conn_id);
-
-const char* SignalingEventName(u32 event_type);
-bool ConsumeActivationBudgetLocked(NpSignalingContext& ctx);
 
 } // namespace Libraries::Np::NpSignaling

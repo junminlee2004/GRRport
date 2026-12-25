@@ -3,12 +3,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
-#include <atomic>
-#include <thread>
+#include <shared_mutex>
 
 #include "common/alignment.h"
 #include "common/assert.h"
-#include "common/debug.h"
 #include "common/elf_info.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
@@ -16,7 +14,6 @@
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/memory.h"
-#include "video_core/renderer_vulkan/vk_rasterizer.h"
 
 namespace Core {
 
@@ -25,14 +22,12 @@ MemoryManager::MemoryManager() {
 
     // Construct vma_map using the regions reserved by the address space
     auto regions = impl.GetUsableRegions();
-    u64 total_usable_space = 0;
     for (auto region : regions) {
         vma_map.emplace(region.lower(),
                         VirtualMemoryArea{region.lower(), region.upper() - region.lower()});
         LOG_INFO(Kernel_Vmm, "{:#x} - {:#x}", region.lower(), region.upper());
     }
     RefreshVmaBounds();
-    backing_write_memo_ = EmulatorSettings.IsBackingWriteMemo();
 
     // Pre-initialize direct backing
     auto total_size = ORBIS_KERNEL_TOTAL_MEM_DEV_PRO;
@@ -104,309 +99,6 @@ void MemoryManager::SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1
 
     LOG_INFO(Kernel_Vmm, "Configured memory regions: flexible size = {:#x}, direct size = {:#x}",
              total_flexible_size, total_direct_size);
-}
-
-u64 MemoryManager::ClampRangeSizeSlow(VAddr virtual_addr, u64 size) {
-    std::shared_lock lk{mutex};
-    ASSERT_MSG(IsValidMapping(virtual_addr), "Attempted to access invalid address {:#x}",
-               virtual_addr);
-
-    // Clamp size to the remaining size of the current VMA.
-    auto vma = FindVMA(virtual_addr);
-    u64 clamped_size = vma->second.base + vma->second.size - virtual_addr;
-    ++vma;
-
-    // Keep adding to the size while there is contigious virtual address space.
-    while (vma != vma_map.end() && vma->second.IsMapped() && clamped_size < size) {
-        clamped_size += vma->second.size;
-        ++vma;
-    }
-    clamped_size = std::min(clamped_size, size);
-
-    if (size != clamped_size) {
-        LOG_DEBUG(Kernel_Vmm, "Clamped requested buffer range addr={:#x}, size={:#x} to {:#x}",
-                  virtual_addr, size, clamped_size);
-    }
-    return clamped_size;
-}
-
-void MemoryManager::SetPrtArea(u32 id, VAddr address, u64 size) {
-    PrtArea& area = prt_areas[id];
-    if (area.mapped && rasterizer) {
-        rasterizer->UnmapMemory(area.start, area.end - area.start);
-    }
-
-    area.start = address;
-    area.end = address + size;
-    area.mapped = true;
-
-    // Pretend the entire PRT area is mapped to avoid GPU tracking errors.
-    // The caches will use CopySparseMemory to fetch data which avoids unmapped areas.
-    if (rasterizer) {
-        rasterizer->MapMemory(address, size);
-    }
-}
-
-void MemoryManager::CopySparseMemory(VAddr virtual_addr, u8* dest, u64 size) {
-    const auto& backing_pages = impl.BackingPages();
-    while (size) {
-        const u64 page = virtual_addr >> GUEST_PAGE_BITS;
-        const u64 offset_in_page = virtual_addr % GUEST_PAGE_SIZE;
-        const u64 copy_size = std::min<u64>(GUEST_PAGE_SIZE - offset_in_page, size);
-        if (auto* entry = backing_pages.find(page); entry && *entry) {
-            std::memcpy(dest, *entry + offset_in_page, copy_size);
-        } else {
-            std::memset(dest, 0, copy_size);
-        }
-        size -= copy_size;
-        virtual_addr += copy_size;
-        dest += copy_size;
-    }
-}
-
-// One resolved physical chunk of a backed area: guest [base, end) maps to
-// backing while the map generation still equals generation.
-struct BackingChunkMemo {
-    u64 generation;
-    VAddr base;
-    VAddr end;
-    u8* backing;
-};
-struct BackingWriteMemo {
-    std::array<BackingChunkMemo, 4> entries{};
-    size_t next{};
-    u64 calls{};
-    u64 hits{};
-    u64 hit_bytes{};
-    u64 miss_bytes{};
-    u64 multi{};
-};
-static constinit thread_local BackingWriteMemo tls_backing_write_memo{};
-
-static std::atomic<BackingWriteObserver> g_backing_observer{nullptr};
-static std::atomic<void*> g_backing_observer_user{nullptr};
-
-void SetBackingWriteObserver(BackingWriteObserver observer, void* user) {
-    g_backing_observer_user.store(user, std::memory_order_release);
-    g_backing_observer.store(observer, std::memory_order_release);
-}
-
-static std::atomic<void (*)()> g_unmap_drain{nullptr};
-// Open push windows: incremented by ResolveBackingSpans while it still holds
-// the shared lock, closed by EndBackingPush after the jobs are queued. The
-// holder never blocks between the two (queueing is lock-free), so the unmap
-// side's bounded wait cannot deadlock. The lane's unsafe mode passes
-// open_push_window=false and accepts the unmap race.
-static std::atomic<u32> g_backing_push_windows{0};
-
-void MemoryManager::EndBackingPush() {
-    g_backing_push_windows.fetch_sub(1, std::memory_order_release);
-}
-
-void MemoryManager::RegisterUnmapDrain(void (*drain)()) {
-    g_unmap_drain.store(drain, std::memory_order_release);
-}
-
-u32 MemoryManager::ResolveBackingSpans(VAddr virtual_addr, u64 size, BackingSpan* out,
-                                       u32 max_spans, bool open_push_window) {
-    // Shared lock unless a GuestCopyScope already holds it (see GuestCopyScope); the vma map
-    // and phys_areas are stable under either hold.
-    std::shared_lock lk{mutex, std::defer_lock};
-    if (!tls_in_guest_copy_scope) {
-        lk.lock();
-    }
-    // Chunk memo, keyed on the map generation: the
-    // stream lane resolves thousands of small ranges per frame and nearly all
-    // of them land in the same few backing chunks.
-    static constexpr size_t NumMemoEntries = 4;
-    static thread_local std::array<BackingChunkMemo, NumMemoEntries> memo{};
-    static thread_local size_t memo_next = 0;
-    for (const auto& entry : memo) {
-        if (entry.generation == vma_generation && virtual_addr >= entry.base &&
-            virtual_addr + size <= entry.end) {
-            out[0] = BackingSpan{entry.backing + (virtual_addr - entry.base), size};
-            if (open_push_window) {
-                g_backing_push_windows.fetch_add(1, std::memory_order_acquire);
-            }
-            return 1;
-        }
-    }
-
-    u32 num_spans = 0;
-    VAddr addr = virtual_addr;
-    u64 remaining = size;
-    auto vma_it = FindVMA(addr);
-    while (remaining != 0) {
-        const auto& vma = vma_it->second;
-        if (!vma.Overlaps(addr, 1) || !HasPhysicalBacking(vma)) {
-            return 0;
-        }
-        u64 start_in_vma = addr - vma_it->first;
-        auto phys = std::prev(vma.phys_areas.upper_bound(start_in_vma));
-        for (; remaining != 0 && phys != vma.phys_areas.end(); ++phys) {
-            if (start_in_vma < phys->first) {
-                return 0; // hole between physical areas
-            }
-            const u64 start_in_dma = start_in_vma - phys->first;
-            if (start_in_dma >= phys->second.size) {
-                continue;
-            }
-            u8* backing = impl.BackingBase() + phys->second.base + start_in_dma;
-            const u64 chunk = std::min<u64>(remaining, phys->second.size - start_in_dma);
-            if (num_spans == max_spans) {
-                return 0;
-            }
-            out[num_spans++] = BackingSpan{backing, chunk};
-            if (num_spans == 1 && chunk == size) {
-                memo[memo_next] = BackingChunkMemo{
-                    .generation = vma_generation,
-                    .base = addr - start_in_dma,
-                    .end = addr - start_in_dma + phys->second.size,
-                    .backing = backing - start_in_dma,
-                };
-                memo_next = (memo_next + 1) % NumMemoEntries;
-            }
-            remaining -= chunk;
-            addr += chunk;
-            start_in_vma += chunk;
-        }
-        if (remaining != 0) {
-            ++vma_it;
-            if (vma_it->first != addr) {
-                return 0;
-            }
-        }
-    }
-    // Opened while the shared lock is still held; see g_backing_push_windows.
-    if (open_push_window) {
-        g_backing_push_windows.fetch_add(1, std::memory_order_acquire);
-    }
-    return num_spans;
-}
-
-bool MemoryManager::TryWriteBacking(void* address, const void* data, u64 size) {
-    const VAddr virtual_addr = std::bit_cast<VAddr>(address);
-    // Shared lock unless a GuestCopyScope already holds it (see GuestCopyScope).
-    std::shared_lock lk{mutex, std::defer_lock};
-    if (!tls_in_guest_copy_scope) {
-        lk.lock();
-    }
-    // The observer runs before any byte moves, so an epoch consumer that reads
-    // its counters after the bytes always sees the advanced value.
-    if (const auto observer = g_backing_observer.load(std::memory_order_acquire)) {
-        observer(g_backing_observer_user.load(std::memory_order_acquire), virtual_addr, size);
-    }
-    if (backing_write_memo_) {
-        // Per-thread chunk memo, revalidated by the map generation under the shared lock; the
-        // map only mutates under the exclusive lock.
-        auto& memo = tls_backing_write_memo;
-        ++memo.calls;
-        for (const auto& e : memo.entries) {
-            if (e.generation == vma_generation && virtual_addr >= e.base &&
-                virtual_addr + size <= e.end) {
-                ++memo.hits;
-                memo.hit_bytes += size;
-                std::memcpy(e.backing + (virtual_addr - e.base), data, size);
-                return true;
-            }
-        }
-        memo.miss_bytes += size;
-    }
-    ASSERT_MSG(IsValidMapping(virtual_addr, size), "Attempted to access invalid address {:#x}",
-               virtual_addr);
-
-    // The shared lock held for this function, or the outer scope's, keeps the map and therefore
-    // this iterator stable.
-    const u64 total = size;
-    auto vma_it = FindVMA(virtual_addr);
-    if (!vma_it->second.Overlaps(virtual_addr, total) || !HasPhysicalBacking(vma_it->second)) {
-        return false;
-    }
-
-    do {
-        const VirtualMemoryArea& vma = vma_it->second;
-        auto start_in_vma = std::max<VAddr>(virtual_addr, vma.base) - vma.base;
-        auto phys_handle = std::prev(vma.phys_areas.upper_bound(start_in_vma));
-        for (; phys_handle != vma.phys_areas.end(); phys_handle++) {
-            if (!size) {
-                break;
-            }
-            const u64 start_in_dma =
-                std::max<u64>(start_in_vma, phys_handle->first) - phys_handle->first;
-            u8* backing = impl.BackingBase() + phys_handle->second.base + start_in_dma;
-            u64 copy_size = std::min<u64>(size, phys_handle->second.size - start_in_dma);
-            if (backing_write_memo_ && size == total) {
-                // Recorded only when the whole write sits inside this chunk:
-                // a write starting in a hole of a sparse map wraps its size.
-                const VAddr chunk_base = vma.base + phys_handle->first;
-                const VAddr chunk_end = chunk_base + phys_handle->second.size;
-                auto& memo = tls_backing_write_memo;
-                if (virtual_addr >= chunk_base && virtual_addr + total <= chunk_end) {
-                    memo.entries[memo.next] =
-                        BackingChunkMemo{vma_generation, chunk_base, chunk_end,
-                                         impl.BackingBase() + phys_handle->second.base};
-                    memo.next = (memo.next + 1) % memo.entries.size();
-                } else {
-                    ++memo.multi;
-                }
-            }
-            memcpy(backing, data, copy_size);
-            data = static_cast<const u8*>(data) + copy_size;
-            size -= copy_size;
-        }
-        ++vma_it;
-    } while (size != 0 && vma_it->second.Overlaps(virtual_addr, total) &&
-             HasPhysicalBacking(vma_it->second));
-
-    return true;
-}
-
-MemoryManager::BackingWriteStats MemoryManager::DrainBackingWriteStats() {
-    auto& memo = tls_backing_write_memo;
-    const BackingWriteStats out{memo.calls, memo.hits, memo.hit_bytes, memo.miss_bytes, memo.multi};
-    memo.calls = memo.hits = memo.hit_bytes = memo.miss_bytes = memo.multi = 0;
-    return out;
-}
-
-PAddr MemoryManager::PoolExpand(PAddr search_start, PAddr search_end, u64 size, u64 alignment) {
-    std::scoped_lock lk{mutex, unmap_mutex};
-    alignment = alignment > 0 ? alignment : 64_KB;
-
-    auto dmem_area = FindDmemArea(search_start);
-    auto mapping_start = search_start > dmem_area->second.base
-                             ? Common::AlignUp(search_start, alignment)
-                             : Common::AlignUp(dmem_area->second.base, alignment);
-    auto mapping_end = mapping_start + size;
-
-    // Find the first free, large enough dmem area in the range.
-    while (dmem_area->second.dma_type != PhysicalMemoryType::Free ||
-           dmem_area->second.GetEnd() < mapping_end) {
-        // The current dmem_area isn't suitable, move to the next one.
-        dmem_area++;
-        if (dmem_area == dmem_map.end()) {
-            break;
-        }
-
-        // Update local variables based on the new dmem_area
-        mapping_start = Common::AlignUp(dmem_area->second.base, alignment);
-        mapping_end = mapping_start + size;
-    }
-
-    if (dmem_area == dmem_map.end()) {
-        // There are no suitable mappings in this range
-        LOG_ERROR(Kernel_Vmm, "Unable to find free direct memory area: size = {:#x}", size);
-        return -1;
-    }
-
-    // Add the allocated region to the list and commit its pages.
-    auto& area = CarvePhysArea(dmem_map, mapping_start, size)->second;
-    area.dma_type = PhysicalMemoryType::Pooled;
-    area.memory_type = 3;
-
-    // Track how much dmem was allocated for pools.
-    pool_budget += size;
-
-    return mapping_start;
 }
 
 PAddr MemoryManager::Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment,
@@ -512,13 +204,6 @@ s32 MemoryManager::Free(PAddr phys_addr, u64 size, bool is_checked) {
         }
     }
 
-    // Early unmap from GPU to avoid deadlocking.
-    for (auto& [addr, unmap_size] : remove_list) {
-        if (rasterizer && IsValidGpuMapping(addr, unmap_size)) {
-            rasterizer->UnmapMemory(addr, unmap_size);
-        }
-    }
-
     // Acquire writer lock
     std::scoped_lock lk2{mutex};
 
@@ -537,105 +222,6 @@ s32 MemoryManager::Free(PAddr phys_addr, u64 size, bool is_checked) {
 
         // Merge the new dmem_area with dmem_map
         MergeAdjacent(dmem_map, dmem_handle);
-    }
-
-    return ORBIS_OK;
-}
-
-s32 MemoryManager::PoolCommit(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype) {
-    std::scoped_lock lk{unmap_mutex};
-    std::unique_lock lk2{mutex};
-    ASSERT_MSG(IsValidMapping(virtual_addr, size), "Attempted to access invalid address {:#x}",
-               virtual_addr);
-
-    // Input addresses to PoolCommit are treated as fixed, and have a constant alignment.
-    const u64 alignment = 64_KB;
-    VAddr mapped_addr = Common::AlignUp(virtual_addr, alignment);
-
-    auto& vma = FindVMA(mapped_addr)->second;
-    if (vma.type != VMAType::PoolReserved) {
-        // If we're attempting to commit non-pooled memory, return EINVAL
-        LOG_ERROR(Kernel_Vmm, "Attempting to commit non-pooled memory at {:#x}", mapped_addr);
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
-
-    if (!vma.Contains(mapped_addr, size)) {
-        // If there's not enough space to commit, return EINVAL
-        LOG_ERROR(Kernel_Vmm,
-                  "Pooled region {:#x} to {:#x} is not large enough to commit from {:#x} to {:#x}",
-                  vma.base, vma.base + vma.size, mapped_addr, mapped_addr + size);
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
-
-    if (pool_budget <= size) {
-        // If there isn't enough pooled memory to perform the mapping, return ENOMEM
-        LOG_ERROR(Kernel_Vmm, "Not enough pooled memory to perform mapping");
-        return ORBIS_KERNEL_ERROR_ENOMEM;
-    } else {
-        // Track how much pooled memory this commit will take
-        pool_budget -= size;
-    }
-
-    if (True(prot & MemoryProt::CpuWrite)) {
-        // On PS4, read is appended to write mappings.
-        prot |= MemoryProt::CpuRead;
-    }
-
-    // Create the virtual mapping for the commit
-    const auto new_vma_handle = CarveVMA(virtual_addr, size);
-    auto& new_vma = new_vma_handle->second;
-    new_vma.disallow_merge = false;
-    new_vma.prot = prot;
-    new_vma.name = "anon";
-    new_vma.type = Core::VMAType::Pooled;
-    new_vma.phys_areas.clear();
-
-    // Find suitable physical addresses
-    auto handle = dmem_map.begin();
-    u64 remaining_size = size;
-    VAddr current_addr = mapped_addr;
-    while (handle != dmem_map.end() && remaining_size > 0) {
-        if (handle->second.dma_type != PhysicalMemoryType::Pooled) {
-            // Non-pooled means it's either not for pool use, or already committed.
-            handle++;
-            continue;
-        }
-
-        // On PS4, commits can make sparse physical mappings.
-        u64 size_to_map = std::min<u64>(remaining_size, handle->second.size);
-
-        // Use the start of this area as the physical backing for this mapping.
-        const auto new_dmem_handle = CarvePhysArea(dmem_map, handle->second.base, size_to_map);
-        auto& new_dmem_area = new_dmem_handle->second;
-        new_dmem_area.dma_type = PhysicalMemoryType::Committed;
-        new_dmem_area.memory_type = mtype;
-
-        // Add the dmem area to this vma, merge it with any similar tracked areas.
-        new_vma.phys_areas[current_addr - mapped_addr] = new_dmem_handle->second;
-        MergeAdjacent(new_vma.phys_areas, new_vma.phys_areas.find(current_addr - mapped_addr));
-
-        // Perform an address space mapping for each physical area
-        void* out_addr = impl.Map(current_addr, size_to_map, new_dmem_area.base);
-        if (rasterizer) {
-            rasterizer->RegisterMemory(current_addr, size_to_map);
-        }
-
-        // Tracy memory tracking breaks from merging memory areas. Disabled for now.
-        // TRACK_ALLOC(out_addr, size_to_map, "VMEM");
-
-        handle = MergeAdjacent(dmem_map, new_dmem_handle);
-        current_addr += size_to_map;
-        remaining_size -= size_to_map;
-        handle++;
-    }
-    ASSERT_MSG(remaining_size == 0, "Failed to commit pooled memory");
-
-    // Merge this VMA with similar nearby areas
-    MergeAdjacent(vma_map, new_vma_handle);
-
-    lk2.unlock();
-    if (rasterizer && IsValidGpuMapping(mapped_addr, size)) {
-        rasterizer->MapMemory(mapped_addr, size);
     }
 
     return ORBIS_OK;
@@ -667,7 +253,6 @@ MemoryManager::VMAHandle MemoryManager::CreateArea(VAddr virtual_addr, u64 size,
     // Create a memory area representing this mapping.
     const auto new_vma_handle = CarveVMA(virtual_addr, size);
     auto& new_vma = new_vma_handle->second;
-    const bool is_exec = True(prot & MemoryProt::CpuExec);
     if (True(prot & MemoryProt::CpuWrite)) {
         // On PS4, read is appended to write mappings.
         prot |= MemoryProt::CpuRead;
@@ -751,11 +336,6 @@ s32 MemoryManager::MapMemory(void** out_addr, VAddr virtual_addr, u64 size, Memo
         }
     }
 
-    // Perform early GPU unmap to avoid potential deadlocks
-    if (rasterizer && IsValidGpuMapping(virtual_addr, size)) {
-        rasterizer->UnmapMemory(virtual_addr, size);
-    }
-
     // Acquire writer lock.
     std::unique_lock lk2{mutex};
 
@@ -792,13 +372,7 @@ s32 MemoryManager::MapMemory(void** out_addr, VAddr virtual_addr, u64 size, Memo
             MergeAdjacent(new_vma.phys_areas, new_vma.phys_areas.find(current_addr - mapped_addr));
 
             // Perform an address space mapping for each physical area
-            void* out_addr = impl.Map(current_addr, size_to_map, new_fmem_area.base, is_exec);
-            if (rasterizer) {
-                rasterizer->RegisterMemory(current_addr, size_to_map);
-            }
-
-            // Tracy memory tracking breaks from merging memory areas. Disabled for now.
-            // TRACK_ALLOC(out_addr, size_to_map, "VMEM");
+            impl.Map(current_addr, size_to_map, new_fmem_area.base, is_exec);
 
             // Merge this handle with adjacent areas
             handle = MergeAdjacent(fmem_map, new_fmem_handle);
@@ -853,18 +427,6 @@ s32 MemoryManager::MapMemory(void** out_addr, VAddr virtual_addr, u64 size, Memo
         // Flexible address space mappings were performed while finding direct memory areas.
         if (type != VMAType::Flexible) {
             impl.Map(mapped_addr, size, phys_addr, is_exec);
-            if (rasterizer) {
-                rasterizer->RegisterMemory(mapped_addr, size);
-            }
-            // Tracy memory tracking breaks from merging memory areas. Disabled for now.
-            // TRACK_ALLOC(mapped_addr, size, "VMEM");
-        }
-
-        lk2.unlock();
-
-        // If this is not a reservation, then map to GPU and address space
-        if (rasterizer && IsValidGpuMapping(mapped_addr, size)) {
-            rasterizer->MapMemory(mapped_addr, size);
         }
     }
 
@@ -944,11 +506,6 @@ s32 MemoryManager::MapFile(void** out_addr, VAddr virtual_addr, u64 size, Memory
         }
     }
 
-    // Perform early GPU unmap to avoid potential deadlocks
-    if (rasterizer && IsValidGpuMapping(virtual_addr, size)) {
-        rasterizer->UnmapMemory(virtual_addr, size);
-    }
-
     // Aquire writer lock
     std::scoped_lock lk2{mutex};
 
@@ -988,102 +545,8 @@ s32 MemoryManager::MapFile(void** out_addr, VAddr virtual_addr, u64 size, Memory
 
     file->handle->Map(reinterpret_cast<u8*>(mapped_addr), size, phys_addr, std::bit_cast<u32>(prot),
                       map_ctx);
-    if (prot != Core::MemoryProt::CpuRead) {
-        // read-only mappings cannot be registered with userfaultfd in writeprotect mode
-        if (rasterizer) {
-            rasterizer->RegisterMemory(mapped_addr, size);
-        }
-    }
 
     *out_addr = std::bit_cast<void*>(mapped_addr);
-    return ORBIS_OK;
-}
-
-s32 MemoryManager::PoolDecommit(VAddr virtual_addr, u64 size) {
-    std::scoped_lock lk{unmap_mutex};
-    ASSERT_MSG(IsValidMapping(virtual_addr, size), "Attempted to access invalid address {:#x}",
-               virtual_addr);
-
-    // Do an initial search to ensure this decommit is valid.
-    auto it = FindVMA(virtual_addr);
-    while (it != vma_map.end() && it->second.base + it->second.size <= virtual_addr + size) {
-        if (it->second.type != VMAType::PoolReserved && it->second.type != VMAType::Pooled) {
-            LOG_ERROR(Kernel_Vmm, "Attempting to decommit non-pooled memory!");
-            return ORBIS_KERNEL_ERROR_EINVAL;
-        }
-        it++;
-    }
-
-    // Perform early GPU unmap to avoid potential deadlocks
-    if (rasterizer && IsValidGpuMapping(virtual_addr, size)) {
-        rasterizer->UnmapMemory(virtual_addr, size);
-    }
-
-    // Aquire writer mutex
-    std::scoped_lock lk2{mutex};
-
-    // Loop through all vmas in the area, unmap them.
-    u64 remaining_size = size;
-    VAddr current_addr = virtual_addr;
-    while (remaining_size != 0) {
-        const auto handle = FindVMA(current_addr);
-        const auto& vma_base = handle->second;
-        const auto start_in_vma = current_addr - vma_base.base;
-        const auto size_in_vma = std::min<u64>(remaining_size, vma_base.size - start_in_vma);
-        if (vma_base.type == VMAType::Pooled) {
-            // Track how much pooled memory is decommitted
-            pool_budget += size_in_vma;
-
-            // Re-pool the direct memory used by this mapping
-            u64 size_to_free = size_in_vma;
-            auto phys_handle = std::prev(vma_base.phys_areas.upper_bound(start_in_vma));
-            while (phys_handle != vma_base.phys_areas.end() && size_to_free > 0) {
-                // Calculate physical memory offset, address, and size
-                u64 dma_offset =
-                    std::max<PAddr>(phys_handle->first, start_in_vma) - phys_handle->first;
-                PAddr phys_addr = phys_handle->second.base + dma_offset;
-                u64 size_in_dma =
-                    std::min<u64>(size_to_free, phys_handle->second.size - dma_offset);
-
-                // Create a new dmem area reflecting the pooled region
-                const auto new_dmem_handle = CarvePhysArea(dmem_map, phys_addr, size_in_dma);
-                auto& new_dmem_area = new_dmem_handle->second;
-                new_dmem_area.dma_type = PhysicalMemoryType::Pooled;
-
-                // Coalesce with nearby direct memory areas.
-                MergeAdjacent(dmem_map, new_dmem_handle);
-
-                // Increment loop
-                size_to_free -= size_in_dma;
-                phys_handle++;
-            }
-            ASSERT_MSG(size_to_free == 0, "Failed to decommit pooled memory");
-        }
-
-        // Mark region as pool reserved and attempt to coalesce it with neighbours.
-        const auto new_it = CarveVMA(current_addr, size_in_vma);
-        auto& vma = new_it->second;
-        vma.type = VMAType::PoolReserved;
-        vma.prot = MemoryProt::NoAccess;
-        vma.disallow_merge = false;
-        vma.name = "anon";
-        vma.phys_areas.clear();
-        MergeAdjacent(vma_map, new_it);
-
-        current_addr += size_in_vma;
-        remaining_size -= size_in_vma;
-    }
-
-    // Unmap from address space
-    u64 size_to_unmap = size;
-    VAddr unmapped_addr = impl.Unmap(virtual_addr, &size_to_unmap);
-    if (rasterizer) {
-        rasterizer->RegisterMemory(unmapped_addr, size_to_unmap);
-    }
-
-    // Tracy memory tracking breaks from merging memory areas. Disabled for now.
-    // TRACK_FREE(virtual_addr, "VMEM");
-
     return ORBIS_OK;
 }
 
@@ -1102,11 +565,6 @@ s32 MemoryManager::UnmapMemory(VAddr virtual_addr, u64 size) {
         return ORBIS_KERNEL_ERROR_EINVAL;
     }
 
-    // If the requested range has GPU access, unmap from GPU.
-    if (rasterizer && IsValidGpuMapping(virtual_addr, size)) {
-        rasterizer->UnmapMemory(virtual_addr, size);
-    }
-
     // Acquire writer lock.
     std::scoped_lock lk2{mutex};
     return UnmapMemoryImpl(virtual_addr, size);
@@ -1120,7 +578,6 @@ u64 MemoryManager::UnmapBytesFromEntry(VAddr virtual_addr, VirtualMemoryArea vma
         return size_in_vma;
     }
 
-    VAddr current_addr = virtual_addr;
     if (vma_base.phys_areas.size() > 0) {
         u64 size_to_free = size_in_vma;
         auto phys_handle = std::prev(vma_base.phys_areas.upper_bound(start_in_vma));
@@ -1175,28 +632,12 @@ u64 MemoryManager::UnmapBytesFromEntry(VAddr virtual_addr, VirtualMemoryArea vma
     if (vma_type != VMAType::Reserved && vma_type != VMAType::PoolReserved) {
         // Unmap the memory region.
         u64 size_to_unmap = size_in_vma;
-        VAddr unmapped_addr = impl.Unmap(virtual_addr, &size_to_unmap);
-        if (rasterizer) {
-            rasterizer->RegisterMemory(unmapped_addr, size_to_unmap);
-        }
-
-        // Tracy memory tracking breaks from merging memory areas. Disabled for now.
-        // TRACK_FREE(virtual_addr, "VMEM");
+        impl.Unmap(virtual_addr, &size_to_unmap);
     }
     return size_in_vma;
 }
 
 s32 MemoryManager::UnmapMemoryImpl(VAddr virtual_addr, u64 size) {
-    // Queued stream-lane jobs hold backing pointers into this mapping. Wait out open push
-    // windows first - a drain snapshot taken now would miss a span already resolved but not
-    // yet queued - then drain. Bounded: the holder never takes this mutex between resolve and
-    // queue.
-    while (g_backing_push_windows.load(std::memory_order_acquire) != 0) {
-        std::this_thread::yield();
-    }
-    if (const auto drain = g_unmap_drain.load(std::memory_order_acquire)) {
-        drain();
-    }
     u64 unmapped_bytes = 0;
     do {
         auto it = FindVMA(virtual_addr + unmapped_bytes);
@@ -1206,34 +647,6 @@ s32 MemoryManager::UnmapMemoryImpl(VAddr virtual_addr, u64 size) {
         ASSERT_MSG(unmapped > 0, "Failed to unmap memory, progress is impossible");
         unmapped_bytes += unmapped;
     } while (unmapped_bytes < size);
-
-    return ORBIS_OK;
-}
-
-s32 MemoryManager::QueryProtection(VAddr addr, void** start, void** end, u32* prot) {
-    std::shared_lock lk{mutex};
-    VAddr min_query_addr = impl.SystemManagedVirtualBase();
-    if (addr < min_query_addr) {
-        LOG_ERROR(Kernel_Vmm, "Address {:#x} is not mapped", addr);
-        return ORBIS_KERNEL_ERROR_EACCES;
-    }
-
-    const auto it = FindVMA(addr);
-    const auto& vma = it->second;
-    if (vma.IsFree()) {
-        LOG_ERROR(Kernel_Vmm, "Address {:#x} is not mapped", addr);
-        return ORBIS_KERNEL_ERROR_EACCES;
-    }
-
-    if (start != nullptr) {
-        *start = reinterpret_cast<void*>(vma.base);
-    }
-    if (end != nullptr) {
-        *end = reinterpret_cast<void*>(vma.base + vma.size);
-    }
-    if (prot != nullptr) {
-        *prot = static_cast<u32>(vma.prot);
-    }
 
     return ORBIS_OK;
 }
@@ -1332,11 +745,6 @@ s32 MemoryManager::Protect(VAddr addr, u64 size, MemoryProt prot) {
         size = vend - addr;
     }
 
-    // Appropriately restrict flags.
-    constexpr static MemoryProt flag_mask =
-        MemoryProt::CpuReadWrite | MemoryProt::CpuExec | MemoryProt::GpuReadWrite;
-    MemoryProt valid_flags = prot & flag_mask;
-
     // Protect all VMAs between addr and addr + size.
     s64 protected_bytes = 0;
     while (protected_bytes < size) {
@@ -1414,251 +822,6 @@ s32 MemoryManager::VirtualQuery(VAddr addr, s32 flags,
     return ORBIS_OK;
 }
 
-s32 MemoryManager::DirectMemoryQuery(PAddr addr, bool find_next,
-                                     ::Libraries::Kernel::OrbisQueryInfo* out_info) {
-    if (addr >= total_direct_size) {
-        LOG_WARNING(Kernel_Vmm, "Unable to find allocated direct memory region to query!");
-        return ORBIS_KERNEL_ERROR_EACCES;
-    }
-
-    std::shared_lock lk{mutex};
-    auto dmem_area = FindDmemArea(addr);
-    while (dmem_area != dmem_map.end() && dmem_area->second.dma_type == PhysicalMemoryType::Free &&
-           find_next) {
-        dmem_area++;
-    }
-
-    if (dmem_area == dmem_map.end() || dmem_area->second.dma_type == PhysicalMemoryType::Free) {
-        LOG_WARNING(Kernel_Vmm, "Unable to find allocated direct memory region to query!");
-        return ORBIS_KERNEL_ERROR_EACCES;
-    }
-
-    out_info->start = dmem_area->second.base;
-    out_info->memoryType = dmem_area->second.memory_type;
-
-    // Loop through all sequential mapped or allocated dmem areas
-    // to determine the hardware accurate end.
-    while (dmem_area != dmem_map.end() && dmem_area->second.memory_type == out_info->memoryType &&
-           (dmem_area->second.dma_type == PhysicalMemoryType::Mapped ||
-            dmem_area->second.dma_type == PhysicalMemoryType::Allocated)) {
-        out_info->end = dmem_area->second.GetEnd();
-        dmem_area++;
-    }
-
-    return ORBIS_OK;
-}
-
-s32 MemoryManager::DirectQueryAvailable(PAddr search_start, PAddr search_end, u64 alignment,
-                                        PAddr* phys_addr_out, u64* size_out) {
-    std::shared_lock lk{mutex};
-
-    auto dmem_area = FindDmemArea(search_start);
-    PAddr paddr{};
-    u64 max_size{};
-
-    while (dmem_area != dmem_map.end()) {
-        if (dmem_area->second.dma_type != PhysicalMemoryType::Free) {
-            dmem_area++;
-            continue;
-        }
-
-        auto aligned_base = alignment > 0 ? Common::AlignUp(dmem_area->second.base, alignment)
-                                          : dmem_area->second.base;
-        const auto alignment_size = aligned_base - dmem_area->second.base;
-        auto remaining_size =
-            dmem_area->second.size >= alignment_size ? dmem_area->second.size - alignment_size : 0;
-
-        if (dmem_area->second.base < search_start) {
-            // We need to trim remaining_size to ignore addresses before search_start
-            remaining_size = remaining_size > (search_start - dmem_area->second.base)
-                                 ? remaining_size - (search_start - dmem_area->second.base)
-                                 : 0;
-            aligned_base = alignment > 0 ? Common::AlignUp(search_start, alignment) : search_start;
-        }
-
-        if (dmem_area->second.GetEnd() > search_end) {
-            // We need to trim remaining_size to ignore addresses beyond search_end
-            remaining_size = remaining_size > (dmem_area->second.GetEnd() - search_end)
-                                 ? remaining_size - (dmem_area->second.GetEnd() - search_end)
-                                 : 0;
-        }
-
-        if (remaining_size > max_size) {
-            paddr = aligned_base;
-            max_size = remaining_size;
-        }
-        dmem_area++;
-    }
-
-    *phys_addr_out = paddr;
-    *size_out = max_size;
-    return ORBIS_OK;
-}
-
-s32 MemoryManager::SetDirectMemoryType(VAddr addr, u64 size, s32 memory_type) {
-    std::scoped_lock lk{mutex, unmap_mutex};
-
-    ASSERT_MSG(IsValidMapping(addr, size), "Attempted to access invalid address {:#x}", addr);
-
-    // Search through all VMAs covered by the provided range.
-    // We aren't modifying these VMAs, so it's safe to iterate through them.
-    VAddr current_addr = addr;
-    u64 remaining_size = size;
-    auto vma_handle = FindVMA(addr);
-    while (vma_handle != vma_map.end() && remaining_size > 0) {
-        // Calculate position in vma
-        const VAddr start_in_vma = current_addr - vma_handle->second.base;
-        const u64 size_in_vma =
-            std::min<u64>(remaining_size, vma_handle->second.size - start_in_vma);
-
-        // Direct and Pooled mappings are the only ones with a memory type.
-        if (vma_handle->second.type == VMAType::Direct ||
-            vma_handle->second.type == VMAType::Pooled) {
-            // Split area to modify into a new VMA.
-            vma_handle = CarveVMA(current_addr, size_in_vma);
-            auto phys_handle = vma_handle->second.phys_areas.begin();
-            while (phys_handle != vma_handle->second.phys_areas.end()) {
-                // Update internal physical areas
-                phys_handle->second.memory_type = memory_type;
-
-                // Carve a new dmem area in dmem_map, update memory type there
-                auto dmem_handle =
-                    CarvePhysArea(dmem_map, phys_handle->second.base, phys_handle->second.size);
-                auto& dmem_area = dmem_handle->second;
-                dmem_area.memory_type = memory_type;
-
-                // Increment phys_handle
-                phys_handle++;
-            }
-        }
-        current_addr += size_in_vma;
-        remaining_size -= size_in_vma;
-
-        // Check if VMA can be merged with adjacent areas after modifications.
-        vma_handle = MergeAdjacent(vma_map, vma_handle);
-        if (vma_handle->second.base + vma_handle->second.size <= current_addr) {
-            // If we're now in the next VMA, then go to the next handle.
-            vma_handle++;
-        }
-    }
-
-    return ORBIS_OK;
-}
-
-void MemoryManager::NameVirtualRange(VAddr virtual_addr, u64 size, std::string_view name) {
-    std::scoped_lock lk{mutex, unmap_mutex};
-
-    // Sizes are aligned up to the nearest 16_KB
-    u64 aligned_size = Common::AlignUp(size, GUEST_PAGE_SIZE);
-    // Addresses are aligned down to the nearest 16_KB
-    VAddr aligned_addr = Common::AlignDown(virtual_addr, GUEST_PAGE_SIZE);
-
-    ASSERT_MSG(IsValidMapping(aligned_addr, aligned_size),
-               "Attempted to access invalid address {:#x}", aligned_addr);
-    auto it = FindVMA(aligned_addr);
-    u64 remaining_size = aligned_size;
-    VAddr current_addr = aligned_addr;
-    while (remaining_size > 0 && it != vma_map.end()) {
-        const u64 start_in_vma = current_addr - it->second.base;
-        const u64 size_in_vma = std::min<u64>(remaining_size, it->second.size - start_in_vma);
-        // Nothing needs to be done to free VMAs
-        if (!it->second.IsFree()) {
-            if (size_in_vma < it->second.size) {
-                it = CarveVMA(current_addr, size_in_vma);
-                auto& new_vma = it->second;
-                new_vma.name = name;
-            } else {
-                auto& vma = it->second;
-                vma.name = name;
-            }
-        }
-        remaining_size -= size_in_vma;
-        current_addr += size_in_vma;
-
-        // Check if VMA can be merged with adjacent areas after modifications.
-        it = MergeAdjacent(vma_map, it);
-        if (it->second.base + it->second.size <= current_addr) {
-            // If we're now in the next VMA, then go to the next handle.
-            it++;
-        }
-    }
-}
-
-s32 MemoryManager::GetDirectMemoryType(PAddr addr, s32* directMemoryTypeOut,
-                                       void** directMemoryStartOut, void** directMemoryEndOut) {
-    if (addr >= total_direct_size) {
-        LOG_ERROR(Kernel_Vmm, "Unable to find allocated direct memory region to check type!");
-        return ORBIS_KERNEL_ERROR_ENOENT;
-    }
-
-    std::shared_lock lk{mutex};
-    const auto& dmem_area = FindDmemArea(addr)->second;
-    if (dmem_area.dma_type == PhysicalMemoryType::Free) {
-        LOG_ERROR(Kernel_Vmm, "Unable to find allocated direct memory region to check type!");
-        return ORBIS_KERNEL_ERROR_ENOENT;
-    }
-
-    *directMemoryStartOut = reinterpret_cast<void*>(dmem_area.base);
-    *directMemoryEndOut = reinterpret_cast<void*>(dmem_area.GetEnd());
-    *directMemoryTypeOut = dmem_area.memory_type;
-    return ORBIS_OK;
-}
-
-s32 MemoryManager::IsStack(VAddr addr, void** start, void** end) {
-    std::shared_lock lk{mutex};
-    ASSERT_MSG(IsValidMapping(addr), "Attempted to access invalid address {:#x}", addr);
-    const auto& vma = FindVMA(addr)->second;
-    if (vma.IsFree()) {
-        return ORBIS_KERNEL_ERROR_EACCES;
-    }
-
-    u64 stack_start = 0;
-    u64 stack_end = 0;
-    if (vma.type == VMAType::Stack) {
-        stack_start = vma.base;
-        stack_end = vma.base + vma.size;
-    }
-
-    if (start != nullptr) {
-        *start = reinterpret_cast<void*>(stack_start);
-    }
-
-    if (end != nullptr) {
-        *end = reinterpret_cast<void*>(stack_end);
-    }
-    return ORBIS_OK;
-}
-
-s32 MemoryManager::GetMemoryPoolStats(::Libraries::Kernel::OrbisKernelMemoryPoolBlockStats* stats) {
-    std::shared_lock lk{mutex};
-
-    // Run through dmem_map, determine how much physical memory is currently committed
-    constexpr u64 block_size = 64_KB;
-    u64 committed_size = 0;
-
-    auto dma_handle = dmem_map.begin();
-    while (dma_handle != dmem_map.end()) {
-        if (dma_handle->second.dma_type == PhysicalMemoryType::Committed) {
-            committed_size += dma_handle->second.size;
-        }
-        dma_handle++;
-    }
-
-    stats->allocated_flushed_blocks = committed_size / block_size;
-    stats->available_flushed_blocks = committed_size / block_size;
-    // TODO: Determine how "cached blocks" work
-    stats->allocated_cached_blocks = 0;
-    stats->available_cached_blocks = 0;
-
-    return ORBIS_OK;
-}
-
-void MemoryManager::InvalidateMemory(const VAddr addr, const u64 size) const {
-    if (rasterizer) {
-        rasterizer->InvalidateMemory(addr, size);
-    }
-}
-
 VAddr MemoryManager::SearchFree(VAddr virtual_addr, u64 size, u32 alignment) {
     // Calculate the minimum and maximum addresses present in our address space.
     auto min_search_address = impl.SystemManagedVirtualBase();
@@ -1724,7 +887,6 @@ VAddr MemoryManager::SearchFree(VAddr virtual_addr, u64 size, u32 alignment) {
 
 void MemoryManager::RefreshVmaBounds() {
     // Any structural change to the map invalidates every cached lookup.
-    ++vma_generation;
     if (vma_map.empty()) {
         vma_span_begin = 0;
         vma_span_end = 0;
@@ -1785,7 +947,6 @@ MemoryManager::PhysHandle MemoryManager::MergeAdjacent(PhysMap& handle_map, Phys
 MemoryManager::VMAHandle MemoryManager::CarveVMA(VAddr virtual_addr, u64 size) {
     // Bump here too: the whole-area case below returns without splitting, so
     // Split/MergeAdjacent alone would miss a type or protection change.
-    ++vma_generation;
     auto vma_handle = FindVMA(virtual_addr);
 
     const VirtualMemoryArea& vma = vma_handle->second;

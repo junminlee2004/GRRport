@@ -228,10 +228,6 @@ bool AvPlayerState::Resume() {
     return true;
 }
 
-void AvPlayerState::SetAvSyncMode(AvPlayerAvSyncMode sync_mode) {
-    m_sync_mode = sync_mode;
-}
-
 void AvPlayerState::AvControllerThread(std::stop_token stop) {
     using std::chrono::milliseconds;
     Common::SetCurrentThreadName("GRRport:AvController");

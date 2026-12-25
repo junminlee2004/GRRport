@@ -148,10 +148,6 @@ public:
         }
     }
 
-    u64 GetLastOutputTime() const {
-        return last_output_time.load(std::memory_order_acquire);
-    }
-
 private:
     bool Initialize(OrbisAudioOutPort type) {
         // Calculate timing parameters

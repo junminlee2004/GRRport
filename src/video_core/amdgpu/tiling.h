@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -11,8 +12,6 @@
 namespace AmdGpu {
 
 struct Image;
-
-static constexpr size_t NUM_TILE_MODES = 32;
 
 enum class PipeConfig : u32 {
     P2 = 0,
@@ -160,33 +159,6 @@ constexpr u32 GetMicroTileThickness(ArrayMode array_mode) {
     }
 }
 
-constexpr u32 GetAltNumBanks(MacroTileMode mode) {
-    switch (mode) {
-    case MacroTileMode::Mode_1x1_2_Dup:
-    case MacroTileMode::Mode_1x1_2_Dup2:
-    case MacroTileMode::Mode_1x1_2_Dup3:
-        return 2;
-    case MacroTileMode::Mode_1x1_2:
-    case MacroTileMode::Mode_1x1_8_Dup:
-    case MacroTileMode::Mode_1x1_4_Dup:
-        return 4;
-    case MacroTileMode::Mode_1x4_16:
-    case MacroTileMode::Mode_1x2_16:
-    case MacroTileMode::Mode_1x1_16:
-    case MacroTileMode::Mode_1x1_16_Dup:
-    case MacroTileMode::Mode_1x1_8:
-    case MacroTileMode::Mode_1x1_4:
-    case MacroTileMode::Mode_1x4_16_Dup:
-    case MacroTileMode::Mode_1x2_16_Dup:
-    case MacroTileMode::Mode_1x1_16_Dup2:
-        return 8;
-    case MacroTileMode::Mode_1x8_16:
-        return 16;
-    default:
-        UNREACHABLE_MSG("Unknown macro tile mode = {}", u32(mode));
-    }
-}
-
 constexpr ArrayMode GetArrayMode(TileMode tile_mode) {
     switch (tile_mode) {
     case TileMode::Depth1DThin:
@@ -277,11 +249,7 @@ constexpr MicroTileMode GetMicroTileMode(TileMode tile_mode) {
     }
 }
 
-std::string_view NameOf(TileMode tile_mode);
-
 PipeConfig GetPipeConfig(TileMode tile_mode);
-
-PipeConfig GetAltPipeConfig(TileMode tile_mode);
 
 u32 GetSampleSplit(TileMode tile_mode);
 
@@ -295,13 +263,7 @@ u32 GetNumBanks(MacroTileMode mode);
 
 u32 GetMacrotileAspect(MacroTileMode mode);
 
-u32 GetAltBankHeight(MacroTileMode mode);
-
-u32 GetAltMacrotileAspect(MacroTileMode mode);
-
 bool IsPrt(ArrayMode array_mode);
-
-u32 GetPipeCount(PipeConfig pipe_cfg);
 
 u32 CalculateTileSplit(TileMode tile_mode, ArrayMode array_mode, MicroTileMode micro_tile_mode,
                        u32 bpp);

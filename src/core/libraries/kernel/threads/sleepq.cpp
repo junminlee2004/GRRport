@@ -23,9 +23,6 @@ struct SleepQueueChain {
 static std::array<SleepQueueChain, HASHSIZE> sc_table{};
 
 void SleepqLock(void* wchan) {
-    if (g_curthread != nullptr) {
-        g_curthread->locklevel.fetch_add(1, std::memory_order_acq_rel);
-    }
     SleepQueueChain* sc = SC_LOOKUP(wchan);
     sc->sc_lock.lock();
 }
@@ -33,13 +30,6 @@ void SleepqLock(void* wchan) {
 void SleepqUnlock(void* wchan) {
     SleepQueueChain* sc = SC_LOOKUP(wchan);
     sc->sc_lock.unlock();
-    if (g_curthread != nullptr) {
-        const int previous = g_curthread->locklevel.fetch_sub(1, std::memory_order_acq_rel);
-        ASSERT(previous > 0);
-        if (previous == 1) {
-            PthreadCancelInterrupt();
-        }
-    }
 }
 
 SleepQueue* SleepqLookup(void* wchan) {

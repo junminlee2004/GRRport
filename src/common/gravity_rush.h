@@ -10,14 +10,6 @@
 
 namespace Common {
 
-/// Whether the running title is Gravity Rush 2, any release.
-inline bool IsGravityRush2() {
-    static constexpr std::array<std::string_view, 7> serials = {
-        "CUSA03694", "CUSA04943", "CUSA04934", "CUSA00547", "PCJS50010", "PCAS00079", "CUSA04935",
-    };
-    return std::ranges::contains(serials, ElfInfo::Instance().GameSerial());
-}
-
 /// The title IDs of every release of Gravity Rush Remastered.
 inline constexpr std::array<std::string_view, 12> GravityRushRemasteredSerials = {
     "CUSA01112", "CUSA01113", "CUSA01113P", "CUSA01130", "CUSA02318", "CUSA00546",

@@ -30,25 +30,9 @@
 	path = externals/magic_enum
 	url = https://github.com/Neargye/magic_enum.git
 	shallow = true
-[submodule "externals/toml11"]
-	path = externals/toml11
-	url = https://github.com/ToruNiina/toml11.git
-	shallow = true
 [submodule "externals/zydis"]
 	path = externals/zydis
 	url = https://github.com/zyantific/zydis.git
-	shallow = true
-[submodule "externals/sirit"]
-	path = externals/sirit
-	url = https://github.com/shadps4-emu/sirit.git
-	shallow = true
-[submodule "externals/xxhash"]
-	path = externals/xxhash
-	url = https://github.com/Cyan4973/xxHash.git
-	shallow = true
-[submodule "externals/tracy"]
-	path = externals/tracy
-	url = https://github.com/shadps4-emu/tracy.git
 	shallow = true
 [submodule "externals/ext-boost"]
 	path = externals/ext-boost
@@ -62,10 +46,6 @@
 	path = externals/ffmpeg-core
 	url = https://github.com/shadps4-emu/ext-ffmpeg-core.git
 	shallow = true
-[submodule "externals/half"]
-	path = externals/half
-	url = https://github.com/ROCm/half.git
-	shallow = true
 [submodule "externals/pugixml"]
 	path = externals/pugixml
 	url = https://github.com/zeux/pugixml.git
@@ -73,10 +53,6 @@
 [submodule "externals/LibAtrac9"]
 	path = externals/LibAtrac9
 	url = https://github.com/shadps4-emu/ext-LibAtrac9.git
-	shallow = true
-[submodule "externals/libpng"]
-	path = externals/libpng
-	url = https://github.com/pnggroup/libpng
 	shallow = true
 [submodule "externals/epoll-shim"]
 	path = externals/epoll-shim
@@ -93,12 +69,6 @@
 [submodule "externals/json"]
 	path = externals/json
 	url = https://github.com/nlohmann/json.git
-[submodule "externals/miniz"]
-	path = externals/miniz
-	url = https://github.com/richgel999/miniz
-[submodule "externals/aacdec/fdk-aac"]
-	path = externals/aacdec/fdk-aac
-	url = https://android.googlesource.com/platform/external/aac
 [submodule "externals/freetype"]
 	path = externals/freetype
 	url = https://github.com/freetype/freetype.git
@@ -116,17 +86,6 @@
 [submodule "externals/openal-soft"]
 	path = externals/openal-soft
 	url = https://github.com/shadexternals/openal-soft.git
-[submodule "externals/libusb"]
-	path = externals/libusb
-	url = https://github.com/shadexternals/libusb.git
-	branch = shadps4
-[submodule "externals/minimp3"]
-	path = externals/minimp3
-	url = https://github.com/lieff/minimp3
-	shallow = true
-[submodule "externals/ImGuiFileDialog"]
-	path = externals/ImGuiFileDialog
-	url = https://github.com/shadexternals/ImGuiFileDialog.git
 [submodule "externals/spdlog"]
 	path = externals/spdlog
 	url = https://github.com/gabime/spdlog.git
@@ -169,4 +128,8 @@
 [submodule "externals/spirv-headers"]
 	path = externals/spirv-headers
 	url = https://github.com/KhronosGroup/SPIRV-Headers.git
+	shallow = true
+[submodule "externals/xxhash"]
+	path = externals/xxhash
+	url = https://github.com/Cyan4973/xxHash.git
 	shallow = true

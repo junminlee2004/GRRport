@@ -30,19 +30,6 @@ std::optional<int> ToHostFamily(int orbis_family) {
     }
 }
 
-int ToOrbisFamily(int host_family) {
-    switch (host_family) {
-    case AF_UNIX:
-        return ORBIS_NET_AF_UNIX;
-    case AF_INET:
-        return ORBIS_NET_AF_INET;
-    case AF_INET6:
-        return ORBIS_NET_AF_INET6;
-    default:
-        return 0;
-    }
-}
-
 std::optional<HostSocketKind> ToHostSocketKind(int family, int type, int protocol,
                                                int* orbis_errno) {
     if (family == ORBIS_NET_AF_UNIX) {
@@ -92,16 +79,6 @@ std::optional<HostSocketKind> ToHostSocketKind(int family, int type, int protoco
         }
     }
     return kind;
-}
-
-int ToOrbisSocketType(int host_type, bool p2p) {
-    if (host_type == SOCK_STREAM) {
-        return p2p ? ORBIS_NET_SOCK_STREAM_P2P : ORBIS_NET_SOCK_STREAM;
-    }
-    if (host_type == SOCK_DGRAM) {
-        return p2p ? ORBIS_NET_SOCK_DGRAM_P2P : ORBIS_NET_SOCK_DGRAM;
-    }
-    return ORBIS_NET_SOCK_RAW;
 }
 
 int ToHostSockaddr(const OrbisNetSockaddr* addr, u32 addrlen, sockaddr_storage* out,
@@ -361,10 +338,6 @@ bool IsReservedP2PVport(u16 vport) {
 
 s32 DefaultSendBuffer(int host_type) {
     return host_type == SOCK_STREAM ? 32768 : 9216;
-}
-
-s32 DefaultReceiveBuffer(int host_type) {
-    return host_type == SOCK_STREAM ? 65536 : 40 * 1024;
 }
 
 u32 ToHostEpollEvents(u32 orbis_events) {

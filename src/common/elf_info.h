@@ -73,7 +73,6 @@ class ElfInfo {
     u32 sdk_ver = 0;
     PSFAttributes psf_attributes{};
 
-    std::vector<u8> splash_data{};
     std::filesystem::path game_folder{};
     std::vector<std::string> npCommIds{};
     std::map<s32, std::string> trophy_index_map{};
@@ -113,19 +112,9 @@ public:
         return title;
     }
 
-    [[nodiscard]] std::string_view AppVer() const {
-        ASSERT(initialized);
-        return app_ver;
-    }
-
     [[nodiscard]] u32 FirmwareVer() const {
         ASSERT(initialized);
         return firmware_ver;
-    }
-
-    [[nodiscard]] u32 RawFirmwareVer() const {
-        ASSERT(initialized);
-        return raw_firmware_ver;
     }
 
     [[nodiscard]] u32 CompiledSdkVer() const {
@@ -136,10 +125,6 @@ public:
     [[nodiscard]] const PSFAttributes& GetPSFAttributes() const {
         ASSERT(initialized);
         return psf_attributes;
-    }
-
-    [[nodiscard]] const std::vector<u8>& GetSplashData() const {
-        return splash_data;
     }
 
     [[nodiscard]] const std::filesystem::path& GetGameFolder() const {

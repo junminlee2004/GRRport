@@ -29,25 +29,6 @@ struct OrbisFontRendererSelection {
     uintptr_t query_fn;
 };
 
-s32 PS4_SYSV_ABI sceFontFtInitAliases();
-s32 PS4_SYSV_ABI sceFontFtSetAliasFont();
-s32 PS4_SYSV_ABI sceFontFtSetAliasPath();
-s32 PS4_SYSV_ABI sceFontFtSupportBdf();
-s32 PS4_SYSV_ABI sceFontFtSupportCid();
-s32 PS4_SYSV_ABI sceFontFtSupportFontFormats();
-s32 PS4_SYSV_ABI sceFontFtSupportOpenType();
-s32 PS4_SYSV_ABI sceFontFtSupportOpenTypeOtf();
-s32 PS4_SYSV_ABI sceFontFtSupportOpenTypeTtf();
-s32 PS4_SYSV_ABI sceFontFtSupportPcf();
-s32 PS4_SYSV_ABI sceFontFtSupportPfr();
-s32 PS4_SYSV_ABI sceFontFtSupportSystemFonts();
-s32 PS4_SYSV_ABI sceFontFtSupportTrueType();
-s32 PS4_SYSV_ABI sceFontFtSupportTrueTypeGx();
-s32 PS4_SYSV_ABI sceFontFtSupportType1();
-s32 PS4_SYSV_ABI sceFontFtSupportType42();
-s32 PS4_SYSV_ABI sceFontFtSupportWinFonts();
-s32 PS4_SYSV_ABI sceFontFtTermAliases();
-s32 PS4_SYSV_ABI sceFontSelectGlyphsFt();
 const OrbisFontLibrarySelection* PS4_SYSV_ABI sceFontSelectLibraryFt(int value);
 const OrbisFontRendererSelection* PS4_SYSV_ABI sceFontSelectRendererFt(int value);
 

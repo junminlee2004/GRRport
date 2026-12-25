@@ -26,16 +26,8 @@ public:
     // Block until discovery completes or timeout_ms elapses. Returns true if IGD was found.
     bool WaitReady(int timeout_ms);
 
-    bool IsAvailable() const;
-
     // External IP in network byte order as reported by the IGD. 0 if not yet known.
     u32 GetExternalIp() const;
-
-    // External IP as a dotted-decimal string. Empty if not yet known.
-    std::string GetExternalIpString() const;
-
-    // External port the IGD mapped for us. Matches the internal port unless the router remapped it.
-    u16 GetExternalPort() const;
 
     void AddMapping(u16 port);
     void RemoveMapping(u16 port);

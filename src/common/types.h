@@ -17,7 +17,6 @@ using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 
 using f32 = float;
-using f64 = double;
 
 using u128 = std::array<std::uint64_t, 2>;
 static_assert(sizeof(u128) == 16, "u128 must be 128 bits wide");

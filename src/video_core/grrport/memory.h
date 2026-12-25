@@ -65,12 +65,6 @@ public:
     Budget DeviceBudget() const {
         return device_budget;
     }
-    /// Whether bytes more device-local memory leave the process a headroom under its budget;
-    /// if so, they count as used until the next Refresh.
-    bool Reserve(u64 bytes);
-    /// The device-local memory Reserve leaves free for the emulated GPU's renderer.
-    u64 Headroom() const;
-
     /// A buffer the GPU reads by device address as well as by binding.
     Buffer CreateBuffer(u64 size, vk::BufferUsageFlags usage, Placement placement,
                         std::source_location where = std::source_location::current());
@@ -82,9 +76,6 @@ public:
                       vk::ImageAspectFlags aspect, u32 layers = 1, u32 levels = 1,
                       vk::ImageCreateFlags flags = {},
                       std::source_location where = std::source_location::current());
-    /// A 3D image of one mip level, and a 3D view of it.
-    Image CreateVolume(vk::Format format, vk::Extent3D extent, vk::ImageUsageFlags usage,
-                       std::source_location where = std::source_location::current());
     /// A sampled 2D image with levels mip levels, which copies fill and read, and a view of all
     /// of it with mapping. A cube has six layers and a cube view. A dedicated image has memory
     /// of its own, which its destroy returns to the device.
@@ -98,8 +89,6 @@ private:
     u64 forced_budget = ~u64{0};
     bool integrated = false;
     Budget device_budget{};
-    u64 reserved = 0;
-    bool logged_full = false;
 };
 
 } // namespace GrrPort

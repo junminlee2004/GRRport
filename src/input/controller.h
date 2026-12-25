@@ -102,8 +102,6 @@ public:
     void ResetOrientation();
     void SetLightBarRGB(u8 const r, u8 const g, u8 const b);
     void SetLightBarRGB(Colour const c);
-    Colour GetLightBarRGB();
-    void PollLightColour();
     bool SetVibration(u8 smallMotor, u8 largeMotor);
     void SetTouchpadState(int touchIndex, bool touchDown, float x, float y);
     // Synthetic motion for controllers without motion sensors. While active, it overrides the
@@ -155,8 +153,6 @@ public:
     }
     void TryOpenSDLControllers();
     u8 GetGamepadIndexFromJoystickId(SDL_JoystickID id);
-    static std::optional<u8> GetControllerIndexFromUserID(s32 user_id);
-    static std::optional<u8> GetControllerIndexFromControllerID(s32 controller_id);
 
     void SetControllerCustomColor(s32 i, u8 r, u8 g, u8 b) {
         // reset to ensure the next function always runs, even if there already was a preexisting

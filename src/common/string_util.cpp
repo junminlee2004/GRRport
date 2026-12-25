@@ -21,10 +21,6 @@ std::string ToLower(std::string_view input) {
     return str;
 }
 
-void ToLowerInPlace(std::string& str) {
-    std::ranges::transform(str, str.begin(), tolower);
-}
-
 std::vector<std::string> SplitString(const std::string& str, char delimiter) {
     std::istringstream iss(str);
     std::vector<std::string> output(1);
@@ -35,10 +31,6 @@ std::vector<std::string> SplitString(const std::string& str, char delimiter) {
 
     output.pop_back();
     return output;
-}
-
-std::string_view U8stringToString(std::u8string_view u8str) {
-    return std::string_view{reinterpret_cast<const char*>(u8str.data()), u8str.size()};
 }
 
 #ifdef _WIN32

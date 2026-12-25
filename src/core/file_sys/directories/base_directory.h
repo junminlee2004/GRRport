@@ -11,7 +11,6 @@
 namespace Libraries::Kernel {
 struct OrbisKernelStat;
 struct OrbisKernelIovec;
-struct OrbisKernelDirent;
 } // namespace Libraries::Kernel
 
 namespace Core::Directories {

@@ -15,10 +15,6 @@
 #include "core/address_space.h"
 #include "core/libraries/kernel/memory.h"
 
-namespace Vulkan {
-class Rasterizer;
-}
-
 namespace Libraries::Kernel {
 struct OrbisQueryInfo;
 }
@@ -121,10 +117,6 @@ struct VirtualMemoryArea {
         return addr >= base && (addr + size) <= (base + this->size);
     }
 
-    bool Overlaps(VAddr addr, u64 size) const {
-        return addr < (base + this->size) && (addr + size) > base;
-    }
-
     bool IsFree() const noexcept {
         return type == VMAType::Free;
     }
@@ -157,20 +149,6 @@ struct VirtualMemoryArea {
 
         return true;
     }
-
-    void ForEachPhysArea(u64 offset, u64 size, auto&& func) {
-        if (size == 0) {
-            return;
-        }
-        const u64 end = offset + size;
-        auto it = std::prev(phys_areas.upper_bound(offset));
-        for (; it != phys_areas.end() && it->first < end; ++it) {
-            const auto& pma = it->second;
-            const u64 clip_start = std::max<u64>(it->first, offset);
-            const u64 clip_end = std::min<u64>(it->first + pma.size, end);
-            func(pma.base + (clip_start - it->first), clip_end - clip_start);
-        }
-    }
 };
 
 class MemoryManager {
@@ -184,10 +162,6 @@ public:
     explicit MemoryManager();
     ~MemoryManager();
 
-    void SetRasterizer(Vulkan::Rasterizer* rasterizer_) {
-        rasterizer = rasterizer_;
-    }
-
     AddressSpace& GetAddressSpace() {
         return impl;
     }
@@ -196,22 +170,8 @@ public:
         return total_direct_size;
     }
 
-    u64 GetTotalFlexibleSize() const {
-        return total_flexible_size;
-    }
-
-    u64 GetAvailableFlexibleSize() const {
-        return total_flexible_size - flexible_usage;
-    }
-
     VAddr SystemReservedVirtualBase() noexcept {
         return impl.SystemReservedVirtualBase();
-    }
-
-    bool IsValidGpuMapping(VAddr virtual_addr, u64 size) {
-        // The PS4's GPU can only handle 40 bit addresses.
-        const VAddr max_gpu_address{0x10000000000};
-        return virtual_addr + size < max_gpu_address;
     }
 
     bool IsValidMapping(const VAddr virtual_addr, const u64 size = 0) {
@@ -249,88 +209,11 @@ public:
         return size_to_validate <= 0;
     }
 
-    /// Small ranges (the per-binding common case) skip the map lookup and
-    /// its shared-lock pair entirely; the clamp only matters past 1 GiB.
-    u64 ClampRangeSize(VAddr virtual_addr, u64 size) {
-        if (size < 1_GB) [[likely]] {
-            return size;
-        }
-        return ClampRangeSizeSlow(virtual_addr, size);
-    }
-    u64 ClampRangeSizeSlow(VAddr virtual_addr, u64 size);
-
-    void SetPrtArea(u32 id, VAddr address, u64 size);
-
-    /// Holds the memory map's shared lock open for a batch of guest copies: while
-    /// tls_in_guest_copy_scope is set, ResolveBackingSpans and TryWriteBacking skip their own
-    /// acquisition. The mutex is recursive-shared, so nesting is safe and only the
-    /// outermost scope takes ownership.
-    class GuestCopyScope {
-    public:
-        explicit GuestCopyScope(MemoryManager* mm) : mm_{mm}, owner_{!tls_in_guest_copy_scope} {
-            if (owner_) {
-                mm_->mutex.lock_shared();
-                tls_in_guest_copy_scope = true;
-            }
-        }
-        ~GuestCopyScope() {
-            if (owner_) {
-                tls_in_guest_copy_scope = false;
-                mm_->mutex.unlock_shared();
-            }
-        }
-        GuestCopyScope(const GuestCopyScope&) = delete;
-        GuestCopyScope& operator=(const GuestCopyScope&) = delete;
-
-    private:
-        MemoryManager* mm_;
-        bool owner_;
-    };
-
-    static inline thread_local bool tls_in_guest_copy_scope = false;
-
-    void CopySparseMemory(VAddr source, u8* dest, u64 size);
-
-    /// A contiguous run of the never-protected physical backing view.
-    struct BackingSpan {
-        u8* ptr;
-        u64 size;
-    };
-    /// Resolves [virtual_addr, virtual_addr + size) to backing spans for the
-    /// stream copy lane. Returns the span count, or 0 when any part of the
-    /// range lacks physical backing (the caller copies inline instead).
-    u32 ResolveBackingSpans(VAddr virtual_addr, u64 size, BackingSpan* out, u32 max_spans,
-                            bool open_push_window);
-
-    /// Called (if registered) before an unmap edits the address space, so the
-    /// stream copy lane can drain jobs whose backing pointers would dangle.
-    static void RegisterUnmapDrain(void (*drain)());
-
-    /// Ends the push window ResolveBackingSpans opened: spans resolved under
-    /// the shared lock stay unmap-safe until the caller queued its jobs, and
-    /// the unmap drain waits the window out before snapshotting the queue.
-    static void EndBackingPush();
-
-    bool TryWriteBacking(void* address, const void* data, u64 size);
-    struct BackingWriteStats {
-        u64 calls;
-        u64 hits;
-        u64 hit_bytes;
-        u64 miss_bytes;
-        u64 multi;
-    };
-    /// Returns and resets the calling thread's backing write memo counters.
-    static BackingWriteStats DrainBackingWriteStats();
-
     void SetupMemoryRegions(u64 flexible_size, bool use_extended_mem1, bool use_extended_mem2);
-
-    PAddr PoolExpand(PAddr search_start, PAddr search_end, u64 size, u64 alignment);
 
     PAddr Allocate(PAddr search_start, PAddr search_end, u64 size, u64 alignment, s32 memory_type);
 
     s32 Free(PAddr phys_addr, u64 size, bool is_checked);
-
-    s32 PoolCommit(VAddr virtual_addr, u64 size, MemoryProt prot, s32 mtype);
 
     s32 MapMemory(void** out_addr, VAddr virtual_addr, u64 size, MemoryProt prot,
                   MemoryMapFlags flags, VMAType type, std::string_view name = "anon",
@@ -339,36 +222,13 @@ public:
     s32 MapFile(void** out_addr, VAddr virtual_addr, u64 size, MemoryProt prot,
                 MemoryMapFlags flags, s32 fd, s64 phys_addr);
 
-    s32 PoolDecommit(VAddr virtual_addr, u64 size);
-
     s32 UnmapMemory(VAddr virtual_addr, u64 size);
-
-    s32 QueryProtection(VAddr addr, void** start, void** end, u32* prot);
 
     s32 Protect(VAddr addr, u64 size, MemoryProt prot);
 
     s64 ProtectBytes(VAddr addr, VirtualMemoryArea& vma_base, u64 size, MemoryProt prot);
 
     s32 VirtualQuery(VAddr addr, s32 flags, ::Libraries::Kernel::OrbisVirtualQueryInfo* info);
-
-    s32 DirectMemoryQuery(PAddr addr, bool find_next,
-                          ::Libraries::Kernel::OrbisQueryInfo* out_info);
-
-    s32 DirectQueryAvailable(PAddr search_start, PAddr search_end, u64 alignment,
-                             PAddr* phys_addr_out, u64* size_out);
-
-    s32 GetDirectMemoryType(PAddr addr, s32* directMemoryTypeOut, void** directMemoryStartOut,
-                            void** directMemoryEndOut);
-
-    s32 IsStack(VAddr addr, void** start, void** end);
-
-    s32 SetDirectMemoryType(VAddr addr, u64 size, s32 memory_type);
-
-    void NameVirtualRange(VAddr virtual_addr, u64 size, std::string_view name);
-
-    s32 GetMemoryPoolStats(::Libraries::Kernel::OrbisKernelMemoryPoolBlockStats* stats);
-
-    void InvalidateMemory(VAddr addr, u64 size) const;
 
 private:
     VMAHandle FindVMA(VAddr target) {
@@ -377,10 +237,6 @@ private:
 
     PhysHandle FindDmemArea(PAddr target) {
         return std::prev(dmem_map.upper_bound(target));
-    }
-
-    PhysHandle FindFmemArea(PAddr target) {
-        return std::prev(fmem_map.upper_bound(target));
     }
 
     static bool HasPhysicalBacking(const VirtualMemoryArea& vma) noexcept {
@@ -420,10 +276,6 @@ private:
     VMAMap vma_map;
     VAddr vma_span_begin{};
     VAddr vma_span_end{};
-    /// Incremented on every structural change to vma_map. Readers holding the
-    /// shared lock may cache lookups against it; see TryWriteBacking.
-    u64 vma_generation{1};
-    bool backing_write_memo_{};
     Common::SharedFirstMutex mutex{};
     std::mutex unmap_mutex{};
     u64 total_direct_size{};
@@ -431,28 +283,10 @@ private:
     u64 flexible_usage{};
     u64 pool_budget{};
     s32 sdk_version{};
-    Vulkan::Rasterizer* rasterizer{};
-
-    struct PrtArea {
-        VAddr start;
-        VAddr end;
-        bool mapped;
-
-        bool Overlaps(VAddr test_address, u64 test_size) const {
-            const VAddr overlap_end = test_address + test_size;
-            return start < overlap_end && test_address < end;
-        }
-    };
-    std::array<PrtArea, 3> prt_areas{};
 
     friend class ::Core::Devtools::Widget::MemoryMapViewer;
 };
 
 using Memory = Common::Singleton<MemoryManager>;
-
-/// Observes direct writes to guest memory through its physical backing, which
-/// bypass page protection and therefore every write watcher.
-using BackingWriteObserver = void (*)(void* user, VAddr virtual_addr, u64 size);
-void SetBackingWriteObserver(BackingWriteObserver observer, void* user);
 
 } // namespace Core

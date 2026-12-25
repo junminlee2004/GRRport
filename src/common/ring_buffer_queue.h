@@ -34,13 +34,6 @@ public:
         return std::move(m_storage[index]);
     }
 
-    std::optional<T> Peek() {
-        if (m_size == 0) {
-            return {};
-        }
-        return m_storage[m_begin];
-    }
-
     void Clear() {
         m_begin = 0;
         m_size = 0;

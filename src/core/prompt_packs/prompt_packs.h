@@ -10,12 +10,11 @@
 
 #include "core/file_sys/ifile.h"
 
-// Button prompt packs and mod packs for Gravity Rush 2 and Gravity Rush Remastered. A pack replaces
-// members of the game's PSARC archives: a button prompt pack with Xbox or Switch Pro button art and
-// text, a mod pack with its own content, applied after the button prompt pack. The game files stay
-// as they are: the archive the game opens is served with a patched table of contents and the new
-// member data appended after the original bytes. A pack may also replace bytes of the game's
-// executable that its members depend on.
+// Button prompt packs for Gravity Rush Remastered. A pack replaces members of the game's PSARC
+// archives with Xbox or Switch Pro button art and text. The game files stay as they are: the
+// archive the game opens is served with a patched table of contents and the new member data
+// appended after the original bytes. A pack may also replace bytes of the game's executable that
+// its members depend on.
 namespace PromptPacks {
 
 /// Applies the code patches of the active packs to the loaded executable. A pack whose code does
@@ -37,15 +36,5 @@ std::filesystem::path InputOverrideFile();
 
 /// Whether motion sensors may be enabled while the button prompt pack is in use.
 bool MotionAllowed();
-
-/// The button prompts GR2 starts with on the launcher's Automatic setting: the layout of the pad
-/// that plays as player 1, "keyboard" when no pad is connected, "off" for the game's own
-/// PlayStation prompts.
-std::string AutomaticLayout();
-
-/// Before the game starts: writes the GR2 packs built into the executable to the prompt_mods
-/// folder of the user folder, each one whose manifest is missing there or different. Gravity
-/// Rush 2 shows the button prompts of the pad that plays it, and that pack's input presets.
-void InstallBundled();
 
 } // namespace PromptPacks

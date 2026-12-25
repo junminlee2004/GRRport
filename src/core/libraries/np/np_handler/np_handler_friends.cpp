@@ -10,19 +10,6 @@
 
 namespace Libraries::Np {
 
-// friends calls
-u32 NpHandler::GetNumFriends(s32 user_id) const {
-    std::lock_guard lock(m_mutex_clients);
-    auto it = m_clients.find(user_id);
-    return it != m_clients.end() ? it->second->GetNumFriends() : 0;
-}
-
-std::optional<std::string> NpHandler::GetFriendNpid(s32 user_id, u32 index) const {
-    std::lock_guard lock(m_mutex_clients);
-    auto it = m_clients.find(user_id);
-    return it != m_clients.end() ? it->second->GetFriendNpid(index) : std::nullopt;
-}
-
 void NpHandler::OnFriendQuery(s32 user_id, const ShadNet::NotifyFriendQuery& n) {
     LOG_INFO(NpHandler, "user_id={} FriendQuery from '{}'", user_id, n.fromNpid);
     ImGui::ShadNetNotify::Push(ImGui::ShadNetNotify::Kind::FriendRequest,
@@ -119,33 +106,6 @@ NpHandler::FriendListSnapshot NpHandler::GetFriendList(s32 user_id) const {
     return it == m_friend_state.end() ? FriendListSnapshot{} : it->second;
 }
 
-s32 NpHandler::SendFriendRequest(s32 user_id, const std::string& npid) {
-    std::shared_ptr<ShadNet::ShadNetClient> client;
-    {
-        std::lock_guard lock(m_mutex_clients);
-        const auto it = m_clients.find(user_id);
-        if (it == m_clients.end()) {
-            return ORBIS_NP_ERROR_SIGNED_OUT;
-        }
-        client = it->second;
-    }
-    if (!client->IsAuthenticated()) {
-        return ORBIS_NP_ERROR_SIGNED_OUT;
-    }
-    client->AddFriend(npid);
-    LOG_INFO(NpHandler, "user_id={} AddFriend '{}'", user_id, npid);
-
-    std::lock_guard lock(m_mutex_friend_state);
-    auto& st = m_friend_state[user_id];
-    const bool accepting = std::find(st.requests_received.begin(), st.requests_received.end(),
-                                     npid) != st.requests_received.end();
-    if (!accepting && std::find(st.requests_sent.begin(), st.requests_sent.end(), npid) ==
-                          st.requests_sent.end()) {
-        st.requests_sent.push_back(npid);
-    }
-    return ORBIS_OK;
-}
-
 s32 NpHandler::RemoveFriend(s32 user_id, const std::string& npid) {
     std::shared_ptr<ShadNet::ShadNetClient> client;
     {
@@ -172,60 +132,6 @@ s32 NpHandler::RemoveFriend(s32 user_id, const std::string& npid) {
     };
     drop(st.requests_received);
     drop(st.requests_sent);
-    return ORBIS_OK;
-}
-
-s32 NpHandler::BlockUser(s32 user_id, const std::string& npid) {
-    std::shared_ptr<ShadNet::ShadNetClient> client;
-    {
-        std::lock_guard lock(m_mutex_clients);
-        const auto it = m_clients.find(user_id);
-        if (it == m_clients.end()) {
-            return ORBIS_NP_ERROR_SIGNED_OUT;
-        }
-        client = it->second;
-    }
-    if (!client->IsAuthenticated()) {
-        return ORBIS_NP_ERROR_SIGNED_OUT;
-    }
-    client->AddBlock(npid);
-    LOG_INFO(NpHandler, "user_id={} AddBlock '{}'", user_id, npid);
-
-    std::lock_guard lock(m_mutex_friend_state);
-    auto& st = m_friend_state[user_id];
-    if (std::find(st.blocked.begin(), st.blocked.end(), npid) == st.blocked.end()) {
-        st.blocked.push_back(npid);
-    }
-    st.friends.erase(std::remove_if(st.friends.begin(), st.friends.end(),
-                                    [&](const FriendInfo& f) { return f.npid == npid; }),
-                     st.friends.end());
-    const auto drop = [&](std::vector<std::string>& v) {
-        v.erase(std::remove(v.begin(), v.end(), npid), v.end());
-    };
-    drop(st.requests_received);
-    drop(st.requests_sent);
-    return ORBIS_OK;
-}
-
-s32 NpHandler::UnblockUser(s32 user_id, const std::string& npid) {
-    std::shared_ptr<ShadNet::ShadNetClient> client;
-    {
-        std::lock_guard lock(m_mutex_clients);
-        const auto it = m_clients.find(user_id);
-        if (it == m_clients.end()) {
-            return ORBIS_NP_ERROR_SIGNED_OUT;
-        }
-        client = it->second;
-    }
-    if (!client->IsAuthenticated()) {
-        return ORBIS_NP_ERROR_SIGNED_OUT;
-    }
-    client->RemoveBlock(npid);
-    LOG_INFO(NpHandler, "user_id={} RemoveBlock '{}'", user_id, npid);
-
-    std::lock_guard lock(m_mutex_friend_state);
-    auto& st = m_friend_state[user_id];
-    st.blocked.erase(std::remove(st.blocked.begin(), st.blocked.end(), npid), st.blocked.end());
     return ORBIS_OK;
 }
 

@@ -86,15 +86,6 @@ public:
     }
 
     template <typename... Tx>
-    void clr(Tx... fx) {
-        m_bits &= ~bits(fx...);
-    }
-
-    void clr(Flags flags) {
-        m_bits &= ~flags.m_bits;
-    }
-
-    template <typename... Tx>
     bool any(Tx... fx) const {
         return (m_bits & bits(fx...)) != 0;
     }
@@ -107,14 +98,6 @@ public:
 
     bool test(T f) const {
         return this->any(f);
-    }
-
-    bool isClear() const {
-        return m_bits == 0;
-    }
-
-    void clrAll() {
-        m_bits = 0;
     }
 
     u32 raw() const {

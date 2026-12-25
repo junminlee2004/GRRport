@@ -44,21 +44,13 @@ class UserManager {
 public:
     UserManager() = default;
 
-    bool AddUser(const User& user);
-    bool RemoveUser(s32 user_id);
-    bool RenameUser(s32 user_id, const std::string& new_name);
     User* GetUserByID(s32 user_id);
     User* GetUserByPlayerIndex(s32 index);
-    const std::vector<User>& GetAllUsers() const;
     Users CreateDefaultUsers();
     bool RenameShadPs4DefaultUsers();
-    bool SetDefaultUser(u32 user_id);
     User GetDefaultUser();
-    void SetControllerPort(u32 user_id, int port);
-    std::vector<User> GetValidUsers() const;
     LoggedInUsers GetLoggedInUsers() const;
     void LoginUser(User* u, s32 player_index);
-    void LogoutUser(User* u);
 
     Users& GetUsers() {
         return m_users;

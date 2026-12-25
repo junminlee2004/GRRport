@@ -20,14 +20,12 @@
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/path_util.h"
-#include "core/debugger.h"
 #include "core/emulator_settings.h"
 #include "core/emulator_state.h"
 #include "core/file_sys/fs.h"
 #include "core/game_check/game_check.h"
-#include "core/ipc/ipc.h"
-#include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
+#include "video_core/grrport/settings.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -71,16 +69,13 @@ int main(int argc, char* argv[]) {
     // ---- CLI state ----
     std::vector<std::string> gameArgs;
     std::optional<std::filesystem::path> overrideRoot;
-    std::optional<int> waitPid;
     bool waitForDebugger = false;
-    bool userfaultfd = false;
 
     std::optional<std::string> fullscreenStr;
     bool ignoreGamePatch = false;
     bool showFps = false;
     bool configClean = false;
     bool configGlobal = false;
-    bool append_log{};
 
     std::optional<std::filesystem::path> addGameFolder;
     std::optional<std::filesystem::path> setAddonFolder;
@@ -99,16 +94,10 @@ int main(int argc, char* argv[]) {
     app.add_option("--override-root", overrideRoot)->check(CLI::ExistingDirectory);
 
     app.add_flag("--wait-for-debugger", waitForDebugger);
-    app.add_option("--wait-for-pid", waitPid);
-#ifdef __linux__
-    app.add_flag("--userfaultfd", userfaultfd,
-                 "Enable userfaultfd for tracking memory (Linux only)");
-#endif
 
     app.add_flag("--show-fps", showFps);
     app.add_flag("--config-clean", configClean);
     app.add_flag("--config-global", configGlobal);
-    app.add_flag("--log-append", append_log);
 
     app.add_option("--add-game-folder", addGameFolder)->check(CLI::ExistingDirectory);
     app.add_option("--set-addon-folder", setAddonFolder)->check(CLI::ExistingDirectory);
@@ -141,9 +130,6 @@ int main(int argc, char* argv[]) {
         return app.exit(e);
     }
 
-    if (waitPid)
-        Core::Debugger::WaitForPid(*waitPid);
-
     // Initialize main log with default config
     Common::Log::Setup(Common::FS::LOG_FILE);
 
@@ -152,8 +138,6 @@ int main(int argc, char* argv[]) {
     // GRRport: Steam hides the real gamepads from the programs it starts, which leaves its own
     // virtual pad, one without motion sensors. SDL lists every gamepad again.
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
-
-    IPC::Instance().Init();
 
     // Load configurations
     EmulatorSettings.Load();
@@ -179,10 +163,9 @@ int main(int argc, char* argv[]) {
     if (!game) {
         return 1;
     }
-    PromptPacks::InstallBundled();
 
 #ifdef _WIN32
-    if (!noLauncher && !IPC::Instance().IsEnabled() && !GrrPort::Launcher::Run(game->root)) {
+    if (!noLauncher && !GrrPort::Launcher::Run(game->root)) {
         return 0;
     }
 #endif
@@ -195,14 +178,13 @@ int main(int argc, char* argv[]) {
         Core::FileSys::MntPoints::ignore_game_patches = true;
 
     if (fullscreenStr) {
-        if (*fullscreenStr == "true") {
-            EmulatorSettings.SetFullScreen(true);
-        } else if (*fullscreenStr == "false") {
-            EmulatorSettings.SetFullScreen(false);
-        } else {
+        if (*fullscreenStr != "true" && *fullscreenStr != "false") {
             LOG_ERROR(Debug, "Invalid argument for --fullscreen (use true|false)");
             return 1;
         }
+        auto values = GrrPort::Settings::Get();
+        values.display.fullscreen = *fullscreenStr == "true";
+        GrrPort::Settings::Set(values);
     }
 
     if (showFps)
@@ -214,22 +196,9 @@ int main(int argc, char* argv[]) {
     if (configGlobal)
         EmulatorSettings.SetConfigMode(ConfigMode::Global);
 
-    if (userfaultfd) {
-        EmulatorSettings.SetUserfaultfdTracking(true);
-    }
-
     auto* emulator = Common::Singleton<Core::Emulator>::Instance();
-#ifdef _WIN32
-    // argv is in the ANSI code page, and restarts read the name as UTF-8.
-    std::wstring module(32768, L'\0');
-    module.resize(GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size())));
-    static const std::string executable = Common::FS::PathToUTF8String(module);
-    emulator->executableName = executable.c_str();
-#else
-    emulator->executableName = argv[0];
-#endif
     emulator->waitForDebuggerBeforeRun = waitForDebugger;
-    emulator->Run(game->root, gameArgs, overrideRoot, mounts, env_vars, append_log);
+    emulator->Run(game->root, gameArgs, overrideRoot, mounts, env_vars);
 
     return 0;
 }

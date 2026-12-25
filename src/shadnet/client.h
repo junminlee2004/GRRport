@@ -315,14 +315,12 @@ public:
     bool IsAuthenticated() const;
     ShadNetState GetState() const;
 
-    const std::string& GetAvatarUrl() const;
     u64 GetUserId() const;
     // Online ID this client logged in with (set once in Start()).
     const std::string& GetNpid() const;
     u32 GetServerProtocolVersion() const {
         return m_server_protocol_version.load();
     }
-    u32 GetAddrLocal() const;
     u32 GetAddrServer() const;
     bool IsMatching2Enabled() const;
     // True on the thread that reads replies. Code running there must not wait for a reply.
@@ -334,8 +332,6 @@ public:
     u64 UnlockTrophy(const std::string& com_id, s32 trophy_id, u64 timestamp);
     u64 SyncTrophies(const std::string& com_id,
                      const std::vector<std::pair<s32, u64>>& local_trophies);
-    u32 GetNumFriends() const;
-    std::optional<std::string> GetFriendNpid(u32 index) const;
 
     std::string GetBearerToken() const;
 

@@ -10,8 +10,7 @@ struct SDL_Window;
 
 namespace GrrPort {
 
-/// The renderer's own Vulkan instance and device, apart from the emulated GPU's. Every call goes
-/// through dispatch: the default dispatcher holds the emulated GPU's device.
+/// The renderer's Vulkan instance and device. Every call goes through dispatch.
 struct Device {
     vk::detail::DispatchLoaderDynamic dispatch;
     vk::Instance instance;
@@ -20,30 +19,13 @@ struct Device {
     vk::Device device;
     vk::Queue queue;
     u32 queue_family = 0;
-    /// The Vulkan version the instance asked for, which the allocator also uses.
-    u32 api_version = VK_API_VERSION_1_3;
     /// Nanoseconds per timestamp tick, or 0 when the queue has no timestamps.
     double timestamp_period = 0.0;
     /// The device reports the process's memory use and budget (VK_EXT_memory_budget).
     bool memory_budget = false;
     bool geometry_shaders = false;
-    bool tessellation_shaders = false;
-    /// Storage images may have formats such as R8 (shaderStorageImageExtendedFormats).
-    bool storage_extended_formats = false;
-    /// A lost device reports the last checkpoints (VK_NV_device_diagnostic_checkpoints).
-    bool checkpoints = false;
-    /// A lost device reports the fault (VK_EXT_device_fault).
-    bool device_fault = false;
-    /// A colour attachment's blend enable and equation can be dynamic state
-    /// (VK_EXT_extended_dynamic_state3).
-    bool dynamic_blend = false;
     /// Every pipeline is made through this cache, which a file keeps between runs.
     vk::PipelineCache pipeline_cache;
 };
-
-/// Creates the instance, a surface for window, and a device on the first discrete GPU (else the
-/// first GPU) that has the features the renderer needs and a queue family that draws and presents
-/// to the surface.
-bool CreateDevice(SDL_Window* window, Device& device);
 
 } // namespace GrrPort

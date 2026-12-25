@@ -8,7 +8,7 @@
 
 // The game's auto exposure measure (FUN_006734a0), whose result the game reads back from the GPU
 // at each frame's start: measured from the bloom's quarter target and written into the game's
-// memory once the frame is done, while GR2fork's GPU emulation, which would write it, is off.
+// memory once the frame is done.
 namespace GrrPort::Grr::Exposure {
 
 /// Render thread: the pipeline and a result for each of slots frames in flight.

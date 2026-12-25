@@ -55,10 +55,6 @@ enum class SystemMessageType : u32 {
     WARNING_PROFILE_PICTURE_AND_NAME_NOT_SHARED = 5,
 };
 
-enum class OrbisMsgDialogProgressBarTarget : u32 {
-    DEFAULT = 0,
-};
-
 struct ButtonsParam {
     const char* msg1{};
     const char* msg2{};

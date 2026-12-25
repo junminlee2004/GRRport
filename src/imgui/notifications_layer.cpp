@@ -18,13 +18,6 @@ std::optional<NotificationsUI> current_notif;
 std::queue<NotificationInfo> notif_queue;
 std::mutex queueMtx;
 
-const std::map<shadNotifications::stockIcons, std::string> iconMap = {
-    {shadNotifications::stockIcons::GRRport, "src/resources/grrport.png"},
-    {shadNotifications::stockIcons::Settings, "src/resources/icons/settings.png"},
-    {shadNotifications::stockIcons::Profiles, "src/resources/icons/profiles.png"},
-    {shadNotifications::stockIcons::Input, "src/resources/icons/controller.png"},
-};
-
 NotificationsUI::NotificationsUI(NotificationInfo info) {
     AddLayer(this);
     currentInfo = info;
@@ -101,12 +94,6 @@ void NotificationsUI::Draw() {
         ImGui::GetColorU32(ImVec4{0.7f});
 
         if (currentInfo.icon.GetTexture().im_id) {
-            if (currentInfo.addIconBackground) {
-                ImVec2 pos = ImGui::GetCursorScreenPos();
-                ImGui::GetWindowDrawList()->AddRectFilled(
-                    pos, ImVec2(pos.x + 50 * AdjustWidth, pos.y + 50 * AdjustHeight),
-                    IM_COL32(211, 211, 211, 255));
-            }
             ImGui::Image(currentInfo.icon.GetTexture().im_id,
                          ImVec2((50 * AdjustWidth), (50 * AdjustHeight)));
         }
@@ -129,23 +116,12 @@ void NotificationsUI::Draw() {
     }
 }
 
-void QueueNotification(std::string message, float timer, position pos, stockIcons icon) {
-    auto resource = cmrc::res::get_filesystem();
-    auto file = resource.open(iconMap.at(icon));
-    std::vector<u8> imgdata = std::vector<u8>(file.begin(), file.end());
-
-    bool addBackground = false;
-    if (icon == shadNotifications::stockIcons::Input ||
-        icon == shadNotifications::stockIcons::Settings ||
-        icon == shadNotifications::stockIcons::Profiles) {
-        addBackground = true;
-    }
-
-    QueueNotification(message, timer, pos, imgdata, addBackground);
+void QueueNotification(std::string message, float timer, position pos) {
+    const auto file = cmrc::res::get_filesystem().open("src/resources/grrport.png");
+    QueueNotification(std::move(message), timer, pos, {file.begin(), file.end()});
 }
 
-void QueueNotification(std::string message, float timer, position pos, std::vector<u8> pngData,
-                       bool addBackground) {
+void QueueNotification(std::string message, float timer, position pos, std::vector<u8> pngData) {
     std::lock_guard<std::mutex> lock(queueMtx);
 
     NotificationInfo info;
@@ -153,7 +129,6 @@ void QueueNotification(std::string message, float timer, position pos, std::vect
     info.timer = timer;
     info.pos = pos;
     info.icon = ImGui::RefCountedTexture::DecodePngTexture(pngData);
-    info.addIconBackground = addBackground;
 
     if (!current_notif.has_value()) {
         current_notif.emplace(info);

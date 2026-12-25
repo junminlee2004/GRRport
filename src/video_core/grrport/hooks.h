@@ -12,9 +12,9 @@ namespace Xbyak {
 class CodeGenerator;
 }
 
-// Observers and replacements of functions of the Gravity Rush 2 executable. An observer puts a
-// jump to a stub at a function's entry, and the function still runs: when the entry holds the
-// instructions the hook expects, the stub ends in a copy of them and a jump past them; when it
+// Observers and replacements of functions of the Gravity Rush Remastered executable. An observer
+// puts a jump to a stub at a function's entry, and the function still runs: when the entry holds
+// the instructions the hook expects, the stub ends in a copy of them and a jump past them; when it
 // holds the jump of an earlier hook, the stub continues at that hook. A replacement puts a jump
 // to a native function at the entry, or a return. Stubs are written by c within capacity bytes
 // of its buffer, which a rel32 jump from the executable reaches.
@@ -101,9 +101,5 @@ Result Replace(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, s
 /// Makes the function at entry return at once, so its own code no longer runs. The entry must
 /// hold the instructions the entry expects.
 Result Return(VAddr module_base, const Entry& entry);
-
-/// Any thread, while the game runs: makes the function at entry return at once or run its own code
-/// again, by writing its first byte. The other bytes must be the ones the entry expects.
-Result SetReturning(VAddr module_base, const Entry& entry, bool returning);
 
 } // namespace GrrPort::Hooks

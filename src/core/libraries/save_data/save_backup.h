@@ -50,19 +50,7 @@ bool NewRequest(Libraries::UserService::OrbisUserServiceUserId user_id, std::str
 
 bool Restore(const std::filesystem::path& save_path);
 
-WorkerStatus GetWorkerStatus();
-
 bool IsBackupExecutingFor(const std::filesystem::path& save_path);
-
-std::filesystem::path MakeBackupPath(const std::filesystem::path& save_path);
-
-std::optional<BackupRequest> PopLastEvent();
-
-void PushBackupEvent(BackupRequest&& req);
-
-float GetProgress();
-
-void ClearProgress();
 
 } // namespace Backup
 

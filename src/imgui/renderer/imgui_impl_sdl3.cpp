@@ -33,7 +33,6 @@ struct SdlData {
     SDL_Window* window{};
     SDL_WindowID window_id{};
     Uint64 time{};
-    Uint64 nonReusedtime{};
     const char* clipboard_text_data{};
 
     // IME handling
@@ -52,11 +51,6 @@ struct SdlData {
     ImVector<SDL_Gamepad*> gamepads{};
     GamepadMode gamepad_mode{};
     bool want_update_gamepads_list{};
-
-    // Framerate counting (based on ImGui impl)
-    std::array<float, 60> framerateSecPerFrame;
-    int framerateSecPerFrameIdx{};
-    float framerateSecPerFrameAcc{};
 };
 
 // Backend data stored in io.BackendPlatformUserData to allow support for multiple Dear ImGui
@@ -506,9 +500,6 @@ bool ProcessEvent(const SDL_Event* event) {
         bd->want_update_gamepads_list = true;
         return true;
     }
-    case SDL_EVENT_CHANGE_CONTROLLER:
-        bd->want_update_gamepads_list = true;
-        return false;
     }
     return false;
 }
@@ -627,28 +618,8 @@ static void UpdateMouseData() {
         if (io.WantSetMousePos)
             SDL_WarpMouseInWindow(bd->window, io.MousePos.x, io.MousePos.y);
 
-        // (Optional) Fallback to provide mouse position when focused (SDL_EVENT_MOUSE_MOTION
-        // already provides this when hovered or captured)
-        if (bd->mouse_buttons_down == 0) {
-            // Single-viewport mode: mouse position in client window coordinates (io.MousePos is
-            // (0,0) when the mouse is on the upper-left corner of the app window)
-            float mouse_x_global, mouse_y_global;
-            int window_x, window_y;
-            SDL_GetGlobalMouseState(&mouse_x_global, &mouse_y_global);
-            SDL_GetWindowPosition(focused_window, &window_x, &window_y);
-            mouse_x_global -= (float)window_x;
-            mouse_y_global -= (float)window_y;
-            io.AddMousePosEvent(mouse_x_global, mouse_y_global);
-            // SDL_EVENT_MOUSE_MOTION isn't triggered before the first frame is rendered
-            // force update the prev_cursor coords
-            if (mouse_x_global != bd->prev_mouse_pos.x || mouse_y_global != bd->prev_mouse_pos.y &&
-                                                              bd->prev_mouse_pos.y == 0 &&
-                                                              bd->prev_mouse_pos.x == 0) {
-                bd->prev_mouse_pos.x = mouse_x_global;
-                bd->prev_mouse_pos.y = mouse_y_global;
-                bd->lastCursorMoveTime = bd->time;
-            }
-        }
+        // GRRport: the mouse's place comes from the window's events alone, which reach ImGui in
+        // its canvas's coordinates; the global mouse state is in the window's.
     }
 }
 
@@ -696,21 +667,6 @@ static void CloseGamepads() {
         for (SDL_Gamepad* gamepad : bd->gamepads)
             SDL_CloseGamepad(gamepad);
     bd->gamepads.resize(0);
-}
-
-void SetGamepadMode(GamepadMode mode, SDL_Gamepad** manual_gamepads_array,
-                    int manual_gamepads_count) {
-    SdlData* bd = GetBackendData();
-    CloseGamepads();
-    if (mode == ImGui_ImplSDL3_GamepadMode_Manual) {
-        IM_ASSERT(manual_gamepads_array != nullptr && manual_gamepads_count > 0);
-        for (int n = 0; n < manual_gamepads_count; n++)
-            bd->gamepads.push_back(manual_gamepads_array[n]);
-    } else {
-        IM_ASSERT(manual_gamepads_array == nullptr && manual_gamepads_count <= 0);
-        bd->want_update_gamepads_list = true;
-    }
-    bd->gamepad_mode = mode;
 }
 
 static void UpdateGamepadButton(SdlData* bd, ImGuiIO& io, ImGuiKey key,
@@ -808,7 +764,7 @@ static void UpdateGamepads() {
                         +thumb_dead_zone, +32767);
 }
 
-void NewFrame(bool is_reusing_frame) {
+void NewFrame() {
     SdlData* bd = GetBackendData();
     IM_ASSERT(bd != nullptr && "No platform backend to shutdown, or already shutdown?");
     ImGuiIO& io = ImGui::GetIO();
@@ -824,26 +780,6 @@ void NewFrame(bool is_reusing_frame) {
                                 : 1.0f / 60.0f;
     bd->time = current_time;
 
-    if (!is_reusing_frame) {
-        if (current_time <= bd->nonReusedtime)
-            current_time = bd->nonReusedtime + 1;
-        float deltaTime =
-            bd->nonReusedtime > 0
-                ? (float)((double)(current_time - bd->nonReusedtime) / (double)frequency)
-                : 1.0f / 60.0f;
-        bd->nonReusedtime = current_time;
-        DebugState.FrameDeltaTime = deltaTime;
-
-        int& frameIdx = bd->framerateSecPerFrameIdx;
-        float& framerateSec = bd->framerateSecPerFrame[frameIdx];
-        float& acc = bd->framerateSecPerFrameAcc;
-        int count = bd->framerateSecPerFrame.size();
-        acc += deltaTime - framerateSec;
-        framerateSec = deltaTime;
-        frameIdx = (frameIdx + 1) % count;
-        DebugState.Framerate = acc > 0.0f ? 1.0f / (acc / (float)count) : FLT_MAX;
-    }
-
     if (bd->mouse_pending_leave_frame && bd->mouse_pending_leave_frame >= ImGui::GetFrameCount() &&
         bd->mouse_buttons_down == 0) {
         bd->mouse_window_id = 0;
@@ -856,23 +792,6 @@ void NewFrame(bool is_reusing_frame) {
 
     // Update game controllers (if enabled and available)
     UpdateGamepads();
-}
-
-void OnResize() {
-    SdlData* bd = GetBackendData();
-    ImGuiIO& io = ImGui::GetIO();
-
-    int w, h;
-    int display_w, display_h;
-    SDL_GetWindowSize(bd->window, &w, &h);
-    if (SDL_GetWindowFlags(bd->window) & SDL_WINDOW_MINIMIZED) {
-        w = h = 0;
-    }
-    SDL_GetWindowSizeInPixels(bd->window, &display_w, &display_h);
-    io.DisplaySize = ImVec2((float)w, (float)h);
-    if (w > 0 && h > 0) {
-        io.DisplayFramebufferScale = {(float)display_w / (float)w, (float)display_h / (float)h};
-    }
 }
 
 } // namespace ImGui::Sdl

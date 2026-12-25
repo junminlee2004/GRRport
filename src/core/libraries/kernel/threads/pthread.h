@@ -29,36 +29,11 @@ class SymbolsResolver;
 namespace Libraries::Kernel {
 
 constexpr int PthreadInheritSched = 4;
-constexpr s32 PthreadBarrierSerialThread = -1;
 
 constexpr int ORBIS_KERNEL_PRIO_FIFO_DEFAULT = 700;
-constexpr int ORBIS_KERNEL_PRIO_FIFO_LOWEST = 256;
-constexpr int ORBIS_KERNEL_PRIO_FIFO_HIGHEST = 767;
-constexpr int ORBIS_KERNEL_PRIO_OTHER_DEFAULT = 900;
-constexpr int ORBIS_KERNEL_PRIO_OTHER_LOWEST = 768;
-constexpr int ORBIS_KERNEL_PRIO_OTHER_HIGHEST = 959;
-constexpr int ORBIS_KERNEL_PRIO_RR_DEFAULT = 700;
-constexpr int ORBIS_KERNEL_PRIO_RR_LOWEST = 256;
 constexpr int ORBIS_KERNEL_PRIO_RR_HIGHEST = 767;
 
 struct Pthread;
-
-struct PthreadBarrier {
-    struct State {
-        std::mutex mutex;
-        std::condition_variable cv;
-        u32 count;
-        u32 arrived{};
-        u64 generation{};
-    };
-    std::shared_ptr<State> state;
-};
-using PthreadBarrierT = PthreadBarrier*;
-
-struct PthreadBarrierAttr {
-    s32 pshared;
-};
-using PthreadBarrierAttrT = PthreadBarrierAttr*;
 
 enum class PthreadMutexFlags : u32 {
     TypeMask = 0xff,
@@ -131,12 +106,6 @@ struct PthreadMutexAttr {
     int m_ceiling;
 };
 using PthreadMutexAttrT = PthreadMutexAttr*;
-
-enum class PthreadCondFlags : u32 {
-    Private = 1,
-    Inited = 2,
-    Busy = 4,
-};
 
 enum class ClockId : u32 {
     Realtime = 0,
@@ -299,22 +268,14 @@ struct Pthread {
     std::atomic<s32> tid;
     std::unique_ptr<std::mutex> lock = std::make_unique<std::mutex>();
     u32 cycle;
-    std::atomic_int locklevel;
-    std::atomic_int critical_count;
     int sigblock;
     int refcount;
     PthreadEntryFunc start_routine;
     void* arg;
     std::unique_ptr<Core::NativeThread> native_thr;
     PthreadAttr attr;
-    std::atomic_bool cancel_enable;
-    std::atomic_bool cancel_pending;
-    std::atomic_bool cancel_point;
-    std::atomic_bool no_cancel;
-    std::atomic_bool cancel_async;
     std::atomic_bool cancelling;
     u64 sigmask;
-    bool unblock_sigcancel;
     std::atomic_bool in_sigsuspend{};
     bool force_exit;
     PthreadState state;
@@ -356,15 +317,10 @@ struct Pthread {
     std::atomic_bool sigsuspend_interrupted{};
     Sigset sigwait_set{};
     OrbisKernelExceptionHandlerStack sigaltstack{};
-    Mcontext suspended_context{};
-    std::atomic_bool is_suspended_in_signal{false};
 
     bool IsSignalBlocked(s32 sig) const;
-    void QueueSignal(s32 sig);
     bool ConsumeSignal(s32 sig);
-    s32 FindPendingSignal(const Sigset& set) const;
     s32 FindPendingUnblockedSignal() const;
-    bool HasPendingSignal() const;
     bool HasDeliverableSignal() const;
     void WakeForSignal();
     bool DispatchSignal(s32 sig, Siginfo* info, Ucontext* context);
@@ -372,17 +328,8 @@ struct Pthread {
     void GetGuestSigmask(Sigset& mask);
     void SetGuestSigmask(Sigset const& mask);
 
-    bool InCritical() const noexcept {
-        return locklevel.load(std::memory_order_acquire) > 0 ||
-               critical_count.load(std::memory_order_acquire) > 0;
-    }
-
     bool ShouldCollect() const noexcept {
         return refcount == 0 && state == PthreadState::Dead && True(flags & ThreadFlags::Detached);
-    }
-
-    bool ShouldCancel() const noexcept {
-        return cancel_pending && cancel_enable && no_cancel == 0;
     }
 
     void WakeAll() {
@@ -456,14 +403,10 @@ using PthreadT = Pthread*;
 
 extern thread_local Pthread* g_curthread;
 
-void PthreadTestCancel();
-void PthreadCancelInterrupt() noexcept;
 #ifndef _WIN32
-bool IsPthreadCancelSignal(int native_signal) noexcept;
 #endif
 void PS4_SYSV_ABI posix_pthread_exit(void* status);
 
-void RegisterBarrier(Core::Loader::SymbolsResolver* sym);
 void RegisterMutex(Core::Loader::SymbolsResolver* sym);
 void RegisterCond(Core::Loader::SymbolsResolver* sym);
 void RegisterRwlock(Core::Loader::SymbolsResolver* sym);
@@ -473,6 +416,5 @@ void RegisterThreadAttr(Core::Loader::SymbolsResolver* sym);
 void RegisterThread(Core::Loader::SymbolsResolver* sym);
 void RegisterRtld(Core::Loader::SymbolsResolver* sym);
 void RegisterKernelEventFlag(Core::Loader::SymbolsResolver* sym);
-void RegisterPthreadClean(Core::Loader::SymbolsResolver* sym);
 
 } // namespace Libraries::Kernel

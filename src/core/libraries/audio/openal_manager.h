@@ -148,48 +148,10 @@ public:
         return alcMakeContextCurrent(it->second.context);
     }
 
-    void ReleaseContext() {
-        std::lock_guard<std::mutex> lock(mutex);
-        alcMakeContextCurrent(nullptr);
-        current_context = nullptr;
-    }
-
     // Get the default device name
     static std::string GetDefaultDeviceName() {
         const ALCchar* default_device = alcGetString(nullptr, ALC_DEFAULT_DEVICE_SPECIFIER);
         return default_device ? default_device : "Default Device";
-    }
-
-    // Check if device enumeration is supported
-    static bool IsDeviceEnumerationSupported() {
-        return alcIsExtensionPresent(nullptr, "ALC_ENUMERATION_EXT") ||
-               alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT");
-    }
-
-    // Get list of available devices
-    static std::vector<std::string> GetAvailableDevices() {
-        std::vector<std::string> devices_list;
-
-        if (!alcIsExtensionPresent(nullptr, "ALC_ENUMERATION_EXT"))
-            return devices_list;
-
-        const ALCchar* devices = nullptr;
-        if (alcIsExtensionPresent(nullptr, "ALC_ENUMERATE_ALL_EXT")) {
-            devices = alcGetString(nullptr, ALC_ALL_DEVICES_SPECIFIER);
-        } else {
-            devices = alcGetString(nullptr, ALC_DEVICE_SPECIFIER);
-        }
-
-        if (!devices)
-            return devices_list;
-
-        const ALCchar* ptr = devices;
-        while (*ptr != '\0') {
-            devices_list.emplace_back(ptr);
-            ptr += std::strlen(ptr) + 1;
-        }
-
-        return devices_list;
     }
 
 private:

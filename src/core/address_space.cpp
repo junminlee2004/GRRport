@@ -888,11 +888,6 @@ static std::atomic<ProtectObserver> g_protect_observer{nullptr};
 static std::atomic<void*> g_protect_observer_user{nullptr};
 static thread_local bool g_tracker_origin_protect = false;
 
-void SetProtectObserver(ProtectObserver observer, void* user) {
-    g_protect_observer_user.store(user, std::memory_order_release);
-    g_protect_observer.store(observer, std::memory_order_release);
-}
-
 void NotifyProtectObserver(VAddr virtual_addr, u64 size, bool write_granted) {
     if (const auto observer = g_protect_observer.load(std::memory_order_acquire)) {
         observer(g_protect_observer_user.load(std::memory_order_acquire), virtual_addr, size,

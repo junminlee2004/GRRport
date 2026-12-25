@@ -30,10 +30,6 @@ public:
         return reinterpret_cast<uintptr_t>(native_handle);
     }
 
-    u64 GetTid() {
-        return tid;
-    }
-
 private:
 #ifdef _WIN64
     void* native_handle;

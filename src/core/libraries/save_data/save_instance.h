@@ -18,12 +18,9 @@ namespace Libraries::SaveData {
 // Used constexpr to easily use as string
 namespace SaveParams {
 constexpr std::string_view ACCOUNT_ID = "ACCOUNT_ID";
-constexpr std::string_view ATTRIBUTE = "ATTRIBUTE";
 constexpr std::string_view CATEGORY = "CATEGORY";
 constexpr std::string_view DETAIL = "DETAIL";
-constexpr std::string_view FORMAT = "FORMAT";
 constexpr std::string_view MAINTITLE = "MAINTITLE";
-constexpr std::string_view PARAMS = "PARAMS";
 constexpr std::string_view SAVEDATA_BLOCKS = "SAVEDATA_BLOCKS";
 constexpr std::string_view SAVEDATA_DIRECTORY = "SAVEDATA_DIRECTORY";
 constexpr std::string_view SAVEDATA_LIST_PARAM = "SAVEDATA_LIST_PARAM";

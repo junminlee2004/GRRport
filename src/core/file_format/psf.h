@@ -78,10 +78,6 @@ public:
         return last_write;
     }
 
-    [[nodiscard]] const std::vector<Entry>& GetEntries() const {
-        return entry_list;
-    }
-
 private:
     mutable std::chrono::system_clock::time_point last_write;
 

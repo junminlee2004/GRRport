@@ -27,7 +27,6 @@
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/tls.h"
-#include "ipc/ipc.h"
 
 #ifndef _WIN32
 #include <signal.h>
@@ -39,7 +38,7 @@ static PS4_SYSV_ABI void ProgramExitFunc() {
     LOG_ERROR(Core_Linker, "Exit function called");
 }
 
-static PS4_SYSV_ABI void* RunMainEntry [[noreturn]](EntryParams* params) {
+static PS4_SYSV_ABI void* RunMainEntry [[noreturn]] (EntryParams* params) {
 #ifdef ARCH_X86_64
     // Start shared library modules
     asm volatile("andq $-16, %%rsp\n" // Align to 16 bytes
@@ -126,10 +125,6 @@ void Linker::Execute(const std::vector<std::string>& args) {
         sigemptyset(&emptyset);
         pthread_sigmask(SIG_SETMASK, &emptyset, nullptr);
 #endif
-        if (auto& ipc = IPC::Instance()) {
-            ipc.WaitForStart();
-        }
-
         // Have libSceSysmodule preload our libraries.
         Libraries::SysModule::sceSysmodulePreloadModuleForLibkernel();
 

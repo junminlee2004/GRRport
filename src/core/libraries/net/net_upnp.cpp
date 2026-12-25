@@ -58,20 +58,8 @@ bool UPnPClient::WaitReady(int timeout_ms) {
     return m_available.load();
 }
 
-bool UPnPClient::IsAvailable() const {
-    return m_available.load();
-}
-
 u32 UPnPClient::GetExternalIp() const {
     return m_external_ip_nbo.load();
-}
-
-std::string UPnPClient::GetExternalIpString() const {
-    return m_available.load() ? std::string(m_external_ip_str) : std::string{};
-}
-
-u16 UPnPClient::GetExternalPort() const {
-    return m_external_port.load();
 }
 
 void UPnPClient::DiscoverThread() {

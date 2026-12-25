@@ -8,20 +8,13 @@
 #include "core/libraries/libs.h"
 #include "libc_internal.h"
 #include "libc_internal_io.h"
-#include "libc_internal_math.h"
 #include "libc_internal_memory.h"
-#include "libc_internal_str.h"
-#include "libc_internal_threads.h"
-#include "printf.h"
 
 namespace Libraries::LibcInternal {
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    RegisterlibSceLibcInternalMath(sym);
-    RegisterlibSceLibcInternalStr(sym);
     RegisterlibSceLibcInternalMemory(sym);
     RegisterlibSceLibcInternalIo(sym);
-    RegisterlibSceLibcInternalThreads(sym);
 }
 
 } // namespace Libraries::LibcInternal

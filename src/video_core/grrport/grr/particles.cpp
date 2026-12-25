@@ -340,17 +340,7 @@ std::array<vk::Sampler, 4> g_samplers{};
 std::array<vk::Pipeline, Scene::ParticleBlends> g_pipelines{};
 vk::Pipeline g_distortion_pipeline;
 
-// The game's blend factors and functions (CB_BLEND0_CONTROL's) as Vulkan's.
-vk::BlendFactor Factor(u32 factor) {
-    constexpr std::array factors{
-        vk::BlendFactor::eZero,     vk::BlendFactor::eOne,
-        vk::BlendFactor::eSrcColor, vk::BlendFactor::eOneMinusSrcColor,
-        vk::BlendFactor::eSrcAlpha, vk::BlendFactor::eOneMinusSrcAlpha,
-        vk::BlendFactor::eDstAlpha, vk::BlendFactor::eOneMinusDstAlpha,
-        vk::BlendFactor::eDstColor, vk::BlendFactor::eOneMinusDstColor,
-    };
-    return factors[factor];
-}
+// The game's blend functions (CB_BLEND0_CONTROL's) as Vulkan's.
 vk::BlendOp Operation(u32 function) {
     constexpr std::array operations{vk::BlendOp::eAdd, vk::BlendOp::eSubtract, vk::BlendOp::eMin,
                                     vk::BlendOp::eMax, vk::BlendOp::eReverseSubtract};
@@ -361,11 +351,11 @@ vk::BlendOp Operation(u32 function) {
 vk::PipelineColorBlendAttachmentState Attachment(u32 control) {
     return {
         .blendEnable = VK_TRUE,
-        .srcColorBlendFactor = Factor(control & 0x1f),
-        .dstColorBlendFactor = Factor((control >> 8) & 0x1f),
+        .srcColorBlendFactor = Screen::BlendFactor(control & 0x1f),
+        .dstColorBlendFactor = Screen::BlendFactor((control >> 8) & 0x1f),
         .colorBlendOp = Operation((control >> 5) & 7),
-        .srcAlphaBlendFactor = Factor((control >> 16) & 0x1f),
-        .dstAlphaBlendFactor = Factor((control >> 24) & 0x1f),
+        .srcAlphaBlendFactor = Screen::BlendFactor((control >> 16) & 0x1f),
+        .dstAlphaBlendFactor = Screen::BlendFactor((control >> 24) & 0x1f),
         .alphaBlendOp = Operation((control >> 21) & 7),
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                           vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,

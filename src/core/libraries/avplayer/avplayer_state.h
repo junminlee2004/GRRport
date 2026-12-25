@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -17,7 +18,6 @@
 namespace Libraries::AvPlayer {
 
 class Stream;
-class AvDecoder;
 
 class AvPlayerState : public AvPlayerStateCallback {
 public:
@@ -33,7 +33,6 @@ public:
     bool Stop();
     bool Pause();
     bool Resume();
-    void SetAvSyncMode(AvPlayerAvSyncMode sync_mode);
     bool GetAudioData(AvPlayerFrameInfo& audio_info);
     bool GetVideoData(AvPlayerFrameInfo& video_info);
     bool GetVideoData(AvPlayerFrameInfoEx& video_info);
@@ -83,9 +82,6 @@ private:
     std::atomic<AvState> m_current_state;
     std::atomic<AvState> m_previous_state;
     std::atomic_bool m_eof_stop_event_sent{false};
-    u32 m_thread_priority;
-    u32 m_thread_affinity;
-    std::atomic_uint32_t m_some_event_result{};
 
     std::shared_mutex m_source_mutex{};
     std::mutex m_state_machine_mutex{};

@@ -151,12 +151,6 @@ private:
 };
 
 class EqueueInternal {
-    struct SmallTimer {
-        OrbisKernelEvent event;
-        std::chrono::steady_clock::time_point added;
-        std::chrono::nanoseconds interval;
-    };
-
 public:
     explicit EqueueInternal(OrbisKernelEqueue handle, std::string_view name)
         : m_handle(handle), m_name(name) {}
@@ -175,21 +169,6 @@ public:
     bool CheckIoEvent(EqueueEvent& ev);
     bool HasPendingIoEvents();
 
-    bool AddSmallTimer(EqueueEvent& event);
-    bool HasSmallTimer() {
-        std::scoped_lock lock{m_mutex};
-        return !m_small_timers.empty();
-    }
-    bool RemoveSmallTimer(u64 id) {
-        if (HasSmallTimer()) {
-            std::scoped_lock lock{m_mutex};
-            return m_small_timers.erase(id) > 0;
-        }
-        return false;
-    }
-
-    int WaitForSmallTimer(OrbisKernelEvent* ev, int num, u32 micros);
-
     bool EventExists(u64 id, s16 filter);
 
 private:
@@ -198,11 +177,9 @@ private:
     std::mutex m_mutex;
     std::vector<EqueueEvent> m_events;
     std::condition_variable m_cond;
-    std::unordered_map<u64, SmallTimer> m_small_timers;
 };
 
 EqueueInternal* GetEqueue(OrbisKernelEqueue eq);
-u64 PS4_SYSV_ABI sceKernelGetEventData(const OrbisKernelEvent* ev);
 
 void RegisterEventQueue(Core::Loader::SymbolsResolver* sym);
 

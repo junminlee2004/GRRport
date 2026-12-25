@@ -3,66 +3,45 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "common/assert.h"
-#include "common/debug.h"
+#include "common/singleton.h"
 #include "common/thread.h"
 #include "core/debug_state.h"
+#include "core/devtools/layer.h"
 #include "core/emulator_settings.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
+#include "imgui/imgui_layer.h"
 #include "imgui/renderer/imgui_core.h"
-#include "video_core/amdgpu/liverpool.h"
-#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/scene_ring.h"
-#include "video_core/renderer_vulkan/vk_presenter.h"
 
-extern std::unique_ptr<Vulkan::Presenter> presenter;
-extern std::unique_ptr<AmdGpu::Liverpool> liverpool;
+extern Frontend::WindowSDL* g_window;
 
 namespace Libraries::VideoOut {
 
-// How often the flips draw the emulator's own frame, which holds only its prompts, while GR2fork's
-// renderer is off.
-constexpr std::chrono::milliseconds BlankFramePeriod{8};
-
-constexpr static bool Is32BppPixelFormat(PixelFormat format) {
-    switch (format) {
-    case PixelFormat::A8R8G8B8Srgb:
-    case PixelFormat::A8B8G8R8Srgb:
-    case PixelFormat::A2R10G10B10:
-    case PixelFormat::A2R10G10B10Srgb:
-    case PixelFormat::A2R10G10B10Bt2020Pq:
-        return true;
-    default:
-        return false;
-    }
-}
-
-constexpr u32 PixelFormatBpp(PixelFormat pixel_format) {
-    switch (pixel_format) {
-    case PixelFormat::A16R16G16B16Float:
-        return 8;
-    default:
-        return 4;
-    }
-}
+// How often the flips lay ImGui's windows out, which the renderer draws over its picture.
+constexpr std::chrono::milliseconds WindowsPeriod{8};
 
 VideoOutDriver::VideoOutDriver(u32 width, u32 height) {
     main_port.resolution.full_width = width;
     main_port.resolution.full_height = height;
     main_port.resolution.pane_width = width;
     main_port.resolution.pane_height = height;
+    ImGui::Core::Initialize(*g_window);
+    ImGui::Layer::AddLayer(Common::Singleton<Core::Devtools::Layer>::Instance());
     present_thread = std::jthread([&](std::stop_token token) { PresentThread(token); });
 }
 
-VideoOutDriver::~VideoOutDriver() = default;
+VideoOutDriver::~VideoOutDriver() {
+    present_thread = {};
+    ImGui::Core::Shutdown();
+}
 
 int VideoOutDriver::Open(const ServiceThreadParams* params) {
     if (main_port.is_open) {
         return ORBIS_VIDEO_OUT_ERROR_RESOURCE_BUSY;
     }
     main_port.is_open = true;
-    liverpool->SetVoPort(&main_port);
     return 1;
 }
 
@@ -72,10 +51,8 @@ void VideoOutDriver::Close(s32 handle) {
     // Mark as closed
     main_port.is_open = false;
     main_port.flip_rate = 0;
-    main_port.prev_index = -1;
 
     // Clear port information
-    std::memset(main_port.buffer_labels.data(), 0, sizeof(main_port.buffer_labels));
     std::memset(main_port.groups.data(), 0, sizeof(main_port.groups));
     std::memset(&main_port.vblank_status, 0, sizeof(main_port.vblank_status));
     main_port.flip_status = FlipStatus{};
@@ -172,89 +149,14 @@ int VideoOutDriver::RegisterBuffers(VideoOutPort* port, s32 startIndex, void* co
             .address_right = 0,
         };
 
-        // Reset flip label also when registering buffer
-        port->buffer_labels[startIndex + i] = 0;
-        port->SignalVoLabel();
-
-        presenter->RegisterVideoOutSurface(group, address);
         LOG_INFO(Lib_VideoOut, "buffers[{}] = {:#x}", i + startIndex, address);
     }
 
     return group_index;
 }
 
-int VideoOutDriver::UnregisterBuffers(VideoOutPort* port, s32 attributeIndex) {
-    if (attributeIndex >= MaxDisplayBufferGroups || !port->groups[attributeIndex].is_occupied) {
-        LOG_ERROR(Lib_VideoOut, "Invalid attribute index {}", attributeIndex);
-        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
-    }
-
-    auto& group = port->groups[attributeIndex];
-    group.is_occupied = false;
-
-    for (auto& buffer : port->buffer_slots) {
-        if (buffer.group_index != attributeIndex) {
-            continue;
-        }
-        buffer.group_index = -1;
-    }
-
-    return ORBIS_OK;
-}
-
-int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex,
-                                          const BufferAttribute* attribute) {
-    if (attributeIndex >= MaxDisplayBufferGroups || !port->groups[attributeIndex].is_occupied) {
-        LOG_ERROR(Lib_VideoOut, "Invalid attribute index {}", attributeIndex);
-        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
-    }
-
-    if (attribute->reserved0 != 0 || attribute->reserved1 != 0) {
-        LOG_ERROR(Lib_VideoOut, "Invalid reserved members");
-        return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
-    }
-    if (attribute->aspect_ratio != 0) {
-        LOG_ERROR(Lib_VideoOut, "Invalid aspect ratio = {}", attribute->aspect_ratio);
-        return ORBIS_VIDEO_OUT_ERROR_INVALID_ASPECT_RATIO;
-    }
-    if (attribute->width > attribute->pitch_in_pixel) {
-        LOG_ERROR(Lib_VideoOut, "Buffer width {} is larger than pitch {}", attribute->width,
-                  attribute->pitch_in_pixel);
-        return ORBIS_VIDEO_OUT_ERROR_INVALID_PITCH;
-    }
-    if (attribute->tiling_mode < TilingMode::Tile || attribute->tiling_mode > TilingMode::Linear) {
-        LOG_ERROR(Lib_VideoOut, "Invalid tilingMode = {}",
-                  static_cast<u32>(attribute->tiling_mode));
-        return ORBIS_VIDEO_OUT_ERROR_INVALID_TILING_MODE;
-    }
-
-    LOG_INFO(Lib_VideoOut,
-             "attributeIndex = {}, pixelFormat = {}, aspectRatio = {}, "
-             "tilingMode = {}, width = {}, height = {}, pitchInPixel = {}, option = {:#x}",
-             attributeIndex, GetPixelFormatString(attribute->pixel_format), attribute->aspect_ratio,
-             static_cast<u32>(attribute->tiling_mode), attribute->width, attribute->height,
-             attribute->pitch_in_pixel, attribute->option);
-
-    std::unique_lock lock{port->port_mutex};
-    std::memcpy(&port->groups[attributeIndex].attrib, attribute, sizeof(BufferAttribute));
-    return 0;
-}
-
 void VideoOutDriver::Flip(const Request& req) {
-    if (req.frame != nullptr) {
-        // Update HDR status before presenting.
-        presenter->SetHDR(req.port->is_hdr);
-
-        // Present the frame.
-        presenter->Present(req.frame);
-    } else {
-        if (const auto now = std::chrono::steady_clock::now();
-            now - last_blank_frame >= BlankFramePeriod) {
-            last_blank_frame = now;
-            DrawBlankFrame();
-        }
-        DebugState.IncFlipFrameNum();
-    }
+    DebugState.IncFlipFrameNum();
 
     // Update flip status.
     auto* port = req.port;
@@ -266,9 +168,6 @@ void VideoOutDriver::Flip(const Request& req) {
         flip_status.tsc = Libraries::Kernel::sceKernelReadTsc();
         flip_status.flip_arg = req.flip_arg;
         flip_status.current_buffer = req.index;
-        if (req.eop) {
-            --flip_status.gc_queue_num;
-        }
         --flip_status.flip_pending_num;
     }
 
@@ -283,30 +182,14 @@ void VideoOutDriver::Flip(const Request& req) {
                                         (req.flip_arg << 16)));
         }
     }
-
-    // Reset prev flip label
-    if (port->prev_index != -1) {
-        port->buffer_labels[port->prev_index] = 0;
-        port->SignalVoLabel();
-    }
-    // save to prev buf index
-    port->prev_index = req.index;
 }
 
-void VideoOutDriver::DrawBlankFrame() {
-    const auto empty_frame = presenter->PrepareBlankFrame(true);
-    presenter->Present(empty_frame, false, false);
+void VideoOutDriver::DrawWindows() {
+    ImGui::Core::NewFrame();
+    ImGui::Core::Render();
 }
 
-void VideoOutDriver::DrawLastFrame() {
-    const auto frame = presenter->PrepareLastFrame();
-    if (frame != nullptr) {
-        presenter->Present(frame, true);
-    }
-}
-
-bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
-                                bool is_eop /*= false*/) {
+bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg) {
     {
         std::unique_lock lock{port->port_mutex};
         if (index != -1 && port->flip_status.flip_pending_num > 16) {
@@ -314,44 +197,17 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
             return false;
         }
 
-        if (is_eop) {
-            ++port->flip_status.gc_queue_num;
-        }
         ++port->flip_status.flip_pending_num; // integral GPU and CPU pending flips counter
         port->flip_status.submit_tsc = Libraries::Kernel::sceKernelReadTsc();
     }
 
-    if (GrrPort::EmulatedGpu::Wanted() && !is_eop) {
-        // Non EOP flips can arrive from any thread so ask GPU thread to perform them
-        liverpool->SendCommand([=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop); });
-    } else {
-        SubmitFlipInternal(port, index, flip_arg, is_eop);
-    }
-
-    return true;
-}
-
-void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop) {
-    Vulkan::Frame* frame;
-    if (!GrrPort::EmulatedGpu::Wanted()) {
-        frame = nullptr;
-    } else if (index == -1) {
-        frame = presenter->PrepareBlankFrame(false);
-    } else {
-        const auto& buffer = port->buffer_slots[index];
-        ASSERT_MSG(buffer.group_index >= 0, "Trying to flip an unregistered buffer!");
-        const auto& group = port->groups[buffer.group_index];
-        frame = presenter->PrepareFrame(group, buffer.address_left);
-    }
-
     std::scoped_lock lock{mutex};
     requests.push({
-        .frame = frame,
         .port = port,
         .flip_arg = flip_arg,
         .index = index,
-        .eop = is_eop,
     });
+    return true;
 }
 
 void VideoOutDriver::PresentThread(std::stop_token token) {
@@ -377,7 +233,7 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
         timer.Start();
 
         if (DebugState.IsGuestThreadsPaused()) {
-            DrawLastFrame();
+            DrawWindows();
             GrrPort::Grr::SceneRing::Nudge();
             timer.End();
             continue;
@@ -385,19 +241,17 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
 
         // Check if it's time to take a request.
         auto& vblank_status = main_port.vblank_status;
+        bool flipped = false;
         if (vblank_status.count % (main_port.flip_rate + 1) == 0) {
             const auto request = receive_request();
             if (!request) {
-                if (timer.GetTotalWait().count() < 0) { // Dont draw too fast
-                    if (!main_port.is_open) {
-                        DrawBlankFrame();
-                    } else if (ImGui::Core::MustKeepDrawing()) {
-                        DrawLastFrame();
-                    }
+                if (timer.GetTotalWait().count() < 0 && // Dont draw too fast
+                    (!main_port.is_open || ImGui::Core::MustKeepDrawing())) {
+                    DrawWindows();
                 }
             } else {
                 Flip(request);
-                FRAME_END;
+                flipped = true;
             }
         }
 
@@ -423,6 +277,12 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             vblank_status.process_time = Libraries::Kernel::sceKernelGetProcessTime();
             vblank_status.tsc = Libraries::Kernel::sceKernelReadTsc();
             main_port.vblank_cv.notify_all();
+        }
+        // After the events, which the game waits for.
+        if (const auto now = std::chrono::steady_clock::now();
+            flipped && now - last_windows >= WindowsPeriod) {
+            last_windows = now;
+            DrawWindows();
         }
 
         timer.End();

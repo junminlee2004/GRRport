@@ -116,10 +116,6 @@ public:
     IOFile(IOFile&& other) noexcept;
     IOFile& operator=(IOFile&& other) noexcept;
 
-    std::filesystem::path GetPath() const {
-        return file_path;
-    }
-
     FileAccessMode GetAccessMode() const {
         return file_access_mode;
     }

@@ -43,8 +43,8 @@ set(GRR_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(GRR_SHADER_DIR ${GRRPORT_SHADER_INCLUDE}/video_core/grrport/grr/shaders)
 
 # Further arguments are preprocessor definitions, NAME=VALUE. glslang compiles the shader to a
-# module, spirv-opt optimises it (AMD's pre-RDNA compiler took minutes to hours per pipeline on
-# glslang's output in GR2port), and the module's words become a header.
+# module, spirv-opt optimises it (AMD's pre-RDNA compiler can take minutes to hours per pipeline on
+# glslang's output), and the module's words become a header.
 function(grr_add_shader FILENAME SHADER_NAME)
     set(HEADER_FILE ${GRR_SHADER_DIR}/${SHADER_NAME}.h)
     set(SPIRV_FILE ${GRR_SHADER_DIR}/${SHADER_NAME}.spv)

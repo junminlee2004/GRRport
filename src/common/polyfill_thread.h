@@ -133,7 +133,6 @@ class stop_source;
 struct nostopstate_t {
     explicit nostopstate_t() = default;
 };
-inline constexpr nostopstate_t nostopstate{};
 
 template <class Callback>
 class stop_callback;

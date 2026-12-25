@@ -109,8 +109,6 @@ void Shutdown();
 NativeSocket CreateSocket(int family, int type, int protocol, Error* error);
 bool ConfigureSocket(NativeSocket s, int type);
 void CloseSocket(NativeSocket s);
-// Windows has no socketpair(), so it uses a loopback TCP connection (stream only).
-Error CreateSocketPair(int family, int type, int protocol, NativeSocket out[2]);
 
 Error PrepareBind(NativeSocket s, bool reuse_addr, bool reuse_port);
 // SO_LINGER in seconds. Darwin's SO_LINGER counts clock ticks, SO_LINGER_SEC is the BSD one.
@@ -124,7 +122,6 @@ inline constexpr int LingerOption = SO_LINGER;
 void PrepareClose(NativeSocket s, bool guest_blocking);
 Error Bind(NativeSocket s, const sockaddr* addr, socklen_t len);
 Error Listen(NativeSocket s, int backlog);
-Error ShutdownSocket(NativeSocket s, int how);
 // Returns InProgress, never WouldBlock, while connecting.
 Error Connect(NativeSocket s, const sockaddr* addr, socklen_t len);
 // Reads and clears SO_ERROR.

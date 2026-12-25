@@ -55,33 +55,6 @@ struct OrbisNgs2SystemInfo {
     u32 numGrainSamples;   // 132
 };
 
-struct OrbisNgs2RackInfo {
-    char name[ORBIS_NGS2_RACK_NAME_LENGTH]; // 0
-
-    OrbisNgs2Handle rackHandle;            // 16
-    OrbisNgs2ContextBufferInfo bufferInfo; // 24
-
-    OrbisNgs2Handle ownerSystemHandle; // 88
-
-    u32 type;            // 96
-    u32 rackId;          // 100
-    u32 uid;             // 104
-    u32 minGrainSamples; // 108
-    u32 maxGrainSamples; // 112
-    u32 maxVoices;       // 116
-    u32 maxChannelWorks; // 120
-    u32 maxInputs;       // 124
-    u32 maxMatrices;     // 128
-    u32 maxPorts;        // 132
-
-    u32 stateFlags;             // 136
-    float lastProcessRatio;     // 140
-    u64 lastProcessTick;        // 144
-    u64 renderCount;            // 152
-    u32 activeVoiceCount;       // 160
-    u32 activeChannelWorkCount; // 164
-};
-
 struct StackBuffer {
     void** top;
     void* base;
@@ -158,17 +131,6 @@ struct SystemInternal {
     float cpuLoad;              // 344
 };
 
-struct HandleInternal {
-    HandleInternal* selfPtr;    // 0
-    SystemInternal* systemData; // 8
-    std::atomic<int> refCount;  // 16
-    u32 handleType;             // 24
-    u32 handleID;               // 28
-};
-
-s32 StackBufferClose(StackBuffer* stackBuffer, size_t* outTotalSize);
-s32 StackBufferOpen(StackBuffer* stackBuffer, void* buffer, size_t bufferSize, void** outBuffer,
-                    u8 flags);
 s32 SystemSetupCore(StackBuffer* stackBuffer, const OrbisNgs2SystemOption* option,
                     SystemInternal* outSystem);
 

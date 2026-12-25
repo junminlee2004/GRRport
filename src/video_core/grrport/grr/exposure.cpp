@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "common/logging/log.h"
-#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/exposure.h"
 #include "video_core/grrport/grr/shaders/grr_exposure_comp.h"
@@ -182,8 +181,7 @@ void Record(vk::CommandBuffer cmd, u32 slot, u64 target, u64 frame, float exposu
 
 void Complete(u32 slot) {
     const auto [target, frame, exposure] = std::exchange(g_targets[slot], {});
-    // GR2fork's GPU emulation writes it itself while it runs.
-    if (target == 0 || EmulatedGpu::On()) {
+    if (target == 0) {
         return;
     }
     u64 value;

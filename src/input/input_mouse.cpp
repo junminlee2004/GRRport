@@ -12,7 +12,6 @@
 #include "common/types.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
-#include "input/mouse_look.h"
 #include "input_mouse.h"
 
 #include <GRRport.h>
@@ -123,17 +122,6 @@ void TriggerButtonSwipe(GameController* controller, int direction) {
     }
 }
 
-// Switches mouse to a set mode or turns mouse emulation off if it was already in that mode.
-// Returns whether the mode is turned on.
-bool ToggleMouseModeTo(MouseMode m) {
-    if (mouse_mode == m) {
-        mouse_mode = MouseMode::Off;
-    } else {
-        mouse_mode = m;
-    }
-    return mouse_mode == m;
-}
-
 void SetMouseMode(MouseMode m) {
     mouse_mode = m;
 }
@@ -233,12 +221,7 @@ void EmulateJoystick(GameController* controller, u32 interval) {
     float a_x = cos(angle) * output_speed, a_y = sin(angle) * output_speed;
 
     // GRRport: a still mouse centres the stick once, so a pad's stick keeps working beside it.
-    // While a camera takes the mouse directly, the mouse does not move the stick.
     static bool moved = false;
-    if (MouseLook::Add(d_x, d_y)) {
-        d_x = 0;
-        d_y = 0;
-    }
     if (d_x != 0 || d_y != 0) {
         controller->Axis(axis_x, GetAxis(-0x80, 0x7f, a_x), false);
         controller->Axis(axis_y, GetAxis(-0x80, 0x7f, a_y), false);

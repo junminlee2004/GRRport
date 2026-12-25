@@ -23,7 +23,6 @@
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
 
-constexpr std::string_view sce_sys = "sce_sys";               // system folder inside save
 constexpr std::string_view backup_dir = "sce_backup";         // backup folder
 constexpr std::string_view backup_dir_tmp = "sce_backup_tmp"; // in-progress backup folder
 constexpr std::string_view backup_dir_old = "sce_backup_old"; // previous backup folder
@@ -298,45 +297,11 @@ bool Restore(const std::filesystem::path& save_path) {
     return true;
 }
 
-WorkerStatus GetWorkerStatus() {
-    return g_backup_status;
-}
-
 bool IsBackupExecutingFor(const std::filesystem::path& save_path) {
     std::scoped_lock lk{g_backup_queue_mutex};
     const auto& it =
         std::ranges::find(g_backup_queue, save_path, [](const auto& v) { return v.save_path; });
     return it != g_backup_queue.end() && !it->done;
-}
-
-std::filesystem::path MakeBackupPath(const std::filesystem::path& save_path) {
-    return save_path / backup_dir;
-}
-
-std::optional<BackupRequest> PopLastEvent() {
-    std::scoped_lock lk{g_backup_queue_mutex};
-    if (g_result_queue.empty()) {
-        return std::nullopt;
-    }
-    auto req = std::move(g_result_queue.front());
-    g_result_queue.pop_front();
-    return req;
-}
-
-void PushBackupEvent(BackupRequest&& req) {
-    std::scoped_lock lk{g_backup_queue_mutex};
-    g_result_queue.push_back(std::move(req));
-    if (g_result_queue.size() > 20) {
-        g_result_queue.pop_front();
-    }
-}
-
-float GetProgress() {
-    return static_cast<float>(g_backup_progress) / 100.0f;
-}
-
-void ClearProgress() {
-    g_backup_progress = 0;
 }
 
 } // namespace Libraries::SaveData::Backup

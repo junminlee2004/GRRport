@@ -23,7 +23,6 @@ constexpr s32 ORBIS_AUDIO_OUT_NUM_PORTS = 25;
 constexpr s32 ORBIS_AUDIO_OUT_VOLUME_0DB = 32768; // max volume value
 
 constexpr s32 ORBIS_AUDIO_OUT_MIXLEVEL_PADSPK_DEFAULT = 11626; // default -9db
-constexpr s32 ORBIS_AUDIO_OUT_MIXLEVEL_PADSPK_0DB = 32768;     // max volume
 
 constexpr s32 ORBIS_AUDIO_OUT_PARAM_ATTR_RESTRICTED = 0x00010000;
 constexpr s32 ORBIS_AUDIO_OUT_PARAM_ATTR_MIX_TO_MAIN = 0x00020000;
@@ -41,7 +40,6 @@ constexpr u32 ORBIS_AUDIO_VOLUME_FLAG_RE_CH = (1u << 7);
 // Port state constants
 constexpr u16 ORBIS_AUDIO_OUT_STATE_OUTPUT_UNKNOWN = 0x00;
 constexpr u16 ORBIS_AUDIO_OUT_STATE_OUTPUT_CONNECTED_PRIMARY = 0x01;
-constexpr u16 ORBIS_AUDIO_OUT_STATE_OUTPUT_CONNECTED_SECONDARY = 0x02;
 constexpr u16 ORBIS_AUDIO_OUT_STATE_OUTPUT_CONNECTED_TERTIARY = 0x04;
 constexpr u16 ORBIS_AUDIO_OUT_STATE_OUTPUT_CONNECTED_HEADPHONE = 0x40;
 constexpr u16 ORBIS_AUDIO_OUT_STATE_OUTPUT_CONNECTED_EXTERNAL = 0x80;
@@ -99,12 +97,6 @@ struct OrbisAudioOutPortState {
     u64 reserved64[2];
 };
 
-struct OrbisAudioOutSystemState {
-    float loudness;
-    u8 reserved8[4];
-    u64 reserved64[3];
-};
-
 struct AudioFormatInfo {
     bool is_float;
     u8 sample_size;
@@ -152,80 +144,16 @@ struct PortOut {
     }
 };
 
-s32 PS4_SYSV_ABI sceAudioOutDeviceIdOpen();
-s32 PS4_SYSV_ABI sceAudioDeviceControlGet();
-s32 PS4_SYSV_ABI sceAudioDeviceControlSet();
-s32 PS4_SYSV_ABI sceAudioOutA3dControl();
-s32 PS4_SYSV_ABI sceAudioOutA3dExit();
-s32 PS4_SYSV_ABI sceAudioOutA3dInit();
-s32 PS4_SYSV_ABI sceAudioOutAttachToApplicationByPid();
-s32 PS4_SYSV_ABI sceAudioOutChangeAppModuleState();
 s32 PS4_SYSV_ABI sceAudioOutClose(s32 handle);
-s32 PS4_SYSV_ABI sceAudioOutDetachFromApplicationByPid();
-s32 PS4_SYSV_ABI sceAudioOutExConfigureOutputMode();
-s32 PS4_SYSV_ABI sceAudioOutExGetSystemInfo();
-s32 PS4_SYSV_ABI sceAudioOutExPtClose();
-s32 PS4_SYSV_ABI sceAudioOutExPtGetLastOutputTime();
-s32 PS4_SYSV_ABI sceAudioOutExPtOpen();
-s32 PS4_SYSV_ABI sceAudioOutExSystemInfoIsSupportedAudioOutExMode();
-s32 PS4_SYSV_ABI sceAudioOutGetFocusEnablePid();
-s32 PS4_SYSV_ABI sceAudioOutGetHandleStatusInfo();
-s32 PS4_SYSV_ABI sceAudioOutGetInfo();
-s32 PS4_SYSV_ABI sceAudioOutGetInfoOpenNum();
-s32 PS4_SYSV_ABI sceAudioOutGetLastOutputTime(s32 handle, u64* output_time);
 s32 PS4_SYSV_ABI sceAudioOutGetPortState(s32 handle, OrbisAudioOutPortState* state);
-s32 PS4_SYSV_ABI sceAudioOutGetSimulatedBusUsableStatusByBusType();
-s32 PS4_SYSV_ABI sceAudioOutGetSimulatedHandleStatusInfo();
-s32 PS4_SYSV_ABI sceAudioOutGetSimulatedHandleStatusInfo2();
-s32 PS4_SYSV_ABI sceAudioOutGetSparkVss();
-s32 PS4_SYSV_ABI sceAudioOutGetSystemState(OrbisAudioOutSystemState* state);
 s32 PS4_SYSV_ABI sceAudioOutInit();
-s32 PS4_SYSV_ABI sceAudioOutInitIpmiGetSession();
-s32 PS4_SYSV_ABI sceAudioOutMasteringGetState();
-s32 PS4_SYSV_ABI sceAudioOutMasteringInit(u32 flags);
-s32 PS4_SYSV_ABI sceAudioOutMasteringSetParam();
-s32 PS4_SYSV_ABI sceAudioOutMasteringTerm();
-s32 PS4_SYSV_ABI sceAudioOutMbusInit();
 s32 PS4_SYSV_ABI sceAudioOutOpen(UserService::OrbisUserServiceUserId user_id,
                                  OrbisAudioOutPort port_type, s32 index, u32 length,
                                  u32 sample_rate, OrbisAudioOutParamExtendedInformation param_type);
-s32 PS4_SYSV_ABI sceAudioOutOpenEx();
 s32 PS4_SYSV_ABI sceAudioOutOutput(s32 handle, void* ptr);
 s32 PS4_SYSV_ABI sceAudioOutOutputs(OrbisAudioOutOutputParam* param, u32 num);
-s32 PS4_SYSV_ABI sceAudioOutPtClose();
-s32 PS4_SYSV_ABI sceAudioOutPtGetLastOutputTime();
-s32 PS4_SYSV_ABI sceAudioOutPtOpen();
-s32 PS4_SYSV_ABI sceAudioOutSetConnections();
-s32 PS4_SYSV_ABI sceAudioOutSetConnectionsForUser();
-s32 PS4_SYSV_ABI sceAudioOutSetDevConnection();
-s32 PS4_SYSV_ABI sceAudioOutSetHeadphoneOutMode();
-s32 PS4_SYSV_ABI sceAudioOutSetJediJackVolume();
-s32 PS4_SYSV_ABI sceAudioOutSetJediSpkVolume();
-s32 PS4_SYSV_ABI sceAudioOutSetMainOutput();
 s32 PS4_SYSV_ABI sceAudioOutSetMixLevelPadSpk(s32 handle, s32 mixLevel);
-s32 PS4_SYSV_ABI sceAudioOutSetMorpheusParam();
-s32 PS4_SYSV_ABI sceAudioOutSetMorpheusWorkingMode();
-s32 PS4_SYSV_ABI sceAudioOutSetPortConnections();
-s32 PS4_SYSV_ABI sceAudioOutSetPortStatuses();
-s32 PS4_SYSV_ABI sceAudioOutSetRecMode();
-s32 PS4_SYSV_ABI sceAudioOutSetSparkParam();
-s32 PS4_SYSV_ABI sceAudioOutSetUsbVolume();
 s32 PS4_SYSV_ABI sceAudioOutSetVolume(s32 handle, s32 flag, s32* vol);
-s32 PS4_SYSV_ABI sceAudioOutSetVolumeDown();
-s32 PS4_SYSV_ABI sceAudioOutStartAuxBroadcast();
-s32 PS4_SYSV_ABI sceAudioOutStartSharePlay();
-s32 PS4_SYSV_ABI sceAudioOutStopAuxBroadcast();
-s32 PS4_SYSV_ABI sceAudioOutStopSharePlay();
-s32 PS4_SYSV_ABI sceAudioOutSuspendResume();
-s32 PS4_SYSV_ABI sceAudioOutSysConfigureOutputMode();
-s32 PS4_SYSV_ABI sceAudioOutSysGetHdmiMonitorInfo();
-s32 PS4_SYSV_ABI sceAudioOutSysGetSystemInfo();
-s32 PS4_SYSV_ABI sceAudioOutSysHdmiMonitorInfoIsSupportedAudioOutMode();
-s32 PS4_SYSV_ABI sceAudioOutSystemControlGet();
-s32 PS4_SYSV_ABI sceAudioOutSystemControlSet();
-s32 PS4_SYSV_ABI sceAudioOutSparkControlSetEqCoef();
-s32 PS4_SYSV_ABI sceAudioOutSetSystemDebugState();
 
-void AdjustVol();
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 } // namespace Libraries::AudioOut

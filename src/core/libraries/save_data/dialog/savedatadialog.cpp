@@ -43,11 +43,6 @@ Error PS4_SYSV_ABI sceSaveDataDialogGetResult(OrbisSaveDataDialogResult* result)
     return Error::OK;
 }
 
-Status PS4_SYSV_ABI sceSaveDataDialogGetStatus() {
-    LOG_TRACE(Lib_SaveDataDialog, "called status={}", magic_enum::enum_name(g_status));
-    return g_status;
-}
-
 Error PS4_SYSV_ABI sceSaveDataDialogInitialize() {
     LOG_DEBUG(Lib_SaveDataDialog, "called");
     if (!CommonDialog::g_isInitialized) {
@@ -88,38 +83,6 @@ Error PS4_SYSV_ABI sceSaveDataDialogOpen(const OrbisSaveDataDialogParam* param) 
     return Error::OK;
 }
 
-Error PS4_SYSV_ABI sceSaveDataDialogProgressBarInc(OrbisSaveDataDialogProgressBarTarget target,
-                                                   u32 delta) {
-    LOG_DEBUG(Lib_SaveDataDialog, "called");
-    if (g_status != Status::RUNNING) {
-        return Error::NOT_RUNNING;
-    }
-    if (g_state.GetMode() != SaveDataDialogMode::PROGRESS_BAR) {
-        return Error::NOT_SUPPORTED;
-    }
-    if (target != OrbisSaveDataDialogProgressBarTarget::DEFAULT) {
-        return Error::PARAM_INVALID;
-    }
-    g_state.GetState<SaveDialogState::ProgressBarState>().progress += delta;
-    return Error::OK;
-}
-
-Error PS4_SYSV_ABI sceSaveDataDialogProgressBarSetValue(OrbisSaveDataDialogProgressBarTarget target,
-                                                        u32 rate) {
-    LOG_DEBUG(Lib_SaveDataDialog, "called");
-    if (g_status != Status::RUNNING) {
-        return Error::NOT_RUNNING;
-    }
-    if (g_state.GetMode() != SaveDataDialogMode::PROGRESS_BAR) {
-        return Error::NOT_SUPPORTED;
-    }
-    if (target != OrbisSaveDataDialogProgressBarTarget::DEFAULT) {
-        return Error::PARAM_INVALID;
-    }
-    g_state.GetState<SaveDialogState::ProgressBarState>().progress = rate;
-    return Error::OK;
-}
-
 Error PS4_SYSV_ABI sceSaveDataDialogTerminate() {
     LOG_DEBUG(Lib_SaveDataDialog, "called");
     if (g_status == Status::RUNNING) {
@@ -144,18 +107,12 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceSaveDataDialogClose);
     LIB_FUNCTION("yEiJ-qqr6Cg", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
                  sceSaveDataDialogGetResult);
-    LIB_FUNCTION("ERKzksauAJA", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogGetStatus);
     LIB_FUNCTION("s9e3+YpRnzw", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
                  sceSaveDataDialogInitialize);
     LIB_FUNCTION("en7gNVnh878", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
                  sceSaveDataDialogIsReadyToDisplay);
     LIB_FUNCTION("4tPhsP6FpDI", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
                  sceSaveDataDialogOpen);
-    LIB_FUNCTION("V-uEeFKARJU", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogProgressBarInc);
-    LIB_FUNCTION("hay1CfTmLyA", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
-                 sceSaveDataDialogProgressBarSetValue);
     LIB_FUNCTION("YuH2FA7azqQ", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",
                  sceSaveDataDialogTerminate);
     LIB_FUNCTION("KK3Bdg1RWK0", "libSceSaveDataDialog", 1, "libSceSaveDataDialog",

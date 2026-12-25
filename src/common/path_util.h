@@ -11,26 +11,18 @@
 namespace Common::FS {
 
 enum class PathType {
-    UserDir,        // Where GRRport stores its data: userdata beside the executable.
-    LogDir,         // Where log files are stored.
-    ScreenshotsDir, // Where screenshots are stored.
-    ShaderDir,      // Where shaders are stored.
-    GameDataDir,    // Where game data is stored.
-    CapturesDir,    // Where rdoc captures are stored.
-    CacheDir,       // Where pipeline and shader cache is stored.
-    TrophyDir,      // Where trophy metadata and the player's trophy progress are stored.
-    SaveDataDir,    // Where the game's saves are stored.
+    UserDir,     // Where GRRport stores its data: userdata beside the executable.
+    LogDir,      // Where log files are stored.
+    GameDataDir, // Where game data is stored.
+    TrophyDir,   // Where trophy metadata and the player's trophy progress are stored.
+    SaveDataDir, // Where the game's saves are stored.
 };
 
 constexpr auto PORTABLE_DIR = "userdata";
 
 // Sub-directories contained within a user data directory
 constexpr auto LOG_DIR = "log";
-constexpr auto SCREENSHOTS_DIR = "screenshots";
-constexpr auto SHADER_DIR = "shader";
 constexpr auto GAMEDATA_DIR = "data";
-constexpr auto CAPTURES_DIR = "captures";
-constexpr auto CACHE_DIR = "cache";
 constexpr auto TROPHY_DIR = "trophy";
 constexpr auto SAVEDATA_DIR = "savedata";
 
@@ -48,7 +40,6 @@ constexpr auto LOG_FILE = "log.txt";
  *
  * @returns True if the path is valid, false otherwise.
  */
-[[nodiscard]] bool ValidatePath(const std::filesystem::path& path);
 
 /**
  * Converts a filesystem path to a UTF-8 encoded std::string.
@@ -75,7 +66,6 @@ constexpr auto LOG_FILE = "log.txt";
  *
  * @returns The filesystem path associated with the PathType enum as a UTF-8 encoded std::string.
  */
-[[nodiscard]] std::string GetUserPathString(PathType user_path);
 
 /**
  * Sets a new filesystem path associated with the PathType enum.
@@ -84,7 +74,6 @@ constexpr auto LOG_FILE = "log.txt";
  * @param user_path PathType enum
  * @param new_path New filesystem path
  */
-void SetUserPath(PathType user_path, const std::filesystem::path& new_path);
 
 /**
  * Recursively searches for an installed game by its ID.
@@ -97,8 +86,5 @@ void SetUserPath(PathType user_path, const std::filesystem::path& new_path);
  * @returns A path to eboot.bin for an unpacked game, or the ".zar" archive itself for a
  *          packed one. std::nullopt if the game isn't found.
  */
-[[nodiscard]] std::optional<std::filesystem::path> FindGameByID(const std::filesystem::path& dir,
-                                                                const std::string& game_id,
-                                                                int max_depth);
 
 } // namespace Common::FS

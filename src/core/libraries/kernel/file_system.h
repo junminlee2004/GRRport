@@ -12,8 +12,6 @@ class SymbolsResolver;
 
 namespace Libraries::Kernel {
 
-constexpr int ORBIS_MAX_PATH = 255;
-
 struct OrbisKernelIovec {
     void* iov_base;
     std::size_t iov_len;
@@ -41,14 +39,6 @@ struct OrbisKernelStat {
     u32 : (8 / 2) * (16 - static_cast<int>(sizeof(OrbisKernelTimespec)));
 };
 
-struct OrbisKernelDirent {
-    u32 d_fileno;                    /* file number of entry */
-    u16 d_reclen;                    /* length of this record */
-    u8 d_type;                       /* file type, see below */
-    u8 d_namlen;                     /* length of string in d_name */
-    char d_name[ORBIS_MAX_PATH + 1]; /* name must be no longer than this */
-};
-
 // flags for Open
 constexpr int ORBIS_KERNEL_O_RDONLY = 0x0000;
 constexpr int ORBIS_KERNEL_O_WRONLY = 0x0001;
@@ -65,14 +55,6 @@ constexpr int ORBIS_KERNEL_O_DSYNC = 0x1000;
 constexpr int ORBIS_KERNEL_O_DIRECT = 0x00010000;
 constexpr int ORBIS_KERNEL_O_DIRECTORY = 0x00020000;
 
-// flags for flock
-constexpr int ORBIS_KERNEL_LOCK_SH = 0x01;
-constexpr int ORBIS_KERNEL_LOCK_EX = 0x02;
-constexpr int ORBIS_KERNEL_LOCK_NB = 0x04;
-constexpr int ORBIS_KERNEL_LOCK_UN = 0x08;
-
-s32 PS4_SYSV_ABI posix_open(const char* path, s32 flags, u16 mode);
-s32 PS4_SYSV_ABI posix_close(s32 fd);
 s64 PS4_SYSV_ABI posix_lseek(s32 fd, s64 offset, s32 whence);
 s64 PS4_SYSV_ABI sceKernelWrite(s32 fd, const void* buf, u64 nbytes);
 s64 PS4_SYSV_ABI sceKernelRead(s32 fd, void* buf, u64 nbytes);
@@ -80,20 +62,6 @@ s64 PS4_SYSV_ABI sceKernelPread(s32 fd, void* buf, u64 nbytes, s64 offset);
 s64 PS4_SYSV_ABI sceKernelPwrite(s32 fd, void* buf, u64 nbytes, s64 offset);
 s32 PS4_SYSV_ABI posix_truncate(const char* path, s64 length);
 s32 PS4_SYSV_ABI sceKernelTruncate(const char* path, s64 length);
-s32 PS4_SYSV_ABI posix_chmod(const char* path, u32 mode);
-s32 PS4_SYSV_ABI sceKernelChmod(const char* path, u32 mode);
-s32 PS4_SYSV_ABI posix_fchmod(s32 fd, u32 mode);
-s32 PS4_SYSV_ABI sceKernelFchmod(s32 fd, u32 mode);
-s32 PS4_SYSV_ABI posix_utimes(const char* path, const OrbisKernelTimeval* times);
-s32 PS4_SYSV_ABI sceKernelUtimes(const char* path, const OrbisKernelTimeval* times);
-s32 PS4_SYSV_ABI posix_futimes(s32 fd, const OrbisKernelTimeval* times);
-s32 PS4_SYSV_ABI sceKernelFutimes(s32 fd, const OrbisKernelTimeval* times);
-s32 PS4_SYSV_ABI posix_fdatasync(s32 fd);
-s32 PS4_SYSV_ABI sceKernelFdatasync(s32 fd);
-s32 PS4_SYSV_ABI posix_flock(s32 fd, s32 operation);
-s32 PS4_SYSV_ABI sceKernelFlock(s32 fd, s32 operation);
-void PS4_SYSV_ABI posix_sync();
-void PS4_SYSV_ABI sceKernelSync();
 void RegisterFileSystem(Core::Loader::SymbolsResolver* sym);
 
 } // namespace Libraries::Kernel

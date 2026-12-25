@@ -128,35 +128,17 @@ bool ShadNetClient::IsAuthenticated() const {
 ShadNetState ShadNetClient::GetState() const {
     return m_state.load();
 }
-const std::string& ShadNetClient::GetAvatarUrl() const {
-    return m_avatar_url;
-}
 u64 ShadNetClient::GetUserId() const {
     return m_user_id;
 }
 const std::string& ShadNetClient::GetNpid() const {
     return m_npid;
 }
-u32 ShadNetClient::GetAddrLocal() const {
-    return m_addr_local.load();
-}
 u32 ShadNetClient::GetAddrServer() const {
     return m_addr_server.load();
 }
 bool ShadNetClient::IsMatching2Enabled() const {
     return m_matching2_enabled.load();
-}
-
-u32 ShadNetClient::GetNumFriends() const {
-    std::lock_guard lock(m_mutex_friends);
-    return static_cast<u32>(m_friends.size());
-}
-
-std::optional<std::string> ShadNetClient::GetFriendNpid(u32 index) const {
-    std::lock_guard lock(m_mutex_friends);
-    if (index >= m_friends.size())
-        return std::nullopt;
-    return m_friends[index].npid;
 }
 
 std::string ShadNetClient::GetBearerToken() const {

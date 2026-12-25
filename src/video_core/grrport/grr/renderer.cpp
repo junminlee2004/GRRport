@@ -11,8 +11,13 @@
 #include <thread>
 #include <vector>
 
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_messagebox.h>
 #include "common/logging/log.h"
 #include "common/thread.h"
+#include "core/debug_state.h"
+#include "core/language/language.h"
+#include "video_core/grrport/frame_stats.h"
 #include "video_core/grrport/grr/cull.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/dof.h"
@@ -60,9 +65,9 @@
 #include "video_core/grrport/imgui_relay.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
+#include "video_core/grrport/screenshot.h"
 #include "video_core/grrport/swapchain.h"
 #include "video_core/grrport/window.h"
-#include "video_core/renderdoc.h"
 
 namespace GrrPort::Grr::Renderer {
 
@@ -279,6 +284,7 @@ private:
     bool Frame(const SceneRing::Packet& packet);
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, const SceneRing::Packet& packet);
     void ReadTimes(u32 slot_index);
+    void PublishStats();
     void Report();
 
     Device d;
@@ -298,6 +304,8 @@ private:
     vk::Rect2D picture;
     // Whether the screen's target holds a picture.
     bool screen_drawn = false;
+    // Whether the driver reset the card, after which nothing can be drawn.
+    bool lost = false;
     // Whether the last frame drawn showed the 3D scene, live or captured.
     bool scene_drawn = false;
     // How many of the frames so far showed it again: no meshes and textures were used or freed.
@@ -487,6 +495,20 @@ private:
     double gpu_ms = 0.0;
     double before_scene_ms = 0.0;
     u32 timed = 0;
+    Ms wait{};
+    double capture_ms = 0.0;
+    // The counts above at the last statistics published, and the game's frames.
+    struct Published {
+        std::chrono::steady_clock::time_point time{};
+        u32 game_frames = 0;
+        u32 frames = 0;
+        u32 timed = 0;
+        Ms cpu{};
+        Ms wait{};
+        double gpu_ms = 0.0;
+        double capture_ms = 0.0;
+    };
+    Published published;
 };
 
 bool Thread::CreateRenderPass() {
@@ -2375,7 +2397,7 @@ bool Thread::CreateTargets() {
 }
 
 bool Thread::Init() {
-    SDL_Window* const window = Window::Create();
+    SDL_Window* const window = Window::Show();
     if (window == nullptr || !Grr::CreateDevice(window, d)) {
         return false;
     }
@@ -2408,7 +2430,7 @@ bool Thread::Init() {
     // Every pipeline is built before the first frame.
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
         !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
-        !Particles::Create(d, overlay_pass) || !ImGuiRelay::StartGrr(d, *memory, composite_pass) ||
+        !Particles::Create(d, overlay_pass) || !ImGuiRelay::Start(d, *memory, composite_pass) ||
         !CreatePipelines() || !CreateTargets()) {
         return false;
     }
@@ -2615,7 +2637,8 @@ bool Thread::Recreate(bool keep_picture) {
     if (size.width == 0 || size.height == 0) {
         return false;
     }
-    if (d.device.waitIdle(d.dispatch) != vk::Result::eSuccess) {
+    if (const vk::Result idle = d.device.waitIdle(d.dispatch); idle != vk::Result::eSuccess) {
+        lost = idle == vk::Result::eErrorDeviceLost;
         return false;
     }
     for (const vk::Framebuffer framebuffer : framebuffers) {
@@ -2984,8 +3007,8 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     scene_drawn = header.screen_only == 0 || header.screen_held != 0;
     Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
                    picture.extent);
-    // The emulator's ImGui windows (prompts, notices) over the window, as GR2fork's would be.
-    ImGuiRelay::UpdateGrr(cmd, frame, completed);
+    // ImGui's windows (prompts, notices) over the window.
+    ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
     RecordPresent(cmd, image);
     if (timestamps) {
@@ -2998,7 +3021,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
 // The picture on screen again, under the overlays of now.
 void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image) {
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, d.dispatch);
-    ImGuiRelay::UpdateGrr(cmd, frame, completed);
+    ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
     RecordPresent(cmd, image);
     (void)cmd.end(d.dispatch);
@@ -3351,8 +3374,7 @@ void Thread::RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index) {
     if (screenshot_slot != MaxSlots) {
         return;
     }
-    const auto [game_only, with_overlays] = VideoCore::ConsumeScreenshotRequests();
-    if (game_only + with_overlays == 0) {
+    if (!Screenshot::Take()) {
         return;
     }
     const vk::Extent2D extent = screen_target.extent;
@@ -3426,7 +3448,7 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, present, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, present_set, {}, dl);
     cmd.draw(3, 1, 0, 0, dl);
-    ImGuiRelay::RecordGrr(cmd, extent);
+    ImGuiRelay::Record(cmd, extent);
     cmd.endRenderPass(dl);
 }
 
@@ -3561,6 +3583,7 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     next_slot = (next_slot + 1) % slot_count;
     Slot& slot = slots[slot_index];
     (void)d.device.waitForFences(slot.done, true, UINT64_MAX, dl);
+    Ms waited = std::chrono::steady_clock::now() - start;
     completed = std::max(completed, slot.frame);
     if (slot.scene != SceneRing::Slots) {
         SceneRing::Release(slot.scene);
@@ -3570,7 +3593,7 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         screenshot_slot = MaxSlots;
         const auto [width, height] = screenshot_extent;
         std::vector<u8> pixels(screenshot.mapped, screenshot.mapped + width * height * 4ull);
-        std::thread(&VideoCore::SaveScreenshot, std::move(pixels), width, height).detach();
+        std::thread(&Screenshot::Save, std::move(pixels), width, height).detach();
     }
     ReadTimes(slot_index);
     // The later frame's too if it is done, after this one's: the game waits for them.
@@ -3601,10 +3624,12 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         d.device.waitIdle(dl) == vk::Result::eSuccess) {
         CreateHeldFrame();
     }
+    const auto acquiring = std::chrono::steady_clock::now();
     if (!swapchain->Acquire(slot.acquired, image)) {
         Recreate(true);
         return false;
     }
+    waited += std::chrono::steady_clock::now() - acquiring;
     (void)d.device.resetFences(slot.done, dl);
     frame++;
     if (again) {
@@ -3629,6 +3654,7 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "GRRport: the renderer's submit failed: {}",
                   vk::to_string(result));
+        lost = result == vk::Result::eErrorDeviceLost;
         if (!again) {
             SceneRing::Release(packet.slot);
         }
@@ -3650,8 +3676,31 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     draws = packet.header->draws;
     commands = packet.header->commands;
     cpu += std::chrono::steady_clock::now() - start;
+    wait += waited;
+    capture_ms += packet.header->capture_ms;
     frames++;
     return true;
+}
+
+void Thread::PublishStats() {
+    const auto now = std::chrono::steady_clock::now();
+    const double seconds = std::chrono::duration<double>(now - published.time).count();
+    if (seconds < 0.5 || frames == published.frames) {
+        return;
+    }
+    const double drawn = frames - published.frames;
+    const u32 measured = timed - published.timed;
+    const Ms waited = wait - published.wait;
+    const u32 game_frames = DebugState.GetFrameNum();
+    FrameStats::Publish({
+        .fps = drawn / seconds,
+        .game_fps = (game_frames - published.game_frames) / seconds,
+        .gpu_ms = measured != 0 ? (gpu_ms - published.gpu_ms) / measured : 0.0,
+        .render_ms = (cpu - published.cpu - waited).count() / drawn,
+        .wait_ms = waited.count() / drawn,
+        .capture_ms = (capture_ms - published.capture_ms) / drawn,
+    });
+    published = {now, game_frames, frames, timed, cpu, wait, gpu_ms, capture_ms};
 }
 
 void Thread::Report() {
@@ -3691,21 +3740,22 @@ void Thread::Report() {
              t.no_room, t.collisions, t.runtime_copies, t.runtime_checks);
     frames = 0;
     not_drawn = 0;
-    cpu = {};
-    gpu_ms = 0.0;
-    before_scene_ms = 0.0;
+    cpu = wait = {};
+    gpu_ms = before_scene_ms = capture_ms = 0.0;
     timed = 0;
+    published = {.time = std::chrono::steady_clock::now(), .game_frames = DebugState.GetFrameNum()};
 }
 
 void Thread::Run() {
     Common::SetCurrentThreadName("GRRport Render");
     if (!Init()) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the renderer did not start");
+        Window::Fail("The game could not start its graphics. Update your graphics driver. The log "
+                     "names what is missing.");
         return;
     }
     LogOverlays();
     u64 seen = 0;
-    for (;;) {
+    while (!lost) {
         SceneRing::Packet packet;
         if (!SceneRing::Take(seen, packet)) {
             // Paused with F9 the game publishes nothing.
@@ -3734,18 +3784,16 @@ void Thread::Run() {
             SceneRing::Release(packet.slot);
         }
         GrowRing(wanted);
+        PublishStats();
         if (frames >= ReportFrames) {
             Report();
         }
     }
+    Window::Fail("The graphics card stopped responding, so the game has to close. Progress since "
+                 "the last save is lost.");
 }
 
 } // namespace
-
-bool Wanted() {
-    static const bool wanted = std::getenv("GRRPORT_NATIVE") != nullptr;
-    return wanted;
-}
 
 void Start() {
     std::thread([] {

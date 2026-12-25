@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "core/libraries/np/signaling_handler.h"
@@ -34,9 +35,6 @@ constexpr auto kMatching2StepInterval = std::chrono::milliseconds(500);
 constexpr auto kMatching2Timeout = std::chrono::seconds(30);
 constexpr auto kMatching2EstablishDelay = std::chrono::milliseconds(1000);
 constexpr auto kStunPingInterval = std::chrono::seconds(5);
-constexpr s64 kHandshakeConnectTimeoutMs = 30'000;
-constexpr s64 kHandshakeRetransmitMs = 500;
-constexpr s64 kKeepaliveIntervalMs = 45'000;
 
 void HandleControlPacket(u32 from_addr, u16 from_port, const NpSignaling::SignalingControl& pkt);
 void HandleHandshakePacket(u32 from_addr, u16 from_port,
@@ -547,24 +545,6 @@ void SendActivate(const NpSignaling::ConnectionInfo& ci) {
               Net::sceNetNtohs(transport->port), rc);
 }
 
-void SendControlCloseLocked(const NpSignaling::ConnectionInfo& ci,
-                            NpSignaling::ControlReason reason) {
-    const auto* transport = GetTransportLocked(ci.transport_id);
-    if (!transport || transport->addr == 0 || transport->port == 0) {
-        return;
-    }
-    NpSignaling::SignalingControl pkt = MakeControlLocked(ci, NpSignaling::ControlKind::Close);
-    pkt.reason = static_cast<u16>(reason);
-    NpSignaling::Transport::ControlSendTo(&pkt, sizeof(pkt), transport->addr, transport->port);
-}
-
-void QueueActivationLocked(NpSignaling::OrbisNpSignalingConnectionId conn_id,
-                           std::string_view peer_online_id, bool start_handshake) {
-    NpHandler::GetInstance().GetSignalingState().pending_activations.push_back(
-        {conn_id, std::string(peer_online_id), start_handshake});
-    NpHandler::GetInstance().GetSignalingState().activation_cv.notify_one();
-}
-
 void StartTransportHandshakeInitiator(s32 transport_id) {
     NpSignaling::SignalingHandshake pkt{};
     NpSignaling::HandshakeKind kind = NpSignaling::HandshakeKind::Offer;
@@ -709,7 +689,6 @@ void CloseTransportAndDispatchDead(s32 transport_id, s32 sig_error_code, s32 mat
 }
 
 void EstablishConnection(s32 transport_id, bool peer_activated_hint) {
-    bool first_establish = false;
     NpSignaling::SignalingControl established_pkt{};
     bool send_established = false;
     u32 peer_addr = 0;
@@ -731,7 +710,6 @@ void EstablishConnection(s32 transport_id, bool peer_activated_hint) {
             SetTransportStateLocked(*transport, NpSignaling::ConnState::Established);
             transport->transport_established_fired = true;
             transport->last_peer_rx_us = NpSignaling::NowUs();
-            first_establish = true;
 
             if (transport->addr != 0 && transport->port != 0) {
                 established_pkt =
@@ -1372,194 +1350,6 @@ void ReleaseContextRef() {
     if (should_stop) {
         Stop();
     }
-}
-
-bool FindMatching2MemberNpId(OrbisNpAccountId account_id, OrbisNpId* out_npid) {
-    for (u32 id = 1; id <= NpMatching2::ContextManager::kMaxContexts; ++id) {
-        auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(
-            static_cast<NpMatching2::OrbisNpMatching2ContextId>(id));
-        if (!ctx) {
-            continue;
-        }
-        auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id);
-        for (const auto& [room_id, room] : cache->rooms) {
-            for (const auto& [member_id, member] : room.members) {
-                if (member.account_id == account_id && member.np_id.handle.data[0] != '\0') {
-                    *out_npid = member.np_id;
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
-s32 ActivateSig1(NpSignaling::OrbisNpSignalingContextId ctx_id, const OrbisNpId& peer_npid,
-                 const OrbisNpOnlineId& peer_online_id,
-                 NpSignaling::OrbisNpSignalingConnectionId* out_conn_id) {
-    if (!out_conn_id) {
-        return ORBIS_NP_SIGNALING_ERROR_INVALID_ARGUMENT;
-    }
-
-    const std::string peer_online_id_str = OnlineIdString(peer_online_id);
-    s32 conn_id = 0;
-    bool reused_established = false;
-    bool queue_activation = false;
-    bool start_handshake = true;
-
-    {
-        NpSignaling::SignalingMutexGuard lock;
-        if (!NpHandler::GetInstance().GetSignalingState().initialized) {
-            return ORBIS_NP_SIGNALING_ERROR_NOT_INITIALIZED;
-        }
-
-        const auto ctx_it = NpHandler::GetInstance().GetSignalingState().contexts.find(ctx_id);
-        if (ctx_it == NpHandler::GetInstance().GetSignalingState().contexts.end() ||
-            !ctx_it->second.active) {
-            return ORBIS_NP_SIGNALING_ERROR_CTX_NOT_FOUND;
-        }
-        if (std::memcmp(&ctx_it->second.owner_npid, &peer_npid, sizeof(peer_npid)) == 0) {
-            return ORBIS_NP_SIGNALING_ERROR_OWN_NP_ID;
-        }
-        if (!NpSignaling::ConsumeActivationBudgetGatedLocked(ctx_it->second)) {
-            return ORBIS_NP_SIGNALING_ERROR_EXCEED_RATE_LIMIT;
-        }
-
-        const NpSignaling::CtxNpIdKey lookup_key = NpSignaling::MakeCtxNpIdKey(ctx_id, peer_npid);
-        const auto existing_for_ctx =
-            NpHandler::GetInstance().GetSignalingState().npid_to_conn.find(lookup_key);
-        if (existing_for_ctx != NpHandler::GetInstance().GetSignalingState().npid_to_conn.end()) {
-            const auto conn_it = NpHandler::GetInstance().GetSignalingState().connections.find(
-                existing_for_ctx->second);
-            if (conn_it != NpHandler::GetInstance().GetSignalingState().connections.end() &&
-                conn_it->second.status == NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_INACTIVE) {
-                NpSignaling::RemoveConnectionLocked(existing_for_ctx->second);
-            } else if (conn_it != NpHandler::GetInstance().GetSignalingState().connections.end()) {
-                conn_id = existing_for_ctx->second;
-            }
-        }
-
-        bool created_new = false;
-        const s32 transport_id =
-            EnsureTransportLocked(ctx_it->second.owner_online_id, peer_online_id, peer_npid, 0, 0);
-        if (transport_id < 0) {
-            return ORBIS_NP_SIGNALING_ERROR_OUT_OF_MEMORY;
-        }
-        auto& transport =
-            NpHandler::GetInstance().GetSignalingState().peer_transports[transport_id];
-        if (conn_id == 0) {
-            conn_id = NpSignaling::AllocateConnectionIdLocked();
-            if (conn_id < 0) {
-                return ORBIS_NP_SIGNALING_ERROR_OUT_OF_MEMORY;
-            }
-            NpSignaling::ConnectionInfo ci{};
-            ci.conn_id = conn_id;
-            ci.ctx_id = ctx_id;
-            ci.transport_id = transport_id;
-            ci.locally_activated = true;
-            ci.npid = peer_npid;
-            ci.online_id = peer_online_id;
-            SyncSig1StatusLocked(ci, transport);
-            if (ci.status == NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_INACTIVE) {
-                ci.status = NpSignaling::ORBIS_NP_SIGNALING_CONN_STATUS_PENDING;
-            }
-            NpHandler::GetInstance().GetSignalingState().connections[conn_id] = std::move(ci);
-            created_new = true;
-        } else {
-            NpSignaling::ConnectionInfo& ci =
-                NpHandler::GetInstance().GetSignalingState().connections[conn_id];
-            const bool was_locally_activated = ci.locally_activated;
-            ci.ctx_id = ctx_id;
-            ci.transport_id = transport_id;
-            ci.locally_activated = true;
-            ci.npid = peer_npid;
-            ci.online_id = peer_online_id;
-            SyncSig1StatusLocked(ci, transport);
-            if (transport.state == NpSignaling::ConnState::Established) {
-                reused_established = true;
-                start_handshake = false;
-            } else {
-                if (transport.state == NpSignaling::ConnState::Inactive ||
-                    transport.state == NpSignaling::ConnState::WaitOffer) {
-                    SetTransportStateLocked(transport, NpSignaling::ConnState::SendingOffer);
-                    SyncSig1StatusLocked(ci, transport);
-                }
-                start_handshake = true;
-            }
-            queue_activation = !was_locally_activated;
-        }
-
-        NpHandler::GetInstance().GetSignalingState().npid_to_conn[lookup_key] = conn_id;
-        if (created_new) {
-            queue_activation = true;
-            if (transport.state == NpSignaling::ConnState::Established) {
-                reused_established = true;
-                start_handshake = false;
-            } else {
-                start_handshake = true;
-            }
-        }
-        if (queue_activation) {
-            LOG_DEBUG(Lib_NpSignaling,
-                      "Signaling activation queued: ctx={} conn={} transport={} peer='{}' "
-                      "start_handshake={} state={} status={}",
-                      ctx_id, conn_id, transport_id, peer_online_id_str, start_handshake,
-                      static_cast<int>(transport.state), transport.status);
-            QueueActivationLocked(conn_id, peer_online_id_str, start_handshake);
-        } else {
-            LOG_DEBUG(Lib_NpSignaling,
-                      "Signaling activation reused: ctx={} conn={} transport={} peer='{}' "
-                      "state={} status={} established={}",
-                      ctx_id, conn_id, transport_id, peer_online_id_str,
-                      static_cast<int>(transport.state), transport.status, reused_established);
-        }
-    }
-
-    *out_conn_id = conn_id;
-    if (reused_established) {
-        s32 transport_id = 0;
-        {
-            NpSignaling::SignalingMutexGuard lock;
-            const auto it = NpHandler::GetInstance().GetSignalingState().connections.find(conn_id);
-            if (it != NpHandler::GetInstance().GetSignalingState().connections.end()) {
-                transport_id = it->second.transport_id;
-            }
-        }
-        if (transport_id != 0) {
-            EstablishConnection(transport_id, false);
-        }
-    }
-    return ORBIS_OK;
-}
-
-void DeactivateSig1(NpSignaling::OrbisNpSignalingConnectionId conn_id) {
-    {
-        NpSignaling::SignalingMutexGuard lock;
-        const auto it = NpHandler::GetInstance().GetSignalingState().connections.find(conn_id);
-        if (it == NpHandler::GetInstance().GetSignalingState().connections.end()) {
-            return;
-        }
-        NpSignaling::ConnectionInfo& ci = it->second;
-        auto* transport = GetTransportLocked(ci.transport_id);
-        const bool active = transport && transport->state == NpSignaling::ConnState::Established;
-        if (active && !ci.dead_fired) {
-            SendControlCloseLocked(ci, NpSignaling::ControlReason::Deactivate);
-        }
-    }
-    CloseConnectionAndDispatchDead(conn_id, ORBIS_NP_SIGNALING_ERROR_TERMINATED_BY_MYSELF,
-                                   ORBIS_NP_MATCHING2_SIGNALING_ERROR_TERMINATED_BY_MYSELF);
-}
-
-void TerminateSig1(NpSignaling::OrbisNpSignalingConnectionId conn_id) {
-    {
-        NpSignaling::SignalingMutexGuard lock;
-        const auto it = NpHandler::GetInstance().GetSignalingState().connections.find(conn_id);
-        if (it != NpHandler::GetInstance().GetSignalingState().connections.end()) {
-            SendControlCloseLocked(it->second, NpSignaling::ControlReason::Terminate);
-        }
-    }
-    CloseConnectionAndDispatchDead(conn_id, ORBIS_NP_SIGNALING_ERROR_TERMINATED_BY_MYSELF,
-                                   ORBIS_NP_MATCHING2_SIGNALING_ERROR_TERMINATED_BY_MYSELF);
 }
 
 void StartMatching2(NpMatching2::ContextObject& ctx) {

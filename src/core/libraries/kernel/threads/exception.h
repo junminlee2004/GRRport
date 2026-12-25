@@ -17,7 +17,6 @@ class SymbolsResolver;
 
 namespace Libraries::Kernel {
 
-using OrbisKernelExceptionHandler = PS4_SYSV_ABI void (*)(int, void*);
 struct OrbisKernelExceptionHandlerStack {
     void* ss_sp;
     u64 ss_size;
@@ -159,9 +158,7 @@ s32 NativeToOrbisSignal(s32 s);
 s32 PS4_SYSV_ABI posix_sigemptyset(Sigset* s);
 s32 PS4_SYSV_ABI posix_sigfillset(Sigset* s);
 s32 PS4_SYSV_ABI posix_sigaddset(Sigset* s, s32 sig);
-s32 PS4_SYSV_ABI posix_sigdelset(Sigset* s, s32 sig);
 s32 PS4_SYSV_ABI posix_sigismember(Sigset const* s, s32 sig);
-bool PS4_SYSV_ABI posix_sigisemptyset(Sigset* s);
 s32 PS4_SYSV_ABI posix_pthread_sigmask(s32 how, const Sigset* set, Sigset* oset);
 
 void RegisterException(Core::Loader::SymbolsResolver* sym);

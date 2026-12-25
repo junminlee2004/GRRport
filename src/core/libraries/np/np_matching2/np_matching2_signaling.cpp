@@ -130,60 +130,8 @@ void QueueMatching2DeadForRoomPeers(ContextObject& ctx, OrbisNpMatching2RoomId r
     SignalingHandler::StopMatching2(ctx, room_id, error_code);
 }
 
-void StartMatching2SignalingRuntime() {
-    SignalingHandler::Start();
-}
-
 void StopMatching2SignalingRuntime() {
     SignalingHandler::Stop();
-}
-
-u32 GetRoomPingUs(const ContextObject& ctx, OrbisNpMatching2RoomId roomId) {
-    auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
-    const auto room_it = cache->rooms.find(roomId);
-    if (room_it == cache->rooms.end()) {
-        return 0;
-    }
-
-    u64 total_ping = 0;
-    u32 ping_count = 0;
-    for (const auto& [member_id, member] : room_it->second.members) {
-        if (member_id == ctx.my_member_id) {
-            continue;
-        }
-        const auto peer_it = cache->peers.find(member_id);
-        if (peer_it == cache->peers.end() || peer_it->second.ping_us == 0) {
-            continue;
-        }
-        total_ping += peer_it->second.ping_us;
-        ++ping_count;
-    }
-
-    return ping_count == 0 ? 0 : static_cast<u32>(total_ping / ping_count);
-}
-
-void* BuildSignalingGetPingInfoPayload(ContextObject& ctx, CallbackPayload& p,
-                                       OrbisNpMatching2RoomId roomId) {
-    p.Reset();
-
-    auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx.ctx_id);
-    const auto room_it = cache->rooms.find(roomId);
-    p.ping_info_response = std::make_unique<OrbisNpMatching2SignalingGetPingInfoResponse>();
-    auto& out = *p.ping_info_response;
-    out = {};
-    if (room_it != cache->rooms.end()) {
-        out.serverId = room_it->second.server_id;
-        out.worldId = room_it->second.world_id;
-        out.roomId = room_it->second.room_id;
-    } else {
-        out.serverId = ctx.server_id;
-        out.worldId = ctx.world_id;
-        out.roomId = roomId;
-    }
-    out.rtt = GetRoomPingUs(ctx, roomId);
-
-    p.request_data = p.ping_info_response.get();
-    return p.request_data;
 }
 
 // Our own address combined with the external IP from the STUN echo plus our P2P port
@@ -297,41 +245,6 @@ s32 FillMatching2ConnectionInfo(const ContextObject& ctx, OrbisNpMatching2RoomId
     LOG_INFO(Lib_NpMatching2, "connection info{}: ctx={} room={} member={} type={} rtt={}",
              a_variant ? "A" : "", ctx.ctx_id, roomId, memberId, infoType,
              peer ? peer->ping_us : 0);
-    return ORBIS_OK;
-}
-
-s32 FillMatching2LocalNetInfo(void* info) {
-    auto* out = static_cast<NpSignaling::OrbisNpSignalingNetInfo*>(info);
-    if (!out || out->size != sizeof(NpSignaling::OrbisNpSignalingNetInfo)) {
-        LOG_ERROR(Lib_NpMatching2, "bad net info (size {})", out ? out->size : 0);
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
-    // GetIp() is empty until something asks for it. RetrieveIp() connects out, so only once.
-    if (netinfo->GetIp().empty()) {
-        netinfo->RetrieveIp();
-    }
-    out->localAddr = NpSignaling::ParseIpv4Nbo(netinfo->GetIp());
-    if (out->localAddr == 0) {
-        out->localAddr = NpSignaling::ParseIpv4Nbo("127.0.0.1");
-    }
-    out->mappedAddr = 0;
-    out->natStatus = 0;
-    NetCtl::OrbisNetCtlNatInfo nat_info{};
-    nat_info.size = sizeof(nat_info);
-    if (NetCtl::sceNetCtlGetNatInfo(&nat_info) >= 0) {
-        out->mappedAddr = nat_info.mapped_addr;
-        out->natStatus = nat_info.nat_type;
-    }
-    if (out->mappedAddr == 0) {
-        const u32 external = netinfo->GetExternalIp();
-        out->mappedAddr = external != 0 ? external : out->localAddr;
-    }
-    out->_pad_14 = 0;
-
-    LOG_INFO(Lib_NpMatching2, "localAddr={:#x} mappedAddr={:#x} natStatus={}", out->localAddr,
-             out->mappedAddr, out->natStatus);
     return ORBIS_OK;
 }
 

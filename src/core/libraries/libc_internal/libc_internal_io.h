@@ -77,21 +77,9 @@ struct OrbisFILE {
     Orbis__mbstate_t _mbstate;
 };
 
-s32 PS4_SYSV_ABI internal_snprintf(char* s, u64 n, VA_ARGS);
 void PS4_SYSV_ABI internal__Lockfilelock(OrbisFILE* file);
 void PS4_SYSV_ABI internal__Unlockfilelock(OrbisFILE* file);
-OrbisFILE* PS4_SYSV_ABI internal__Fofind();
-OrbisFILE* PS4_SYSV_ABI internal__Foprep(const char* path, const char* mode, OrbisFILE* file,
-                                         s32 fd, s32 flag1, s32 flag2);
-s32 PS4_SYSV_ABI internal__Fopen(const char* path, u16 mode, bool flag);
-OrbisFILE* PS4_SYSV_ABI internal_fopen(const char* path, const char* mode);
-s64 PS4_SYSV_ABI internal__Nnl(OrbisFILE* file, u8* val1, u8* val2);
-s32 PS4_SYSV_ABI internal__Fspos(OrbisFILE* file, Orbisfpos_t* file_pos, s64 offset, s32 whence);
 s32 PS4_SYSV_ABI internal_fflush(OrbisFILE* file);
-s32 PS4_SYSV_ABI internal_fseek(OrbisFILE* file, s64 offset, s32 whence);
-s32 PS4_SYSV_ABI internal__Frprep(OrbisFILE* file);
-u64 PS4_SYSV_ABI internal_fread(char* ptr, u64 size, u64 nmemb, OrbisFILE* file);
-s32 PS4_SYSV_ABI internal_fclose(OrbisFILE* file);
 
 void RegisterlibSceLibcInternalIo(Core::Loader::SymbolsResolver* sym);
 } // namespace Libraries::LibcInternal

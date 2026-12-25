@@ -171,11 +171,6 @@ void MntPoints::Unmount(const std::string& guest_folder) {
     m_mnt_pairs.erase(it, m_mnt_pairs.end());
 }
 
-void MntPoints::UnmountAll() {
-    std::scoped_lock lock{m_mutex};
-    m_mnt_pairs.clear();
-}
-
 // Normalize a guest path. Resolves redundant slashes (e.g. Turok2 double slashes like
 // /app0//game.kpf) and directory traversal (e.g. /app0/../savedata0/) per POSIX pathname resolution
 // standards.
@@ -658,33 +653,6 @@ File* HandleTable::GetFile(int d) {
     return m_files.at(d);
 }
 
-File* HandleTable::GetSocket(int d) {
-    std::scoped_lock lock{m_mutex};
-    if (d < 0 || d >= m_files.size()) {
-        return nullptr;
-    }
-    auto file = m_files.at(d);
-    if (!file) {
-        return nullptr;
-    }
-    if (file->type != Core::FileSys::FileType::Socket) {
-        return nullptr;
-    }
-    return file;
-}
-
-std::vector<int> HandleTable::GetSocketHandles() {
-    std::scoped_lock lock{m_mutex};
-    std::vector<int> handles;
-    for (int index = 0; index < m_files.size(); index++) {
-        const auto* file = m_files.at(index);
-        if (file && file->type == Core::FileSys::FileType::Socket) {
-            handles.push_back(index);
-        }
-    }
-    return handles;
-}
-
 File* HandleTable::GetFile(const std::filesystem::path& host_name) {
     std::scoped_lock lock{m_mutex};
     for (auto* file : m_files) {
@@ -709,30 +677,6 @@ void HandleTable::CreateStdHandles() {
     setup("/dev/stdin", new Devices::Logger("stdin", false));   // stdin
     setup("/dev/stdout", new Devices::Logger("stdout", false)); // stdout
     setup("/dev/stderr", new Devices::Logger("stderr", true));  // stderr
-}
-
-int HandleTable::GetFileDescriptor(File* file) {
-    std::scoped_lock lock{m_mutex};
-    auto it = std::find(m_files.begin(), m_files.end(), file);
-
-    if (it != m_files.end()) {
-        return std::distance(m_files.begin(), it);
-    }
-    return 0;
-}
-
-void HandleTable::FlushAll() {
-    std::scoped_lock lock{m_mutex};
-    for (auto* file : m_files) {
-        if (file != nullptr && file->is_opened) {
-            std::scoped_lock lk{file->m_mutex};
-            if (file->type == FileType::Device && file->device) {
-                file->device->fsync();
-            } else if (file->type == FileType::Regular) {
-                file->Flush();
-            }
-        }
-    }
 }
 
 } // namespace Core::FileSys

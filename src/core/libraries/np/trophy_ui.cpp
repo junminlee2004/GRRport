@@ -13,7 +13,6 @@
 #include <queue>
 
 #define MINIMP3_IMPLEMENTATION
-#include <minimp3_ex.h>
 
 #include "common/logging/formatter.h"
 #include "common/path_util.h"
@@ -140,7 +139,6 @@ ImVec2 start_pos = ImVec2(1280.0f, 50.0f); // Starts off screen, right
 ImVec2 target_pos = ImVec2(0.0f, 50.0f);   // Final position
 float animation_duration = 0.5f;           // Animation duration
 float elapsed_time = 0.0f;                 // Animation time
-float fade_out_duration = 0.5f;            // Final fade duration
 
 void TrophyUI::Draw() {
     const auto& io = GetIO();
@@ -274,43 +272,6 @@ void TrophyUI::Draw() {
                                       next_trophy.trophy_type);
         } else {
             current_trophy_ui.reset();
-        }
-    }
-}
-
-void TrophyUI::PlayMp3(std::vector<unsigned char> mp3Data) {
-    mp3dec_t mp3d;
-    mp3dec_frame_info_t info;
-    std::vector<short> pcm(MINIMP3_MAX_SAMPLES_PER_FRAME);
-    mp3dec_init(&mp3d);
-
-    // always s16 when decoded by minimp3, channels/frequency changed later on as necessary
-    SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 44100};
-    bool specInfoSet = false;
-
-    stream = SDL_CreateAudioStream(&spec, &spec);
-    SDL_BindAudioStream(audioDevice, stream);
-
-    // make this louder than game stream
-    SDL_SetAudioStreamGain(stream,
-                           static_cast<float>(EmulatorSettings.GetVolumeSlider() * 0.01f * 1.2f));
-    unsigned char* buffer_ptr = mp3Data.data();
-    size_t remaining_size = mp3Data.size();
-
-    while (remaining_size > 0) {
-        int samples = mp3dec_decode_frame(&mp3d, buffer_ptr, remaining_size, pcm.data(), &info);
-        if (samples > 0) {
-            if (!specInfoSet && info.hz > 0 && info.channels > 0) {
-                spec = {SDL_AUDIO_S16, info.channels, info.hz};
-                SDL_SetAudioStreamFormat(stream, &spec, &spec);
-                specInfoSet = true;
-            }
-
-            SDL_PutAudioStreamData(stream, pcm.data(), samples * 2 * sizeof(short));
-            buffer_ptr += info.frame_bytes;
-            remaining_size -= info.frame_bytes;
-        } else {
-            break;
         }
     }
 }

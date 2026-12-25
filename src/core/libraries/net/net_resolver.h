@@ -11,17 +11,7 @@
 
 namespace Libraries::Net {
 
-s32 CreateResolver(std::string name);
 int DestroyResolver(s32 id);
-int AbortResolver(s32 id, u32 flags);
-struct ResolverOutput {
-    OrbisNetInAddr* addr = nullptr;
-    OrbisNetResolverInfo* info = nullptr;
-};
-s32 ResolverStartNtoa(s32 id, const char* hostname, ResolverOutput output, bool async,
-                      bool disable_ipaddress);
-s32 ResolverStartAton(s32 id, const OrbisNetInAddr* addr, char* hostname, s32 len, bool async);
-int ResolverGetError(s32 id, s32* status);
 void SetResolverOnlineCheck(std::function<bool()> is_online);
 
 } // namespace Libraries::Net

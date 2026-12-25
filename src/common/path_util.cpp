@@ -130,37 +130,12 @@ static auto UserPaths = [] {
 
     create_path(PathType::UserDir, user_dir);
     create_path(PathType::LogDir, user_dir / LOG_DIR);
-    create_path(PathType::ScreenshotsDir, user_dir / SCREENSHOTS_DIR);
-    create_path(PathType::ShaderDir, user_dir / SHADER_DIR);
     create_path(PathType::GameDataDir, user_dir / GAMEDATA_DIR);
-    create_path(PathType::CapturesDir, user_dir / CAPTURES_DIR);
-    create_path(PathType::CacheDir, user_dir / CACHE_DIR);
     create_path(PathType::TrophyDir, user_dir / TROPHY_DIR);
     create_path(PathType::SaveDataDir, user_dir / SAVEDATA_DIR);
 
     return paths;
 }();
-
-bool ValidatePath(const fs::path& path) {
-    if (path.empty()) {
-        LOG_ERROR(Common_Filesystem, "Input path is empty, path={}", PathToUTF8String(path));
-        return false;
-    }
-
-#ifdef _WIN32
-    if (path.u16string().size() >= MAX_PATH) {
-        LOG_ERROR(Common_Filesystem, "Input path is too long, path={}", PathToUTF8String(path));
-        return false;
-    }
-#else
-    if (path.u8string().size() >= MAX_PATH) {
-        LOG_ERROR(Common_Filesystem, "Input path is too long, path={}", PathToUTF8String(path));
-        return false;
-    }
-#endif
-
-    return true;
-}
 
 std::string PathToUTF8String(const std::filesystem::path& path) {
     const auto u8_string = path.u8string();
@@ -169,81 +144,6 @@ std::string PathToUTF8String(const std::filesystem::path& path) {
 
 const fs::path& GetUserPath(PathType shad_path) {
     return UserPaths.at(shad_path);
-}
-
-std::string GetUserPathString(PathType shad_path) {
-    return PathToUTF8String(GetUserPath(shad_path));
-}
-
-void SetUserPath(PathType shad_path, const fs::path& new_path) {
-    if (!std::filesystem::is_directory(new_path)) {
-        LOG_ERROR(Common_Filesystem, "Filesystem object at new_path={} is not a directory",
-                  PathToUTF8String(new_path));
-        return;
-    }
-
-    UserPaths.insert_or_assign(shad_path, new_path);
-}
-
-std::optional<fs::path> FindGameByID(const fs::path& dir, const std::string& game_id,
-                                     int max_depth) {
-    const auto boot_path_for = [](const fs::path& root) -> std::optional<fs::path> {
-        std::error_code ec;
-        if (fs::is_directory(root, ec) && !ec) {
-            if (!fs::exists(root / "sce_sys" / "param.sfo")) {
-                return std::nullopt;
-            }
-            if (auto eboot_path = root / "eboot.bin"; fs::exists(eboot_path)) {
-                return eboot_path;
-            }
-            return std::nullopt;
-        }
-        if (Core::FileSys::IsZArchiveFile(root) &&
-            Core::FileSys::ReadGameFile(root, "sce_sys/param.sfo").has_value()) {
-            return root;
-        }
-        return std::nullopt;
-    };
-
-    bool is_different_game_root = false;
-
-    // Check if this is a valid game root
-    if (auto found = boot_path_for(dir)) {
-        if (dir.filename() == game_id) { // Check if this is the game we're looking for
-            return found;
-        } else { // if not, don't waste time looking through game data folders in a different game
-            is_different_game_root = true;
-        }
-    }
-
-    if (is_different_game_root) {
-        return std::nullopt;
-    } else {
-        if (auto found = boot_path_for(dir / game_id)) {
-            return found;
-        }
-        if (auto found = boot_path_for(dir / (game_id + ".zar"))) {
-            return found;
-        }
-    }
-
-    if (max_depth <= 0) {
-        return std::nullopt;
-    }
-
-    // Recursively search subdirectories
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(dir, ec)) {
-        std::error_code entry_ec;
-        if (!entry.is_directory(entry_ec) || entry_ec) {
-            continue;
-        }
-        if (auto found = FindGameByID(entry.path(), game_id, max_depth - 1)) {
-            return found;
-        }
-    }
-
-    return std::nullopt;
 }
 
 } // namespace Common::FS

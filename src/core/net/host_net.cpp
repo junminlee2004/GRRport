@@ -269,85 +269,6 @@ NativeSocket CreateSocket(int family, int type, int protocol, Error* error) {
     return s;
 }
 
-Error CreateSocketPair(int family, int type, int protocol, NativeSocket out[2]) {
-    out[0] = out[1] = InvalidSocket;
-#ifdef _WIN32
-    (void)family;
-    (void)protocol;
-    if (type != SOCK_STREAM) {
-        return Error::ProtoNoSupport;
-    }
-    // Connect through a loopback listener and make sure we accepted our own client.
-    Error e;
-    NativeSocket listener = CreateSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, &e);
-    if (listener == InvalidSocket) {
-        return e;
-    }
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    NativeSocket client = InvalidSocket;
-    NativeSocket server = InvalidSocket;
-    const auto fail = [&](Error error) {
-        CloseSocket(listener);
-        CloseSocket(client);
-        CloseSocket(server);
-        return error;
-    };
-    if (bind(listener, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
-        listen(listener, 1) != 0 ||
-        getsockname(listener, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
-        return fail(LastError());
-    }
-    client = CreateSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, &e);
-    if (client == InvalidSocket) {
-        return fail(e);
-    }
-    if (connect(client, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 &&
-        LastError() != Error::WouldBlock && LastError() != Error::InProgress) {
-        return fail(LastError());
-    }
-    WSAPOLLFD poll{listener, POLLRDNORM, 0};
-    if (WSAPoll(&poll, 1, 5000) != 1) {
-        return fail(Error::TimedOut);
-    }
-    server = Accept(listener, nullptr, nullptr, &e);
-    if (server == InvalidSocket) {
-        return fail(e);
-    }
-    sockaddr_in client_name{};
-    sockaddr_in server_peer{};
-    socklen_t client_len = sizeof(client_name);
-    socklen_t peer_len = sizeof(server_peer);
-    getsockname(client, reinterpret_cast<sockaddr*>(&client_name), &client_len);
-    getpeername(server, reinterpret_cast<sockaddr*>(&server_peer), &peer_len);
-    if (client_name.sin_port != server_peer.sin_port) {
-        return fail(Error::ConnAborted); // someone else got in first
-    }
-    WSAPOLLFD writable{client, POLLWRNORM, 0};
-    WSAPoll(&writable, 1, 5000);
-    CloseSocket(listener);
-    out[0] = client;
-    out[1] = server;
-    return Error::Ok;
-#else
-    int fds[2];
-    if (socketpair(family, type, protocol, fds) != 0) {
-        return LastError();
-    }
-    if (!ConfigureSocket(fds[0], type) || !ConfigureSocket(fds[1], type)) {
-        const Error e = LastError();
-        CloseSocket(fds[0]);
-        CloseSocket(fds[1]);
-        return e;
-    }
-    out[0] = fds[0];
-    out[1] = fds[1];
-    return Error::Ok;
-#endif
-}
-
 void CloseSocket(NativeSocket s) {
     if (s == InvalidSocket) {
         return;
@@ -412,10 +333,6 @@ Error Bind(NativeSocket s, const sockaddr* addr, socklen_t len) {
 
 Error Listen(NativeSocket s, int backlog) {
     return listen(s, backlog) == 0 ? Error::Ok : LastError();
-}
-
-Error ShutdownSocket(NativeSocket s, int how) {
-    return shutdown(s, how) == 0 ? Error::Ok : LastError();
 }
 
 Error Connect(NativeSocket s, const sockaddr* addr, socklen_t len) {

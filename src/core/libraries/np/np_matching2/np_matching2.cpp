@@ -45,31 +45,6 @@ int PS4_SYSV_ABI sceNpMatching2CreateContext(const OrbisNpMatching2CreateContext
     return rc;
 }
 
-int PS4_SYSV_ABI sceNpMatching2CreateContextA(const OrbisNpMatching2CreateContextParameterA* param,
-                                              OrbisNpMatching2ContextId* ctxId) {
-    LOG_INFO(Lib_NpMatching2, "called, userId = {}, serviceLabel = {}, size = {}", param->userId,
-             param->serviceLabel, param->size);
-
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    if (!param || param->size != 0x10 || !ctxId) {
-        LOG_ERROR(Lib_NpMatching2, "param null, invalid size, or ctxId null");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-    }
-
-    const Libraries::Np::OrbisNpId np_id =
-        Libraries::Np::NpHandler::GetInstance().GetNpId(param->userId);
-
-    const int rc = NpHandler::GetInstance().GetMatching2ContextManager().CreateContext(
-        &np_id, param->serviceLabel, ctxId, true);
-    if (rc == ORBIS_OK) {
-        SignalingHandler::AddContextRef();
-    }
-    return rc;
-}
-
 int PS4_SYSV_ABI sceNpMatching2CreateJoinRoom(OrbisNpMatching2ContextId ctxId,
                                               OrbisNpMatching2CreateJoinRoomRequest* request,
                                               OrbisNpMatching2RequestOptParam* requestOpt,
@@ -122,34 +97,6 @@ int PS4_SYSV_ABI sceNpMatching2JoinRoom(OrbisNpMatching2ContextId ctxId,
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceNpMatching2CreateJoinRoomA(OrbisNpMatching2ContextId ctxId,
-                                               OrbisNpMatching2CreateJoinRoomRequestA* request,
-                                               OrbisNpMatching2RequestOptParam* requestOpt,
-                                               OrbisNpMatching2RequestId* requestId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, requestOpt = {}", ctxId, fmt::ptr(requestOpt));
-
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    if (!request || !requestId) {
-        LOG_ERROR(Lib_NpMatching2, "request or requestId null");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    StoreRequestCallback(ctx, requestOpt);
-    const OrbisNpMatching2RequestId reqId = AllocRequestId();
-    *requestId = reqId;
-    MmCreateJoinRoomA(ctxId, reqId, *request);
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceNpMatching2RegisterContextCallback(OrbisNpMatching2ContextCallback callback,
                                                        void* userdata) {
     LOG_INFO(Lib_NpMatching2, "called, userdata = {}", userdata);
@@ -160,25 +107,6 @@ int PS4_SYSV_ABI sceNpMatching2RegisterContextCallback(OrbisNpMatching2ContextCa
     }
 
     NpHandler::GetInstance().GetMatching2ContextManager().ApplyContextCallback(callback, userdata);
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2RegisterLobbyEventCallback(
-    OrbisNpMatching2ContextId ctxId, OrbisNpMatching2LobbyEventCallback callback, void* userdata) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, userdata = {}", ctxId, userdata);
-
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    ctx->lobby_event_callback = callback;
-    ctx->lobby_event_callback_arg = userdata;
     return ORBIS_OK;
 }
 
@@ -566,76 +494,6 @@ int PS4_SYSV_ABI sceNpMatching2SetRoomDataInternal(
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionStatus(OrbisNpMatching2ContextId ctxId,
-                                                            OrbisNpMatching2RoomId roomId,
-                                                            OrbisNpMatching2RoomMemberId memberId,
-                                                            s32* connStatus, void* peerAddr,
-                                                            u16* peerPort) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, roomId = {}, memberId = {}", ctxId, roomId,
-             memberId);
-
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    constexpr s32 kInactive = 0;
-    constexpr s32 kPending = 1;
-    constexpr s32 kActive = 2;
-    auto cache = NpHandler::GetInstance().LockMatching2Cache(ctx->ctx_id);
-    const auto room_it = cache->rooms.find(roomId);
-    const bool in_room = room_it != cache->rooms.end() &&
-                         room_it->second.members.find(memberId) != room_it->second.members.end();
-
-    if (!in_room) {
-        if (connStatus) {
-            *connStatus = kInactive;
-        }
-        LOG_INFO(Lib_NpMatching2, "member={} is not in room={}, status=inactive", memberId, roomId);
-        return ORBIS_OK;
-    }
-
-    auto peer_it = cache->peers.find(memberId);
-    if (peer_it == cache->peers.end()) {
-        PeerInfo pi{};
-        pi.member_id = memberId;
-        pi.status = kPending;
-        const auto member_it = room_it->second.members.find(memberId);
-        if (member_it != room_it->second.members.end()) {
-            pi.addr = member_it->second.addr;
-            pi.port = member_it->second.port;
-            pi.online_id = member_it->second.np_id.handle;
-        }
-        peer_it = cache->peers.emplace(memberId, pi).first;
-    }
-
-    const s32 status = peer_it->second.status == kActive ? kActive : kPending;
-    if (connStatus) {
-        *connStatus = status;
-    }
-    if (peerAddr) {
-        *reinterpret_cast<u32*>(peerAddr) = peer_it->second.addr;
-    }
-    if (peerPort) {
-        *peerPort = peer_it->second.port;
-    }
-
-    LOG_INFO(Lib_NpMatching2, "member={} is in room={}, status={} addr={:#x}:{}", memberId, roomId,
-             status, peer_it->second.addr, Libraries::Net::sceNetNtohs(peer_it->second.port));
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2AbortContextStart(OrbisNpMatching2ContextId ctxId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}", ctxId);
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceNpMatching2DestroyContext(OrbisNpMatching2ContextId ctxId) {
     LOG_INFO(Lib_NpMatching2, "called, ctxId = {}", ctxId);
 
@@ -648,26 +506,6 @@ int PS4_SYSV_ABI sceNpMatching2DestroyContext(OrbisNpMatching2ContextId ctxId) {
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
     SignalingHandler::ReleaseContextRef();
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2RegisterLobbyMessageCallback(
-    OrbisNpMatching2ContextId ctxId, OrbisNpMatching2LobbyMessageCallback callback,
-    void* userdata) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, userdata = {}", ctxId, userdata);
-
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    ctx->lobby_message_callback = callback;
-    ctx->lobby_message_callback_arg = userdata;
     return ORBIS_OK;
 }
 
@@ -688,46 +526,6 @@ int PS4_SYSV_ABI sceNpMatching2RegisterRoomMessageCallback(
 
     ctx->room_message_callback = callback;
     ctx->room_message_callback_arg = userdata;
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetMemoryInfo() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetSslMemoryInfo() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetRoomMemberIdListLocal() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetRoomPasswordLocal() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetSignalingOptParamLocal() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetLobbyInfoList() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetLobbyMemberDataInternal() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GetLobbyMemberDataInternalList() {
-    LOG_INFO(Lib_NpMatching2, "called");
     return ORBIS_OK;
 }
 
@@ -803,33 +601,6 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomDataInternal(
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceNpMatching2GetRoomMemberDataExternalList(
-    OrbisNpMatching2ContextId ctxId, OrbisNpMatching2GetRoomMemberDataExternalListRequest* request,
-    OrbisNpMatching2RequestOptParam* requestOpt, OrbisNpMatching2RequestId* requestId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, requestOpt = {}", ctxId, fmt::ptr(requestOpt));
-
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    if (!request || !requestId) {
-        LOG_ERROR(Lib_NpMatching2, "request or requestId null");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    StoreRequestCallback(ctx, requestOpt);
-    const OrbisNpMatching2RequestId reqId = AllocRequestId();
-    *requestId = reqId;
-    MmGetRoomMemberDataExternalList(ctxId, reqId, *request, ctx->a_variant);
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceNpMatching2GetRoomMemberDataInternal(
     OrbisNpMatching2ContextId ctxId,
     const OrbisNpMatching2GetRoomMemberDataInternalRequest* request,
@@ -876,34 +647,6 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomMemberDataInternal(
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceNpMatching2GetUserInfoListA(OrbisNpMatching2ContextId ctxId,
-                                                OrbisNpMatching2GetUserInfoListRequest* request,
-                                                OrbisNpMatching2RequestOptParam* requestOpt,
-                                                OrbisNpMatching2RequestId* requestId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, requestOpt = {}", ctxId, fmt::ptr(requestOpt));
-
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    if (!request || !requestId) {
-        LOG_ERROR(Lib_NpMatching2, "request or requestId null");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    StoreRequestCallback(ctx, requestOpt);
-    const OrbisNpMatching2RequestId reqId = AllocRequestId();
-    *requestId = reqId;
-    MmGetUserInfoList(ctxId, reqId, *request, true);
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceNpMatching2GetUserInfoList(OrbisNpMatching2ContextId ctxId,
                                                OrbisNpMatching2GetUserInfoListRequest* request,
                                                OrbisNpMatching2RequestOptParam* requestOpt,
@@ -929,44 +672,6 @@ int PS4_SYSV_ABI sceNpMatching2GetUserInfoList(OrbisNpMatching2ContextId ctxId,
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmGetUserInfoList(ctxId, reqId, *request, ctx->a_variant);
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2GrantRoomOwner(OrbisNpMatching2ContextId ctxId, void* reqParam,
-                                              void* optParam, s32* reqId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}", ctxId);
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2JoinLobby(OrbisNpMatching2ContextId ctxId, void* reqParam,
-                                         void* optParam, s32* reqId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}", ctxId);
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2JoinRoomA(OrbisNpMatching2ContextId ctxId,
-                                         OrbisNpMatching2JoinRoomRequestA* request,
-                                         OrbisNpMatching2RequestOptParam* requestOpt,
-                                         OrbisNpMatching2RequestId* requestId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, requestOpt = {}", ctxId, fmt::ptr(requestOpt));
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    if (!request || !requestId) {
-        LOG_ERROR(Lib_NpMatching2, "request or requestId null");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-    }
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    StoreRequestCallback(ctx, requestOpt);
-    const OrbisNpMatching2RequestId reqId = AllocRequestId();
-    *requestId = reqId;
-    MmJoinRoomA(ctxId, reqId, *request);
     return ORBIS_OK;
 }
 
@@ -998,24 +703,9 @@ int PS4_SYSV_ABI sceNpMatching2KickoutRoomMember(OrbisNpMatching2ContextId ctxId
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceNpMatching2LeaveLobby() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2SendLobbyChatMessage() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceNpMatching2SendRoomChatMessage(OrbisNpMatching2ContextId ctxId, void* reqParam,
                                                    void* optParam, s32* reqId) {
     LOG_INFO(Lib_NpMatching2, "called, ctxId = {}", ctxId);
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2SetLobbyMemberDataInternal() {
-    LOG_INFO(Lib_NpMatching2, "called");
     return ORBIS_OK;
 }
 
@@ -1048,85 +738,6 @@ int PS4_SYSV_ABI sceNpMatching2SetRoomMemberDataInternal(
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceNpMatching2SetSignalingOptParam() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2SignalingGetPeerNetInfo() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2SignalingGetPingInfo(OrbisNpMatching2ContextId ctxId,
-                                                    const void* reqParam, const void* optParam,
-                                                    s32* reqId) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}", ctxId);
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    if (!reqParam || !reqId) {
-        LOG_ERROR(Lib_NpMatching2, "request or requestId null");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
-    }
-
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    const auto* request = static_cast<const OrbisNpMatching2SignalingGetPingInfoRequest*>(reqParam);
-    StoreRequestCallback(ctx, static_cast<const OrbisNpMatching2RequestOptParam*>(optParam));
-    const OrbisNpMatching2RequestId request_id = AllocRequestId();
-    *reqId = request_id;
-
-    auto request_payload_owner = std::make_shared<CallbackPayload>();
-    void* request_data =
-        BuildSignalingGetPingInfoPayload(*ctx, *request_payload_owner, request->roomId);
-
-    PendingEvent ev{};
-    ev.type = PendingEvent::REQUEST_CB;
-    ev.ctx_id = ctxId;
-    ev.context_owner = ctx;
-    ev.fire_at = std::chrono::steady_clock::now();
-    ev.req_id = request_id;
-    ev.req_event = ORBIS_NP_MATCHING2_REQUEST_EVENT_SIGNALING_GET_PING_INFO;
-    ev.error_code = ORBIS_OK;
-    const RequestCallbackInfo request_cb = ConsumeRequestCallback(ctx);
-    ev.request_cb = request_cb.callback;
-    ev.request_cb_arg = request_cb.arg;
-    ev.request_data = request_data;
-    ev.payload_owner = std::move(request_payload_owner);
-    ScheduleEvent(std::move(ev));
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2SignalingCancelPeerNetInfo() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionInfoA(OrbisNpMatching2ContextId ctxId,
-                                                           OrbisNpMatching2RoomId roomId,
-                                                           OrbisNpMatching2RoomMemberId memberId,
-                                                           u32 infoType, void* connInfo) {
-    LOG_INFO(Lib_NpMatching2, "called, ctxId = {}, roomId = {}, memberId = {}", ctxId, roomId,
-             memberId);
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    auto ctx = NpHandler::GetInstance().GetMatching2ContextManager().Get(ctxId);
-    if (!ctx) {
-        LOG_ERROR(Lib_NpMatching2, "invalid context id");
-        return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
-    }
-
-    return FillMatching2ConnectionInfo(*ctx, roomId, memberId, infoType, connInfo, true);
-}
-
 int PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionInfo(OrbisNpMatching2ContextId ctxId,
                                                           OrbisNpMatching2RoomId roomId,
                                                           OrbisNpMatching2RoomMemberId memberId,
@@ -1146,20 +757,6 @@ int PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionInfo(OrbisNpMatching2Contex
     return FillMatching2ConnectionInfo(*ctx, roomId, memberId, infoType, connInfo, false);
 }
 
-int PS4_SYSV_ABI sceNpMatching2SignalingGetLocalNetInfo(void* info) {
-    LOG_INFO(Lib_NpMatching2, "called");
-    if (!IsInitialized()) {
-        LOG_ERROR(Lib_NpMatching2, "not initialized");
-        return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
-    }
-    return FillMatching2LocalNetInfo(info);
-}
-
-int PS4_SYSV_ABI sceNpMatching2SignalingGetPeerNetInfoResult() {
-    LOG_INFO(Lib_NpMatching2, "called");
-    return ORBIS_OK;
-}
-
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("10t3e5+JPnU", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2Initialize);
@@ -1167,18 +764,12 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceNpMatching2Terminate);
     LIB_FUNCTION("YfmpW719rMo", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2CreateContext);
-    LIB_FUNCTION("ajvzc8e2upo", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2CreateContextA);
-    LIB_FUNCTION("V6KSpKv9XJE", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2CreateJoinRoomA);
     LIB_FUNCTION("zCWZmXXN600", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2CreateJoinRoom);
     LIB_FUNCTION("CSIMDsVjs-g", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2JoinRoom);
     LIB_FUNCTION("fQQfP87I7hs", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2RegisterContextCallback);
-    LIB_FUNCTION("4Nj7u5B5yCA", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2RegisterLobbyEventCallback);
     LIB_FUNCTION("p+2EnxmaAMM", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2RegisterRoomEventCallback);
     LIB_FUNCTION("0UMeWRGnZKA", "libSceNpMatching2", 1, "libSceNpMatching2",
@@ -1205,78 +796,26 @@ void RegisterLib(Core::Loader::SymbolsResolver* sym) {
                  sceNpMatching2SetRoomDataExternal);
     LIB_FUNCTION("S9D8JSYIrjE", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2SetRoomDataInternal);
-    LIB_FUNCTION("tHD5FPFXtu4", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SignalingGetConnectionStatus);
-    LIB_FUNCTION("pFzhpCMlJXQ", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2AbortContextStart);
     LIB_FUNCTION("Nz-ZE7ur32I", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2DestroyContext);
-    LIB_FUNCTION("DnPUsBAe8oI", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2RegisterLobbyMessageCallback);
     LIB_FUNCTION("uBESzz4CQws", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2RegisterRoomMessageCallback);
-    LIB_FUNCTION("gpSAvdheZ0Q", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetMemoryInfo);
-    LIB_FUNCTION("8btynvj0KNA", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetSslMemoryInfo);
-    LIB_FUNCTION("KC+GnHzrK2o", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetRoomMemberIdListLocal);
-    LIB_FUNCTION("vbtWT3lZBOM", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetRoomPasswordLocal);
-    LIB_FUNCTION("cgQhq3E0eGo", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetSignalingOptParamLocal);
-    LIB_FUNCTION("wyvlEgZ-55w", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetLobbyInfoList);
-    LIB_FUNCTION("1JtbJ0kxm3E", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetLobbyMemberDataInternal);
-    LIB_FUNCTION("1Z4Xxumgm+Y", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetLobbyMemberDataInternalList);
     LIB_FUNCTION("26vWrPAWJfM", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2GetRoomDataExternalList);
     LIB_FUNCTION("Jraxifmoet4", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2GetRoomDataInternal);
-    LIB_FUNCTION("dMQ+xGvTdqM", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetRoomMemberDataExternalList);
     LIB_FUNCTION("5lhvOqheFBA", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2GetRoomMemberDataInternal);
-    LIB_FUNCTION("GyI2f9yDUXM", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GetUserInfoListA);
     LIB_FUNCTION("qeF-q5KDtAc", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2GetUserInfoList);
-    LIB_FUNCTION("NCP3bLGPt+o", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2GrantRoomOwner);
-    LIB_FUNCTION("n5JmImxTiZU", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2JoinLobby);
-    LIB_FUNCTION("gQ6cUriNpgs", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2JoinRoomA);
     LIB_FUNCTION("AUVfU6byg3c", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2KickoutRoomMember);
-    LIB_FUNCTION("BBbJ92uUdCg", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2LeaveLobby);
-    LIB_FUNCTION("K+KtxhPsMZ4", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SendLobbyChatMessage);
     LIB_FUNCTION("opDpl74pi2E", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2SendRoomChatMessage);
-    LIB_FUNCTION("ir2CzSs9K-g", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SetLobbyMemberDataInternal);
     LIB_FUNCTION("HoqTrkS9c5Q", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2SetRoomMemberDataInternal);
-    LIB_FUNCTION("ES3UMUWWj9U", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SetSignalingOptParam);
-    LIB_FUNCTION("8CqniKDzjvg", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SignalingGetPeerNetInfo);
-    LIB_FUNCTION("wUmwXZHaX1w", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SignalingGetPingInfo);
-    LIB_FUNCTION("GNSN5849fjU", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SignalingCancelPeerNetInfo);
-    LIB_FUNCTION("nNeC3F8-g+4", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SignalingGetConnectionInfoA);
     LIB_FUNCTION("twVupeaYYrk", "libSceNpMatching2", 1, "libSceNpMatching2",
                  sceNpMatching2SignalingGetConnectionInfo);
-    LIB_FUNCTION("380EWm2DrVg", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SignalingGetLocalNetInfo);
-    LIB_FUNCTION("CTy4PBhpWDw", "libSceNpMatching2", 1, "libSceNpMatching2",
-                 sceNpMatching2SignalingGetPeerNetInfoResult);
 };
 
 } // namespace Libraries::Np::NpMatching2

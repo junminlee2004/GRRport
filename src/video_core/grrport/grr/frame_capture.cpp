@@ -20,7 +20,6 @@
 
 #include "common/logging/log.h"
 #include "common/thread.h"
-#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/exposure.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/game_work.h"
@@ -3076,7 +3075,9 @@ void Capture(u64 packet, u64 renderer) {
     p.lost_casters = std::max(p.lost_casters, header.lost_casters);
     p.lost_bones = std::max(p.lost_bones, header.lost_bones);
     p.lost_pixel_constants = std::max(p.lost_pixel_constants, header.lost_pixel_constants);
-    g_capture += std::chrono::steady_clock::now() - start;
+    const auto taken = std::chrono::steady_clock::now() - start;
+    g_capture += taken;
+    g_pending_header.capture_ms = std::chrono::duration<float, std::milli>(taken).count();
 }
 
 // The shown categories with the most items in counts, as " category:count", most first.
@@ -3190,9 +3191,6 @@ void TakeMeasure(u64 packet, u64 renderer) {
     static bool asked = false;
     static u32 since = 0;
     static u64 cut = 0;
-    if (EmulatedGpu::On()) {
-        return;
-    }
     const auto last_place =
         std::exchange(place, Read<std::array<float, 3>>(packet + CameraPosition));
     const float moved =
@@ -3298,39 +3296,27 @@ void PS4_SYSV_ABI OnRenderFrameEnd(u32, const Hooks::Arguments*, u64) {
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_module_base = module_base;
-    if (Renderer::Wanted() && !EmulatedGpu::Wanted()) {
-        GameWork::Install(module_base, c, capacity);
-    }
-    const Hooks::Result result =
-        Hooks::ObserveEntry(module_base, DrawFrame, c, capacity, &OnDrawFrame, 0);
-    if (result != Hooks::Result::Hooked && result != Hooks::Result::Chained) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the 3D frame's entry is not the expected code");
+    GameWork::Install(module_base, c, capacity);
+    const auto hooked = [](Hooks::Result result) {
+        return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
+    };
+    if (!hooked(Hooks::ObserveEntry(module_base, DrawFrame, c, capacity, &OnDrawFrame, 0)) ||
+        !hooked(Hooks::ObserveReturn(module_base, DrawFrame, c, capacity, &OnDrawFrameEnd, 0)) ||
+        !hooked(Hooks::ObserveEntry(module_base, ScreenPass, c, capacity, &OnScreenPassBegin, 0)) ||
+        !hooked(Hooks::ObserveReturn(module_base, ScreenPass, c, capacity, &OnScreenPass, 0)) ||
+        !hooked(
+            Hooks::ObserveReturn(module_base, RenderFrame, c, capacity, &OnRenderFrameEnd, 0))) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the render thread's frame is not the expected code");
         return false;
     }
-    LOG_INFO(Render_Vulkan, "GRRport: observing Gravity Rush Remastered's 3D frames");
-    if (Renderer::Wanted()) {
-        const auto hooked = [](Hooks::Result result) {
-            return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
-        };
-        if (!hooked(
-                Hooks::ObserveReturn(module_base, DrawFrame, c, capacity, &OnDrawFrameEnd, 0)) ||
-            !hooked(
-                Hooks::ObserveEntry(module_base, ScreenPass, c, capacity, &OnScreenPassBegin, 0)) ||
-            !hooked(Hooks::ObserveReturn(module_base, ScreenPass, c, capacity, &OnScreenPass, 0)) ||
-            !hooked(Hooks::ObserveReturn(module_base, RenderFrame, c, capacity, &OnRenderFrameEnd,
-                                         0))) {
-            LOG_ERROR(Render_Vulkan, "GRRport: the render thread's frame is not the expected code");
-            return true;
-        }
-        if (!Meshes::Install(module_base, c, capacity) ||
-            !Textures::Install(module_base, c, capacity) ||
-            !Screen::Install(module_base, c, capacity) ||
-            !Particles::Install(module_base, c, capacity)) {
-            return true;
-        }
-        g_render = true;
-        Renderer::Start();
+    if (!Meshes::Install(module_base, c, capacity) ||
+        !Textures::Install(module_base, c, capacity) ||
+        !Screen::Install(module_base, c, capacity) ||
+        !Particles::Install(module_base, c, capacity)) {
+        return false;
     }
+    g_render = true;
+    Renderer::Start();
     return true;
 }
 

@@ -135,11 +135,6 @@ Error PS4_SYSV_ABI sceErrorDialogClose() {
     return Error::OK;
 }
 
-Status PS4_SYSV_ABI sceErrorDialogGetStatus() {
-    LOG_TRACE(Lib_ErrorDialog, "called status={}", magic_enum::enum_name(g_status));
-    return g_status;
-}
-
 Error PS4_SYSV_ABI sceErrorDialogInitialize() {
     LOG_DEBUG(Lib_ErrorDialog, "called");
     if (g_status != Status::NONE) {
@@ -177,16 +172,6 @@ Error PS4_SYSV_ABI sceErrorDialogOpen(const Param* param) {
     return Error::OK;
 }
 
-int PS4_SYSV_ABI sceErrorDialogOpenDetail() {
-    LOG_ERROR(Lib_ErrorDialog, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceErrorDialogOpenWithReport() {
-    LOG_ERROR(Lib_ErrorDialog, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
 Error PS4_SYSV_ABI sceErrorDialogTerminate() {
     LOG_DEBUG(Lib_ErrorDialog, "called");
     if (g_status == Status::RUNNING) {
@@ -205,16 +190,9 @@ Status PS4_SYSV_ABI sceErrorDialogUpdateStatus() {
 }
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("ekXHb1kDBl0", "libSceErrorDialog", 1, "libSceErrorDialog", sceErrorDialogClose);
-    LIB_FUNCTION("t2FvHRXzgqk", "libSceErrorDialog", 1, "libSceErrorDialog",
-                 sceErrorDialogGetStatus);
     LIB_FUNCTION("I88KChlynSs", "libSceErrorDialog", 1, "libSceErrorDialog",
                  sceErrorDialogInitialize);
     LIB_FUNCTION("M2ZF-ClLhgY", "libSceErrorDialog", 1, "libSceErrorDialog", sceErrorDialogOpen);
-    LIB_FUNCTION("jrpnVQfJYgQ", "libSceErrorDialog", 1, "libSceErrorDialog",
-                 sceErrorDialogOpenDetail);
-    LIB_FUNCTION("wktCiyWoDTI", "libSceErrorDialog", 1, "libSceErrorDialog",
-                 sceErrorDialogOpenWithReport);
     LIB_FUNCTION("9XAxK2PMwk8", "libSceErrorDialog", 1, "libSceErrorDialog",
                  sceErrorDialogTerminate);
     LIB_FUNCTION("WWiGuh9XfgQ", "libSceErrorDialog", 1, "libSceErrorDialog",

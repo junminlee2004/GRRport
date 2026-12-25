@@ -22,9 +22,6 @@ struct Game {
 /// returns nothing.
 std::optional<Game> Find();
 
-/// Always false: Gravity Rush Remastered has no loose files patch.
-bool LooseFiles();
-
 /// The title ID of the game Find found, such as CUSA01130.
 std::string TitleId();
 

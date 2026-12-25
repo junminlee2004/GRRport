@@ -92,31 +92,6 @@ void* MemoryClear(void* buffer, size_t size) {
     return memset(buffer, 0, size);
 }
 
-s32 StackBufferClose(StackBuffer* stackBuffer, size_t* outTotalSize) {
-    if (outTotalSize) {
-        *outTotalSize = stackBuffer->usedSize + stackBuffer->alignment;
-    }
-    return ORBIS_OK;
-}
-
-s32 StackBufferOpen(StackBuffer* stackBuffer, void* bufferStart, size_t bufferSize,
-                    void** outBuffer, u8 flags) {
-    stackBuffer->top = outBuffer;
-    stackBuffer->base = bufferStart;
-    stackBuffer->size = (size_t)bufferStart;
-    stackBuffer->currentOffset = (size_t)bufferStart;
-    stackBuffer->usedSize = 0;
-    stackBuffer->totalSize = bufferSize;
-    stackBuffer->alignment = 8; // this is a fixed value
-    stackBuffer->flags = flags;
-
-    if (outBuffer != NULL) {
-        *outBuffer = NULL;
-    }
-
-    return ORBIS_OK;
-}
-
 s32 SystemCleanup(OrbisNgs2Handle systemHandle, OrbisNgs2ContextBufferInfo* outInfo) {
     Mixer::System* system = SystemFromHandle(systemHandle);
     if (!system) {

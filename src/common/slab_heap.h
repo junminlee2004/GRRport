@@ -23,10 +23,6 @@ public:
         ASSERT(m_head == nullptr);
     }
 
-    Node* GetHead() const {
-        return m_head;
-    }
-
     void* Allocate() {
         m_lock.lock();
 
@@ -93,14 +89,6 @@ public:
         }
     }
 
-    size_t GetSlabHeapSize() const {
-        return (m_end - m_start) / this->GetObjectSize();
-    }
-
-    size_t GetObjectSize() const {
-        return m_obj_size;
-    }
-
     void* Allocate() {
         void* obj = SlabHeapImpl::Allocate();
         return obj;
@@ -111,23 +99,6 @@ public:
         const bool contained = this->Contains(reinterpret_cast<uintptr_t>(obj));
         ASSERT(contained);
         SlabHeapImpl::Free(obj);
-    }
-
-    size_t GetObjectIndex(const void* obj) const {
-        return (reinterpret_cast<uintptr_t>(obj) - m_start) / this->GetObjectSize();
-    }
-
-    size_t GetPeakIndex() const {
-        return this->GetObjectIndex(reinterpret_cast<const void*>(m_peak));
-    }
-
-    uintptr_t GetSlabHeapAddress() const {
-        return m_start;
-    }
-
-    size_t GetNumRemaining() const {
-        // Only calculate the number of remaining objects under debug configuration.
-        return 0;
     }
 };
 
@@ -155,10 +126,6 @@ public:
     void Free(T* obj) {
         std::destroy_at(obj);
         BaseHeap::Free(obj);
-    }
-
-    size_t GetObjectIndex(const T* obj) const {
-        return BaseHeap::GetObjectIndex(obj);
     }
 };
 

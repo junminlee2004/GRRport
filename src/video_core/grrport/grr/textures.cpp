@@ -113,7 +113,6 @@ constexpr u32 ByteBits = 8;
 
 // detile.comp's parameters. For block-compressed formats the pitch and height count blocks.
 struct DetileParams {
-    u32 bank_swizzle;
     u32 micro_tiled_mips;
     u32 num_mips;
     std::array<VideoCore::MipInfo, VideoCore::MAX_MIPS> mips;
@@ -144,7 +143,6 @@ struct Layout {
     u32 bits;
     bool block;
     AmdGpu::TileMode tile_mode;
-    u32 bank_swizzle;
     u32 size;
     u32 micro_tiled_mips;
     std::array<VideoCore::MipInfo, VideoCore::MAX_MIPS> mips;
@@ -197,9 +195,8 @@ Kind Describe(const AmdGpu::Image& sharp, Layout& layout) {
         layout.data_levels, std::bit_width(std::max(layout.extent.width, layout.extent.height)));
     layout.block = AmdGpu::IsBlockCoded(sharp.GetDataFmt());
     layout.tile_mode = tile_mode;
-    layout.bank_swizzle = sharp.GetBankSwizzle();
     VideoCore::ComputeImageSize(sharp.Pitch(), layout.extent.height, 1, layout.data_levels, 1,
-                                layout.bits, 1, layout.block, sharp.pow2pad != 0, false, tile_mode,
+                                layout.bits, layout.block, sharp.pow2pad != 0, tile_mode,
                                 AmdGpu::GetArrayMode(tile_mode), &layout.size,
                                 &layout.micro_tiled_mips, layout.mips.data());
     return Kind::Converted;
@@ -1391,7 +1388,6 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
         Pending upload{.job = &job, .image = image, .source = slot.staging.buffer, .offset = data};
         if (Tiled(layout.tile_mode) && !bytes) {
             DetileParams detile{
-                .bank_swizzle = layout.bank_swizzle,
                 .micro_tiled_mips = layout.micro_tiled_mips,
                 .num_mips = layout.data_levels,
                 .mips = layout.mips,

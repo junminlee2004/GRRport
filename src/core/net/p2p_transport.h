@@ -204,8 +204,6 @@ public:
     Error SendSignaling(std::span<const u8> data, const Endpoint& to);
     bool RecvSignaling(size_t channel, std::vector<u8>* data, Endpoint* from);
 
-    void SetOutgoingLossForTesting(double probability);
-
 private:
     friend class DatagramSocket;
     friend class StreamSocket;

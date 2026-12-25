@@ -536,25 +536,6 @@ NetResult CloseObject(s32 id) {
     return NetResult::Fail(Error::BadF);
 }
 
-NetResult ReserveExternalId() {
-    auto object = std::make_shared<ExternalObject>(g_next_generation.fetch_add(1));
-    if (!object->done.Valid()) {
-        return NetResult::Fail(Error::NoBufs);
-    }
-    return g_objects.Insert(std::move(object));
-}
-
-NetResult SignalExternal(s32 id, bool hangup) {
-    const auto x = g_objects.Get<ExternalObject>(id);
-    if (!x) {
-        return NetResult::Fail(Error::BadF);
-    }
-    x->hangup = hangup;
-    x->signaled = true;
-    x->done.Set(true);
-    return NetResult::Ok();
-}
-
 NetResult ReleaseExternalId(s32 id) {
     const auto x = g_objects.Remove<ExternalObject>(id);
     if (!x) {
@@ -581,18 +562,6 @@ NetResult ReleaseExternalId(s32 id) {
         }
     }
     return NetResult::Ok();
-}
-
-std::vector<s32> ListSockets() {
-    return g_objects.Ids<GuestSocket>();
-}
-
-s32 ToOrbisReturn(NetResult result) {
-    if (result.error == Error::Ok) {
-        return static_cast<s32>(result.value);
-    }
-    // TODO: set the guest errno (sceNetErrnoLoc) and use the ORBIS_NET_ERROR_* constants.
-    return static_cast<s32>(0x80410100u | static_cast<u32>(result.error));
 }
 
 namespace {
@@ -628,27 +597,6 @@ NetResult SocketCreate(int family, int type, int protocol) {
     }
     auto s = std::make_shared<GuestSocket>(native, type, g_next_generation.fetch_add(1));
     return g_objects.Insert(std::move(s));
-}
-
-NetResult SocketCreatePair(int family, int type, int protocol, s32 ids[2]) {
-    Host::NativeSocket natives[2];
-    if (const Error e = Host::CreateSocketPair(family, type, protocol, natives); e != Error::Ok) {
-        return NetResult::Fail(e);
-    }
-    auto first = std::make_shared<GuestSocket>(natives[0], type, g_next_generation.fetch_add(1));
-    auto second = std::make_shared<GuestSocket>(natives[1], type, g_next_generation.fetch_add(1));
-    const NetResult a = g_objects.Insert(std::move(first));
-    if (a.error != Error::Ok) {
-        return a;
-    }
-    const NetResult b = g_objects.Insert(std::move(second));
-    if (b.error != Error::Ok) {
-        SocketClose(static_cast<s32>(a.value));
-        return b;
-    }
-    ids[0] = static_cast<s32>(a.value);
-    ids[1] = static_cast<s32>(b.value);
-    return NetResult::Ok();
 }
 
 NetResult SocketBind(s32 id, const sockaddr* addr, socklen_t len) {
@@ -841,20 +789,6 @@ NetResult SocketRecvFrom(s32 id, void* buf, size_t len, int host_flags, bool don
     });
 }
 
-NetResult SocketShutdown(s32 id, int how) {
-    const auto s = g_objects.Get<GuestSocket>(id);
-    if (!s) {
-        return NetResult::Fail(Error::BadF);
-    }
-    if (s->p2p_stream) {
-        return FromError(s->p2p_stream->Shutdown(how));
-    }
-    if (s->p2p_dgram) {
-        return NetResult::Ok();
-    }
-    return FromError(Host::ShutdownSocket(s->native, how));
-}
-
 NetResult SocketGetName(s32 id, sockaddr* addr, socklen_t* len) {
     const auto s = g_objects.Get<GuestSocket>(id);
     if (!s) {
@@ -866,17 +800,6 @@ NetResult SocketGetName(s32 id, sockaddr* addr, socklen_t* len) {
     return FromError(getsockname(s->native, addr, len) == 0 ? Error::Ok : Host::LastError());
 }
 
-NetResult SocketGetPeerName(s32 id, sockaddr* addr, socklen_t* len) {
-    const auto s = g_objects.Get<GuestSocket>(id);
-    if (!s) {
-        return NetResult::Fail(Error::BadF);
-    }
-    if (s->IsP2P()) {
-        return NetResult::Fail(Error::Inval); // use P2PSocketGetPeerName
-    }
-    return FromError(getpeername(s->native, addr, len) == 0 ? Error::Ok : Host::LastError());
-}
-
 NetResult SocketSetHostOption(s32 id, int level, int name, const void* value, socklen_t len) {
     const auto s = g_objects.Get<GuestSocket>(id);
     if (!s) {
@@ -886,19 +809,6 @@ NetResult SocketSetHostOption(s32 id, int level, int name, const void* value, so
         return NetResult::Fail(Error::NoProtoOpt);
     }
     return FromError(setsockopt(s->native, level, name, static_cast<const char*>(value), len) == 0
-                         ? Error::Ok
-                         : Host::LastError());
-}
-
-NetResult SocketGetHostOption(s32 id, int level, int name, void* value, socklen_t* len) {
-    const auto s = g_objects.Get<GuestSocket>(id);
-    if (!s) {
-        return NetResult::Fail(Error::BadF);
-    }
-    if (s->IsP2P()) {
-        return NetResult::Fail(Error::NoProtoOpt);
-    }
-    return FromError(getsockopt(s->native, level, name, static_cast<char*>(value), len) == 0
                          ? Error::Ok
                          : Host::LastError());
 }
@@ -1022,59 +932,6 @@ NetResult SocketSetSendTimeout(s32 id, std::chrono::microseconds value) {
         return NetResult::Fail(Error::BadF);
     }
     s->snd_timeout_us = value.count();
-    return NetResult::Ok();
-}
-
-NetResult SocketAbort(s32 id, u32 flags) {
-    const auto s = g_objects.Get<GuestSocket>(id);
-    if (!s) {
-        return NetResult::Fail(Error::BadF);
-    }
-    bool hangup = false;
-    {
-        std::vector<std::weak_ptr<GuestEpoll>> epolls;
-        {
-            std::scoped_lock lock{s->reg_mutex};
-            epolls = s->epolls;
-        }
-        for (const auto& weak : epolls) {
-            const auto ep = weak.lock();
-            if (!ep) {
-                continue;
-            }
-            std::scoped_lock lock{ep->mutex};
-            const auto it = ep->regs.find(id);
-            if (ep->destroyed || ep->waiters.empty() || it == ep->regs.end() ||
-                it->second.generation != s->generation) {
-                continue;
-            }
-            ep->pending_hups.emplace_back(id, s->generation);
-            ep->host.Wake();
-            hangup = true;
-        }
-    }
-
-    // Abort doesn't touch queued data.
-    std::scoped_lock lock{s->wait_mutex};
-    const auto blocked = InterruptWaiters(*s);
-    bool preserved = false;
-    const bool send_again = (flags & kSocketAbortPreserveSendAgain) != 0;
-    if ((flags & kSocketAbortPreserveRecv) && !blocked[static_cast<size_t>(Side::Recv)]) {
-        s->pending_abort[static_cast<size_t>(Side::Recv)] = true;
-        preserved = true;
-    }
-    if ((flags & kSocketAbortPreserveSend) || send_again) {
-        if (!blocked[static_cast<size_t>(Side::Send)]) {
-            s->pending_abort[static_cast<size_t>(Side::Send)] = true;
-            preserved = true;
-        } else if (send_again) {
-            s->send_again = true; // resolved in SendAll
-        }
-    }
-    // Nothing to abort: ENOTBLK (PS4 behaviour).
-    if (!blocked[0] && !blocked[1] && !preserved && !hangup) {
-        return NetResult::Fail(Error::NotBlk);
-    }
     return NetResult::Ok();
 }
 
@@ -1623,22 +1480,6 @@ bool InterruptEpollWaiters(GuestEpoll& ep) {
 }
 
 } // namespace
-
-NetResult EpollAbort(s32 eid, u32 flags) {
-    const auto ep = g_objects.Get<GuestEpoll>(eid);
-    if (!ep) {
-        return NetResult::Fail(Error::BadF);
-    }
-    std::scoped_lock lock{ep->mutex};
-    if (InterruptEpollWaiters(*ep)) {
-        return NetResult::Ok();
-    }
-    if (flags & kEpollAbortPreserve) {
-        ep->pending_abort = true;
-        return NetResult::Ok();
-    }
-    return NetResult::Fail(Error::NotBlk);
-}
 
 NetResult EpollDestroy(s32 eid) {
     const auto ep = g_objects.Remove<GuestEpoll>(eid);

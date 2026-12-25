@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <condition_variable>
@@ -14,15 +15,8 @@
 
 namespace Libraries::Kernel {
 
-constexpr int ORBIS_KERNEL_EVF_ATTR_TH_FIFO = 0x01;
 constexpr int ORBIS_KERNEL_EVF_ATTR_TH_PRIO = 0x02;
-constexpr int ORBIS_KERNEL_EVF_ATTR_SINGLE = 0x10;
 constexpr int ORBIS_KERNEL_EVF_ATTR_MULTI = 0x20;
-
-constexpr int ORBIS_KERNEL_EVF_WAITMODE_AND = 0x01;
-constexpr int ORBIS_KERNEL_EVF_WAITMODE_OR = 0x02;
-constexpr int ORBIS_KERNEL_EVF_WAITMODE_CLEAR_ALL = 0x10;
-constexpr int ORBIS_KERNEL_EVF_WAITMODE_CLEAR_PAT = 0x20;
 
 class EventFlagInternal {
 public:
@@ -174,16 +168,6 @@ public:
         return ORBIS_OK;
     }
 
-    int Poll(u64 bits, WaitMode wait_mode, ClearMode clear_mode, u64* result) {
-        u32 micros = 0;
-        auto ret = Wait(bits, wait_mode, clear_mode, result, &micros);
-        if (ret == ORBIS_KERNEL_ERROR_ETIMEDOUT) {
-            // Poll returns EBUSY instead.
-            ret = ORBIS_KERNEL_ERROR_EBUSY;
-        }
-        return ret;
-    }
-
     void Set(u64 bits) {
         std::unique_lock lock{m_mutex};
 
@@ -303,32 +287,12 @@ int PS4_SYSV_ABI sceKernelDeleteEventFlag(OrbisKernelEventFlag ef) {
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceKernelOpenEventFlag() {
-    LOG_ERROR(Kernel_Event, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceKernelCloseEventFlag() {
-    LOG_ERROR(Kernel_Event, "(STUBBED) called");
-    return ORBIS_OK;
-}
-
 int PS4_SYSV_ABI sceKernelClearEventFlag(OrbisKernelEventFlag ef, u64 bitPattern) {
     LOG_DEBUG(Kernel_Event, "called");
     if (ef == nullptr) {
         return ORBIS_KERNEL_ERROR_ESRCH;
     }
     ef->Clear(bitPattern);
-    return ORBIS_OK;
-}
-
-int PS4_SYSV_ABI sceKernelCancelEventFlag(OrbisKernelEventFlag ef, u64 setPattern,
-                                          int* pNumWaitThreads) {
-    LOG_DEBUG(Kernel_Event, "called");
-    if (ef == nullptr) {
-        return ORBIS_KERNEL_ERROR_ESRCH;
-    }
-    ef->Cancel(setPattern, pNumWaitThreads);
     return ORBIS_OK;
 }
 
@@ -341,53 +305,6 @@ int PS4_SYSV_ABI sceKernelSetEventFlag(OrbisKernelEventFlag ef, u64 bitPattern) 
     return ORBIS_OK;
 }
 
-int PS4_SYSV_ABI sceKernelPollEventFlag(OrbisKernelEventFlag ef, u64 bitPattern, u32 waitMode,
-                                        u64* pResultPat) {
-    LOG_DEBUG(Kernel_Event, "called bitPattern = {:#x} waitMode = {:#x}", bitPattern, waitMode);
-
-    if (ef == nullptr) {
-        return ORBIS_KERNEL_ERROR_ESRCH;
-    }
-
-    if (bitPattern == 0) {
-        return ORBIS_KERNEL_ERROR_EINVAL;
-    }
-
-    auto wait = EventFlagInternal::WaitMode::And;
-    auto clear = EventFlagInternal::ClearMode::None;
-    switch (waitMode & 0xf) {
-    case 0x01:
-        wait = EventFlagInternal::WaitMode::And;
-        break;
-    case 0x02:
-        wait = EventFlagInternal::WaitMode::Or;
-        break;
-    default:
-        UNREACHABLE();
-    }
-
-    switch (waitMode & 0xf0) {
-    case 0x00:
-        clear = EventFlagInternal::ClearMode::None;
-        break;
-    case 0x10:
-        clear = EventFlagInternal::ClearMode::All;
-        break;
-    case 0x20:
-        clear = EventFlagInternal::ClearMode::Bits;
-        break;
-    default:
-        UNREACHABLE();
-    }
-
-    auto result = ef->Poll(bitPattern, wait, clear, pResultPat);
-
-    if (result != ORBIS_OK && result != ORBIS_KERNEL_ERROR_EBUSY) {
-        LOG_DEBUG(Kernel_Event, "returned {:#x}", result);
-    }
-
-    return result;
-}
 int PS4_SYSV_ABI sceKernelWaitEventFlag(OrbisKernelEventFlag ef, u64 bitPattern, u32 waitMode,
                                         u64* pResultPat, OrbisKernelUseconds* pTimeout) {
     LOG_DEBUG(Kernel_Event, "called bitPattern = {:#x} waitMode = {:#x}", bitPattern, waitMode);
@@ -435,13 +352,9 @@ int PS4_SYSV_ABI sceKernelWaitEventFlag(OrbisKernelEventFlag ef, u64 bitPattern,
 }
 
 void RegisterKernelEventFlag(Core::Loader::SymbolsResolver* sym) {
-    LIB_FUNCTION("PZku4ZrXJqg", "libkernel", 1, "libkernel", sceKernelCancelEventFlag);
     LIB_FUNCTION("7uhBFWRAS60", "libkernel", 1, "libkernel", sceKernelClearEventFlag);
-    LIB_FUNCTION("s9-RaxukuzQ", "libkernel", 1, "libkernel", sceKernelCloseEventFlag);
     LIB_FUNCTION("BpFoboUJoZU", "libkernel", 1, "libkernel", sceKernelCreateEventFlag);
     LIB_FUNCTION("8mql9OcQnd4", "libkernel", 1, "libkernel", sceKernelDeleteEventFlag);
-    LIB_FUNCTION("1vDaenmJtyA", "libkernel", 1, "libkernel", sceKernelOpenEventFlag);
-    LIB_FUNCTION("9lvj5DjHZiA", "libkernel", 1, "libkernel", sceKernelPollEventFlag);
     LIB_FUNCTION("IOnSvHzqu6A", "libkernel", 1, "libkernel", sceKernelSetEventFlag);
     LIB_FUNCTION("JTvBflhYazQ", "libkernel", 1, "libkernel", sceKernelWaitEventFlag);
 }

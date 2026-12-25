@@ -8,9 +8,7 @@
 #include <fmt/format.h>
 #include <imgui.h>
 
-#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/frame_stats.h"
-#include "video_core/grrport/grr/renderer.h"
 
 namespace GrrPort::FrameStats {
 
@@ -45,32 +43,20 @@ void Publish(const Values& values) {
     g_values = values;
 }
 
-Values Get() {
-    std::scoped_lock lock{g_mutex};
-    return g_values;
-}
-
-void Draw(float presented_fps) {
-    const Values values = Get();
-    std::string line = fmt::format("FPS {:.0f} ({:.1f} ms)", presented_fps,
-                                   presented_fps > 0.0f ? 1000.0f / presented_fps : 0.0f);
-    if (values.game_fps > 0.0) {
-        line += fmt::format(" | CPU FPS {:.0f}", values.game_fps);
+void Draw() {
+    Values values;
+    {
+        std::scoped_lock lock{g_mutex};
+        values = g_values;
     }
-    if (!values.drawing) {
-        line += fmt::format(" | GRRport {}, GR2fork {}", Grr::Renderer::Wanted() ? "on" : "off",
-                            EmulatedGpu::On() ? "on" : "off");
-    } else {
-        if (values.gpu_ms > 0.0) {
-            line += fmt::format(" | GPU FPS {:.0f}", 1000.0 / values.gpu_ms);
-        }
-        line += fmt::format(" | Render thread {:.2f} ms | Render thread wait {:.2f} ms | Capture "
-                            "thread {:.2f} ms",
-                            values.render_ms, values.wait_ms, values.capture_ms);
-        if (values.fork) {
-            line += " | GR2fork on";
-        }
+    std::string line = fmt::format("FPS {:.0f} ({:.1f} ms) | CPU FPS {:.0f}", values.fps,
+                                   values.fps > 0.0 ? 1000.0 / values.fps : 0.0, values.game_fps);
+    if (values.gpu_ms > 0.0) {
+        line += fmt::format(" | GPU FPS {:.0f}", 1000.0 / values.gpu_ms);
     }
+    line += fmt::format(" | Render thread {:.2f} ms | Render thread wait {:.2f} ms | Capture "
+                        "thread {:.2f} ms",
+                        values.render_ms, values.wait_ms, values.capture_ms);
     OutlinedText(line);
 }
 

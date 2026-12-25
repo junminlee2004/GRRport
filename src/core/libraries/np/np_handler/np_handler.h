@@ -83,15 +83,8 @@ public:
     // Disconnect all clients, stop worker threads, fire SignedOut for each.
     void Shutdown();
 
-    // Connect/disconnect a single user in response to a user service login/logout event.
-    void OnUserLoggedIn(s32 user_id);
-    void OnUserLoggedOut(s32 user_id);
-
     // True if this specific user is authenticated to the shadNet server.
     bool IsPsnSignedIn(s32 user_id) const;
-
-    /// True if any user is currently signed in
-    bool IsAnySignedIn() const;
 
     // GRRport: True if this user has no shadNet account entered or the server refused it, and not
     // when only the connection is missing.
@@ -100,18 +93,12 @@ public:
     // Set the Appear-Offline preference for all signed-in users (and future logins). While
     // enabled, shadNet handles the user as offline for everyone else. Call from the UI/config.
     void SetAppearOffline(bool enable);
-    bool IsAppearOffline() const {
-        return m_appear_offline.load();
-    }
 
     /// Full NP ID for this user, built once from shadnet_npid after login.
     OrbisNpId GetNpId(s32 user_id) const;
 
     /// The Online ID embedded in the NP ID (npid.handle).
     OrbisNpOnlineId GetOnlineId(s32 user_id) const;
-
-    // Avatar URL returned by the server.
-    std::string GetAvatarUrl(s32 user_id) const;
 
     // 64-bit account ID assigned by the server.
     OrbisNpAccountId GetAccountId(s32 user_id) const;
@@ -155,13 +142,6 @@ public:
     // invite is left unconsumed and simply ages out server-side).
     void DeclineSessionInvitation(s32 user_id, const std::string& invitation_id);
 
-    // Local IP address (network byte order) as seen at connect time.
-    u32 GetLocalIpAddr(s32 user_id) const;
-
-    // Reverse lookup: server account_id to local user_id.
-    // Returns -1 if no connected user owns that account_id.
-    s32 GetUserIdByAccountId(u64 account_id) const;
-
     // Reverse lookup: OrbisNpOnlineId to local user_id.
     // Scans m_np_ids for a matching handle.data string.
     // Returns -1 if no connected user has that Online ID.
@@ -172,10 +152,6 @@ public:
         s32 user_id, const std::string& online_id,
         std::function<void(s32 result, u64 account_id, const std::string& canonical_online_id)>
             on_result);
-
-    // Friend list
-    u32 GetNumFriends(s32 user_id) const;
-    std::optional<std::string> GetFriendNpid(s32 user_id, u32 index) const;
 
     // ---- Friend list / requests / blocked (shadNet) ----
     struct FriendInfo {
@@ -189,17 +165,10 @@ public:
         std::vector<std::string> blocked;
     };
 
-    // Local users that currently have an authenticated shadNet session.
-    std::vector<s32> GetConnectedUsers() const;
-
     // user's friend state for UI display.
     FriendListSnapshot GetFriendList(s32 user_id) const;
 
-    // Friend/block actions
-    s32 SendFriendRequest(s32 user_id, const std::string& npid);
     s32 RemoveFriend(s32 user_id, const std::string& npid);
-    s32 BlockUser(s32 user_id, const std::string& npid);
-    s32 UnblockUser(s32 user_id, const std::string& npid);
 
     // Trophies.
     void ReportTrophyUnlock(s32 user_id, s32 service_label, s32 trophy_id, u64 timestamp);
@@ -213,17 +182,6 @@ public:
                     const char* comment, size_t commentLen, const u8* gameInfoData,
                     size_t gameInfoSize, u64 compareDate,
                     std::shared_ptr<NpScore::ScoreRequestCtx> req);
-
-    s32 RecordGameData(s32 user_id, s32 service_label, u32 boardId, s32 pcId, s64 score,
-                       const u8* data, size_t size, std::shared_ptr<NpScore::ScoreRequestCtx> req);
-
-    s32 GetGameData(s32 user_id, s32 service_label, u32 boardId, const std::string& npId, s32 pcId,
-                    void* dataOut, u64 recvSize, u64* totalSizeOut,
-                    std::shared_ptr<NpScore::ScoreRequestCtx> req);
-
-    s32 GetGameDataByAccountId(s32 user_id, s32 service_label, u32 boardId, u64 accountId, s32 pcId,
-                               void* dataOut, u64 recvSize, u64* totalSizeOut,
-                               std::shared_ptr<NpScore::ScoreRequestCtx> req);
 
     s32 GetBoardInfo(s32 user_id, s32 service_label, u32 boardId,
                      NpScore::OrbisNpScoreBoardInfo* boardInfo,
@@ -253,14 +211,6 @@ public:
                            NpScore::OrbisNpScoreGameInfo* infoArray,
                            Libraries::Rtc::OrbisRtcTick* lastSortDate, u32* totalRecord,
                            std::shared_ptr<NpScore::ScoreRequestCtx> req);
-
-    s32 GetRankingByAccountId(s32 user_id, s32 service_label, u32 boardId,
-                              const std::vector<u64>& accountIds, const std::vector<s32>& pcIds,
-                              NpScore::OrbisNpScorePlayerRankDataA* rankArray,
-                              NpScore::OrbisNpScoreComment* commentArray,
-                              NpScore::OrbisNpScoreGameInfo* infoArray,
-                              Libraries::Rtc::OrbisRtcTick* lastSortDate, u32* totalRecord,
-                              std::shared_ptr<NpScore::ScoreRequestCtx> req);
 
     // Submit a GetFriendsRanking request to the shadNet server.
     s32 GetFriendsRanking(s32 user_id, s32 service_label, u32 boardId, bool includeSelf,
@@ -373,7 +323,6 @@ public:
                                              NpManager::OrbisNpState state)>;
 
     s32 RegisterStateCallback(StateCallback cb, void* userdata);
-    void UnregisterStateCallback(s32 handle);
 
     Matching2CacheGuard LockMatching2Cache(NpMatching2::OrbisNpMatching2ContextId ctx_id);
     void ResetMatching2Cache(NpMatching2::OrbisNpMatching2ContextId ctx_id);

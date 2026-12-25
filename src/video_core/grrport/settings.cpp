@@ -19,9 +19,6 @@ namespace {
 using json = nlohmann::json;
 
 constexpr const char* Section = "GRRport";
-// The prompt packs read the Halloween items mod pack's switch from here.
-constexpr const char* ForkSection = "GR2Fork";
-constexpr const char* HalloweenKey = "gr2HalloweenItems";
 
 std::mutex g_mutex;
 std::optional<Values> g_values;
@@ -49,53 +46,6 @@ u32 ReadU32(const json& section, const char* key, u32 fallback) {
     return it != section.end() && it->is_number_unsigned() ? it->get<u32>() : fallback;
 }
 
-constexpr std::pair<Quality, std::string_view> QualityNames[] = {
-    {Quality::Original, "original"},
-    {Quality::Medium, "medium"},
-    {Quality::Low, "low"},
-    {Quality::Off, "off"},
-};
-
-Quality ReadQuality(const json& section, const char* key, Quality fallback) {
-    const auto it = section.find(key);
-    if (it == section.end() || !it->is_string()) {
-        return fallback;
-    }
-    for (const auto& [quality, name] : QualityNames) {
-        if (it->get<std::string>() == name) {
-            return quality;
-        }
-    }
-    return fallback;
-}
-
-std::string QualityName(Quality quality) {
-    for (const auto& [value, name] : QualityNames) {
-        if (value == quality) {
-            return std::string(name);
-        }
-    }
-    return "original";
-}
-
-void ReadGraphics(const json& section, Graphics& graphics) {
-    if (const auto preset = section.find("graphics_preset");
-        preset != section.end() && preset->is_string()) {
-        graphics.preset = preset->get<std::string>();
-    }
-    graphics.shadows = ReadQuality(section, "shadow_quality", graphics.shadows);
-    graphics.fog = ReadQuality(section, "fog_quality", graphics.fog);
-    if (graphics.fog == Quality::Off) {
-        graphics.fog = Quality::Low;
-    }
-    graphics.ambient_occlusion = ReadBool(section, "ambient_occlusion", graphics.ambient_occlusion);
-    graphics.motion_blur = ReadBool(section, "motion_blur", graphics.motion_blur);
-    graphics.antialiasing = ReadBool(section, "antialiasing", graphics.antialiasing);
-    graphics.bloom = ReadBool(section, "bloom", graphics.bloom);
-    graphics.texture_streaming_mb =
-        ReadU32(section, "texture_streaming_mb", graphics.texture_streaming_mb);
-}
-
 constexpr std::pair<VSync, std::string_view> VSyncNames[] = {
     {VSync::Off, "off"},
     {VSync::DoubleBuffered, "double"},
@@ -111,7 +61,6 @@ void ReadGame(const json& section, Game& game) {
     if (const auto size = section.find("render_size"); size != section.end() && size->is_string()) {
         game.render_size = size->get<std::string>();
     }
-    game.dlc_entitlements = ReadBool(section, "dlc_entitlements", game.dlc_entitlements);
     if (const auto extras = section.find("extras");
         extras != section.end() && extras->is_object()) {
         for (const auto& [name, on] : extras->items()) {
@@ -124,25 +73,14 @@ void ReadGame(const json& section, Game& game) {
 
 Values FromJson(const json& root) {
     Values values;
-    if (const auto fork = root.find(ForkSection); fork != root.end() && fork->is_object()) {
-        values.game.halloween_items = ReadBool(*fork, HalloweenKey, values.game.halloween_items);
-    }
     const auto it = root.find(Section);
     if (it == root.end() || !it->is_object()) {
         return values;
     }
     const json& section = *it;
     ReadGame(section, values.game);
-    ReadGraphics(section, values.graphics);
-    Mouse& mouse = values.mouse;
-    mouse.foot_horizontal = ReadU32(section, "mouse_foot_horizontal", mouse.foot_horizontal);
-    mouse.foot_vertical = ReadU32(section, "mouse_foot_vertical", mouse.foot_vertical);
-    mouse.shift_horizontal = ReadU32(section, "mouse_shift_horizontal", mouse.shift_horizontal);
-    mouse.shift_vertical = ReadU32(section, "mouse_shift_vertical", mouse.shift_vertical);
-    if (const auto prompts = section.find("prompts");
-        prompts != section.end() && prompts->is_string()) {
-        mouse.prompts = prompts->get<std::string>();
-    }
+    values.texture_streaming_mb =
+        ReadU32(section, "texture_streaming_mb", values.texture_streaming_mb);
     Display& display = values.display;
     display.fullscreen = ReadBool(section, "fullscreen", display.fullscreen);
     display.exclusive = ReadBool(section, "exclusive_fullscreen", display.exclusive);
@@ -189,21 +127,8 @@ json ToJson(const Values& values) {
         {"frame_rate", game.frame_rate},
         {"aspect", game.aspect},
         {"render_size", game.render_size},
-        {"dlc_entitlements", game.dlc_entitlements},
         {"extras", std::move(extras)},
-        {"mouse_foot_horizontal", values.mouse.foot_horizontal},
-        {"mouse_foot_vertical", values.mouse.foot_vertical},
-        {"mouse_shift_horizontal", values.mouse.shift_horizontal},
-        {"mouse_shift_vertical", values.mouse.shift_vertical},
-        {"prompts", values.mouse.prompts},
-        {"graphics_preset", values.graphics.preset},
-        {"shadow_quality", QualityName(values.graphics.shadows)},
-        {"fog_quality", QualityName(values.graphics.fog)},
-        {"ambient_occlusion", values.graphics.ambient_occlusion},
-        {"motion_blur", values.graphics.motion_blur},
-        {"antialiasing", values.graphics.antialiasing},
-        {"bloom", values.graphics.bloom},
-        {"texture_streaming_mb", values.graphics.texture_streaming_mb},
+        {"texture_streaming_mb", values.texture_streaming_mb},
     };
 }
 
@@ -218,10 +143,6 @@ bool Write(const Values& values) {
     g_values = values;
     json root = ReadConfig();
     root[Section] = ToJson(values);
-    if (!root.contains(ForkSection) || !root[ForkSection].is_object()) {
-        root[ForkSection] = json::object();
-    }
-    root[ForkSection][HalloweenKey] = values.game.halloween_items;
     std::ofstream out{ConfigPath(), std::ios::trunc};
     out << root.dump(4);
     if (!out.good()) {
@@ -233,35 +154,6 @@ bool Write(const Values& values) {
 }
 
 } // namespace
-
-Graphics FromPreset(const Preset& preset) {
-    return Graphics{
-        .preset = std::string(preset.key),
-        .shadows = preset.shadows,
-        .fog = preset.fog,
-        .ambient_occlusion = preset.ambient_occlusion,
-        .motion_blur = preset.motion_blur,
-        .antialiasing = preset.antialiasing,
-        .bloom = preset.bloom,
-    };
-}
-
-std::string_view MatchPreset(const Game& game, const Graphics& graphics) {
-    for (const Preset& preset : Presets) {
-        const Graphics passes = FromPreset(preset);
-        const bool same_passes = passes.shadows == graphics.shadows && passes.fog == graphics.fog &&
-                                 passes.ambient_occlusion == graphics.ambient_occlusion &&
-                                 passes.motion_blur == graphics.motion_blur &&
-                                 passes.antialiasing == graphics.antialiasing &&
-                                 passes.bloom == graphics.bloom;
-        const bool same_size = preset.aspect.empty() || (preset.aspect == game.aspect &&
-                                                         preset.render_size == game.render_size);
-        if (same_passes && same_size) {
-            return preset.key;
-        }
-    }
-    return "custom";
-}
 
 Values Get() {
     std::scoped_lock lock{g_mutex};

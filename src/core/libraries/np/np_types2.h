@@ -10,10 +10,6 @@
 
 namespace Libraries::Np::NpMatching2 {
 
-// Constants for matching functions and structures
-constexpr u32 ORBIS_NP_MATCHING2_SESSION_PASSWORD_SIZE = 8;
-constexpr u32 ORBIS_NP_MATCHING2_GROUP_LABEL_SIZE = 8;
-
 // Default initialization values
 enum OrbisNpMatching2InitDefault : u64 {
     ORBIS_NP_MATCHING2_THREAD_STACK_SIZE_DEFAULT = 32768,
@@ -38,7 +34,6 @@ using OrbisNpMatching2RoomPasswordSlotMask = u64;
 using OrbisNpMatching2ServerId = u16;
 using OrbisNpMatching2SessionType = u8;
 using OrbisNpMatching2SignalingFlag = u8;
-using OrbisNpMatching2SignalingRequestId = u32;
 using OrbisNpMatching2TeamId = u8;
 using OrbisNpMatching2WorldId = u32;
 
@@ -147,16 +142,6 @@ enum OrbisNpMatching2AttrId : OrbisNpMatching2AttributeId {
     ORBIS_NP_MATCHING2_ROOM_BIN_ATTR_INTERNAL_1_ID = 0x0057,
     ORBIS_NP_MATCHING2_ROOM_BIN_ATTR_INTERNAL_2_ID = 0x0058,
     ORBIS_NP_MATCHING2_ROOMMEMBER_BIN_ATTR_INTERNAL_1_ID = 0x0059,
-};
-
-// Flag-type room attribute
-enum OrbisNpMatching2RoomFlagAttr : OrbisNpMatching2Flags {
-    ORBIS_NP_MATCHING2_ROOM_FLAG_ATTR_OWNER_AUTO_GRANT = 0x80000000,
-    ORBIS_NP_MATCHING2_ROOM_FLAG_ATTR_CLOSED = 0x40000000,
-    ORBIS_NP_MATCHING2_ROOM_FLAG_ATTR_FULL = 0x20000000,
-    ORBIS_NP_MATCHING2_ROOM_FLAG_ATTR_HIDDEN = 0x10000000,
-    ORBIS_NP_MATCHING2_ROOM_FLAG_ATTR_NAT_TYPE_RESTRICTION = 0x04000000,
-    ORBIS_NP_MATCHING2_ROOM_FLAG_ATTR_PROHIBITIVE_MODE = 0x02000000,
 };
 
 // Flag-type room member attribute
@@ -676,10 +661,6 @@ struct OrbisNpMatching2JoinRoomRequest {
     OrbisNpMatching2Flags flags;
     Libraries::Np::OrbisNpOnlineId* blockedUser;
     u64 blockedUsers;
-
-    int Validate() {
-        return 0;
-    }
 };
 static_assert(sizeof(OrbisNpMatching2JoinRoomRequest) == 0x58);
 
@@ -696,10 +677,6 @@ struct OrbisNpMatching2JoinRoomRequestA {
     OrbisNpMatching2Flags flags;
     Libraries::Np::OrbisNpAccountId* blockedUser;
     u64 blockedUsers;
-
-    int Validate() {
-        return 0;
-    }
 };
 static_assert(sizeof(OrbisNpMatching2JoinRoomRequestA) == 0x58);
 
@@ -770,11 +747,6 @@ struct OrbisNpMatching2GetRoomDataExternalListResponse {
 struct OrbisNpMatching2GetRoomDataExternalListResponseA {
     OrbisNpMatching2RoomDataExternalA* roomDataExternal;
     u64 roomDataExternalNum;
-};
-
-// GetRoomMemberDataExternalList request
-struct OrbisNpMatching2GetRoomMemberDataExternalListRequest {
-    OrbisNpMatching2RoomId roomId;
 };
 
 // GetRoomMemberDataExternalList response
@@ -1013,16 +985,6 @@ union OrbisNpMatching2SignalingConnectionInfoA {
 };
 static_assert(sizeof(OrbisNpMatching2SignalingConnectionInfoA) == 0x10);
 
-// SignalingGetPingInfo request
-struct OrbisNpMatching2SignalingGetPingInfoRequest {
-    OrbisNpMatching2RoomId roomId;
-    u8 pad[16];
-
-    int Validate() {
-        return 0;
-    }
-};
-
 // SignalingGetPingInfo response
 struct OrbisNpMatching2SignalingGetPingInfoResponse {
     OrbisNpMatching2ServerId serverId;
@@ -1034,21 +996,12 @@ struct OrbisNpMatching2SignalingGetPingInfoResponse {
 };
 static_assert(sizeof(OrbisNpMatching2SignalingGetPingInfoResponse) == 0x28);
 
-// Signaling parameter
-struct OrbisNpMatching2SignalingParam {
-    int type;
-    int flag;
-    OrbisNpMatching2RoomMemberId mainMember;
-    u8 pad[4];
-};
-
 } // namespace Libraries::Np::NpMatching2
 
 namespace Libraries::Np::NpSignaling {
 
 using OrbisNpSignalingContextId = s32;
 using OrbisNpSignalingConnectionId = s32;
-using OrbisNpSignalingRequestId = u32;
 
 // Signaling handler callback function
 using OrbisNpSignalingHandler = PS4_SYSV_ABI void (*)(u32 ctxId, u32 connId, s32 event,
@@ -1057,8 +1010,6 @@ using OrbisNpSignalingHandler = PS4_SYSV_ABI void (*)(u32 ctxId, u32 connId, s32
 // Signaling event
 constexpr s32 ORBIS_NP_SIGNALING_EVENT_DEAD = 0;
 constexpr s32 ORBIS_NP_SIGNALING_EVENT_ESTABLISHED = 1;
-constexpr s32 ORBIS_NP_SIGNALING_EVENT_NETINFO_ERROR = 2;
-constexpr s32 ORBIS_NP_SIGNALING_EVENT_NETINFO_RESULT = 3;
 constexpr s32 ORBIS_NP_SIGNALING_EVENT_PEER_ACTIVATED = 10;
 constexpr s32 ORBIS_NP_SIGNALING_EVENT_PEER_DEACTIVATED = 11;
 constexpr s32 ORBIS_NP_SIGNALING_EVENT_MUTUAL_ACTIVATED = 12;
@@ -1067,18 +1018,6 @@ constexpr s32 ORBIS_NP_SIGNALING_EVENT_MUTUAL_ACTIVATED = 12;
 constexpr s32 ORBIS_NP_SIGNALING_CONN_STATUS_INACTIVE = 0;
 constexpr s32 ORBIS_NP_SIGNALING_CONN_STATUS_PENDING = 1;
 constexpr s32 ORBIS_NP_SIGNALING_CONN_STATUS_ACTIVE = 2;
-
-// Type of connection information to acquire
-constexpr s32 ORBIS_NP_SIGNALING_CONN_INFO_RTT = 1;
-constexpr s32 ORBIS_NP_SIGNALING_CONN_INFO_BANDWIDTH = 2;
-constexpr s32 ORBIS_NP_SIGNALING_CONN_INFO_PEER_NP_ID = 3;
-constexpr s32 ORBIS_NP_SIGNALING_CONN_INFO_PEER_ADDR = 4;
-constexpr s32 ORBIS_NP_SIGNALING_CONN_INFO_MAPPED_ADDR = 5;
-constexpr s32 ORBIS_NP_SIGNALING_CONN_INFO_PACKET_LOSS = 6;
-constexpr s32 ORBIS_NP_SIGNALING_CONN_INFO_PEER_ADDRESS_A = 7;
-
-// Context option
-constexpr s32 ORBIS_NP_SIGNALING_CONTEXT_OPTION_FLAG = 1;
 
 // Network information
 struct OrbisNpSignalingNetInfo {

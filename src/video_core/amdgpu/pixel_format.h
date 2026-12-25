@@ -5,9 +5,6 @@
 #pragma once
 
 #include <array>
-#include <string_view>
-#include <fmt/format.h>
-#include "common/assert.h"
 #include "common/types.h"
 
 namespace AmdGpu {
@@ -67,7 +64,6 @@ enum class DataFormat : u32 {
     Format32_As_8_8 = 62,
     Format32_As_32_32_32_32 = 63,
 };
-constexpr u32 NUM_DATA_FMTS = static_cast<u32>(DataFormat::Format32_As_32_32_32_32) + 1;
 
 enum class NumberFormat : u32 {
     Unorm = 0,
@@ -84,13 +80,6 @@ enum class NumberFormat : u32 {
     Ubint = 12,
     Ubscaled = 13,
 };
-constexpr u32 NUM_NUMBER_FMTS = static_cast<u32>(NumberFormat::Ubscaled) + 1;
-
-enum class NumberClass : u8 {
-    Float = 0,
-    Sint = 1,
-    Uint = 2,
-};
 
 enum class CompSwizzle : u8 {
     Zero = 0,
@@ -101,104 +90,11 @@ enum class CompSwizzle : u8 {
     Alpha = 7,
 };
 
-enum class NumberConversion : u32 {
-    None = 0,
-    UintToUscaled = 1,
-    SintToSscaled = 2,
-    UnormToUbnorm = 3,
-    Sint8ToSnormNz = 4,
-    Sint16ToSnormNz = 5,
-    Uint32ToUnorm = 6,
-    SrgbToNorm = 7,
-};
-
-union CompMapping {
-    struct {
-        CompSwizzle r;
-        CompSwizzle g;
-        CompSwizzle b;
-        CompSwizzle a;
-    };
-    std::array<CompSwizzle, 4> array;
-
-    bool operator==(const CompMapping& other) const {
-        return array == other.array;
-    }
-
-    template <typename T>
-    [[nodiscard]] std::array<T, 4> Apply(const std::array<T, 4>& data) const {
-        return {
-            ApplySingle(data, r),
-            ApplySingle(data, g),
-            ApplySingle(data, b),
-            ApplySingle(data, a),
-        };
-    }
-
-    [[nodiscard]] u32 ApplyMask(u32 mask) const {
-        u32 swizzled_mask{};
-        for (u32 i = 0; i < 4; ++i) {
-            swizzled_mask |= ((mask >> i) & 1) << Map(i);
-        }
-        return swizzled_mask;
-    }
-
-    [[nodiscard]] CompMapping Inverse() const {
-        CompMapping result{};
-        InverseSingle(result.r, CompSwizzle::Red);
-        InverseSingle(result.g, CompSwizzle::Green);
-        InverseSingle(result.b, CompSwizzle::Blue);
-        InverseSingle(result.a, CompSwizzle::Alpha);
-        return result;
-    }
-
-    [[nodiscard]] u32 Map(u32 comp) const {
-        const u32 swizzled_comp = u32(array[comp]);
-        constexpr u32 min_comp = u32(AmdGpu::CompSwizzle::Red);
-        return swizzled_comp >= min_comp ? swizzled_comp - min_comp : comp;
-    }
-
-private:
-    template <typename T>
-    T ApplySingle(const std::array<T, 4>& data, const CompSwizzle swizzle) const {
-        switch (swizzle) {
-        case CompSwizzle::Zero:
-            return T(0);
-        case CompSwizzle::One:
-            return T(1);
-        case CompSwizzle::Red:
-            return data[0];
-        case CompSwizzle::Green:
-            return data[1];
-        case CompSwizzle::Blue:
-            return data[2];
-        case CompSwizzle::Alpha:
-            return data[3];
-        default:
-            UNREACHABLE();
-        }
-    }
-
-    void InverseSingle(CompSwizzle& dst, const CompSwizzle target) const {
-        if (r == target) {
-            dst = CompSwizzle::Red;
-        } else if (g == target) {
-            dst = CompSwizzle::Green;
-        } else if (b == target) {
-            dst = CompSwizzle::Blue;
-        } else if (a == target) {
-            dst = CompSwizzle::Alpha;
-        } else {
-            dst = CompSwizzle::Zero;
-        }
-    }
-};
-
-static constexpr CompMapping IdentityMapping = {
-    .r = CompSwizzle::Red,
-    .g = CompSwizzle::Green,
-    .b = CompSwizzle::Blue,
-    .a = CompSwizzle::Alpha,
+struct CompMapping {
+    CompSwizzle r;
+    CompSwizzle g;
+    CompSwizzle b;
+    CompSwizzle a;
 };
 
 constexpr DataFormat RemapDataFormat(const DataFormat format) {
@@ -214,8 +110,7 @@ constexpr DataFormat RemapDataFormat(const DataFormat format) {
     }
 }
 
-constexpr NumberFormat RemapNumberFormatCases(const NumberFormat format,
-                                              const DataFormat data_format) {
+constexpr NumberFormat RemapNumberFormat(const NumberFormat format, const DataFormat data_format) {
     switch (format) {
     case NumberFormat::Unorm: {
         switch (data_format) {
@@ -319,211 +214,17 @@ constexpr CompMapping RemapSwizzle(const DataFormat format, const CompMapping sw
     }
 }
 
-// Sentinel for combinations the case body declares unreachable; the table
-// accessor turns it back into the crash so the diagnostic is preserved.
-inline constexpr u8 kInvalidNumberConversion = 0xFF;
-
-constexpr NumberConversion MapNumberConversionCases(const NumberFormat num_fmt,
-                                                    const DataFormat data_fmt) {
-    switch (num_fmt) {
-    case NumberFormat::Unorm: {
-        switch (data_fmt) {
-        case DataFormat::Format32:
-        case DataFormat::Format32_32:
-        case DataFormat::Format32_32_32:
-        case DataFormat::Format32_32_32_32:
-            return NumberConversion::Uint32ToUnorm;
-        default:
-            return NumberConversion::None;
-        }
-    }
-    case NumberFormat::Srgb:
-        switch (data_fmt) {
-        case DataFormat::FormatBc4:
-        case DataFormat::FormatBc5:
-            // BC4/BC5 have no sRGB variant; no conversion needed (treated as Unorm).
-            return NumberConversion::None;
-        case DataFormat::FormatBc6:
-            return NumberConversion::SrgbToNorm;
-        default:
-            return NumberConversion::None;
-        }
-    case NumberFormat::Uscaled:
-        return NumberConversion::UintToUscaled;
-    case NumberFormat::Sscaled:
-        return NumberConversion::SintToSscaled;
-    case NumberFormat::Ubnorm:
-        return NumberConversion::UnormToUbnorm;
-    case NumberFormat::SnormNz: {
-        switch (data_fmt) {
-        case DataFormat::Format8:
-        case DataFormat::Format8_8:
-        case DataFormat::Format8_8_8_8:
-            return NumberConversion::Sint8ToSnormNz;
-        case DataFormat::Format16:
-        case DataFormat::Format16_16:
-        case DataFormat::Format16_16_16_16:
-            return NumberConversion::Sint16ToSnormNz;
-        default:
-            return static_cast<NumberConversion>(kInvalidNumberConversion);
-        }
-    }
-    default:
-        return NumberConversion::None;
-    }
-}
-
-// The two mappings above run per color target and per sharp at draw rate, and
-// the compiler lowers the nested switches to mispredicting jump tables. The
-// lookup tables are built at compile time by evaluating the case bodies, so
-// the mapping stays defined in one place.
-namespace tables {
-template <auto MapFn>
-consteval std::array<std::array<u8, 64>, 16> BuildFormatLut() {
-    std::array<std::array<u8, 64>, 16> lut{};
-    for (u32 nf = 0; nf < lut.size(); ++nf) {
-        for (u32 df = 0; df < lut[nf].size(); ++df) {
-            lut[nf][df] =
-                static_cast<u8>(MapFn(static_cast<NumberFormat>(nf), static_cast<DataFormat>(df)));
-        }
-    }
-    return lut;
-}
-inline constexpr auto kRemapNumberFormatLut = BuildFormatLut<RemapNumberFormatCases>();
-inline constexpr auto kMapNumberConversionLut = BuildFormatLut<MapNumberConversionCases>();
-} // namespace tables
-
-constexpr NumberFormat RemapNumberFormat(const NumberFormat format, const DataFormat data_format) {
-    return static_cast<NumberFormat>(
-        tables::kRemapNumberFormatLut[static_cast<u32>(format) & 15]
-                                     [static_cast<u32>(data_format) & 63]);
-}
-
-constexpr NumberConversion MapNumberConversion(const NumberFormat num_fmt,
-                                               const DataFormat data_fmt) {
-    const u8 conv = tables::kMapNumberConversionLut[static_cast<u32>(num_fmt) & 15]
-                                                   [static_cast<u32>(data_fmt) & 63];
-    if (conv == kInvalidNumberConversion) {
-        UNREACHABLE_MSG("num_fmt = {}, data_fmt = {}", u32(num_fmt), u32(data_fmt));
-    }
-    return static_cast<NumberConversion>(conv);
-}
-
-constexpr NumberClass GetNumberClass(const NumberFormat nfmt) {
-    switch (nfmt) {
-    case NumberFormat::Sint:
-        return NumberClass::Sint;
-    case NumberFormat::Uint:
-        return NumberClass::Uint;
-    default:
-        return NumberClass::Float;
-    }
-}
-
-constexpr bool IsRgb(CompSwizzle swizzle) {
-    return swizzle == CompSwizzle::Red || swizzle == CompSwizzle::Green ||
-           swizzle == CompSwizzle::Blue;
-}
-
-constexpr bool IsInteger(const NumberFormat nfmt) {
-    return nfmt == NumberFormat::Sint || nfmt == NumberFormat::Uint;
-}
-
 constexpr bool IsBlockCoded(DataFormat format) {
     return format >= DataFormat::FormatBc1 && format <= DataFormat::FormatBc7;
 }
 
-constexpr bool IsFmask(DataFormat format) {
-    return format >= DataFormat::FormatFmask8_S2_F1 && format <= DataFormat::FormatFmask64_S16_F8;
-}
-
-std::string_view NameOf(DataFormat fmt);
-std::string_view NameOf(NumberFormat fmt);
-
 constexpr u32 NUM_ENTRIES = 42;
 
-// In the header so compile-time tables can be built from it; 0 marks a format
-// code the hardware does not define.
-inline constexpr std::array<s32, NUM_ENTRIES> NUM_COMPONENTS = {
-    0, //  0 FormatInvalid
-    1, //  1 Format8
-    1, //  2 Format16
-    2, //  3 Format8_8
-    1, //  4 Format32
-    2, //  5 Format16_16
-    3, //  6 Format10_11_11
-    3, //  7 Format11_11_10
-    4, //  8 Format10_10_10_2
-    4, //  9 Format2_10_10_10
-    4, // 10 Format8_8_8_8
-    2, // 11 Format32_32
-    4, // 12 Format16_16_16_16
-    3, // 13 Format32_32_32
-    4, // 14 Format32_32_32_32
-    0, // 15
-    3, // 16 Format5_6_5
-    4, // 17 Format1_5_5_5
-    4, // 18 Format5_5_5_1
-    4, // 19 Format4_4_4_4
-    2, // 20 Format8_24
-    2, // 21 Format24_8
-    2, // 22 FormatX24_8_32
-    0, // 23
-    0, // 24
-    0, // 25
-    0, // 26
-    0, // 27
-    0, // 28
-    0, // 29
-    0, // 30
-    0, // 31
-    3, // 32 FormatGB_GR
-    3, // 33 FormatBG_RG
-    4, // 34 Format5_9_9_9
-    4, // 35 FormatBc1
-    4, // 36 FormatBc2
-    4, // 37 FormatBc3
-    1, // 38 FormatBc4
-    2, // 39 FormatBc5
-    3, // 40 FormatBc6
-    4, // 41 FormatBc7
-};
 extern const std::array<s32, NUM_ENTRIES> BITS_PER_BLOCK;
-extern const std::array<s32, NUM_ENTRIES> BITS_PER_ELEMENT;
-
-constexpr u32 NumComponents(DataFormat format) noexcept {
-    const u32 index = static_cast<u32>(format);
-    return NUM_COMPONENTS[index];
-}
 
 constexpr u32 NumBitsPerBlock(DataFormat format) noexcept {
     const u32 index = static_cast<u32>(format);
     return BITS_PER_BLOCK[index];
 }
 
-constexpr u32 NumBitsPerElement(DataFormat format) noexcept {
-    const u32 index = static_cast<u32>(format);
-    return BITS_PER_ELEMENT[index];
-}
-
 } // namespace AmdGpu
-
-template <>
-struct fmt::formatter<AmdGpu::DataFormat> {
-    constexpr auto parse(format_parse_context& ctx) {
-        return ctx.begin();
-    }
-    auto format(AmdGpu::DataFormat fmt, format_context& ctx) const {
-        return fmt::format_to(ctx.out(), "{}", AmdGpu::NameOf(fmt));
-    }
-};
-
-template <>
-struct fmt::formatter<AmdGpu::NumberFormat> {
-    constexpr auto parse(format_parse_context& ctx) {
-        return ctx.begin();
-    }
-    auto format(AmdGpu::NumberFormat fmt, format_context& ctx) const {
-        return fmt::format_to(ctx.out(), "{}", AmdGpu::NameOf(fmt));
-    }
-};

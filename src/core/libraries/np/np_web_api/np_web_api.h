@@ -50,17 +50,6 @@ struct OrbisNpWebApiExtdPushEventExtdData {
     u64 dataLen;
 };
 
-struct OrbisNpWebApiHttpHeader {
-    char* pName;
-    char* pValue;
-};
-
-struct OrbisNpWebApiMultipartPartParameter {
-    OrbisNpWebApiHttpHeader* pHeaders;
-    u64 headerNum;
-    u64 contentLength;
-};
-
 enum OrbisNpWebApiHttpMethod : s32 {
     ORBIS_NP_WEBAPI_HTTP_METHOD_GET,
     ORBIS_NP_WEBAPI_HTTP_METHOD_POST,
@@ -80,29 +69,6 @@ struct OrbisNpWebApiResponseInformationOption {
     char* pErrorObject;
     u64 errorObjectSize;
     u64 responseDataSize;
-};
-
-struct OrbisNpWebApiMemoryPoolStats {
-    u64 poolSize;
-    u64 maxInuseSize;
-    u64 currentInuseSize;
-    s32 reserved;
-};
-
-struct OrbisNpWebApiConnectionStats {
-    u32 max;
-    u32 used;
-    u32 unused;
-    u32 keepAlive;
-    u64 reserved;
-};
-
-struct OrbisNpWebApiIntInitializeArgs {
-    u32 libHttpCtxId;
-    u8 reserved[4];
-    u64 poolSize;
-    const char* name;
-    u64 structSize;
 };
 
 struct OrbisNpWebApiIntCreateRequestExtraArgs {
@@ -151,15 +117,11 @@ void EnqueuePushEvent(const PushEventInput& ev);
 
 s32 PS4_SYSV_ABI sceNpWebApiInitialize(s32 libHttpCtxId, u64 poolSize);
 s32 PS4_SYSV_ABI sceNpWebApiTerminate(s32 libCtxId);
-s32 PS4_SYSV_ABI sceNpWebApiCreateContextA(s32 libCtxId,
-                                           Libraries::UserService::OrbisUserServiceUserId userId);
 s32 PS4_SYSV_ABI sceNpWebApiDeleteContext(s32 titleUserCtxId);
 s32 PS4_SYSV_ABI sceNpWebApiCreateRequest(s32 titleUserCtxId, const char* pApiGroup,
                                           const char* pPath, OrbisNpWebApiHttpMethod method,
                                           const OrbisNpWebApiContentParameter* pContentParameter,
                                           s64* pRequestId);
-s32 PS4_SYSV_ABI sceNpWebApiSendRequest2(s64 requestId, const void* pData, u64 dataSize,
-                                         OrbisNpWebApiResponseInformationOption* pRespInfoOption);
 s32 PS4_SYSV_ABI sceNpWebApiDeleteRequest(s64 requestId);
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);

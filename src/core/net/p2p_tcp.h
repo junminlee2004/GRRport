@@ -132,19 +132,6 @@ public:
         return fin_received_;
     }
     size_t SendSpace() const;
-    size_t BytesToRead() const {
-        return recv_buf_.size();
-    }
-    u16 LocalPort() const {
-        return local_port_;
-    }
-    u16 RemotePort() const {
-        return remote_port_;
-    }
-
-    u32 Retransmissions() const {
-        return retransmissions_;
-    }
 
 private:
     bool Synchronized() const;

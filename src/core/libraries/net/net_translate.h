@@ -15,7 +15,6 @@ namespace Host = Core::Net::Host;
 namespace P2P = Core::Net::P2P;
 
 std::optional<int> ToHostFamily(int orbis_family);
-int ToOrbisFamily(int host_family);
 
 struct HostSocketKind {
     int family;
@@ -26,7 +25,6 @@ struct HostSocketKind {
 
 std::optional<HostSocketKind> ToHostSocketKind(int family, int type, int protocol,
                                                int* orbis_errno);
-int ToOrbisSocketType(int host_type, bool p2p);
 int ToHostSockaddr(const OrbisNetSockaddr* addr, u32 addrlen, sockaddr_storage* out,
                    socklen_t* out_len);
 void ToOrbisSockaddr(const sockaddr* addr, socklen_t len, OrbisNetSockaddr* out, u32* addrlen);
@@ -64,8 +62,7 @@ struct HostOption {
 std::optional<HostOption> ToHostOption(int level, int name);
 bool IsReservedPort(u16 port);
 bool IsReservedP2PVport(u16 vport);
-s32 DefaultSendBuffer(int host_type);    // TCP 32768, UDP and RAW 9216
-s32 DefaultReceiveBuffer(int host_type); // TCP 65536, UDP and RAW 40960
+s32 DefaultSendBuffer(int host_type); // TCP 32768, UDP and RAW 9216
 u32 ToHostEpollEvents(u32 orbis_events);
 u32 ToOrbisEpollEvents(u32 host_events);
 int ToOrbisErrno(Host::Error error);

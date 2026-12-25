@@ -24,7 +24,6 @@ enum ButtonSwipeDirection {
     BUTTON_SWIPE_RIGHT = 3,
 };
 
-bool ToggleMouseModeTo(MouseMode m);
 void SetMouseMode(MouseMode m);
 MouseMode GetMouseMode();
 void SetMouseToJoystick(int joystick);

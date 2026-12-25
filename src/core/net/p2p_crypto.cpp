@@ -46,17 +46,6 @@ std::array<u8, SignatureSize> Sign(std::span<const u8> body, const P2PKey& key) 
     return signature;
 }
 
-std::array<u8, 4> DeriveCommunicationId(std::span<const u8, 16> value) {
-    std::array<u8, EVP_MAX_MD_SIZE> digest{};
-    unsigned int digest_size = 0;
-    const u8 empty = 0;
-    HMAC(EVP_sha1(), value.data(), static_cast<int>(value.size()), &empty, 0, digest.data(),
-         &digest_size);
-    std::array<u8, 4> id{};
-    std::copy_n(digest.begin(), id.size(), id.begin());
-    return id;
-}
-
 bool ProtectPayload(std::span<const u8> data, bool encrypt, bool sign, const P2PKey& key,
                     std::vector<u8>& output) {
     std::vector<u8> body(data.begin(), data.end());

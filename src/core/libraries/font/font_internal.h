@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
@@ -50,8 +51,6 @@ struct FontHandleOpaqueNative;
 namespace Libraries::Font::Internal {
 
 struct FontLibOpaque;
-struct OrbisFontRenderer_;
-struct FontSetCache;
 struct BuiltinSystemFontSelection;
 
 template <typename T>
@@ -106,11 +105,6 @@ struct is_change_tracked<ChangeTracked<T>> : std::true_type {
     using value_type = T;
 };
 
-template <typename T>
-ChangeTracked<T> trackChange(T before, T after) {
-    return ChangeTracked<T>{before, after};
-}
-
 inline std::string TrimName(std::string_view name) {
     const auto start = name.find_first_not_of(" \t\n\r");
     if (start == std::string_view::npos) {
@@ -148,7 +142,6 @@ template <typename T>
 ParamRecord MakeParamRecord(std::string name, T&& value) {
     using Clean = std::remove_cvref_t<T>;
     if constexpr (is_change_tracked<Clean>::value) {
-        using ValueType = typename Clean::value_type;
         return ParamRecord{std::move(name), DescribeValue(value.before),
                            DescribeValue(value.after)};
     } else {
@@ -187,14 +180,6 @@ std::string formatParamsImpl(const char* arg_names, Args&&... args) {
     };
     (append_record(std::forward<Args>(args)), ...);
     return FormatParamRecords(records);
-}
-
-inline void log_info(std::string_view message) {
-    LOG_INFO(Lib_Font, "{}", message);
-}
-
-inline void log_debug(std::string_view message) {
-    LOG_DEBUG(Lib_Font, "{}", message);
 }
 
 inline s32 RoundFixedMul16x16ToS32(long fixed_16_16, s32 value) {
@@ -361,30 +346,6 @@ struct FaceMetrics {
     int typo_lineGap = 0;
     bool has_typo = false;
     bool use_typo = false;
-};
-
-struct GeneratedGlyph {
-    OrbisFontGlyphOpaque glyph{};
-    OrbisFontGlyphMetrics metrics{};
-    OrbisFontGlyphMetricsHorizontal metrics_horizontal{};
-    OrbisFontGlyphMetricsHorizontalX metrics_horizontal_x{};
-    OrbisFontGlyphMetricsHorizontalAdvance metrics_horizontal_adv{};
-    float origin_x = 0.0f;
-    float origin_y = 0.0f;
-    float scale_x_used = 0.0f;
-    float scale_y_used = 0.0f;
-    int bbox_x0 = 0;
-    int bbox_y0 = 0;
-    int bbox_w = 0;
-    int bbox_h = 0;
-    u32 codepoint = 0;
-    Libraries::Font::OrbisFontHandle owner_handle{};
-    OrbisFontGlyphOutline outline{};
-    std::vector<OrbisFontGlyphOutlinePoint> outline_points;
-    std::vector<u8> outline_tags;
-    std::vector<u16> outline_contours;
-    bool metrics_initialized = false;
-    bool outline_initialized = false;
 };
 
 struct SysDriver {
@@ -640,13 +601,6 @@ struct SystemFontDefinition {
     const char* default_file;
 };
 
-struct FontSetCache {
-    bool loaded = false;
-    bool available = false;
-    std::vector<unsigned char> bytes;
-    std::filesystem::path path;
-};
-
 struct BuiltinSystemFontSelection {
     std::filesystem::path primary_path;
     std::string preferred_latin_name_lower;
@@ -813,19 +767,7 @@ static_assert(sizeof(RendererFtOpaque) == 0x168, "RendererFtOpaque size");
 static_assert(offsetof(RendererFtOpaque, ft_backend) == 0x120,
               "RendererFtOpaque ft_backend offset");
 
-struct OrbisFontRenderer_ {};
-
-struct StyleFrameScaleState {
-    float scale_w;
-    float scale_h;
-    u32 dpi_x;
-    u32 dpi_y;
-    bool scale_overridden;
-    bool dpi_overridden;
-};
-
 extern const float kPointsPerInch;
-extern const float kScaleEpsilon;
 
 extern const u16 kStyleFrameMagic;
 extern const u8 kStyleFrameFlagScale;
@@ -835,18 +777,12 @@ extern const u8 kStyleFrameFlagSlant;
 extern Core::FileSys::MntPoints* g_mnt;
 extern std::unordered_map<Libraries::Font::OrbisFontHandle, FontState> g_font_state;
 extern std::unordered_map<Libraries::Font::OrbisFontLib, LibraryState> g_library_state;
-extern std::unordered_map<Libraries::Font::OrbisFontRenderSurface*,
-                          const Libraries::Font::OrbisFontStyleFrame*>
-    g_style_for_surface;
-extern std::mutex g_generated_glyph_mutex;
-extern std::unordered_set<Libraries::Font::OrbisFontGlyph> g_generated_glyphs;
 
 extern void* g_allocator_vtbl_stub[4];
 extern std::uint8_t g_sys_driver_stub;
 extern std::uint8_t g_fontset_registry_stub;
 extern std::uint8_t g_sysfonts_ctx_stub;
 extern std::uint8_t g_external_fonts_ctx_stub;
-extern u32 g_device_cache_stub;
 
 FontState& GetState(Libraries::Font::OrbisFontHandle h);
 FontState* TryGetState(Libraries::Font::OrbisFontHandle h);
@@ -858,10 +794,8 @@ void ReleaseLibraryLock(FontLibOpaque* lib, u32 prev_lock_word);
 FT_Face CreateFreeTypeFaceFromBytes(const unsigned char* data, std::size_t size, u32 subfont_index);
 void DestroyFreeTypeFace(FT_Face& face);
 void LogFontOpenError(s32 rc);
-void LogExternalFormatSupport(u32 formats_mask);
 std::optional<std::filesystem::path> ResolveKnownSysFontAlias(
     const std::filesystem::path& sysfonts_dir, std::string_view ps4_filename);
-void LogFontOpenParams(const Libraries::Font::OrbisFontOpenParams* params);
 std::filesystem::path ResolveGuestPath(const char* guest_path);
 bool LoadGuestFileBytes(const std::filesystem::path& host_path,
                         std::vector<unsigned char>& out_bytes);
@@ -870,38 +804,10 @@ FaceMetrics LoadFaceMetrics(FT_Face face);
 void PopulateStateMetrics(FontState& st, const FaceMetrics& m);
 float ComputeSysfontScaleFactor(FT_Face face, int units_per_em);
 s32 ComputeSysfontShiftValue(FT_Face face);
-float ComputeScaleExtForState(const FontState& st, FT_Face face, float pixel_h);
-float ComputeScaleForPixelHeight(const FontState& st, float pixel_h);
-float SafeDpiToFloat(u32 dpi);
-float PointsToPixels(float pt, u32 dpi);
-float PixelsToPoints(float px, u32 dpi);
 u16 ClampToU16(float value);
-StyleFrameScaleState ResolveStyleFrameScale(const Libraries::Font::OrbisFontStyleFrame* style,
-                                            const FontState& st);
-void InitializeStyleFrame(Libraries::Font::OrbisFontStyleFrame& frame);
-bool EnsureStyleFrameInitialized(Libraries::Font::OrbisFontStyleFrame* frame);
 bool ValidateStyleFramePtr(const Libraries::Font::OrbisFontStyleFrame* frame);
-void UpdateCachedLayout(FontState& st);
-std::uint64_t MakeGlyphKey(u32 code, int pixel_h);
-void LogStrideOnce(const Libraries::Font::OrbisFontRenderSurface* surf);
 void ClearRenderOutputs(Libraries::Font::OrbisFontGlyphMetrics* metrics,
                         Libraries::Font::OrbisFontRenderOutput* result);
-bool ResolveFaceAndScale(FontState& st, Libraries::Font::OrbisFontHandle handle, float pixel_h,
-                         FT_Face& face_out, float& scale_y_out);
-bool ResolveFace(FontState& st, Libraries::Font::OrbisFontHandle handle, FT_Face& face_out);
-s32 RenderCodepointToSurface(FontState& st, Libraries::Font::OrbisFontHandle handle, FT_Face face,
-                             float pixel_w, float pixel_h,
-                             Libraries::Font::OrbisFontRenderSurface* surf, u32 code, float x,
-                             float y, Libraries::Font::OrbisFontGlyphMetrics* metrics,
-                             Libraries::Font::OrbisFontRenderOutput* result, s32 shift_x_units,
-                             s32 shift_y_units);
-s32 RenderCodepointToSurfaceWithScale(FontState& st, Libraries::Font::OrbisFontHandle handle,
-                                      FT_Face face, float scale_x, float scale_y,
-                                      Libraries::Font::OrbisFontRenderSurface* surf, u32 code,
-                                      float x, float y, Libraries::Font::OrbisFontGlyphMetrics* m,
-                                      Libraries::Font::OrbisFontRenderOutput* result);
-const GlyphEntry* GetGlyphEntry(FontState& st, Libraries::Font::OrbisFontHandle handle, u32 code,
-                                FT_Face& face_out, float& scale_out);
 const SystemFontDefinition* FindSystemFontDefinition(u32 font_set_type);
 BuiltinSystemFontSelection BuildBuiltinSystemFontSelection(u32 font_set_type);
 bool IsBuiltinFontPath(const std::filesystem::path& path);
@@ -909,11 +815,8 @@ std::shared_ptr<std::vector<unsigned char>> LoadBuiltinFontBytesShared(
     const std::filesystem::path& path, u32* out_subfont_index);
 std::filesystem::path GetSysFontBaseDir();
 std::filesystem::path ResolveSystemFontPath(u32 font_set_type);
-const struct FontSetCache* EnsureFontSetCache(u32 font_set_type);
-bool HasSfntTables(const std::vector<unsigned char>& bytes);
 bool LoadFontFileWithSubfont(const std::filesystem::path& path,
                              std::vector<unsigned char>& out_bytes, u32& out_subfont_index);
-bool LoadFontFile(const std::filesystem::path& path, std::vector<unsigned char>& out_bytes);
 bool AddSystemFallbackFace(FontState& st, const std::filesystem::path& path, u32 subfont_index);
 void AddBuiltinFallbackFaces(FontState& st, u32 font_set_type, u32 subfont_index,
                              std::string* preferred_latin_name_lower);
@@ -921,12 +824,6 @@ void NotifyBuiltinFontFallbackOnce();
 bool AttachSystemFont(FontState& st, Libraries::Font::OrbisFontHandle handle);
 std::string ReportSystemFaceRequest(FontState& st, Libraries::Font::OrbisFontHandle handle,
                                     bool& attached_out);
-void TrackGeneratedGlyph(Libraries::Font::OrbisFontGlyph glyph);
-bool ForgetGeneratedGlyph(Libraries::Font::OrbisFontGlyph glyph);
-GeneratedGlyph* TryGetGeneratedGlyph(Libraries::Font::OrbisFontGlyph glyph);
-void PopulateGlyphMetricVariants(GeneratedGlyph& gg);
-void BuildBoundingOutline(GeneratedGlyph& gg);
-bool BuildTrueOutline(GeneratedGlyph& gg);
 void LogCachedStyleOnce(Libraries::Font::OrbisFontHandle handle,
                         const Libraries::Font::FontHandleOpaqueNative& font);
 void LogRenderResultSample(Libraries::Font::OrbisFontHandle handle, u32 code,

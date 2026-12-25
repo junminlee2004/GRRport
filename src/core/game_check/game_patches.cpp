@@ -101,8 +101,7 @@ std::vector<Extra> Extras() {
     }
     for (const pugi::xml_node patch : doc.child("Patch").children("Metadata")) {
         const std::string_view name = patch.attribute("Name").value();
-        if (IsFrameRatePatch(name) || IsResolutionPatch(patch.attribute("Category").value()) ||
-            name == DlcPatch || name == LooseFilesPatch) {
+        if (IsFrameRatePatch(name) || IsResolutionPatch(patch.attribute("Category").value())) {
             continue;
         }
         extras.push_back({std::string(name), patch.attribute("isEnabled").as_bool()});
@@ -111,9 +110,6 @@ std::vector<Extra> Extras() {
 }
 
 bool IsEnabled(std::string_view name, std::string_view category, bool listed_on) {
-    if (name == LooseFilesPatch) {
-        return GameCheck::LooseFiles();
-    }
     const Settings::Game game = Settings::Get().game;
     if (IsFrameRatePatch(name)) {
         return name == FrameRatePatch(game.frame_rate);
@@ -121,9 +117,6 @@ bool IsEnabled(std::string_view name, std::string_view category, bool listed_on)
     if (IsResolutionPatch(category)) {
         const Aspect& aspect = ChosenAspect(game.aspect);
         return category == aspect.category && IsChosenSize(name, aspect, game.render_size);
-    }
-    if (name == DlcPatch) {
-        return game.dlc_entitlements;
     }
     const auto extra = game.extras.find(std::string(name));
     return extra != game.extras.end() ? extra->second : listed_on;
@@ -142,14 +135,6 @@ void ApplySettings() {
     EmulatorSettings.SetShadNetServer(std::string(ShadNetServer), true);
     EmulatorSettings.SetShadNetWebApiServer(std::string(ShadNetWebApiServer), true);
     EmulatorSettings.SetP2PPort(P2pPort, true);
-}
-
-float AspectRatio() {
-    return ChosenAspect(Settings::Get().game.aspect).ratio;
-}
-
-bool HalloweenItems() {
-    return Settings::Get().game.halloween_items;
 }
 
 } // namespace GrrPort::GamePatches

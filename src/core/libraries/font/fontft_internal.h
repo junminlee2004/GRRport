@@ -197,28 +197,6 @@ struct alignas(16) HorizontalLayoutBlocks {
             .i8_adj_u13_bits = i8_adj_u13_bits(),
         };
     }
-
-    void set_line_advance(float v) {
-        metrics.line_advance = v;
-    }
-
-    void set_baseline(float v) {
-        metrics.baseline = v;
-    }
-
-    void set_x_bounds(float lo, float hi) {
-        metrics.x_bound_lo = lo;
-        metrics.x_bound_hi = hi;
-    }
-
-    void set_effect_height(float v) {
-        effects.effect_height = v;
-    }
-
-    void set_i8_adj_u13_lanes(float lane0, float lane1) {
-        aux.packed_i8_adj_u13_lane0 = lane0;
-        effects.packed_i8_adj_u13_lane1 = lane1;
-    }
 };
 static_assert(sizeof(HorizontalLayoutBlocks) == 0x30, "HorizontalLayoutBlocks size");
 static_assert(alignof(HorizontalLayoutBlocks) == 16, "HorizontalLayoutBlocks alignment");
@@ -283,34 +261,6 @@ struct alignas(16) VerticalLayoutBlocks {
             .decoration_span = decoration_span(),
         };
     }
-
-    void set_column_advance(float v) {
-        metrics.column_advance = v;
-    }
-
-    void set_baseline_offset_x(float v) {
-        metrics.baseline_offset_x = v;
-    }
-
-    void set_unknown_metrics_0x08(float v) {
-        metrics.unknown_0x08 = v;
-    }
-
-    void set_unknown_metrics_0x0C(float v) {
-        metrics.unknown_0x0C = v;
-    }
-
-    void set_decoration_span(float v) {
-        decoration.decoration_span = v;
-    }
-
-    void set_unknown_decoration_0x08(float v) {
-        decoration.unknown_0x08 = v;
-    }
-
-    void set_unknown_decoration_0x0C(float v) {
-        decoration.unknown_0x0C = v;
-    }
 };
 static_assert(sizeof(VerticalLayoutBlocks) == 0x20, "VerticalLayoutBlocks size");
 static_assert(alignof(VerticalLayoutBlocks) == 16, "VerticalLayoutBlocks alignment");
@@ -318,98 +268,6 @@ static_assert(offsetof(VerticalLayoutBlocks, metrics) == 0x00,
               "VerticalLayoutBlocks metrics offset");
 static_assert(offsetof(VerticalLayoutBlocks, decoration) == 0x10,
               "VerticalLayoutBlocks decoration offset");
-
-struct HorizontalLayoutBlocksIo {
-    u8 (*words)[16] = nullptr;
-
-    struct F32Field {
-        u8* base = nullptr;
-        std::size_t offset = 0;
-
-        float value() const {
-            float v = 0.0f;
-            std::memcpy(&v, base + offset, sizeof(v));
-            return v;
-        }
-
-        F32Field& operator=(float v) {
-            std::memcpy(base + offset, &v, sizeof(v));
-            return *this;
-        }
-
-        operator float() const {
-            return value();
-        }
-    };
-
-    struct Fields {
-        F32Field line_advance;
-        F32Field baseline;
-        F32Field x_bound_0;
-        F32Field x_bound_1;
-        F32Field effect_height;
-        F32Field u13_i8_lane0;
-        F32Field u13_i8_lane1;
-    };
-
-    Fields fields() const {
-        return {
-            .line_advance = {words ? words[0] : nullptr, 0x00},
-            .baseline = {words ? words[0] : nullptr, 0x04},
-            .x_bound_0 = {words ? words[0] : nullptr, 0x08},
-            .x_bound_1 = {words ? words[0] : nullptr, 0x0C},
-            .effect_height = {words ? words[1] : nullptr, 0x08},
-            .u13_i8_lane0 = {words ? words[2] : nullptr, 0x00},
-            .u13_i8_lane1 = {words ? words[1] : nullptr, 0x0C},
-        };
-    }
-};
-
-struct VerticalLayoutBlocksIo {
-    u8 (*words)[16] = nullptr;
-
-    struct F32Field {
-        u8* base = nullptr;
-        std::size_t offset = 0;
-
-        float value() const {
-            float v = 0.0f;
-            std::memcpy(&v, base + offset, sizeof(v));
-            return v;
-        }
-
-        F32Field& operator=(float v) {
-            std::memcpy(base + offset, &v, sizeof(v));
-            return *this;
-        }
-
-        operator float() const {
-            return value();
-        }
-    };
-
-    struct Fields {
-        F32Field column_advance;
-        F32Field baseline_offset_x;
-        F32Field decoration_span;
-        F32Field unknown_metrics_0x08;
-        F32Field unknown_metrics_0x0C;
-        F32Field unknown_decoration_0x08;
-        F32Field unknown_decoration_0x0C;
-    };
-
-    Fields fields() const {
-        return {
-            .column_advance = {words ? words[0] : nullptr, 0x00},
-            .baseline_offset_x = {words ? words[0] : nullptr, 0x04},
-            .decoration_span = {words ? words[1] : nullptr, 0x04},
-            .unknown_metrics_0x08 = {words ? words[0] : nullptr, 0x08},
-            .unknown_metrics_0x0C = {words ? words[0] : nullptr, 0x0C},
-            .unknown_decoration_0x08 = {words ? words[1] : nullptr, 0x08},
-            .unknown_decoration_0x0C = {words ? words[1] : nullptr, 0x0C},
-        };
-    }
-};
 
 struct alignas(16) VerticalLayoutAltBlocks {
     struct MetricsWord {
@@ -475,11 +333,6 @@ static_assert(offsetof(SysFontRangeRecord, shift_x) == 0x08, "SysFontRangeRecord
 static_assert(offsetof(SysFontRangeRecord, scale_mul) == 0x0C,
               "SysFontRangeRecord scale_mul offset");
 
-struct F32x2 {
-    float lo = 0.0f;
-    float hi = 0.0f;
-};
-
 float FixedMulUnitsToF26Dot6(long fixed_16_16, u16 units_per_em);
 s32 Cvttss2siCompat(float v);
 s32 RoundMul16x16ToS32(s64 value, s64 fixed_16_16);
@@ -497,56 +350,6 @@ static_assert(sizeof(RenderSurfaceSystemUse) ==
                   sizeof(((Libraries::Font::OrbisFontRenderSurface*)nullptr)->reserved_q),
               "RenderSurfaceSystemUse layout must match OrbisFontRenderSurface::reserved_q");
 
-s32 ComputeHorizontalLayoutBlocks(Libraries::Font::OrbisFontHandle fontHandle,
-                                  const void* style_state_block, u8 (*out_words)[16]);
-s32 ComputeVerticalLayoutBlocks(Libraries::Font::OrbisFontHandle fontHandle,
-                                const void* style_state_block, u8 (*out_words)[16]);
-
-inline u8 (*LayoutWordsBytes(void* bytes))[16] {
-    return reinterpret_cast<u8(*)[16]>(bytes);
-}
-inline const u8 (*LayoutWordsBytes(const void* bytes))[16] {
-    return reinterpret_cast<const u8(*)[16]>(bytes);
-}
-
-inline s32 ComputeHorizontalLayoutBlocksWords(Libraries::Font::OrbisFontHandle fontHandle,
-                                              const void* style_state_block,
-                                              LayoutWord* out_words) {
-    return ComputeHorizontalLayoutBlocks(fontHandle, style_state_block,
-                                         reinterpret_cast<u8(*)[16]>(out_words));
-}
-
-inline s32 ComputeHorizontalLayoutBlocksTyped(Libraries::Font::OrbisFontHandle fontHandle,
-                                              const void* style_state_block,
-                                              HorizontalLayoutBlocks* out_blocks) {
-    return ComputeHorizontalLayoutBlocks(fontHandle, style_state_block,
-                                         reinterpret_cast<u8(*)[16]>(out_blocks->words()));
-}
-
-inline s32 ComputeVerticalLayoutBlocksWords(Libraries::Font::OrbisFontHandle fontHandle,
-                                            const void* style_state_block, LayoutWord* out_words) {
-    return ComputeVerticalLayoutBlocks(fontHandle, style_state_block,
-                                       reinterpret_cast<u8(*)[16]>(out_words));
-}
-
-inline s32 ComputeVerticalLayoutBlocksTyped(Libraries::Font::OrbisFontHandle fontHandle,
-                                            const void* style_state_block,
-                                            VerticalLayoutBlocks* out_blocks) {
-    return ComputeVerticalLayoutBlocks(fontHandle, style_state_block,
-                                       reinterpret_cast<u8(*)[16]>(out_blocks->words()));
-}
-
-inline s32 ComputeHorizontalLayoutBlocksToBytes(Libraries::Font::OrbisFontHandle fontHandle,
-                                                const void* style_state_block, void* out_bytes) {
-    return ComputeHorizontalLayoutBlocks(fontHandle, style_state_block,
-                                         LayoutWordsBytes(out_bytes));
-}
-
-inline s32 ComputeVerticalLayoutBlocksToBytes(Libraries::Font::OrbisFontHandle fontHandle,
-                                              const void* style_state_block, void* out_bytes) {
-    return ComputeVerticalLayoutBlocks(fontHandle, style_state_block, LayoutWordsBytes(out_bytes));
-}
-
 struct SysFontDesc {
     float scale_factor;
     s32 shift_value;
@@ -563,8 +366,6 @@ void ReleaseCachedStyleLock(Libraries::Font::FontHandleOpaqueNative* font, u32 p
 std::uint8_t* AcquireFontCtxEntry(std::uint8_t* ctx, u32 idx, u32 mode_low, void** out_obj,
                                   u32* out_lock_word);
 
-void ReleaseFontObjectsForHandle(Libraries::Font::OrbisFontHandle fontHandle, int entryCount);
-
 s32 GetCharGlyphMetrics(Libraries::Font::OrbisFontHandle fontHandle, u32 code,
                         Libraries::Font::OrbisFontGlyphMetrics* metrics, bool use_cached_style);
 
@@ -577,31 +378,9 @@ s32 RenderCharGlyphImageCore(Libraries::Font::OrbisFontHandle fontHandle, u32 co
                              Libraries::Font::OrbisFontGlyphMetrics* metrics,
                              Libraries::Font::OrbisFontRenderOutput* result);
 
-s32 RenderGlyphImageCore(Libraries::Font::OrbisFontGlyph fontGlyph,
-                         Libraries::Font::OrbisFontStyleFrame* fontStyleFrame,
-                         Libraries::Font::OrbisFontRenderer fontRenderer,
-                         Libraries::Font::OrbisFontRenderSurface* surface, float x, float y,
-                         int mode, Libraries::Font::OrbisFontGlyphMetrics* metrics,
-                         Libraries::Font::OrbisFontRenderOutput* result);
-
 s32 StyleStateSetScalePixel(void* style_state_block, float w, float h);
 
-s32 StyleStateSetScalePoint(void* style_state_block, float w, float h);
-
 s32 StyleStateGetScalePixel(const void* style_state_block, float* w, float* h);
-
-s32 StyleStateGetScalePoint(const void* style_state_block, float* w, float* h);
-
-s32 StyleStateSetDpi(u32* dpi_pair, u32 h_dpi, u32 v_dpi);
-
-s32 StyleStateSetSlantRatio(void* style_state_block, float slantRatio);
-
-s32 StyleStateGetSlantRatio(const void* style_state_block, float* slantRatio);
-
-s32 StyleStateSetWeightScale(void* style_state_block, float weightXScale, float weightYScale);
-
-s32 StyleStateGetWeightScale(const void* style_state_block, float* weightXScale,
-                             float* weightYScale, u32* mode);
 
 } // namespace Libraries::Font::Internal
 

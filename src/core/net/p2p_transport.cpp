@@ -165,11 +165,6 @@ Transport::~Transport() {
     Host::CloseSocket(socket_); // thread is stopped by now
 }
 
-void Transport::SetOutgoingLossForTesting(double probability) {
-    std::scoped_lock lock{mutex_};
-    loss_for_testing_ = probability;
-}
-
 std::shared_ptr<DatagramSocket> Transport::CreateDatagram() {
     return std::shared_ptr<DatagramSocket>(new DatagramSocket(shared_from_this()));
 }

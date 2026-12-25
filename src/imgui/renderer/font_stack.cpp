@@ -4,7 +4,6 @@
 
 #include "font_stack.h"
 
-#include "core/libraries/ime/ime_kb_layout.h"
 #include "font_data.h"
 
 namespace {
@@ -101,8 +100,6 @@ const ImWchar* GetPrimaryTextRanges(ImFontAtlas* atlas) {
         rb.AddRanges(atlas->GetGlyphRangesVietnamese());
         rb.AddRanges(kLatinExtendedRanges);
         rb.AddRanges(kSymbolsRanges);
-        // The keyboard labels the IME draws, so the primary font supplies them.
-        Libraries::Ime::AddImeKeyboardGlyphsToFontRanges(rb);
         rb.BuildRanges(&ranges);
     }
     return ranges.Data;

@@ -26,7 +26,6 @@ int SignalingRecvFrom(void* buf, u32 len, u32* from_addr, u16* from_port);
 int ControlSendTo(const void* data, u32 len, u32 dest_addr, u16 dest_port);
 int ControlRecvFrom(void* buf, u32 len, u32* from_addr, u16* from_port);
 bool TransportIsReady();
-u16 ConfiguredPort();
 u32 AdvertisedAddr();
 bool EnsureTransport();
 

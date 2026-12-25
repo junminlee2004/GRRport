@@ -176,8 +176,6 @@ bool areContextHandlesBusy(OrbisNpWebApiContext* context);                // FUN
 void lockContext(OrbisNpWebApiContext* context);                          // FUN_010072e0
 void unlockContext(OrbisNpWebApiContext* context);                        // FUN_010072f0
 void markContextAsTerminated(OrbisNpWebApiContext* context);              // FUN_01008bf0
-void checkContextTimeout(OrbisNpWebApiContext* context);                  // FUN_01008ad0
-void checkTimeout();                                                      // FUN_01003700
 s32 deleteContext(s32 libCtxId);                                          // FUN_01006c70
 s32 terminateContext(s32 libCtxId);                                       // FUN_010014b0
 
@@ -190,14 +188,10 @@ OrbisNpWebApiUserContext* findUserContext(OrbisNpWebApiContext* context,
 s32 createUserContextWithOnlineId(s32 libCtxId, OrbisNpOnlineId* onlineId); // FUN_010016a0
 s32 createUserContext(s32 libCtxId,
                       Libraries::UserService::OrbisUserServiceUserId userId); // FUN_010015c0
-s32 registerNotificationCallback(s32 titleUserCtxId, OrbisNpWebApiNotificationCallback cbFunc,
-                                 void* pUserArg);                       // FUN_01003770
-s32 unregisterNotificationCallback(s32 titleUserCtxId);                 // FUN_01003800
-bool isUserContextBusy(OrbisNpWebApiUserContext* userContext);          // FUN_0100ea40
-bool areUserContextRequestsBusy(OrbisNpWebApiUserContext* userContext); // FUN_0100d1f0
-void releaseUserContext(OrbisNpWebApiUserContext* userContext);         // FUN_0100caa0
-void checkUserContextTimeout(OrbisNpWebApiUserContext* userContext);    // FUN_0100ea90
-s32 deleteUserContext(s32 userCtxId);                                   // FUN_01001710
+bool isUserContextBusy(OrbisNpWebApiUserContext* userContext);                // FUN_0100ea40
+bool areUserContextRequestsBusy(OrbisNpWebApiUserContext* userContext);       // FUN_0100d1f0
+void releaseUserContext(OrbisNpWebApiUserContext* userContext);               // FUN_0100caa0
+s32 deleteUserContext(s32 userCtxId);                                         // FUN_01001710
 
 // Request functions
 s32 createRequest(s32 titleUserCtxId, const char* pApiGroup, const char* pPath,
@@ -210,26 +204,17 @@ OrbisNpWebApiRequest* findRequest(OrbisNpWebApiUserContext* userContext,
 OrbisNpWebApiRequest* findRequestAndMarkBusy(OrbisNpWebApiUserContext* userContext,
                                              s64 requestId); // FUN_0100d330
 bool isRequestBusy(OrbisNpWebApiRequest* request);           // FUN_0100c1b0
-s32 setRequestTimeout(s64 requestId, u32 timeout);           // FUN_01003610
 void startRequestTimer(OrbisNpWebApiRequest* request);       // FUN_0100c0d0
-void checkRequestTimeout(OrbisNpWebApiRequest* request);     // FUN_0100c130
 s32 sendRequest(s64 requestId, s32 partIndex, const void* data, u64 dataSize, s8 flag,
                 OrbisNpWebApiResponseInformationOption* pResponseInformationOption); // FUN_01001c50
-s32 setMultipartContentType(s64 requestId, const char* pTypeName, const char* pBoundary);
-s32 addMultipartPart(s64 requestId, const OrbisNpWebApiMultipartPartParameter* pParam, s32* pIndex);
 s32 abortRequestInternal(OrbisNpWebApiContext* context, OrbisNpWebApiUserContext* userContext,
                          OrbisNpWebApiRequest* request); // FUN_01001b70
 s32 abortRequest(s64 requestId);                         // FUN_01002c70
 void releaseRequest(OrbisNpWebApiRequest* request);      // FUN_01009fb0
 s32 deleteRequest(s64 requestId);                        // FUN_010019a0
 
-// Request/response header helpers
-s32 addHttpRequestHeaderInternal(s64 requestId, const char* pFieldName, const char* pValue);
 s32 getHttpResponseHeaderValueInternal(s64 requestId, const char* pFieldName, char* pValue,
                                        u64 valueSize, u64* pValueLength);
-// Returns the WebApi error code captured from the most recent error response body
-// read on this thread (sceNpWebApiGetErrorCode). 0 if none.
-s32 getLastWebApiError();
 
 // Game-thread pump: drains queued push events (EnqueuePushEvent) and dispatches them
 // to matching registered callbacks. Registered into the NpManager callback pump in
@@ -237,11 +222,8 @@ s32 getLastWebApiError();
 void DrainPushEvents();
 
 // Handle functions
-s32 createHandleInternal(OrbisNpWebApiContext* context); // FUN_01007730
-s32 createHandle(s32 libCtxId);                          // FUN_01002ee0
-s32 setHandleTimeoutInternal(OrbisNpWebApiContext* context, s32 handleId,
-                             u32 timeout);                                      // FUN_01007ed0
-s32 setHandleTimeout(s32 libCtxId, s32 handleId, u32 timeout);                  // FUN_010036b0
+s32 createHandleInternal(OrbisNpWebApiContext* context);                        // FUN_01007730
+s32 createHandle(s32 libCtxId);                                                 // FUN_01002ee0
 void startHandleTimer(OrbisNpWebApiContext* context, s32 handleId);             // FUN_01007fd0
 void releaseHandle(OrbisNpWebApiContext* context, OrbisNpWebApiHandle* handle); // FUN_01007ea0
 s32 getHandle(OrbisNpWebApiContext* context, s32 handleId,
@@ -294,34 +276,6 @@ s32 registerServicePushEventCallback(s32 titleUserCtxId, s32 filterId,
                                      OrbisNpWebApiInternalServicePushEventCallbackA intCbFuncA,
                                      void* pUserArg);                       // FUN_01003030
 s32 unregisterServicePushEventCallback(s32 titleUserCtxId, s32 callbackId); // FUN_010030f0
-
-// Extended push event filter functions
-s32 createExtendedPushEventFilterInternal(
-    OrbisNpWebApiContext* context, s32 handleId, const char* pNpServiceName,
-    OrbisNpServiceLabel npServiceLabel,
-    const OrbisNpWebApiExtdPushEventFilterParameter* pFilterParam, u64 filterParamNum,
-    bool internal); // FUN_01008680
-s32 createExtendedPushEventFilter(s32 libCtxId, s32 handleId, const char* pNpServiceName,
-                                  OrbisNpServiceLabel npServiceLabel,
-                                  const OrbisNpWebApiExtdPushEventFilterParameter* pFilterParam,
-                                  u64 filterParamNum, bool internal); // FUN_01003180
-s32 deleteExtendedPushEventFilterInternal(OrbisNpWebApiContext* context,
-                                          s32 filterId);       // FUN_01008880
-s32 deleteExtendedPushEventFilter(s32 libCtxId, s32 filterId); // FUN_01003200
-
-// Extended push event callback functions
-s32 registerExtdPushEventCallbackInternal(OrbisNpWebApiUserContext* userContext, s32 filterId,
-                                          OrbisNpWebApiExtdPushEventCallback cbFunc,
-                                          OrbisNpWebApiExtdPushEventCallbackA cbFuncA,
-                                          void* pUserArg); // FUN_0100df60
-s32 registerExtdPushEventCallback(s32 userCtxId, s32 filterId,
-                                  OrbisNpWebApiExtdPushEventCallback cbFunc,
-                                  OrbisNpWebApiExtdPushEventCallbackA cbFuncA,
-                                  void* pUserArg); // FUN_01003250
-s32 registerExtdPushEventCallbackA(s32 userCtxId, s32 filterId,
-                                   OrbisNpWebApiExtdPushEventCallbackA cbFunc,
-                                   void* pUserArg);                      // FUN_01003240
-s32 unregisterExtdPushEventCallback(s32 titleUserCtxId, s32 callbackId); // FUN_01003300
 
 s32 PS4_SYSV_ABI getHttpStatusCodeInternal(s64 requestId, s32* out_status_code);
 s32 PS4_SYSV_ABI getHttpRequestIdFromRequest(OrbisNpWebApiRequest* request);

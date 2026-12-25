@@ -33,10 +33,8 @@ static s32 g_user_context_count = 0;
 static s32 g_handle_count = 0;
 static s32 g_push_event_filter_count = 0;
 static s32 g_service_push_event_filter_count = 0;
-static s32 g_extended_push_event_filter_count = 0;
 static s32 g_registered_callback_count = 0;
 static s64 g_request_count = 0;
-static u64 g_last_timeout_check = 0;
 static s32 g_sdk_ver = 0;
 
 s32 initializeLibrary() {
@@ -108,7 +106,6 @@ bool isContextBusy(OrbisNpWebApiContext* context) {
 
 bool areContextHandlesBusy(OrbisNpWebApiContext* context) {
     std::scoped_lock lk{context->contextLock};
-    bool is_busy = false;
     for (auto& handle : context->handles) {
         if (handle.second->userCount > 0) {
             return true;
@@ -128,37 +125,6 @@ void unlockContext(OrbisNpWebApiContext* context) {
 void markContextAsTerminated(OrbisNpWebApiContext* context) {
     std::scoped_lock lk{context->contextLock};
     context->terminated = true;
-}
-
-void checkContextTimeout(OrbisNpWebApiContext* context) {
-    u64 time = Kernel::sceKernelGetProcessTime();
-    std::scoped_lock lk{context->contextLock};
-
-    for (auto& user_context : context->userContexts) {
-        checkUserContextTimeout(user_context.second);
-    }
-
-    for (auto& value : context->timerHandles) {
-        auto& timer_handle = value.second;
-        if (!timer_handle->timedOut && timer_handle->handleTimeout != 0 &&
-            timer_handle->handleEndTime < time) {
-            timer_handle->timedOut = true;
-            abortHandle(context->libCtxId, timer_handle->handleId);
-        }
-    }
-}
-
-void checkTimeout() {
-    u64 time = Kernel::sceKernelGetProcessTime();
-    if (time < g_last_timeout_check + 1000) {
-        return;
-    }
-    g_last_timeout_check = time;
-    std::scoped_lock lk{g_global_mutex};
-
-    for (auto& context : g_contexts) {
-        checkContextTimeout(context.second);
-    }
 }
 
 s32 deleteContext(s32 libCtxId) {
@@ -303,49 +269,6 @@ s32 createUserContext(s32 libCtxId, Libraries::UserService::OrbisUserServiceUser
     return user_ctx_id;
 }
 
-s32 registerNotificationCallback(s32 titleUserCtxId, OrbisNpWebApiNotificationCallback cbFunc,
-                                 void* pUserArg) {
-    OrbisNpWebApiContext* context = findAndValidateContext(titleUserCtxId >> 0x10);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, titleUserCtxId);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-
-    lockContext(context);
-    user_context->notificationCallbackFunction = cbFunc;
-    user_context->pNotificationCallbackUserArgs = pUserArg;
-    unlockContext(context);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return ORBIS_OK;
-}
-
-s32 unregisterNotificationCallback(s32 titleUserCtxId) {
-    OrbisNpWebApiContext* context = findAndValidateContext(titleUserCtxId >> 0x10);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, titleUserCtxId);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-
-    lockContext(context);
-    user_context->notificationCallbackFunction = nullptr;
-    user_context->pNotificationCallbackUserArgs = nullptr;
-    unlockContext(context);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return ORBIS_OK;
-}
-
 bool isUserContextBusy(OrbisNpWebApiUserContext* userContext) {
     std::scoped_lock lk{userContext->parentContext->contextLock};
     return userContext->userCount > 1;
@@ -353,7 +276,6 @@ bool isUserContextBusy(OrbisNpWebApiUserContext* userContext) {
 
 bool areUserContextRequestsBusy(OrbisNpWebApiUserContext* userContext) {
     std::scoped_lock lk{userContext->parentContext->contextLock};
-    bool is_busy = false;
     for (auto& request : userContext->requests) {
         request.second->userCount++;
         bool req_busy = isRequestBusy(request.second);
@@ -368,13 +290,6 @@ bool areUserContextRequestsBusy(OrbisNpWebApiUserContext* userContext) {
 void releaseUserContext(OrbisNpWebApiUserContext* userContext) {
     std::scoped_lock lk{userContext->parentContext->contextLock};
     userContext->userCount--;
-}
-
-void checkUserContextTimeout(OrbisNpWebApiUserContext* userContext) {
-    std::scoped_lock lk{userContext->parentContext->contextLock};
-    for (auto& request : userContext->requests) {
-        checkRequestTimeout(request.second);
-    }
 }
 
 s32 deleteUserContext(s32 titleUserCtxId) {
@@ -539,133 +454,10 @@ bool isRequestBusy(OrbisNpWebApiRequest* request) {
     return request->userCount > 1;
 }
 
-s32 setRequestTimeout(s64 requestId, u32 timeout) {
-    OrbisNpWebApiContext* context = findAndValidateContext(requestId >> 0x30);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, requestId >> 0x20);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-
-    OrbisNpWebApiRequest* request = findRequestAndMarkBusy(user_context, requestId);
-    if (request == nullptr) {
-        releaseUserContext(user_context);
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_REQUEST_NOT_FOUND;
-    }
-
-    request->requestTimeout = timeout;
-
-    releaseRequest(request);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return ORBIS_OK;
-}
-
 void startRequestTimer(OrbisNpWebApiRequest* request) {
     if (request->requestTimeout != 0 && request->requestEndTime == 0) {
         request->requestEndTime = Kernel::sceKernelGetProcessTime() + request->requestTimeout;
     }
-}
-
-void checkRequestTimeout(OrbisNpWebApiRequest* request) {
-    u64 time = Kernel::sceKernelGetProcessTime();
-    if (!request->timedOut && request->requestEndTime != 0 && request->requestEndTime < time) {
-        request->timedOut = true;
-        abortRequest(request->requestId);
-    }
-}
-
-s32 setMultipartContentType(s64 requestId, const char* pTypeName, const char* pBoundary) {
-    OrbisNpWebApiContext* context = findAndValidateContext(requestId >> 0x30);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, requestId >> 0x20);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-    OrbisNpWebApiRequest* request = findRequest(user_context, requestId);
-    if (request == nullptr) {
-        releaseUserContext(user_context);
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_REQUEST_NOT_FOUND;
-    }
-    request->multipartContentType = (pTypeName != nullptr) ? pTypeName : "";
-    request->multipartBoundary = (pBoundary != nullptr) ? pBoundary : "";
-    releaseRequest(request);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return ORBIS_OK;
-}
-
-s32 addMultipartPart(s64 requestId, const OrbisNpWebApiMultipartPartParameter* pParam,
-                     s32* pIndex) {
-    if (pParam == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_INVALID_ARGUMENT;
-    }
-    OrbisNpWebApiContext* context = findAndValidateContext(requestId >> 0x30);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, requestId >> 0x20);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-    OrbisNpWebApiRequest* request = findRequest(user_context, requestId);
-    if (request == nullptr) {
-        releaseUserContext(user_context);
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_REQUEST_NOT_FOUND;
-    }
-
-    // The library supplies Content-Length itself (from contentLength), so skip an app-provided one.
-    const auto isContentLength = [](const char* name) {
-        const char* t = "content-length";
-        for (; *name != '\0' && *t != '\0'; ++name, ++t) {
-            char c = *name;
-            if (c >= 'A' && c <= 'Z') {
-                c = static_cast<char>(c - 'A' + 'a');
-            }
-            if (c != *t) {
-                return false;
-            }
-        }
-        return *name == '\0' && *t == '\0';
-    };
-
-    OrbisNpWebApiRequest::MultipartPart part;
-    part.contentLength = pParam->contentLength;
-    std::string headers;
-    for (u64 i = 0; i < pParam->headerNum; ++i) {
-        const OrbisNpWebApiHttpHeader& h = pParam->pHeaders[i];
-        if (h.pName == nullptr || h.pValue == nullptr || isContentLength(h.pName)) {
-            continue;
-        }
-        headers += h.pName;
-        headers += ": ";
-        headers += h.pValue;
-        headers += "\r\n";
-    }
-    headers += "Content-Length: ";
-    headers += std::to_string(pParam->contentLength);
-    headers += "\r\n\r\n";
-    part.rawHeaders = std::move(headers);
-
-    request->multipartParts.push_back(std::move(part));
-    if (pIndex != nullptr) {
-        *pIndex = static_cast<s32>(request->multipartParts.size()); // 1-based part index
-    }
-    releaseRequest(request);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return ORBIS_OK;
 }
 
 s32 sendRequest(s64 requestId, s32 partIndex, const void* pData, u64 dataSize, s8 flag,
@@ -1108,32 +900,6 @@ s32 createHandle(s32 libCtxId) {
     return result;
 }
 
-s32 setHandleTimeoutInternal(OrbisNpWebApiContext* context, s32 handleId, u32 timeout) {
-    std::scoped_lock lk{context->contextLock};
-    if (!context->timerHandles.contains(handleId)) {
-        return ORBIS_NP_WEBAPI_ERROR_HANDLE_NOT_FOUND;
-    }
-    auto& handle = context->handles[handleId];
-    handle->userCount++;
-
-    auto& timer_handle = context->timerHandles[handleId];
-    timer_handle->handleTimeout = timeout;
-
-    handle->userCount--;
-    return ORBIS_OK;
-}
-
-s32 setHandleTimeout(s32 libCtxId, s32 handleId, u32 timeout) {
-    OrbisNpWebApiContext* context = findAndValidateContext(libCtxId);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    s32 result = setHandleTimeoutInternal(context, handleId, timeout);
-    releaseContext(context);
-    return result;
-}
-
 void startHandleTimer(OrbisNpWebApiContext* context, s32 handleId) {
     std::scoped_lock lk{context->contextLock};
     if (!context->timerHandles.contains(handleId)) {
@@ -1218,7 +984,6 @@ s32 deleteHandleInternal(OrbisNpWebApiContext* context, s32 handleId) {
     context->handles.erase(handleId);
 
     if (g_sdk_ver >= Common::ElfInfo::FW_300 && context->timerHandles.contains(handleId)) {
-        auto& timer_handle = context->timerHandles[handleId];
         context->timerHandles.erase(handleId);
     }
 
@@ -1544,201 +1309,6 @@ s32 unregisterServicePushEventCallback(s32 titleUserCtxId, s32 callbackId) {
     return ORBIS_OK;
 }
 
-s32 createExtendedPushEventFilterInternal(
-    OrbisNpWebApiContext* context, s32 handleId, const char* pNpServiceName,
-    OrbisNpServiceLabel npServiceLabel,
-    const OrbisNpWebApiExtdPushEventFilterParameter* pFilterParam, u64 filterParamNum,
-    bool internal) {
-    std::scoped_lock lk{context->contextLock};
-    if (!context->handles.contains(handleId)) {
-        return ORBIS_NP_WEBAPI_ERROR_HANDLE_NOT_FOUND;
-    }
-    auto& handle = context->handles[handleId];
-    handle->userCount++;
-
-    if (pNpServiceName != nullptr && !EmulatorSettings.IsShadNetEnabled()) {
-        // Seems sceNpManagerIntGetUserList fails?
-        LOG_DEBUG(Lib_NpWebApi, "Cannot create extended push event while shadNet is disabled");
-        handle->userCount--;
-        return ORBIS_NP_WEBAPI_ERROR_SIGNED_IN_USER_NOT_FOUND;
-    }
-
-    g_extended_push_event_filter_count++;
-    if (g_extended_push_event_filter_count >= 0xf0000000) {
-        g_extended_push_event_filter_count = 1;
-    }
-    s32 filterId = g_extended_push_event_filter_count;
-
-    context->extendedPushEventFilters[filterId] = new OrbisNpWebApiExtendedPushEventFilter{};
-    auto& filter = context->extendedPushEventFilters[filterId];
-    filter->internal = internal;
-    filter->parentContext = context;
-    filter->filterId = filterId;
-
-    if (pNpServiceName == nullptr) {
-        npServiceLabel = ORBIS_NP_INVALID_SERVICE_LABEL;
-    } else {
-        filter->npServiceName = std::string(pNpServiceName);
-    }
-
-    filter->npServiceLabel = npServiceLabel;
-
-    LOG_INFO(Lib_NpWebApi, "filterId={} service='{}' label={:#x} dataTypeParams={}", filterId,
-             pNpServiceName ? pNpServiceName : "null", npServiceLabel, filterParamNum);
-    if (pFilterParam != nullptr && filterParamNum != 0) {
-        for (u64 param_idx = 0; param_idx < filterParamNum; param_idx++) {
-            OrbisNpWebApiExtdPushEventFilterParameter copy =
-                OrbisNpWebApiExtdPushEventFilterParameter{};
-            memcpy(&copy, &pFilterParam[param_idx],
-                   sizeof(OrbisNpWebApiExtdPushEventFilterParameter));
-            LOG_INFO(Lib_NpWebApi, "  filterParam[{}] dataType='{}' extdKeys={}", param_idx,
-                     copy.dataType.val, copy.extdDataKeyNum); // debug
-            std::vector<std::string> keys;
-            if (copy.pExtdDataKey != nullptr) {
-                for (u64 k = 0; k < copy.extdDataKeyNum; k++) {
-                    LOG_INFO(Lib_NpWebApi, "    extdDataKey[{}]='{}'", k,
-                             copy.pExtdDataKey[k].val); // debug
-                    keys.emplace_back(
-                        copy.pExtdDataKey[k].val,
-                        strnlen(copy.pExtdDataKey[k].val, sizeof(copy.pExtdDataKey[k].val)));
-                }
-            }
-            copy.pExtdDataKey = nullptr; // guest memory, see extdDataKeys
-            filter->filterParams.emplace_back(copy);
-            filter->extdDataKeys.emplace_back(std::move(keys));
-            // TODO: Every parameter is registered with an extended data filter through
-            // sceNpPushRegisterExtendedDataFilter
-        }
-    }
-
-    handle->userCount--;
-    return filterId;
-}
-
-s32 createExtendedPushEventFilter(s32 libCtxId, s32 handleId, const char* pNpServiceName,
-                                  OrbisNpServiceLabel npServiceLabel,
-                                  const OrbisNpWebApiExtdPushEventFilterParameter* pFilterParam,
-                                  u64 filterParamNum, bool internal) {
-    OrbisNpWebApiContext* context = findAndValidateContext(libCtxId);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    startHandleTimer(context, handleId);
-    s32 result = createExtendedPushEventFilterInternal(
-        context, handleId, pNpServiceName, npServiceLabel, pFilterParam, filterParamNum, internal);
-    releaseContext(context);
-    return result;
-}
-
-s32 deleteExtendedPushEventFilterInternal(OrbisNpWebApiContext* context, s32 filterId) {
-    std::scoped_lock lk{context->contextLock};
-    if (!context->extendedPushEventFilters.contains(filterId)) {
-        return ORBIS_NP_WEBAPI_ERROR_EXTD_PUSH_EVENT_FILTER_NOT_FOUND;
-    }
-
-    context->extendedPushEventFilters[filterId]->filterParams.clear();
-    context->extendedPushEventFilters.erase(filterId);
-    return ORBIS_OK;
-}
-
-s32 deleteExtendedPushEventFilter(s32 libCtxId, s32 filterId) {
-    OrbisNpWebApiContext* context = findAndValidateContext(libCtxId);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    s32 result = deleteExtendedPushEventFilterInternal(context, filterId);
-    releaseContext(context);
-    return result;
-}
-
-s32 registerExtdPushEventCallbackInternal(OrbisNpWebApiUserContext* userContext, s32 filterId,
-                                          OrbisNpWebApiExtdPushEventCallback cbFunc,
-                                          OrbisNpWebApiExtdPushEventCallbackA cbFuncA,
-                                          void* pUserArg) {
-    std::scoped_lock lk{userContext->parentContext->contextLock};
-
-    g_registered_callback_count++;
-    if (g_registered_callback_count >= 0xf0000000) {
-        g_registered_callback_count = 1;
-    }
-
-    if (cbFunc == nullptr && cbFuncA == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_INVALID_ARGUMENT;
-    }
-    s32 cbId = g_registered_callback_count;
-
-    userContext->extendedPushEventCallbacks[cbId] =
-        new OrbisNpWebApiRegisteredExtendedPushEventCallback{};
-    auto& cb = userContext->extendedPushEventCallbacks[cbId];
-    cb->callbackId = cbId;
-    cb->filterId = filterId;
-    cb->cbFunc = cbFunc;
-    cb->cbFuncA = cbFuncA;
-    cb->pUserArg = pUserArg;
-
-    return cbId;
-}
-
-s32 registerExtdPushEventCallback(s32 titleUserCtxId, s32 filterId,
-                                  OrbisNpWebApiExtdPushEventCallback cbFunc,
-                                  OrbisNpWebApiExtdPushEventCallbackA cbFuncA, void* pUserArg) {
-    OrbisNpWebApiContext* context = findAndValidateContext(titleUserCtxId >> 0x10);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, titleUserCtxId);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-
-    if (!context->extendedPushEventFilters.contains(filterId)) {
-        releaseUserContext(user_context);
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_EXTD_PUSH_EVENT_FILTER_NOT_FOUND;
-    }
-
-    s32 result =
-        registerExtdPushEventCallbackInternal(user_context, filterId, cbFunc, cbFuncA, pUserArg);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return result;
-}
-
-s32 registerExtdPushEventCallbackA(s32 titleUserCtxId, s32 filterId,
-                                   OrbisNpWebApiExtdPushEventCallbackA cbFunc, void* pUserArg) {
-    return registerExtdPushEventCallback(titleUserCtxId, filterId, nullptr, cbFunc, pUserArg);
-}
-
-s32 unregisterExtdPushEventCallback(s32 titleUserCtxId, s32 callbackId) {
-    OrbisNpWebApiContext* context = findAndValidateContext(titleUserCtxId >> 0x10);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, titleUserCtxId);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-
-    if (!user_context->extendedPushEventCallbacks.contains(callbackId)) {
-        releaseUserContext(user_context);
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_EXTD_PUSH_EVENT_CALLBACK_NOT_FOUND;
-    }
-
-    lockContext(context);
-    user_context->extendedPushEventCallbacks.erase(callbackId);
-    unlockContext(context);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return ORBIS_OK;
-}
-
 s32 PS4_SYSV_ABI getHttpRequestIdFromRequest(OrbisNpWebApiRequest* request)
 
 {
@@ -1821,33 +1391,6 @@ static s32 captureWebApiError(const char* body, u64 len) {
         return code;
     }
     return 0;
-}
-
-s32 getLastWebApiError() {
-    return g_last_webapi_error;
-}
-
-s32 addHttpRequestHeaderInternal(s64 requestId, const char* pFieldName, const char* pValue) {
-    OrbisNpWebApiContext* context = findAndValidateContext(requestId >> 0x30);
-    if (context == nullptr) {
-        return ORBIS_NP_WEBAPI_ERROR_LIB_CONTEXT_NOT_FOUND;
-    }
-    OrbisNpWebApiUserContext* user_context = findUserContext(context, requestId >> 0x20);
-    if (user_context == nullptr) {
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_USER_CONTEXT_NOT_FOUND;
-    }
-    OrbisNpWebApiRequest* request = findRequestAndMarkBusy(user_context, requestId);
-    if (request == nullptr) {
-        releaseUserContext(user_context);
-        releaseContext(context);
-        return ORBIS_NP_WEBAPI_ERROR_REQUEST_NOT_FOUND;
-    }
-    request->userHeaders.emplace_back(pFieldName, pValue);
-    releaseRequest(request);
-    releaseUserContext(user_context);
-    releaseContext(context);
-    return ORBIS_OK;
 }
 
 s32 getHttpResponseHeaderValueInternal(s64 requestId, const char* pFieldName, char* pValue,

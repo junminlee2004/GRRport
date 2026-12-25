@@ -14,18 +14,12 @@ namespace Libraries::SaveData::Dialog {
 
 struct OrbisSaveDataDialogParam;
 struct OrbisSaveDataDialogResult;
-enum class OrbisSaveDataDialogProgressBarTarget : u32;
 
 CommonDialog::Error PS4_SYSV_ABI sceSaveDataDialogClose();
 CommonDialog::Error PS4_SYSV_ABI sceSaveDataDialogGetResult(OrbisSaveDataDialogResult* result);
-CommonDialog::Status PS4_SYSV_ABI sceSaveDataDialogGetStatus();
 CommonDialog::Error PS4_SYSV_ABI sceSaveDataDialogInitialize();
 s32 PS4_SYSV_ABI sceSaveDataDialogIsReadyToDisplay();
 CommonDialog::Error PS4_SYSV_ABI sceSaveDataDialogOpen(const OrbisSaveDataDialogParam* param);
-CommonDialog::Error PS4_SYSV_ABI
-sceSaveDataDialogProgressBarInc(OrbisSaveDataDialogProgressBarTarget target, u32 delta);
-CommonDialog::Error PS4_SYSV_ABI
-sceSaveDataDialogProgressBarSetValue(OrbisSaveDataDialogProgressBarTarget target, u32 rate);
 CommonDialog::Error PS4_SYSV_ABI sceSaveDataDialogTerminate();
 CommonDialog::Status PS4_SYSV_ABI sceSaveDataDialogUpdateStatus();
 

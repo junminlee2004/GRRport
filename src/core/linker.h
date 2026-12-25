@@ -42,8 +42,6 @@ struct OrbisProcParam {
     u64 unknown1;
 };
 
-using ExitFunc = PS4_SYSV_ABI void (*)();
-
 class Linker;
 
 struct EntryParams {

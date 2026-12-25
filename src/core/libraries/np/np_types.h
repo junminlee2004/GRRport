@@ -62,16 +62,6 @@ struct OrbisNpAuthorizationCode {
     u8 padding[7];
 };
 
-struct OrbisNpClientSecret {
-    char secret[257];
-    u8 padding[7];
-};
-
-struct OrbisNpIdToken {
-    char token[4097];
-    u8 padding[7];
-};
-
 using OrbisNpServiceLabel = u32;
 constexpr s32 ORBIS_NP_INVALID_SERVICE_LABEL = 0xFFFFFFFF;
 

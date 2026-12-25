@@ -23,7 +23,6 @@
 #include "video_core/grrport/grr/shaders/grr_screen_vert.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
-#include "video_core/renderer_vulkan/liverpool_to_vk.h"
 
 namespace GrrPort::Grr::Screen {
 
@@ -1067,17 +1066,17 @@ bool CreateSet() {
 }
 
 vk::PipelineColorBlendAttachmentState BlendState(u32 blend) {
-    const auto control = std::bit_cast<AmdGpu::BlendControl>(BlendControls[blend]);
-    const bool separate = control.separate_alpha_blend != 0;
-    const auto src = separate ? control.alpha_src_factor : control.color_src_factor;
-    const auto dst = separate ? control.alpha_dst_factor : control.color_dst_factor;
+    // Without the bit for a separate alpha blend the colour's factors serve the alpha too.
+    const u32 control = BlendControls[blend];
+    const u32 alpha = (control & SeparateAlpha) != 0 ? control >> 16 : control;
+    constexpr u32 FactorMask = 0x1f;
     return {
         .blendEnable = blend != Scene::ScreenBlendNone,
-        .srcColorBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(control.color_src_factor),
-        .dstColorBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(control.color_dst_factor),
+        .srcColorBlendFactor = BlendFactor(control & FactorMask),
+        .dstColorBlendFactor = BlendFactor((control >> 8) & FactorMask),
         .colorBlendOp = vk::BlendOp::eAdd,
-        .srcAlphaBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(src),
-        .dstAlphaBlendFactor = Vulkan::LiverpoolToVK::BlendFactor(dst),
+        .srcAlphaBlendFactor = BlendFactor(alpha & FactorMask),
+        .dstAlphaBlendFactor = BlendFactor((alpha >> 8) & FactorMask),
         .alphaBlendOp = vk::BlendOp::eAdd,
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                           vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
@@ -1163,6 +1162,17 @@ void ClearMask(vk::CommandBuffer cmd) {
 }
 
 } // namespace
+
+vk::BlendFactor BlendFactor(u32 factor) {
+    constexpr std::array factors{
+        vk::BlendFactor::eZero,     vk::BlendFactor::eOne,
+        vk::BlendFactor::eSrcColor, vk::BlendFactor::eOneMinusSrcColor,
+        vk::BlendFactor::eSrcAlpha, vk::BlendFactor::eOneMinusSrcAlpha,
+        vk::BlendFactor::eDstAlpha, vk::BlendFactor::eOneMinusDstAlpha,
+        vk::BlendFactor::eDstColor, vk::BlendFactor::eOneMinusDstColor,
+    };
+    return factors[factor];
+}
 
 u32 BlendControl(u64 device) {
     const bool separate =

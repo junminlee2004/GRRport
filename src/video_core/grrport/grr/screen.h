@@ -58,4 +58,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
 /// (FUN_00413dd0: when the colour's blend and the alpha's are not the same).
 u32 BlendControl(u64 device);
 
+/// A blend factor of CB_BLEND0_CONTROL as Vulkan's, of the ten the game uses.
+vk::BlendFactor BlendFactor(u32 factor);
+
 } // namespace GrrPort::Grr::Screen

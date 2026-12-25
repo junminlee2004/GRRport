@@ -299,18 +299,6 @@ s32 PS4_SYSV_ABI sceFiberInitializeImpl(OrbisFiber* fiber, const char* name, Orb
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceFiberOptParamInitialize(OrbisFiberOptParam* opt_param) {
-    if (!opt_param) {
-        return ORBIS_FIBER_ERROR_NULL;
-    }
-    if ((u64)opt_param & 7) {
-        return ORBIS_FIBER_ERROR_ALIGNMENT;
-    }
-
-    opt_param->magic = kFiberOptSignature;
-    return ORBIS_OK;
-}
-
 s32 PS4_SYSV_ABI sceFiberFinalize(OrbisFiber* fiber) {
     if (!fiber) {
         return ORBIS_FIBER_ERROR_NULL;
@@ -467,20 +455,6 @@ s32 PS4_SYSV_ABI sceFiberSwitchImpl(OrbisFiber* fiber, void* addr_context, u64 s
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceFiberGetSelf(OrbisFiber** fiber) {
-    if (!fiber) {
-        return ORBIS_FIBER_ERROR_NULL;
-    }
-
-    OrbisFiberContext* g_ctx = GetFiberContext();
-    if (!g_ctx) {
-        return ORBIS_FIBER_ERROR_PERMISSION;
-    }
-
-    *fiber = g_ctx->current_fiber;
-    return ORBIS_OK;
-}
-
 s32 PS4_SYSV_ABI sceFiberReturnToThread(u64 arg_on_return, u64* arg_on_run) {
     OrbisFiberContext* g_ctx = GetFiberContext();
     if (!g_ctx) {
@@ -511,101 +485,6 @@ s32 PS4_SYSV_ABI sceFiberReturnToThread(u64 arg_on_return, u64* arg_on_run) {
     __builtin_trap();
 }
 
-s32 PS4_SYSV_ABI sceFiberGetInfo(OrbisFiber* fiber, OrbisFiberInfo* fiber_info) {
-    if (!fiber || !fiber_info) {
-        return ORBIS_FIBER_ERROR_NULL;
-    }
-    if ((u64)fiber & 7 || (u64)fiber_info & 7) {
-        return ORBIS_FIBER_ERROR_ALIGNMENT;
-    }
-    if (fiber_info->size != sizeof(OrbisFiberInfo)) {
-        return ORBIS_FIBER_ERROR_INVALID;
-    }
-    if (fiber->magic_start != kFiberSignature0 || fiber->magic_end != kFiberSignature1) {
-        return ORBIS_FIBER_ERROR_INVALID;
-    }
-
-    fiber_info->entry = fiber->entry;
-    fiber_info->arg_on_initialize = fiber->arg_on_initialize;
-    fiber_info->addr_context = fiber->addr_context;
-    fiber_info->size_context = fiber->size_context;
-    strncpy(fiber_info->name, fiber->name, ORBIS_FIBER_MAX_NAME_LENGTH);
-
-    fiber_info->size_context_margin = -1;
-    if (fiber->flags & FiberFlags::ContextSizeCheck && fiber->addr_context != nullptr) {
-        u64 stack_margin = 0;
-        u64* stack_start = reinterpret_cast<u64*>(fiber->context_start);
-        u64* stack_end = reinterpret_cast<u64*>(fiber->context_end);
-
-        if (*stack_start == kFiberStackSignature) {
-            u64* stack_ptr = stack_start + 1;
-            while (stack_ptr < stack_end) {
-                if (*stack_ptr == kFiberStackSizeCheck) {
-                    stack_ptr++;
-                }
-            }
-
-            stack_margin =
-                reinterpret_cast<u64>(stack_ptr) - reinterpret_cast<u64>(stack_start + 1);
-        }
-
-        fiber_info->size_context_margin = stack_margin;
-    }
-
-    return ORBIS_OK;
-}
-
-s32 PS4_SYSV_ABI sceFiberStartContextSizeCheck(u32 flags) {
-    if (flags != 0) {
-        return ORBIS_FIBER_ERROR_INVALID;
-    }
-
-    u32 expected = 0;
-    if (!context_size_check.compare_exchange_strong(expected, 1u)) {
-        return ORBIS_FIBER_ERROR_STATE;
-    }
-
-    return ORBIS_OK;
-}
-
-s32 PS4_SYSV_ABI sceFiberStopContextSizeCheck() {
-    u32 expected = 1;
-    if (!context_size_check.compare_exchange_strong(expected, 0u)) {
-        return ORBIS_FIBER_ERROR_STATE;
-    }
-
-    return ORBIS_OK;
-}
-
-s32 PS4_SYSV_ABI sceFiberRename(OrbisFiber* fiber, const char* name) {
-    if (!fiber || !name) {
-        return ORBIS_FIBER_ERROR_NULL;
-    }
-    if ((u64)fiber & 7) {
-        return ORBIS_FIBER_ERROR_ALIGNMENT;
-    }
-    if (fiber->magic_start != kFiberSignature0 || fiber->magic_end != kFiberSignature1) {
-        return ORBIS_FIBER_ERROR_INVALID;
-    }
-
-    strncpy(fiber->name, name, ORBIS_FIBER_MAX_NAME_LENGTH);
-    return ORBIS_OK;
-}
-
-s32 PS4_SYSV_ABI sceFiberGetThreadFramePointerAddress(u64* addr_frame_pointer) {
-    if (!addr_frame_pointer) {
-        return ORBIS_FIBER_ERROR_NULL;
-    }
-
-    OrbisFiberContext* g_ctx = GetFiberContext();
-    if (!g_ctx) {
-        return ORBIS_FIBER_ERROR_PERMISSION;
-    }
-
-    *addr_frame_pointer = g_ctx->rbp;
-    return ORBIS_OK;
-}
-
 s32 PS4_SYSV_ABI sceFiberInitialize(OrbisFiber* fiber, const char* name, OrbisFiberEntry entry,
                                     u64 arg_on_initialize, void* addr_context, u64 size_context,
                                     const OrbisFiberOptParam* opt_param, u32 build_ver) {
@@ -623,28 +502,15 @@ s32 PS4_SYSV_ABI sceFiberSwitch(OrbisFiber* fiber, u64 arg_on_run_to, u64* arg_o
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
     LIB_FUNCTION("hVYD7Ou2pCQ", "libSceFiber", 1, "libSceFiber", sceFiberInitialize);
-    LIB_FUNCTION("7+OJIpko9RY", "libSceFiber", 1, "libSceFiber",
-                 sceFiberInitializeImpl); // _sceFiberInitializeWithInternalOptionImpl
-    LIB_FUNCTION("asjUJJ+aa8s", "libSceFiber", 1, "libSceFiber", sceFiberOptParamInitialize);
+    // _sceFiberInitializeWithInternalOptionImpl
     LIB_FUNCTION("JeNX5F-NzQU", "libSceFiber", 1, "libSceFiber", sceFiberFinalize);
 
     LIB_FUNCTION("a0LLrZWac0M", "libSceFiber", 1, "libSceFiber", sceFiberRun);
     LIB_FUNCTION("PFT2S-tJ7Uk", "libSceFiber", 1, "libSceFiber", sceFiberSwitch);
-    LIB_FUNCTION("p+zLIOg27zU", "libSceFiber", 1, "libSceFiber", sceFiberGetSelf);
     LIB_FUNCTION("B0ZX2hx9DMw", "libSceFiber", 1, "libSceFiber", sceFiberReturnToThread);
 
-    LIB_FUNCTION("avfGJ94g36Q", "libSceFiber", 1, "libSceFiber",
-                 sceFiberRunImpl); // _sceFiberAttachContextAndRun
-    LIB_FUNCTION("ZqhZFuzKT6U", "libSceFiber", 1, "libSceFiber",
-                 sceFiberSwitchImpl); // _sceFiberAttachContextAndSwitch
-
-    LIB_FUNCTION("uq2Y5BFz0PE", "libSceFiber", 1, "libSceFiber", sceFiberGetInfo);
-    LIB_FUNCTION("Lcqty+QNWFc", "libSceFiber", 1, "libSceFiber", sceFiberStartContextSizeCheck);
-    LIB_FUNCTION("Kj4nXMpnM8Y", "libSceFiber", 1, "libSceFiber", sceFiberStopContextSizeCheck);
-    LIB_FUNCTION("JzyT91ucGDc", "libSceFiber", 1, "libSceFiber", sceFiberRename);
-
-    LIB_FUNCTION("0dy4JtMUcMQ", "libSceFiber", 1, "libSceFiber",
-                 sceFiberGetThreadFramePointerAddress);
+    // _sceFiberAttachContextAndRun
+    // _sceFiberAttachContextAndSwitch
 }
 
 } // namespace Libraries::Fiber

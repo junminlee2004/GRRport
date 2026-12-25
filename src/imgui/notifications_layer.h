@@ -16,19 +16,11 @@ enum class position {
     BottomRight,
 };
 
-enum class stockIcons {
-    GRRport,
-    Settings,
-    Profiles,
-    Input,
-};
-
 struct NotificationInfo {
     std::string message;
     float timer;
     position pos;
     ImGui::RefCountedTexture icon;
-    bool addIconBackground; // adds gray background (mostly for black icons)
 };
 
 class NotificationsUI final : public ImGui::Layer {
@@ -43,14 +35,12 @@ private:
 
     // notification animation
     const float animation_duration = 0.5f; // Animation duration
-    const float fade_out_duration = 0.5f;  // Final fade duration
     float fade_opacity = 0.0f;             // Initial opacity (invisible)
     float elapsed_time = 0.0f;             // Animation time
 };
 
-void QueueNotification(std::string message, float timer, position pos,
-                       stockIcons = shadNotifications::stockIcons::GRRport);
-void QueueNotification(std::string message, float timer, position pos, std::vector<u8> pngData,
-                       bool iconBackground = false);
+/// Shows a message with GRRport's icon, or with the picture of pngData.
+void QueueNotification(std::string message, float timer, position pos);
+void QueueNotification(std::string message, float timer, position pos, std::vector<u8> pngData);
 
 }; // namespace shadNotifications

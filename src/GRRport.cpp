@@ -14,7 +14,6 @@
 #include <hwinfo/hwinfo.h>
 
 #include "GRRport.h"
-#include "common/debug.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
@@ -34,20 +33,15 @@
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
 #include "core/game_check/game_patches.h"
-#include "core/ipc/ipc.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_discovery.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
-#include "core/libraries/usbd/usbstorage.h"
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/user_settings.h"
-#include "video_core/cache_storage.h"
-#include "video_core/gr2_fsr3/dlss_streamline.h"
-#include "video_core/renderdoc.h"
 
 #ifdef _WIN32
 #include <WinSock2.h>
@@ -98,7 +92,6 @@ void Emulator::Shutdown() {
     }
     Common::Log::Flush();
     Libraries::SaveData::Backup::StopThread();
-    Storage::DataBase::Instance().Close();
     play_time_thread.request_stop();
     if (play_time_thread.joinable()) {
         play_time_thread.join();
@@ -284,7 +277,7 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
 void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                    std::optional<std::filesystem::path> p_game_folder,
                    std::vector<std::pair<std::filesystem::path, std::string>> mounts,
-                   std::vector<std::string> const& env_vars, bool append_log) {
+                   std::vector<std::string> const& env_vars) {
     Common::SetCurrentThreadName("GRRport:Main");
     if (waitForDebuggerBeforeRun) {
         Debugger::WaitForDebuggerAttach();
@@ -440,7 +433,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     EmulatorSettings.Load(id);
     GrrPort::GamePatches::ApplySettings();
     // The game's log replaces what was logged before it in the same file.
-    Common::Log::Switch(Common::FS::LOG_FILE, append_log);
+    Common::Log::Switch(Common::FS::LOG_FILE, false);
 
     auto guest_eboot_path = "/app0/" + eboot_name.generic_string();
 
@@ -453,12 +446,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     game_info.raw_firmware_ver = fw_version;
     game_info.sdk_ver = ReadCompiledSdkVersion(guest_eboot_path);
     game_info.psf_attributes = psf_attributes;
-
-    if (auto splash = mnt->ReadFile("/app0/sce_sys/pic1.png")) {
-        game_info.splash_data = std::move(*splash);
-    } else {
-        LOG_INFO(Loader, "No splash image found at /app0/sce_sys/pic1.png");
-    }
 
     game_info.game_folder = game_folder;
 
@@ -514,16 +501,10 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     // Create stdin/stdout/stderr
     Common::Singleton<FileSys::HandleTable>::Instance()->CreateStdHandles();
 
-    // The guest address space takes the space below 1 TiB that CUDA needs.
-    Gr2Fsr3::StartCudaForDlss();
-
     // Initialize components
     memory = Core::Memory::Instance();
     controllers = Common::Singleton<Input::GameControllers>::Instance();
     linker = Common::Singleton<Core::Linker>::Instance();
-
-    // Load renderdoc module
-    VideoCore::LoadRenderDoc();
 
     // Initialize patcher
     if (!id.empty()) {
@@ -534,29 +515,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     game_info.trophy_index_map =
         ExtractTrophies("/app0/sce_sys/npbind.dat", "/app0/sce_sys/trophy");
 
-    std::string game_title = fmt::format("{} - {} <{}>", id, title, app_version);
-    std::string window_title = "";
-    std::string remote_url(Common::g_scm_remote_url);
-    std::string remote_host = Common::GetRemoteNameFromLink();
-    if (Common::g_is_release) {
-        if (remote_host == "shadps4-emu" || remote_url.length() == 0) {
-            window_title = fmt::format("GRRport v{} | {}", Common::g_version, game_title);
-        } else {
-            window_title =
-                fmt::format("GRRport {}/v{} | {}", remote_host, Common::g_version, game_title);
-        }
-    } else {
-        if (remote_host == "shadps4-emu" || remote_url.length() == 0) {
-            window_title = fmt::format("GRRport v{} {} {} | {}", Common::g_version,
-                                       Common::g_scm_branch, Common::g_scm_desc, game_title);
-        } else {
-            window_title = fmt::format("GRRport v{} {}/{} {} | {}", Common::g_version, remote_host,
-                                       Common::g_scm_branch, Common::g_scm_desc, game_title);
-        }
-    }
-    window = std::make_unique<Frontend::WindowSDL>(EmulatorSettings.GetWindowWidth(),
-                                                   EmulatorSettings.GetWindowHeight(), controllers,
-                                                   window_title);
+    window = std::make_unique<Frontend::WindowSDL>(controllers);
 
     g_window = window.get();
 
@@ -568,17 +527,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     const auto& mount_data_dir = Common::FS::GetUserPath(Common::FS::PathType::GameDataDir);
     mnt->Mount(mount_data_dir, "/data");
-
-    const auto mount_usb_dir = Libraries::UsbStorage::GetUsbMountPath();
-    std::error_code ec_usb;
-    std::filesystem::create_directories(mount_usb_dir, ec_usb);
-    mnt->Mount(mount_usb_dir, "/mnt/usb0");
-
-    const auto& mount_captures_dir = Common::FS::GetUserPath(Common::FS::PathType::CapturesDir);
-    if (!std::filesystem::exists(mount_captures_dir)) {
-        std::filesystem::create_directory(mount_captures_dir);
-    }
-    VideoCore::SetOutputDir(mount_captures_dir, id);
 
     for (auto const& mount_pair : mounts) {
         LOG_INFO(Loader, "Mounting {} to {}", mount_pair.first.string(), mount_pair.second);
@@ -621,137 +569,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     while (window->IsOpen()) {
         window->WaitEvent();
     }
-
-    std::quick_exit(0);
-}
-
-void Emulator::Restart(std::filesystem::path eboot_path,
-                       const std::vector<std::string>& guest_args) {
-    std::vector<std::string> args;
-
-    auto& game_info = Common::ElfInfo::Instance();
-    const auto& game_folder = game_info.GetGameFolder();
-    const bool from_archive =
-        std::filesystem::is_regular_file(game_folder) && game_folder.extension() == ".zar";
-
-    args.push_back("--log-append");
-
-    if (from_archive) {
-        // Archive-backed base game: relaunch by pointing --game at the
-        // .zar itself. Run() re-detects the extension and re-mounts it.
-        std::filesystem::path relaunch = game_folder;
-        std::string guest = Common::FS::PathToUTF8String(eboot_path);
-        for (const std::string_view prefix : {"/app0/", "/hostapp/"}) {
-            if (guest.starts_with(prefix)) {
-                guest.erase(0, prefix.size());
-                break;
-            }
-        }
-        if (!guest.empty() && guest != "eboot.bin") {
-            relaunch /= guest;
-        }
-
-        args.push_back("--game");
-        args.push_back(Common::FS::PathToUTF8String(relaunch));
-    } else {
-        auto mnt = Common::Singleton<Core::FileSys::MntPoints>::Instance();
-        auto game_path = mnt->GetHostPath("/app0");
-
-        args.push_back("--game");
-        args.push_back(Common::FS::PathToUTF8String(eboot_path));
-
-        args.push_back("--override-root");
-        args.push_back(Common::FS::PathToUTF8String(game_path));
-    }
-
-    if (FileSys::MntPoints::ignore_game_patches) {
-        args.push_back("--ignore-game-patch");
-    }
-
-    if (!MemoryPatcher::patch_file.empty()) {
-        args.push_back("--patch");
-        args.push_back(MemoryPatcher::patch_file);
-    }
-
-    if (waitForDebuggerBeforeRun) {
-        args.push_back("--wait-for-debugger");
-    }
-
-    if (guest_args.size() > 0) {
-        args.push_back("--");
-        for (const auto& arg : guest_args) {
-            args.push_back(arg);
-        }
-    }
-
-    Relaunch(std::move(args));
-}
-
-[[noreturn]] void Emulator::Relaunch(std::vector<std::string> args) {
-    const auto guest_args = std::find(args.begin(), args.end(), "--");
-    args.insert(guest_args, {"--wait-for-pid", std::to_string(Debugger::GetCurrentPid())});
-
-    LOG_INFO(Common, "Relaunching the emulator with args: {}", fmt::join(args, " "));
-    Libraries::Np::NpHandler::GetInstance().Shutdown();
-    Common::Log::Shutdown();
-
-    auto& ipc = IPC::Instance();
-
-    if (ipc.IsEnabled()) {
-        ipc.SendRestart(args);
-        while (true) {
-            std::this_thread::sleep_for(std::chrono::minutes(1));
-        }
-    }
-#if defined(_WIN32)
-    std::wstring cmdline;
-    // Emulator executable
-    const auto executable = Common::UTF8ToUTF16W(executableName);
-    cmdline += L"\"";
-    cmdline += executable;
-    cmdline += L"\"";
-    for (const auto& arg : args) {
-        cmdline += L" \"";
-        cmdline += Common::UTF8ToUTF16W(arg);
-        cmdline += L"\"";
-    }
-    cmdline += L'\0';
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    bool success = CreateProcessW(executable.c_str(), cmdline.data(), nullptr, nullptr, TRUE, 0,
-                                  nullptr, nullptr, &si, &pi);
-
-    if (!success) {
-        std::cerr << "Failed to restart game: {}" << GetLastError() << std::endl;
-        std::quick_exit(1);
-    }
-
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-#else
-    std::vector<char*> argv;
-
-    // Emulator executable
-    argv.push_back(const_cast<char*>(executableName));
-
-    for (const auto& arg : args) {
-        argv.push_back(const_cast<char*>(arg.c_str()));
-    }
-    argv.push_back(nullptr);
-
-    pid_t pid = fork();
-    if (pid == 0) {
-        // Child process - execute the new instance
-        execvp(executableName, argv.data());
-        std::cerr << "Failed to restart game: execvp failed" << std::endl;
-        std::quick_exit(1);
-    } else if (pid < 0) {
-        std::cerr << "Failed to restart game: fork failed" << std::endl;
-        std::quick_exit(1);
-    }
-#endif
 
     std::quick_exit(0);
 }

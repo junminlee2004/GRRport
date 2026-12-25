@@ -40,10 +40,6 @@ bool TransportIsReady() {
     return g_transport.transport_ready ? g_transport.transport_ready() : false;
 }
 
-u16 ConfiguredPort() {
-    return g_transport.configured_port ? g_transport.configured_port() : 0;
-}
-
 u32 AdvertisedAddr() {
     return g_transport.advertised_addr ? g_transport.advertised_addr() : 0;
 }

@@ -40,8 +40,6 @@ enum class MmCommand : u16 {
 
 void SetMmShadNetClient(std::shared_ptr<ShadNet::ShadNetClient> client,
                         std::string_view server_host, u16 tcp_port);
-void ClearMmShadNetClient();
-bool IsMmClientRunning();
 
 void OnMatchingReply(ShadNet::CommandType cmd, u64 pkt_id, ShadNet::ErrorType error,
                      const std::vector<u8>& body);
@@ -55,12 +53,8 @@ s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId 
 
 s32 MmCreateJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                      const OrbisNpMatching2CreateJoinRoomRequest& request);
-s32 MmCreateJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
-                      const OrbisNpMatching2CreateJoinRoomRequestA& request);
 s32 MmJoinRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                const OrbisNpMatching2JoinRoomRequest& request);
-s32 MmJoinRoomA(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
-                const OrbisNpMatching2JoinRoomRequestA& request);
 s32 MmLeaveRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                 const OrbisNpMatching2LeaveRoomRequest& request);
 s32 MmGetWorldInfoList(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
@@ -70,9 +64,6 @@ s32 MmSearchRoom(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req
 s32 MmGetRoomDataExternalList(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                               const OrbisNpMatching2GetRoomDataExternalListRequest& request,
                               bool a_variant = false);
-s32 MmGetRoomMemberDataExternalList(
-    OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
-    const OrbisNpMatching2GetRoomMemberDataExternalListRequest& request, bool a_variant = false);
 s32 MmGetUserInfoList(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                       const OrbisNpMatching2GetUserInfoListRequest& request,
                       bool a_variant = false);
@@ -88,9 +79,6 @@ s32 MmSetRoomDataExternal(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2Requ
                           const OrbisNpMatching2SetRoomDataExternalRequest& request);
 s32 MmKickoutRoomMember(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId req_id,
                         const OrbisNpMatching2KickoutRoomMemberRequest& request);
-
-u32 GetMmServerAddr();
-u16 GetMmServerUdpPort();
 
 bool RequestSignalingInfos(std::string_view target_online_id, u32* out_addr, u16* out_port);
 

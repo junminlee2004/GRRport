@@ -16,21 +16,13 @@
 #include "common/memory_patcher.h"
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
-#include "video_core/grrport/capture.h"
-#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/clock.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/grrport.h"
 #include "video_core/grrport/hooks.h"
-#include "video_core/grrport/meshes.h"
-#include "video_core/grrport/mouse_camera.h"
-#include "video_core/grrport/movies.h"
-#include "video_core/grrport/renderer.h"
-#include "video_core/grrport/textures.h"
-#include "video_core/grrport/timeline.h"
-#include "video_core/grrport/ui_capture.h"
+#include "video_core/grrport/window.h"
 
 namespace GrrPort {
 
@@ -40,40 +32,9 @@ constexpr u64 StubAreaSize = 16_KB;
 // Past the module's 8 MB trampoline area and within reach of a rel32 jump from the executable.
 constexpr u64 StubAreaOffset = 32_MB;
 
-// The frame graph FUN_0142ec00: the game's draw thread calls it once per frame.
-constexpr Hooks::Entry FrameGraph{0x142ec00, 6, Hooks::FramePrologue};
-
-// The draw thread's change to its next context, at the end of each frame.
-constexpr Hooks::Entry NextContext{0x16147e0, 6, Hooks::FramePrologue};
-
-// The particle manager's first and last steps of a frame, inside the frame graph.
-constexpr Hooks::Entry ParticleSetup{0x14a31c0, 6, Hooks::FramePrologue};
-constexpr Hooks::Entry ParticleList{0x14a3ba0, 6, Hooks::FramePrologue};
-
-void PS4_SYSV_ABI OnParticleSetup(u32, const Hooks::Registers* registers, u64) {
-    Capture::OnParticleSetup(registers->rdi);
-}
-
-void PS4_SYSV_ABI OnParticleList(u32, const Hooks::Arguments* arguments, u64) {
-    Capture::OnParticleList(arguments->rdi);
-}
-
-// FUN_0142ec00(T + 0xa0, view, ...): rdi is the frame graph, rsi the view the frame draws.
-void PS4_SYSV_ABI OnFrameGraph(u32, const Hooks::Registers* registers, u64) {
-    Capture::OnFrame(registers->rdi, registers->rsi);
-}
-
-void PS4_SYSV_ABI OnFrameGraphEnd(u32, const Hooks::Arguments*, u64) {
-    UiCapture::OnFrameGraphEnd();
-}
-
-void PS4_SYSV_ABI OnNextContext(u32, const Hooks::Registers*, u64) {
-    Capture::OnFrameEnd();
-}
-
-// GRR's file library libSceFios2.prx takes one op for each file call, and a call gets null while
-// all of them are in use. The game and the library's own waiting calls go on without one: with an
-// unread buffer, a garbage file handle, or a file left open. Only the game's thread
+// The game's file library libSceFios2.prx takes one op for each file call, and a call gets null
+// while all of them are in use. The game and the library's own waiting calls go on without one:
+// with an unread buffer, a garbage file handle, or a file left open. Only the game's thread
 // FIOS2Driver::UserCallback frees ops, so a stall of that thread used up the game's 512 in a scene
 // load. The library now has the most ops that it can number, and a call that still finds none
 // waits.
@@ -153,7 +114,7 @@ void InstallFios(VAddr library) {
     g_fios_take_op = ReplaceFar(library + FiosTakeOpAddress, FiosTakeOpCode, &OnFiosTakeOp, stubs);
 }
 
-// GRR's menu pictures stand in a growing array without a lock. The game's thread walks it each
+// The game's menu pictures stand in a growing array without a lock. The game's thread walks it each
 // frame of a menu while the loader of the next menu adds to it, so the walk could go on through an
 // array that the loader had just moved and freed: a crash while the title loads.
 constexpr Hooks::Entry AddPicture{0x40d1c0, 6, Hooks::FramePrologue};
@@ -216,13 +177,15 @@ void InstallPictures(VAddr module_base, Xbyak::CodeGenerator& c) {
 
 } // namespace
 
+constexpr std::string_view NotDrawn =
+    "GRRport cannot draw this version of the game. The log names the code that differs.";
+
 void Install(VAddr module_base, std::string_view name) {
-    const bool grr = Common::IsGravityRushRemastered();
-    if (grr && name == "libSceFios2.prx" && g_fios_stubs != nullptr) {
+    if (name == "libSceFios2.prx" && g_fios_stubs != nullptr) {
         InstallFios(module_base);
         return;
     }
-    if (module_base != MemoryPatcher::g_eboot_address || (!grr && !Common::IsGravityRush2())) {
+    if (module_base != MemoryPatcher::g_eboot_address || !Common::IsGravityRushRemastered()) {
         return;
     }
     void* area =
@@ -234,51 +197,21 @@ void Install(VAddr module_base, std::string_view name) {
         reinterpret_cast<VAddr>(area) + StubAreaSize - module_base >
             std::numeric_limits<s32>::max()) {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory for the hook stubs near the executable");
+        Window::Fail(NotDrawn);
         return;
     }
     Xbyak::CodeGenerator c(StubAreaSize, area);
-    if (grr) {
-        // InstallFios writes them once the library is loaded.
-        g_fios_stubs = c.getCurr<u8*>();
-        c.nop(FiosStubBytes);
-        InstallPictures(module_base, c);
-        Grr::FrameCapture::Install(module_base, c, StubAreaSize);
-        Grr::Sway::Install(module_base, c, StubAreaSize);
-        Grr::Steps::Install(module_base, c, StubAreaSize);
-        Grr::Clock::Install(module_base, c, StubAreaSize);
+    // InstallFios writes them once the library is loaded.
+    g_fios_stubs = c.getCurr<u8*>();
+    c.nop(FiosStubBytes);
+    InstallPictures(module_base, c);
+    if (!Grr::FrameCapture::Install(module_base, c, StubAreaSize)) {
+        Window::Fail(NotDrawn);
         return;
     }
-    const Hooks::Result frame =
-        Hooks::ObserveEntry(module_base, FrameGraph, c, StubAreaSize, &OnFrameGraph, 0);
-    if (frame != Hooks::Result::Hooked && frame != Hooks::Result::Chained) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the frame graph's entry is not the expected code");
-        return;
-    }
-    UiCapture::Install(module_base);
-    MouseCamera::Install(module_base, c, StubAreaSize);
-    Timeline::Install(module_base, c, StubAreaSize);
-    if (Hooks::ObserveReturn(module_base, FrameGraph, c, StubAreaSize, &OnFrameGraphEnd, 0) ==
-            Hooks::Result::Mismatch ||
-        Hooks::ObserveEntry(module_base, NextContext, c, StubAreaSize, &OnNextContext, 0) ==
-            Hooks::Result::Mismatch) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the screen drawing's hooks are not the expected code");
-    }
-    if (Hooks::ObserveEntry(module_base, ParticleSetup, c, StubAreaSize, &OnParticleSetup, 0) ==
-            Hooks::Result::Mismatch ||
-        Hooks::ObserveReturn(module_base, ParticleList, c, StubAreaSize, &OnParticleList, 0) ==
-            Hooks::Result::Mismatch) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the particle manager is not the expected code");
-    }
-    if (!Meshes::Install(module_base, c, StubAreaSize) ||
-        !Textures::Install(module_base, c, StubAreaSize)) {
-        return;
-    }
-    if (!Movies::Install(module_base, c, StubAreaSize)) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the movie update is not the expected code");
-    }
-    EmulatedGpu::Install(module_base);
-    Renderer::Start();
-    LOG_INFO(Render_Vulkan, "GRRport: renderer started");
+    Grr::Sway::Install(module_base, c, StubAreaSize);
+    Grr::Steps::Install(module_base, c, StubAreaSize);
+    Grr::Clock::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort

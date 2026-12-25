@@ -36,17 +36,15 @@ constexpr s32 POSIX_SIGXFSZ = 25;
 constexpr s32 POSIX_SIGVTALRM = 26;
 constexpr s32 POSIX_SIGPROF = 27;
 constexpr s32 POSIX_SIGWINCH = 28;
-constexpr s32 POSIX_SIGINFO = 29;
 constexpr s32 POSIX_SIGUSR1 = 30;
 constexpr s32 POSIX_SIGUSR2 = 31;
 constexpr s32 POSIX_SIGTHR = 32;
-constexpr s32 POSIX_SIGLIBRT = 33;
 
 constexpr s32 POSIX_SA_ONSTACK = 0x0001;   /* take signal on signal stack */
 constexpr s32 POSIX_SA_RESTART = 0x0002;   /* restart system call on signal return */
 constexpr s32 POSIX_SA_RESETHAND = 0x0004; /* reset to SIG_DFL when taking signal */
 constexpr s32 POSIX_SA_NODEFER = 0x0010;   /* don't mask the signal we're delivering */
-constexpr s32 POSIX_SA_NOCLDWAIT = 0x0020; /* don't keep zombies around */
+                                           /* don't keep zombies around */
 constexpr s32 POSIX_SA_SIGINFO = 0x0040;   /* signal handler with SA_SIGINFO args */
 
 constexpr s32 POSIX_SIG_BLOCK = 1;   /* block specified signal set */
@@ -93,21 +91,20 @@ constexpr s32 POSIX_TRAP_TRACE = 2;  /* Process trace trap. */
 constexpr s32 POSIX_TRAP_DTRACE = 3; /* DTrace induced trap. */
 
 /* codes for SIGCHLD */
-constexpr s32 POSIX_CLD_EXITED = 1; /* Child has exited*/
-constexpr s32 POSIX_CLD_KILLED =
-    2; /* Child has terminated abnormally but did not create a core file*/
-constexpr s32 POSIX_CLD_DUMPED = 3;    /* Child has terminated abnormally and created a core file */
-constexpr s32 POSIX_CLD_TRAPPED = 4;   /* Traced child has trapped */
-constexpr s32 POSIX_CLD_STOPPED = 5;   /* Child has stopped */
-constexpr s32 POSIX_CLD_CONTINUED = 6; /* Stopped child has continued */
+/* Child has exited*/
+/* Child has terminated abnormally but did not create a core file*/
+/* Child has terminated abnormally and created a core file */
+/* Traced child has trapped */
+/* Child has stopped */
+/* Stopped child has continued */
 
 /* codes for SIGPOLL */
-constexpr s32 POSIX_POLL_IN = 1;  /* Data input available */
-constexpr s32 POSIX_POLL_OUT = 2; /* Output buffers available */
-constexpr s32 POSIX_POLL_MSG = 3; /* Input message available */
-constexpr s32 POSIX_POLL_ERR = 4; /* I/O Error */
-constexpr s32 POSIX_POLL_PRI = 5; /* High priority input available */
-constexpr s32 POSIX_POLL_HUP = 6; /* Device disconnected */
+/* Data input available */
+/* Output buffers available */
+/* Input message available */
+/* I/O Error */
+/* High priority input available */
+/* Device disconnected */
 
 constexpr s32 POSIX_SI_NOINFO = 0;
 constexpr s32 POSIX_SI_LWP = 0x10007;

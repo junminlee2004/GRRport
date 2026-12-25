@@ -102,10 +102,6 @@ enum class OptionBack : u32 {
     DISABLE = 1,
 };
 
-enum class OrbisSaveDataDialogProgressBarTarget : u32 {
-    DEFAULT = 0,
-};
-
 struct AnimationParam {
     DialogAnimation userOK;
     DialogAnimation userCancel;

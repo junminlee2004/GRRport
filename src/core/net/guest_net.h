@@ -45,14 +45,9 @@ enum class NetObjectKind { Socket, Epoll, External };
 
 std::optional<NetObjectKind> GetObjectKind(s32 id);
 NetResult CloseObject(s32 id);
-NetResult ReserveExternalId();
-NetResult SignalExternal(s32 id, bool hangup = false);
 NetResult ReleaseExternalId(s32 id);
-std::vector<s32> ListSockets();
-s32 ToOrbisReturn(NetResult result);
 
 NetResult SocketCreate(int family, int type, int protocol);
-NetResult SocketCreatePair(int family, int type, int protocol, s32 ids[2]);
 NetResult SocketBind(s32 id, const sockaddr* addr, socklen_t len);
 NetResult SocketListen(s32 id, int backlog);
 NetResult SocketConnect(s32 id, const sockaddr* addr, socklen_t len);
@@ -61,11 +56,8 @@ NetResult SocketSendTo(s32 id, const void* buf, size_t len, int host_flags, bool
                        const sockaddr* addr, socklen_t addr_len);
 NetResult SocketRecvFrom(s32 id, void* buf, size_t len, int host_flags, bool dontwait,
                          sockaddr* addr, socklen_t* addr_len);
-NetResult SocketShutdown(s32 id, int how);
 NetResult SocketGetName(s32 id, sockaddr* addr, socklen_t* len);
-NetResult SocketGetPeerName(s32 id, sockaddr* addr, socklen_t* len);
 NetResult SocketSetHostOption(s32 id, int level, int name, const void* value, socklen_t len);
-NetResult SocketGetHostOption(s32 id, int level, int name, void* value, socklen_t* len);
 
 struct SocketInfo {
     int type; // P2P sockets report their base type
@@ -106,10 +98,6 @@ NetResult SocketSetRecvTimeout(s32 id, std::chrono::microseconds value);
 NetResult SocketSetSendTimeout(s32 id, std::chrono::microseconds value);
 NetResult SocketSetConnectTimeout(s32 id, std::chrono::microseconds value);
 NetResult SocketSetAcceptTimeout(s32 id, std::chrono::microseconds value);
-inline constexpr u32 kSocketAbortPreserveRecv = 0x1;
-inline constexpr u32 kSocketAbortPreserveSend = 0x2;
-inline constexpr u32 kSocketAbortPreserveSendAgain = 0x4;
-NetResult SocketAbort(s32 id, u32 flags);
 NetResult SocketClose(s32 id);
 void SetP2PTransport(int family, std::shared_ptr<P2P::Transport> transport);
 NetResult P2PSocketCreate(int family, bool stream);
@@ -141,8 +129,6 @@ struct GuestEpollEvent {
 NetResult EpollCreate();
 NetResult EpollControl(s32 eid, EpollOp op, s32 socket_id, u32 events, u32 flags, u64 data);
 NetResult EpollWait(s32 eid, std::span<GuestEpollEvent> out, s64 timeout_us);
-inline constexpr u32 kEpollAbortPreserve = 0x1;
-NetResult EpollAbort(s32 eid, u32 flags);
 NetResult EpollDestroy(s32 eid);
 struct SelectEntry {
     s32 id;

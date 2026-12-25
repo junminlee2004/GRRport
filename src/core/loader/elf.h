@@ -40,22 +40,6 @@ struct self_segment_header {
         return (flags >> 20u) & 0xFFFu;
     }
 
-    bool IsOrdered() const {
-        return (flags & 1) != 0; // 0 or 1
-    }
-
-    bool IsEncrypted() const {
-        return (flags & 2) != 0; // 0 or 2
-    }
-
-    bool IsSigned() const {
-        return (flags & 4) != 0; // 0 or 4
-    }
-
-    bool IsCompressed() const {
-        return (flags & 8) != 0; // 0 or 8
-    }
-
     u64 flags;
     u64 file_offset;
     u64 file_size;
@@ -66,11 +50,6 @@ constexpr u8 EI_MAG0 = 0; /* e_ident[] indexes */
 constexpr u8 EI_MAG1 = 1;
 constexpr u8 EI_MAG2 = 2;
 constexpr u8 EI_MAG3 = 3;
-constexpr u8 EI_CLASS = 4;
-constexpr u8 EI_DATA = 5;
-constexpr u8 EI_VERSION = 6;
-constexpr u8 EI_OSABI = 7;
-constexpr u8 EI_ABIVERSION = 8;
 
 // Magic number
 constexpr u8 ELFMAG0 = 0x7F;
@@ -397,21 +376,6 @@ constexpr u8 STB_WEAK = 2;
 constexpr u8 STT_NOTYPE = 0;
 constexpr u8 STT_OBJECT = 1;
 constexpr u8 STT_FUN = 2;
-constexpr u8 STT_SECTION = 3;
-constexpr u8 STT_FILE = 4;
-constexpr u8 STT_COMMON = 5;
-constexpr u8 STT_TLS = 6;
-constexpr u8 STT_LOOS = 10;
-constexpr u8 STT_SCE = 11; // module_start/module_stop
-constexpr u8 STT_HIOS = 12;
-constexpr u8 STT_LOPRO = 13;
-constexpr u8 STT_SPARC_REGISTER = 13;
-constexpr u8 STT_HIPROC = 15;
-
-constexpr u8 STV_DEFAULT = 0;
-constexpr u8 STV_INTERNAL = 1;
-constexpr u8 STV_HIDDEN = 2;
-constexpr u8 STV_PROTECTED = 3;
 
 struct elf_symbol {
     u8 GetBind() const {
@@ -450,15 +414,6 @@ constexpr u32 R_X86_64_JUMP_SLOT = 7; // Create PLT entry
 constexpr u32 R_X86_64_RELATIVE = 8;  // Adjust by program base
 constexpr u32 R_X86_64_DTPMOD64 = 16;
 
-struct eh_frame_hdr {
-    uint8_t version;
-    uint8_t eh_frame_ptr_enc;
-    uint8_t fde_count_enc;
-    uint8_t table_enc;
-    uint32_t eh_frame_ptr;
-    uint32_t fde_count;
-};
-
 namespace Core::Loader {
 
 class Elf {
@@ -471,10 +426,6 @@ public:
     bool IsSelfFile() const;
     bool IsElfFile() const;
 
-    [[nodiscard]] self_header GetSElfHeader() const {
-        return m_self;
-    }
-
     [[nodiscard]] elf_header GetElfHeader() const {
         return m_elf_header;
     }
@@ -483,16 +434,8 @@ public:
         return m_elf_phdr;
     }
 
-    [[nodiscard]] std::span<const self_segment_header> GetSegmentHeader() const {
-        return m_self_segments;
-    }
-
     [[nodiscard]] u64 GetElfEntry() const {
         return m_elf_header.e_entry;
-    }
-
-    [[nodiscard]] bool IsSharedLib() const {
-        return m_elf_header.e_type == ET_SCE_DYNAMIC;
     }
 
     std::string SElfHeaderStr();
@@ -504,7 +447,6 @@ public:
 
     void LoadSegment(u64 virtual_addr, u64 file_offset, u64 size);
     bool TryLoadSegment(u64 virtual_addr, u64 file_offset, u64 size);
-    bool IsSharedLib();
     void ElfHeaderDebugDump(const std::filesystem::path& file_name);
     void SelfHeaderDebugDump(const std::filesystem::path& file_name);
     void SelfSegHeaderDebugDump(const std::filesystem::path& file_name);

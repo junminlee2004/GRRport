@@ -61,7 +61,6 @@ if (NOT TARGET ZLIB::ZLIB)
     )
     FetchContent_MakeAvailable(ZLIB)
     add_library(ZLIB::ZLIB ALIAS zlib)
-    # libpng expects this variable to exist after its find_package(ZLIB)
     set(ZLIB_INCLUDE_DIRS "${FETCHCONTENT_BASE_DIR}/zlib-build")
 endif()
 
@@ -94,13 +93,6 @@ endif()
 # VMA
 if (NOT TARGET GPUOpen::VulkanMemoryAllocator)
     add_subdirectory(vma)
-endif()
-
-# RenderDoc
-if (NOT TARGET RenderDoc::API)
-    add_library(renderdoc INTERFACE)
-    target_include_directories(renderdoc INTERFACE ./renderdoc)
-    add_library(RenderDoc::API ALIAS renderdoc)
 endif()
 
 # glslang
@@ -143,19 +135,6 @@ if (NOT TARGET magic_enum::magic_enum)
     add_subdirectory(magic_enum)
 endif()
 
-# Toml11
-if (NOT TARGET toml11::toml11)
-    add_subdirectory(toml11)
-
-    if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-      if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-        get_target_property(_toml11_compile_options toml11 INTERFACE_COMPILE_OPTIONS)
-        list(REMOVE_ITEM _toml11_compile_options "/Zc:preprocessor")
-        set_target_properties(toml11 PROPERTIES INTERFACE_COMPILE_OPTIONS ${_toml11_compile_options})
-      endif()
-    endif()
-endif()
-
 # xxHash
 if (NOT TARGET xxHash::xxhash)
     add_library(xxhash xxhash/xxhash.h xxhash/xxhash.c)
@@ -170,30 +149,6 @@ if (NOT TARGET Zydis::Zydis)
     add_subdirectory(zydis)
 endif()
 
-# sirit
-add_subdirectory(sirit)
-if (WIN32)
-    target_compile_options(sirit PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-error=unused-command-line-argument>)
-endif()
-
-# half
-if (NOT TARGET half::half)
-    add_library(half INTERFACE)
-    target_include_directories(half INTERFACE half/include)
-    add_library(half::half ALIAS half)
-endif()
-
-# libpng
-if (NOT TARGET PNG::PNG)
-    set(PNG_SHARED OFF CACHE BOOL "" FORCE)
-    set(PNG_STATIC ON CACHE BOOL "" FORCE)
-    set(PNG_TESTS OFF CACHE BOOL "" FORCE)
-    set(PNG_TOOLS OFF CACHE BOOL "" FORCE)
-    set(SKIP_INSTALL_ALL OFF CACHE BOOL "" FORCE)
-    add_subdirectory(libpng)
-    add_library(PNG::PNG ALIAS png_static)
-endif()
-
 # Dear ImGui
 add_library(Dear_ImGui
         imgui/imgui.cpp
@@ -205,45 +160,11 @@ add_library(Dear_ImGui
 )
 target_include_directories(Dear_ImGui INTERFACE imgui/)
 
-# Tracy
-if (CMAKE_BUILD_TYPE STREQUAL "Release")
-    option(TRACY_ENABLE "" OFF)
-else()
-    option(TRACY_ENABLE "" ON)
-endif()
-option(TRACY_NO_CRASH_HANDLER "" ON) # Otherwise texture cache exceptions will be treaten as a crash
-option(TRACY_ON_DEMAND "" ON)
-option(TRACY_NO_FRAME_IMAGE "" ON)
-option(TRACY_FIBERS "" OFF) # For AmdGpu frontend profiling, disabled due to instability
-option(TRACY_NO_SYSTEM_TRACING "" ON)
-option(TRACY_NO_CALLSTACK "" ON)
-option(TRACY_NO_CODE_TRANSFER "" ON)
-option(TRACY_NO_SAMPLING "" ON)
-option(TRACY_ONLY_LOCALHOST "" ON)
-option(TRACY_NO_CONTEXT_SWITCH "" ON)
-add_subdirectory(tracy)
-
 # pugixml
 if (NOT TARGET pugixml::pugixml)
     option(PUGIXML_NO_EXCEPTIONS "" ON)
     add_subdirectory(pugixml)
 endif()
-
-# libusb
-if (NOT TARGET libusb::usb)
-    if (${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")
-        # YOU MUST USE NATIVE LIBUSB
-        # using anything else will crash instantly, also freebsd will NOT like it
-        # no you cant vendor this libusb, its builtin on freebsd
-        find_package(libusb)
-    else()
-        add_subdirectory(libusb)
-        add_library(libusb::usb ALIAS usb-1.0)
-    endif()
-endif()
-
-# GCN Headers
-add_subdirectory(gcn)
 
 # stb
 if (NOT TARGET stb::headers)
@@ -273,18 +194,10 @@ if (WIN32)
 add_subdirectory(ext-wepoll)
 endif()
 
-add_subdirectory(aacdec)
-
 #nlohmann json 
 if (NOT TARGET nlohmann_json::nlohmann_json)
 set(JSON_BuildTests OFF CACHE INTERNAL "")
 add_subdirectory(json)
-endif()
-
-# miniz
-if (NOT TARGET miniz::miniz)
-add_subdirectory(miniz)
-add_library(miniz::miniz ALIAS miniz)
 endif()
 
 # cli11
@@ -303,20 +216,6 @@ set(UPNPC_BUILD_SAMPLE OFF CACHE BOOL "" FORCE)
 set(UPNPC_NO_INSTALL ON CACHE BOOL "" FORCE)
 add_subdirectory(miniupnp/miniupnpc)
 endif()
-
-# minimp3
-add_library(minimp3 INTERFACE)
-target_include_directories(minimp3 INTERFACE minimp3)
-
-# dr_flac
-add_library(dr_flac INTERFACE)
-target_include_directories(dr_flac INTERFACE dr_flac)
-
-# ImGuiFileDialog
-add_library(ImGuiFileDialog ImGuiFileDialog/ImGuiFileDialog.cpp)
-target_compile_definitions(ImGuiFileDialog PRIVATE USE_STD_FILESYSTEM)
-target_include_directories(ImGuiFileDialog INTERFACE ImGuiFileDialog/)
-target_link_libraries(ImGuiFileDialog PRIVATE Dear_ImGui)
 
 #openal
 if (NOT TARGET OpenAL::OpenAL)
@@ -384,7 +283,7 @@ else()
 endif()
 
 # macOS Vulkan driver
-if (APPLE AND NOT ENABLE_SYSTEM_VULKAN AND NOT ENABLE_TESTS)
+if (APPLE AND NOT ENABLE_SYSTEM_VULKAN)
     add_subdirectory(vulkan-loader)
     set(VULKAN_LOADER_PATH "${CMAKE_CURRENT_BINARY_DIR}/vulkan-loader/loader/libvulkan.dylib" PARENT_SCOPE)
 

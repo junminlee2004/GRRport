@@ -65,13 +65,6 @@ inline constexpr s32 ORBIS_NET_SOCK_POLICY_NA = -1; // not applicable
 inline constexpr s32 ORBIS_NET_SOCK_PRIORITY_NUM_USER_MIN = 8;
 inline constexpr s32 ORBIS_NET_SOCK_PRIORITY_NUM_USER_MAX = 23;
 
-// sceNetSocketAbort flags
-inline constexpr u32 ORBIS_NET_SOCKET_ABORT_FLAG_RCV_PRESERVATION = 0x1;
-inline constexpr u32 ORBIS_NET_SOCKET_ABORT_FLAG_SND_PRESERVATION = 0x2;
-inline constexpr u32 ORBIS_NET_SOCKET_ABORT_FLAG_SND_PRESERVATION_AGAIN = 0x4;
-
-inline constexpr u16 ORBIS_NET_ADHOC_PORT = 3658;
-
 enum OrbisNetSocketSoOption : u32 {
     ORBIS_NET_SO_REUSEADDR = 0x00000004,
     ORBIS_NET_SO_KEEPALIVE = 0x00000008,
@@ -105,12 +98,6 @@ enum OrbisNetFlags : u32 {
     ORBIS_NET_MSG_USECRYPTO = 0x00100000,
     ORBIS_NET_MSG_USESIGNATURE = 0x00200000,
     ORBIS_NET_MSG_PEEKLEN = (0x00400000 | ORBIS_NET_MSG_PEEK),
-};
-
-enum OrbisNetShutdown : s32 {
-    ORBIS_NET_SHUT_RD = 0,
-    ORBIS_NET_SHUT_WR = 1,
-    ORBIS_NET_SHUT_RDWR = 2,
 };
 
 enum OrbisNetEpollFlag : u32 {
@@ -173,16 +160,7 @@ struct OrbisNetEpollEvent {
 struct OrbisNetInAddr {
     u32 inaddr_addr; // network byte order
 };
-// Host byte order
-inline constexpr u32 ORBIS_NET_INADDR_ANY = 0x00000000;
-inline constexpr u32 ORBIS_NET_INADDR_LOOPBACK = 0x7f000001;
 inline constexpr u32 ORBIS_NET_INADDR_BROADCAST = 0xffffffff;
-inline constexpr u32 ORBIS_NET_INADDR_UNSPEC_GROUP = 0xe0000000;
-inline constexpr u32 ORBIS_NET_INADDR_AUTOIP = 0xa9fe0000;
-inline constexpr u32 ORBIS_NET_IN_CLASSD_NET = 0xf0000000;
-inline constexpr u32 ORBIS_NET_IN_AUTOIP_NET = 0xffff0000;
-inline constexpr int ORBIS_NET_INET_ADDRSTRLEN = 16;
-inline constexpr int ORBIS_NET_ETHER_ADDRSTRLEN = 18;
 
 // Option value for ORBIS_NET_UDP_SND_ON_SUSPEND.
 struct OrbisNetUdpSndOnSuspend {
@@ -231,14 +209,6 @@ struct OrbisNetMsghdr {
     s32 msg_flags;
 };
 
-enum OrbisNetResolverFlag : u32 {
-    ORBIS_NET_RESOLVER_ASYNC = 0x1,
-    ORBIS_NET_RESOLVER_START_NTOA_DISABLE_IPADDRESS = 0x10000,
-};
-inline constexpr u32 ORBIS_NET_RESOLVER_ABORT_FLAG_NTOA_PRESERVATION = 0x1;
-inline constexpr u32 ORBIS_NET_RESOLVER_ABORT_FLAG_ATON_PRESERVATION = 0x2;
-inline constexpr int ORBIS_NET_RESOLVER_HOSTNAME_LEN_MAX = 255;
-
 union OrbisNetAddrUnion {
     OrbisNetInAddr addr;
     u8 addr6[16];
@@ -258,34 +228,6 @@ struct OrbisNetResolverInfo {
 };
 
 inline constexpr int ORBIS_NET_DEBUG_NAME_LEN_MAX = 31;
-
-enum OrbisNetSockInfoState : s32 {
-    ORBIS_NET_SOCKINFO_STATE_UNKNOWN = 0,
-    ORBIS_NET_SOCKINFO_STATE_CLOSED = 1,
-    ORBIS_NET_SOCKINFO_STATE_OPENED = 2,
-    ORBIS_NET_SOCKINFO_STATE_LISTEN = 3,
-    ORBIS_NET_SOCKINFO_STATE_SYN_SENT = 4,
-    ORBIS_NET_SOCKINFO_STATE_SYN_RECEIVED = 5,
-    ORBIS_NET_SOCKINFO_STATE_ESTABLISHED = 6,
-    ORBIS_NET_SOCKINFO_STATE_FIN_WAIT_1 = 7,
-    ORBIS_NET_SOCKINFO_STATE_FIN_WAIT_2 = 8,
-    ORBIS_NET_SOCKINFO_STATE_CLOSE_WAIT = 9,
-    ORBIS_NET_SOCKINFO_STATE_CLOSING = 10,
-    ORBIS_NET_SOCKINFO_STATE_LAST_ACK = 11,
-    ORBIS_NET_SOCKINFO_STATE_TIME_WAIT = 12,
-};
-
-enum OrbisNetSockInfoFlags : s32 {
-    ORBIS_NET_SOCKINFO_F_SELF = 0x00000001,
-    ORBIS_NET_SOCKINFO_F_KERNEL = 0x00000002,
-    ORBIS_NET_SOCKINFO_F_OTHERS = 0x00000004,
-    ORBIS_NET_SOCKINFO_F_RECV_WAIT = 0x00010000,
-    ORBIS_NET_SOCKINFO_F_SEND_WAIT = 0x00020000,
-    ORBIS_NET_SOCKINFO_F_RECV_EWAIT = 0x00040000,
-    ORBIS_NET_SOCKINFO_F_SEND_EWAIT = 0x00080000,
-    ORBIS_NET_SOCKINFO_F_NONBLOCK = 0x00200000,
-    ORBIS_NET_SOCKINFO_F_ALL = 0x006F0007,
-};
 
 struct OrbisNetSockInfo {
     char name[ORBIS_NET_DEBUG_NAME_LEN_MAX + 1];

@@ -18,15 +18,6 @@ class AvPlayer;
 
 using AvPlayerHandle = AvPlayer*;
 
-enum class AvPlayerUriType : u32 {
-    Source = 0,
-};
-
-struct AvPlayerUri {
-    const char* name;
-    u32 length;
-};
-
 enum class AvPlayerSourceType {
     Unknown = 0,
     FileMp4 = 1,
@@ -38,13 +29,6 @@ enum class AvPlayerStreamType : u32 {
     Audio,
     TimedText,
     Unknown,
-};
-
-struct AvPlayerSourceDetails {
-    AvPlayerUri uri;
-    u8 reserved1[64];
-    AvPlayerSourceType source_type;
-    u8 reserved2[44];
 };
 
 struct AvPlayerAudio {
@@ -209,30 +193,6 @@ struct AvPlayerInitData {
     const char* default_language;
 };
 
-struct AvPlayerInitDataEx {
-    size_t this_size;
-    AvPlayerMemAllocator memory_replacement;
-    AvPlayerFileReplacement file_replacement;
-    AvPlayerEventReplacement event_replacement;
-    const char* default_language;
-    AvPlayerDebuglevels debug_level;
-    u32 audio_decoder_priority;
-    u32 audio_decoder_affinity;
-    u32 video_decoder_priority;
-    u32 video_decoder_affinity;
-    u32 demuxer_priority;
-    u32 demuxer_affinity;
-    u32 controller_priority;
-    u32 controller_affinity;
-    u32 http_streaming_priority;
-    u32 http_streaming_affinity;
-    u32 file_streaming_priority;
-    u32 file_streaming_affinity;
-    s32 num_output_video_framebuffers;
-    bool auto_start;
-    u8 reserved[3];
-};
-
 enum class AvPlayerVideoDecoderType {
     Default = 0,
     Reserved1,
@@ -287,8 +247,6 @@ enum class AvPlayerAvSyncMode {
     Default = 0,
     None,
 };
-
-using AvPlayerLogCallback = int PS4_SYSV_ABI (*)(void* p, const char* format, va_list args);
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 

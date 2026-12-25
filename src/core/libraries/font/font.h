@@ -52,30 +52,6 @@ struct OrbisFontGlyphMetrics {
     } Vertical;
 };
 
-struct OrbisFontGlyphMetricsHorizontal {
-    float width;
-    float height;
-    struct {
-        float bearing_x;
-        float bearing_y;
-        float advance;
-    } horizontal;
-};
-
-struct OrbisFontGlyphMetricsHorizontalX {
-    float width;
-    struct {
-        float bearing_x;
-        float advance;
-    } horizontal;
-};
-
-struct OrbisFontGlyphMetricsHorizontalAdvance {
-    struct {
-        float advance;
-    } horizontal;
-};
-
 struct OrbisFontKerning {
     float offsetX;
     float offsetY;
@@ -292,8 +268,6 @@ using OrbisFontTextParseFunction = s32(PS4_SYSV_ABI*)(OrbisFontTextSource* fontT
                                                       void** order,
                                                       OrbisFontTextParseResult* result);
 
-using OrbisFontTextParser = OrbisFontTextParseFunction;
-
 struct OrbisFontTextSource {
     u64 systemUse0;
 
@@ -365,7 +339,6 @@ static_assert(sizeof(OrbisFontCreateStringDetail) == 0x20, "OrbisFontCreateStrin
 struct OrbisFontStringOpaque;
 using OrbisFontString = OrbisFontStringOpaque*;
 
-using OrbisFontCharacter = const OrbisFontTextCharacter*;
 using OrbisFontRenderCharacter = const OrbisFontTextCharacter*;
 
 struct OrbisFontWriting {
@@ -399,8 +372,6 @@ struct OrbisFontWritingStep {
 
     OrbisFontGlyphMetrics GlyphMetrics;
 };
-
-using OrbisFontWritingRenderStep = const OrbisFontWritingStep*;
 
 struct OrbisFontWritingLetterStep {
     float x;
@@ -444,16 +415,6 @@ struct OrbisFontWritingMetrics {
 };
 
 static_assert(sizeof(OrbisFontWritingMetrics) == 0x18, "OrbisFontWritingMetrics ABI size");
-struct OrbisFontHorizontalLayout {
-    float baselineOffset;
-    float lineAdvance;
-    float decorationExtent;
-};
-struct OrbisFontVerticalLayout {
-    float baselineOffsetX;
-    float columnAdvance;
-    float decorationSpan;
-};
 
 #if INTPTR_MAX == INT64_MAX
 static_assert(sizeof(OrbisFontOpenParams) == 32, "OrbisFontOpenParams size");
@@ -467,310 +428,40 @@ static_assert(sizeof(OrbisFontMem) == 64, "OrbisFontMem ABI size");
 
 s32 PS4_SYSV_ABI sceFontAttachDeviceCacheBuffer(OrbisFontLib library, void* buffer, u32 size);
 s32 PS4_SYSV_ABI sceFontBindRenderer(OrbisFontHandle fontHandle, OrbisFontRenderer renderer);
-s32 PS4_SYSV_ABI sceFontCharacterGetBidiLevel(OrbisFontTextCharacter* textCharacter,
-                                              int* bidiLevel);
-s32 PS4_SYSV_ABI sceFontCharacterGetSyllableStringState();
-s32 PS4_SYSV_ABI sceFontCharacterGetTextFontCode(OrbisFontTextCharacter* textCharacter,
-                                                 OrbisFontHandle* pFontHandle, u32* textCode);
-s32 PS4_SYSV_ABI sceFontCharacterGetTextOrder(OrbisFontTextCharacter* textCharacter,
-                                              void** pTextOrder);
-u32 PS4_SYSV_ABI sceFontCharacterLooksFormatCharacters(OrbisFontTextCharacter* textCharacter);
-u32 PS4_SYSV_ABI sceFontCharacterLooksWhiteSpace(OrbisFontTextCharacter* textCharacter);
-OrbisFontTextCharacter* PS4_SYSV_ABI
-sceFontCharacterRefersTextBack(OrbisFontTextCharacter* textCharacter);
-OrbisFontTextCharacter* PS4_SYSV_ABI
-sceFontCharacterRefersTextNext(OrbisFontTextCharacter* textCharacter);
-s32 PS4_SYSV_ABI sceFontCharactersRefersTextCodes();
-s32 PS4_SYSV_ABI sceFontClearDeviceCache(OrbisFontLib library);
 s32 PS4_SYSV_ABI sceFontCloseFont();
-s32 PS4_SYSV_ABI sceFontControl();
-s32 PS4_SYSV_ABI sceFontCreateGraphicsDevice();
-s32 PS4_SYSV_ABI sceFontCreateGraphicsService();
-s32 PS4_SYSV_ABI sceFontCreateGraphicsServiceWithEdition();
-s32 PS4_SYSV_ABI sceFontCreateLibrary(const OrbisFontMem* memory,
-                                      OrbisFontLibCreateParams create_params,
-                                      OrbisFontLib* pLibrary);
 s32 PS4_SYSV_ABI sceFontCreateLibraryWithEdition(const OrbisFontMem* memory,
                                                  OrbisFontLibCreateParams create_params,
                                                  u64 edition, OrbisFontLib* pLibrary);
-s32 PS4_SYSV_ABI sceFontCreateRenderer(const OrbisFontMem* memory,
-                                       OrbisFontRendererCreateParams create_params,
-                                       OrbisFontRenderer* pRenderer);
 s32 PS4_SYSV_ABI sceFontCreateRendererWithEdition(const OrbisFontMem* memory,
                                                   OrbisFontRendererCreateParams create_params,
                                                   u64 edition, OrbisFontRenderer* pRenderer);
-s32 PS4_SYSV_ABI sceFontCreateString(const OrbisFontMem* fontMemory,
-                                     OrbisFontTextSource* fontTextSource,
-                                     const OrbisFontCreateStringDetail* stringDetail,
-                                     OrbisFontString* pFontString);
-s32 PS4_SYSV_ABI sceFontCreateWords();
-s32 PS4_SYSV_ABI sceFontCreateWritingLine();
-s32 PS4_SYSV_ABI sceFontDefineAttribute();
-s32 PS4_SYSV_ABI sceFontDeleteGlyph(const OrbisFontMem* memory, OrbisFontGlyph* glyph);
-s32 PS4_SYSV_ABI sceFontDestroyGraphicsDevice();
-s32 PS4_SYSV_ABI sceFontDestroyGraphicsService();
 s32 PS4_SYSV_ABI sceFontDestroyLibrary(OrbisFontLib* pLibrary);
 s32 PS4_SYSV_ABI sceFontDestroyRenderer(OrbisFontRenderer* pRenderer);
-s32 PS4_SYSV_ABI sceFontDestroyString(OrbisFontString* pFontString);
-s32 PS4_SYSV_ABI sceFontDestroyWords();
-s32 PS4_SYSV_ABI sceFontDestroyWritingLine();
-s32 PS4_SYSV_ABI sceFontDettachDeviceCacheBuffer();
-s32 PS4_SYSV_ABI sceFontGenerateCharGlyph(OrbisFontHandle glyph_handle, u32 codepoint,
-                                          const OrbisFontGenerateGlyphParams* gen_params,
-                                          OrbisFontGlyph* glyph_out);
-s32 PS4_SYSV_ABI sceFontGetAttribute();
-s32 PS4_SYSV_ABI sceFontGetCharGlyphCode();
 s32 PS4_SYSV_ABI sceFontGetCharGlyphMetrics(OrbisFontHandle fontHandle, u32 code,
                                             OrbisFontGlyphMetrics* metrics);
-s32 PS4_SYSV_ABI sceFontGetEffectSlant(OrbisFontHandle fontHandle, float* slantRatio);
-s32 PS4_SYSV_ABI sceFontGetEffectWeight(OrbisFontHandle fontHandle, float* weightXScale,
-                                        float* weightYScale, u32* mode);
-s32 PS4_SYSV_ABI sceFontGetFontGlyphsCount();
-s32 PS4_SYSV_ABI sceFontGetFontGlyphsOutlineProfile();
-s32 PS4_SYSV_ABI sceFontGetFontMetrics();
-s32 PS4_SYSV_ABI sceFontGetFontResolution();
-s32 PS4_SYSV_ABI sceFontGetFontStyleInformation();
-s32 PS4_SYSV_ABI sceFontGetGlyphExpandBufferState();
-s32 PS4_SYSV_ABI sceFontGetHorizontalLayout(OrbisFontHandle fontHandle,
-                                            OrbisFontHorizontalLayout* layout);
 s32 PS4_SYSV_ABI sceFontGetKerning(OrbisFontHandle fontHandle, u32 preCode, u32 code,
                                    OrbisFontKerning* kerning);
-s32 PS4_SYSV_ABI sceFontGetLibrary(OrbisFontHandle fontHandle, OrbisFontLib* pLibrary);
-s32 PS4_SYSV_ABI sceFontGetPixelResolution(OrbisFontLib library, u32* pixel_resolution);
-s32 PS4_SYSV_ABI sceFontGetRenderCharGlyphMetrics(OrbisFontHandle fontHandle, u32 codepoint,
-                                                  OrbisFontGlyphMetrics* out_metrics);
-s32 PS4_SYSV_ABI sceFontGetRenderEffectSlant(OrbisFontHandle fontHandle, float* slantRatio);
-s32 PS4_SYSV_ABI sceFontGetRenderEffectWeight(OrbisFontHandle fontHandle, float* weightXScale,
-                                              float* weightYScale, u32* mode);
-s32 PS4_SYSV_ABI sceFontGetRenderScaledKerning(OrbisFontHandle fontHandle, u32 preCode, u32 code,
-                                               OrbisFontKerning* kerning);
-s32 PS4_SYSV_ABI sceFontGetRenderScalePixel(OrbisFontHandle fontHandle, float* out_w, float* out_h);
-s32 PS4_SYSV_ABI sceFontGetRenderScalePoint(OrbisFontHandle fontHandle, float* out_w, float* out_h);
-s32 PS4_SYSV_ABI sceFontGetResolutionDpi();
 s32 PS4_SYSV_ABI sceFontGetScalePixel(OrbisFontHandle fontHandle, float* out_w, float* out_h);
-s32 PS4_SYSV_ABI sceFontGetScalePoint(OrbisFontHandle fontHandle, float* out_w, float* out_h);
-s32 PS4_SYSV_ABI sceFontGetScriptLanguage();
-s32 PS4_SYSV_ABI sceFontGetTypographicDesign();
-s32 PS4_SYSV_ABI sceFontGetVerticalLayout(OrbisFontHandle fontHandle,
-                                          OrbisFontVerticalLayout* layout);
-s32 PS4_SYSV_ABI sceFontGlyphDefineAttribute();
-s32 PS4_SYSV_ABI sceFontGlyphGetAttribute();
-s32 PS4_SYSV_ABI sceFontGlyphGetGlyphForm(OrbisFontGlyph fontGlyph);
-s32 PS4_SYSV_ABI sceFontGlyphGetMetricsForm(OrbisFontGlyph fontGlyph);
-s32 PS4_SYSV_ABI sceFontGlyphGetScalePixel(OrbisFontGlyph fontGlyph, float* w, float* h);
-const OrbisFontGlyphMetrics* PS4_SYSV_ABI sceFontGlyphRefersMetrics(OrbisFontGlyph fontGlyph);
-const OrbisFontGlyphMetricsHorizontal* PS4_SYSV_ABI
-sceFontGlyphRefersMetricsHorizontal(OrbisFontGlyph fontGlyph);
-const OrbisFontGlyphMetricsHorizontalAdvance* PS4_SYSV_ABI
-sceFontGlyphRefersMetricsHorizontalAdvance(OrbisFontGlyph fontGlyph);
-const OrbisFontGlyphMetricsHorizontalX* PS4_SYSV_ABI
-sceFontGlyphRefersMetricsHorizontalX(OrbisFontGlyph fontGlyph);
-OrbisFontGlyphOutline* PS4_SYSV_ABI sceFontGlyphRefersOutline(OrbisFontGlyph glyph);
-s32 PS4_SYSV_ABI sceFontGlyphRenderImage();
-s32 PS4_SYSV_ABI sceFontGlyphRenderImageHorizontal();
-s32 PS4_SYSV_ABI sceFontGlyphRenderImageVertical();
-s32 PS4_SYSV_ABI sceFontGraphicsBeginFrame();
-s32 PS4_SYSV_ABI sceFontGraphicsDrawingCancel();
-s32 PS4_SYSV_ABI sceFontGraphicsDrawingFinish();
-s32 PS4_SYSV_ABI sceFontGraphicsEndFrame();
-s32 PS4_SYSV_ABI sceFontGraphicsExchangeResource();
-s32 PS4_SYSV_ABI sceFontGraphicsFillMethodInit();
-s32 PS4_SYSV_ABI sceFontGraphicsFillPlotInit();
-s32 PS4_SYSV_ABI sceFontGraphicsFillPlotSetLayout();
-s32 PS4_SYSV_ABI sceFontGraphicsFillPlotSetMapping();
-s32 PS4_SYSV_ABI sceFontGraphicsFillRatesInit();
-s32 PS4_SYSV_ABI sceFontGraphicsFillRatesSetFillEffect();
-s32 PS4_SYSV_ABI sceFontGraphicsFillRatesSetLayout();
-s32 PS4_SYSV_ABI sceFontGraphicsFillRatesSetMapping();
-s32 PS4_SYSV_ABI sceFontGraphicsGetDeviceUsage();
-s32 PS4_SYSV_ABI sceFontGraphicsRegionInit();
-s32 PS4_SYSV_ABI sceFontGraphicsRegionInitCircular();
-s32 PS4_SYSV_ABI sceFontGraphicsRegionInitRoundish();
-s32 PS4_SYSV_ABI sceFontGraphicsRelease();
-s32 PS4_SYSV_ABI sceFontGraphicsRenderResource();
-s32 PS4_SYSV_ABI sceFontGraphicsSetFramePolicy();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupClipping();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupColorRates();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupFillMethod();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupFillRates();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupGlyphFill();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupGlyphFillPlot();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupHandleDefault();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupLocation();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupPositioning();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupRotation();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupScaling();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupShapeFill();
-s32 PS4_SYSV_ABI sceFontGraphicsSetupShapeFillPlot();
-s32 PS4_SYSV_ABI sceFontGraphicsStructureCanvas();
-s32 PS4_SYSV_ABI sceFontGraphicsStructureCanvasSequence();
-s32 PS4_SYSV_ABI sceFontGraphicsStructureDesign();
-s32 PS4_SYSV_ABI sceFontGraphicsStructureDesignResource();
-s32 PS4_SYSV_ABI sceFontGraphicsStructureSurfaceTexture();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateClipping();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateColorRates();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateFillMethod();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateFillRates();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateGlyphFill();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateGlyphFillPlot();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateLocation();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdatePositioning();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateRotation();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateScaling();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateShapeFill();
-s32 PS4_SYSV_ABI sceFontGraphicsUpdateShapeFillPlot();
 s32 PS4_SYSV_ABI sceFontMemoryInit(OrbisFontMem* mem_desc, void* region_addr, u32 region_size,
                                    const OrbisFontMemInterface* iface, void* mspace_obj,
                                    OrbisFontMemDestroyCb destroy_cb, void* destroy_ctx);
 s32 PS4_SYSV_ABI sceFontMemoryTerm(OrbisFontMem* mem_desc);
-s32 PS4_SYSV_ABI sceFontOpenFontFile(OrbisFontLib library, const char* guest_path, u32 open_mode,
-                                     const OrbisFontOpenParams* open_detail,
-                                     OrbisFontHandle* out_handle);
-s32 PS4_SYSV_ABI sceFontOpenFontInstance(OrbisFontHandle fontHandle, OrbisFontHandle templateFont,
-                                         OrbisFontHandle* pFontHandle);
 s32 PS4_SYSV_ABI sceFontOpenFontMemory(OrbisFontLib library, const void* fontAddress, u32 fontSize,
                                        const OrbisFontOpenParams* open_params,
                                        OrbisFontHandle* pFontHandle);
-s32 PS4_SYSV_ABI sceFontOpenFontSet(OrbisFontLib library, u32 fontSetType, u32 openMode,
-                                    const OrbisFontOpenParams* open_params,
-                                    OrbisFontHandle* pFontHandle);
-s32 PS4_SYSV_ABI sceFontRebindRenderer(OrbisFontHandle fontHandle);
-s32 PS4_SYSV_ABI sceFontRenderCharGlyphImage(OrbisFontHandle fontHandle, u32 code,
-                                             OrbisFontRenderSurface* surf, float x, float y,
-                                             OrbisFontGlyphMetrics* metrics,
-                                             OrbisFontRenderOutput* result);
 s32 PS4_SYSV_ABI sceFontRenderCharGlyphImageHorizontal(OrbisFontHandle fontHandle, u32 code,
                                                        OrbisFontRenderSurface* surf, float x,
                                                        float y, OrbisFontGlyphMetrics* metrics,
                                                        OrbisFontRenderOutput* result);
-s32 PS4_SYSV_ABI sceFontRenderCharGlyphImageVertical(OrbisFontHandle fontHandle, u32 code,
-                                                     OrbisFontRenderSurface* surf, float x, float y,
-                                                     OrbisFontGlyphMetrics* metrics,
-                                                     OrbisFontRenderOutput* result);
-s32 PS4_SYSV_ABI sceFontRendererGetOutlineBufferSize(OrbisFontRenderer fontRenderer, u32* size);
-s32 PS4_SYSV_ABI sceFontRendererResetOutlineBuffer(OrbisFontRenderer fontRenderer);
-s32 PS4_SYSV_ABI sceFontRendererSetOutlineBufferPolicy(OrbisFontRenderer fontRenderer,
-                                                       u64 bufferPolicy, u32 basalSize,
-                                                       u32 limitSize);
 void PS4_SYSV_ABI sceFontRenderSurfaceInit(OrbisFontRenderSurface* renderSurface, void* buffer,
                                            int bufWidthByte, int pixelSizeByte, int widthPixel,
                                            int heightPixel);
-void PS4_SYSV_ABI sceFontRenderSurfaceSetScissor(OrbisFontRenderSurface* renderSurface, int x0,
-                                                 int y0, int w, int h);
-s32 PS4_SYSV_ABI sceFontRenderSurfaceSetStyleFrame(OrbisFontRenderSurface* renderSurface,
-                                                   OrbisFontStyleFrame* styleFrame);
-s32 PS4_SYSV_ABI sceFontSetEffectSlant(OrbisFontHandle fontHandle, float slantRatio);
-s32 PS4_SYSV_ABI sceFontSetEffectWeight(OrbisFontHandle fontHandle, float weightXScale,
-                                        float weightYScale, u32 mode);
-s32 PS4_SYSV_ABI sceFontSetFontsOpenMode(OrbisFontLib library, u32 openMode);
-s32 PS4_SYSV_ABI sceFontSetResolutionDpi(OrbisFontHandle fontHandle, u32 h_dpi, u32 v_dpi);
 s32 PS4_SYSV_ABI sceFontSetScalePixel(OrbisFontHandle fontHandle, float w, float h);
-s32 PS4_SYSV_ABI sceFontSetScalePoint(OrbisFontHandle fontHandle, float w, float h);
-s32 PS4_SYSV_ABI sceFontSetScriptLanguage();
-s32 PS4_SYSV_ABI sceFontSetTypographicDesign();
-s32 PS4_SYSV_ABI sceFontSetupRenderEffectSlant(OrbisFontHandle fontHandle, float slantRatio);
-s32 PS4_SYSV_ABI sceFontSetupRenderEffectWeight(OrbisFontHandle fontHandle, float weightXScale,
-                                                float weightYScale, u32 mode);
 s32 PS4_SYSV_ABI sceFontSetupRenderScalePixel(OrbisFontHandle fontHandle, float w, float h);
-s32 PS4_SYSV_ABI sceFontSetupRenderScalePoint(OrbisFontHandle fontHandle, float w, float h);
-u32 PS4_SYSV_ABI sceFontStringGetTerminateCode(OrbisFontString fontString);
-void* PS4_SYSV_ABI sceFontStringGetTerminateOrder(OrbisFontString fontString);
-s32 PS4_SYSV_ABI sceFontStringGetWritingForm(OrbisFontString fontString);
-OrbisFontRenderCharacter PS4_SYSV_ABI sceFontStringRefersRenderCharacters(
-    OrbisFontString fontString, OrbisFontTextCharacter* startCharacter,
-    OrbisFontTextCharacter* lastCharacter, u32* characterCount);
-OrbisFontTextCharacter* PS4_SYSV_ABI sceFontStringRefersTextCharacters(OrbisFontString fontString,
-                                                                       u32* characterCount);
-s32 PS4_SYSV_ABI sceFontStyleFrameGetEffectSlant(OrbisFontStyleFrame* styleFrame,
-                                                 float* slantRatio);
-s32 PS4_SYSV_ABI sceFontStyleFrameGetEffectWeight(OrbisFontStyleFrame* fontStyleFrame,
-                                                  float* weightXScale, float* weightYScale,
-                                                  uint32_t* mode);
-s32 PS4_SYSV_ABI sceFontStyleFrameGetResolutionDpi(const OrbisFontStyleFrame* styleFrame,
-                                                   u32* h_dpi, u32* v_dpi);
-s32 PS4_SYSV_ABI sceFontStyleFrameGetScalePixel(const OrbisFontStyleFrame* styleFrame, float* w,
-                                                float* h);
-s32 PS4_SYSV_ABI sceFontStyleFrameGetScalePoint(const OrbisFontStyleFrame* styleFrame, float* w,
-                                                float* h);
-s32 PS4_SYSV_ABI sceFontStyleFrameInit(OrbisFontStyleFrame* styleFrame);
-s32 PS4_SYSV_ABI sceFontStyleFrameSetEffectSlant(OrbisFontStyleFrame* styleFrame, float slantRatio);
-s32 PS4_SYSV_ABI sceFontStyleFrameSetEffectWeight(OrbisFontStyleFrame* styleFrame,
-                                                  float weightXScale, float weightYScale, u32 mode);
-s32 PS4_SYSV_ABI sceFontStyleFrameSetResolutionDpi(OrbisFontStyleFrame* styleFrame, u32 h_dpi,
-                                                   u32 v_dpi);
-s32 PS4_SYSV_ABI sceFontStyleFrameSetScalePixel(OrbisFontStyleFrame* styleFrame, float w, float h);
-s32 PS4_SYSV_ABI sceFontStyleFrameSetScalePoint(OrbisFontStyleFrame* styleFrame, float w, float h);
-s32 PS4_SYSV_ABI sceFontStyleFrameUnsetEffectSlant(OrbisFontStyleFrame* styleFrame);
-s32 PS4_SYSV_ABI sceFontStyleFrameUnsetEffectWeight(OrbisFontStyleFrame* styleFrame);
-s32 PS4_SYSV_ABI sceFontStyleFrameUnsetScale(OrbisFontStyleFrame* styleFrame);
 s32 PS4_SYSV_ABI sceFontSupportExternalFonts(OrbisFontLib library, u32 fontMax, u32 formats);
-s32 PS4_SYSV_ABI sceFontSupportGlyphs();
 s32 PS4_SYSV_ABI sceFontSupportSystemFonts(OrbisFontLib library);
-s32 PS4_SYSV_ABI sceFontTextCodesStepBack();
-s32 PS4_SYSV_ABI sceFontTextCodesStepNext();
-s32 PS4_SYSV_ABI sceFontTextSourceInit(OrbisFontTextSource* fontTextSource, const void* textAddress,
-                                       u32 textSizeByte, OrbisFontTextParser textParser,
-                                       void* textObject);
 
-s32 PS4_SYSV_ABI sceFontTextSourceRewind(OrbisFontTextSource* fontTextSource);
-
-s32 PS4_SYSV_ABI sceFontTextSourceSetDefaultFont(OrbisFontTextSource* fontTextSource,
-                                                 OrbisFontHandle defaultFont);
-
-s32 PS4_SYSV_ABI sceFontTextSourceSetWritingForm(OrbisFontTextSource* fontTextSource,
-                                                 s32 writingForm);
 s32 PS4_SYSV_ABI sceFontUnbindRenderer(OrbisFontHandle fontHandle);
-s32 PS4_SYSV_ABI sceFontWordsFindWordCharacters();
-s32 PS4_SYSV_ABI sceFontWritingGetRenderMetrics(OrbisFontWriting* fontWriting,
-                                                OrbisFontWritingMetrics* writingMetrics);
-s32 PS4_SYSV_ABI sceFontWritingInit(OrbisFontWriting* fontWriting, OrbisFontString fontString,
-                                    OrbisFontRenderCharacter fontCharacter);
-s32 PS4_SYSV_ABI sceFontWritingLineClear();
-s32 PS4_SYSV_ABI sceFontWritingLineGetOrderingSpace();
-s32 PS4_SYSV_ABI sceFontWritingLineGetRenderMetrics();
-s32 PS4_SYSV_ABI sceFontWritingLineRefersRenderStep();
-s32 PS4_SYSV_ABI sceFontWritingLineWritesOrder();
-OrbisFontWritingRenderStep PS4_SYSV_ABI
-sceFontWritingRefersRenderStep(OrbisFontWriting* fontWriting);
-OrbisFontTextCharacter* PS4_SYSV_ABI sceFontWritingRefersRenderStepCharacter(
-    OrbisFontWriting* fontWriting, OrbisFontWritingLetterStep* pLetterStep);
-s32 PS4_SYSV_ABI sceFontWritingSetMaskInvisible(OrbisFontWriting* fontWriting, s32 mask);
-s32 PS4_SYSV_ABI Func_00F4D778F1C88CB3();
-s32 PS4_SYSV_ABI Func_03C650025FBB0DE7();
-s32 PS4_SYSV_ABI Func_07EAB8A163B27E1A();
-s32 PS4_SYSV_ABI Func_09408E88E4F97CE3();
-s32 PS4_SYSV_ABI Func_09F92905ED82A814();
-s32 PS4_SYSV_ABI Func_0D142CEE1AB21ABE();
-s32 PS4_SYSV_ABI Func_14BD2E9E119C16F2();
-s32 PS4_SYSV_ABI Func_1AC53C9EDEAE8D75();
-s32 PS4_SYSV_ABI Func_1D401185D5E24C3D();
-s32 PS4_SYSV_ABI Func_1E83CD20C2CC996F();
-s32 PS4_SYSV_ABI Func_314B1F765B9FE78A();
-s32 PS4_SYSV_ABI Func_350E6725FEDE29E1();
-s32 PS4_SYSV_ABI Func_3DB773F0A604BF39();
-s32 PS4_SYSV_ABI Func_4FF49DD21E311B1C();
-s32 PS4_SYSV_ABI Func_526287664A493981();
-s32 PS4_SYSV_ABI Func_55CA718DBC84A6E9();
-s32 PS4_SYSV_ABI Func_563FC5F0706A8B4D();
-s32 PS4_SYSV_ABI Func_569E2ECD34290F45();
-s32 PS4_SYSV_ABI Func_5A04775B6BE47685();
-s32 PS4_SYSV_ABI Func_5FD93BCAB6F79750();
-s32 PS4_SYSV_ABI Func_62B5398F864BD3B4();
-s32 PS4_SYSV_ABI Func_6F9010294D822367();
-s32 PS4_SYSV_ABI Func_7757E947423A7A67();
-s32 PS4_SYSV_ABI Func_7E06BA52077F54FA();
-s32 PS4_SYSV_ABI Func_93B36DEA021311D6();
-s32 PS4_SYSV_ABI Func_94B0891E7111598A();
-s32 PS4_SYSV_ABI Func_9785C9128C2FE7CD();
-s32 PS4_SYSV_ABI Func_97DFBC9B65FBC0E1();
-s32 PS4_SYSV_ABI Func_ACD9717405D7D3CA();
-s32 PS4_SYSV_ABI Func_B19A8AEC3FD4F16F();
-s32 PS4_SYSV_ABI Func_C10F488AD7CF103D();
-s32 PS4_SYSV_ABI Func_D0C8B5FF4A6826C7();
-s32 PS4_SYSV_ABI Func_E48D3CD01C342A33();
-s32 PS4_SYSV_ABI Func_EAC96B2186B71E14();
-s32 PS4_SYSV_ABI Func_FE4788A96EF46256();
-s32 PS4_SYSV_ABI Func_FE7E5AE95D3058F5();
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
 } // namespace Libraries::Font

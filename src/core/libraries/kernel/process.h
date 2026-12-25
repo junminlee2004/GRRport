@@ -11,33 +11,9 @@ class SymbolsResolver;
 
 namespace Libraries::Kernel {
 
-static constexpr u64 ORBIS_DBG_MAX_NAME_LENGTH = 256;
-
-struct OrbisModuleInfoForUnwind {
-    u64 st_size;
-    std::array<char, ORBIS_DBG_MAX_NAME_LENGTH> name;
-    VAddr eh_frame_hdr_addr;
-    VAddr eh_frame_addr;
-    u64 eh_frame_size;
-    VAddr seg0_addr;
-    u64 seg0_size;
-};
-
 s32 PS4_SYSV_ABI sceKernelIsNeoMode();
 
-s32 PS4_SYSV_ABI sceKernelHasNeoMode();
-
-s32 PS4_SYSV_ABI sceKernelIsAuthenticNeo();
-
-s32 PS4_SYSV_ABI sceKernelSwitchToNeoMode(u32 flags);
-
 s32 PS4_SYSV_ABI sceKernelGetCompiledSdkVersion(s32* ver);
-
-s32 PS4_SYSV_ABI sceKernelGetModuleInfoForUnwind(VAddr addr, s32 flags,
-                                                 OrbisModuleInfoForUnwind* info);
-
-s32 PS4_SYSV_ABI sceKernelStopUnloadModule(s32 handle, u64 args, const void* argp, u32 flags,
-                                           const void* pOpt, s32* pRes);
 
 void RegisterProcess(Core::Loader::SymbolsResolver* sym);
 

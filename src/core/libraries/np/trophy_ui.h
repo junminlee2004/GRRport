@@ -22,7 +22,6 @@ public:
     void Draw() override;
 
 private:
-    void PlayMp3(std::vector<unsigned char> mp3Data);
     void PlayWav(std::vector<unsigned char> wavData);
 
     std::string trophy_name;

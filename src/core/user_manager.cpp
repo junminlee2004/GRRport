@@ -16,43 +16,6 @@
 
 namespace fs = std::filesystem;
 
-bool UserManager::AddUser(const User& user) {
-    for (const auto& u : m_users.user) {
-        if (u.user_id == user.user_id)
-            return false; // already exists
-    }
-
-    m_users.user.push_back(user);
-    Save();
-    return true;
-}
-
-bool UserManager::RemoveUser(s32 user_id) {
-    auto it = std::remove_if(m_users.user.begin(), m_users.user.end(),
-                             [user_id](const User& u) { return u.user_id == user_id; });
-    if (it == m_users.user.end())
-        return false; // not found
-
-    m_users.user.erase(it, m_users.user.end());
-    Save();
-    return true;
-}
-
-bool UserManager::RenameUser(s32 user_id, const std::string& new_name) {
-    // Find user in the internal list
-    for (auto& user : m_users.user) {
-        if (user.user_id == user_id) {
-            if (user.user_name == new_name)
-                return true; // no change
-
-            user.user_name = new_name;
-            return true;
-        }
-    }
-    Save();
-    return false;
-}
-
 User* UserManager::GetUserByID(s32 user_id) {
     for (auto& u : m_users.user) {
         if (u.user_id == user_id)
@@ -67,10 +30,6 @@ User* UserManager::GetUserByPlayerIndex(s32 index) {
             return &u;
     }
     return nullptr;
-}
-
-const std::vector<User>& UserManager::GetAllUsers() const {
-    return m_users.user;
 }
 
 Users UserManager::CreateDefaultUsers() {
@@ -145,32 +104,8 @@ bool UserManager::RenameShadPs4DefaultUsers() {
     return renamed;
 }
 
-bool UserManager::SetDefaultUser(u32 user_id) {
-    auto it = std::find_if(m_users.user.begin(), m_users.user.end(),
-                           [user_id](const User& u) { return u.user_id == user_id; });
-    if (it == m_users.user.end())
-        return false;
-
-    SetControllerPort(user_id, 1); // Set default user to port 1
-    return Save();
-}
-
 User UserManager::GetDefaultUser() {
     return *GetUserByPlayerIndex(1);
-}
-
-void UserManager::SetControllerPort(u32 user_id, int port) {
-    for (auto& u : m_users.user) {
-        if (u.user_id != user_id && u.player_index == port)
-            u.player_index = -1;
-        if (u.user_id == user_id)
-            u.player_index = port;
-    }
-    Save();
-}
-// Every user is valid: users keep no folders of their own.
-std::vector<User> UserManager::GetValidUsers() const {
-    return m_users.user;
 }
 
 LoggedInUsers UserManager::GetLoggedInUsers() const {
@@ -199,17 +134,6 @@ void UserManager::LoginUser(User* u, s32 player_index) {
     u->player_index = player_index;
     AddUserServiceEvent({OrbisUserServiceEventType::Login, u->user_id});
     logged_in_users[player_index - 1] = u;
-}
-
-void UserManager::LogoutUser(User* u) {
-    if (!u) {
-        return;
-    }
-    u->logged_in = false;
-    AddUserServiceEvent({OrbisUserServiceEventType::Logout, u->user_id});
-    if (u->player_index >= 1 && u->player_index <= static_cast<s32>(logged_in_users.size())) {
-        logged_in_users[u->player_index - 1] = {};
-    }
 }
 
 bool UserManager::Save() const {
