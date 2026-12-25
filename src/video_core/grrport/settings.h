@@ -61,6 +61,9 @@ struct Game {
     /// The size the game renders at, a GamePatches::RenderSizes name; "1080p" is the game's own.
     /// GamePatches::AutomaticSize takes the one nearest to the monitor at each start.
     std::string render_size{"1080p"};
+    /// The button prompts: "auto" shows those of player 1's pad, "playstation" the game's own, and
+    /// "xbox", "switch", "steamdeck", "steamcontroller" and "keyboard" the pack of that name.
+    std::string button_prompts{"auto"};
     /// Extras the player turned on or off, by patch name; the others keep the patch file's flag.
     std::map<std::string, bool> extras;
 };

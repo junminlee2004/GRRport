@@ -13,6 +13,7 @@
 
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "common/string_util.h"
 #include "video_core/grrport/settings.h"
 
 namespace GrrPort::Settings {
@@ -102,6 +103,10 @@ void ReadGame(const json& section, Game& game) {
     if (const auto size = section.find("render_size"); size != section.end() && size->is_string()) {
         game.render_size = size->get<std::string>();
     }
+    if (const auto prompts = section.find("button_prompts");
+        prompts != section.end() && prompts->is_string()) {
+        game.button_prompts = prompts->get<std::string>();
+    }
     if (const auto extras = section.find("extras");
         extras != section.end() && extras->is_object()) {
         for (const auto& [name, on] : extras->items()) {
@@ -112,8 +117,23 @@ void ReadGame(const json& section, Game& game) {
     }
 }
 
+// The button prompts as GR2Fork's section names them, for a file from before GRRport had its own
+// setting. "off" is the game's own prompts there.
+void ReadOldPrompts(const json& root, Game& game) {
+    const auto fork = root.find("GR2Fork");
+    if (fork == root.end() || !fork->is_object()) {
+        return;
+    }
+    if (const auto layout = fork->find("grrPromptLayout");
+        layout != fork->end() && layout->is_string()) {
+        const std::string name = Common::ToLower(layout->get<std::string>());
+        game.button_prompts = name == "off" ? "playstation" : name;
+    }
+}
+
 Values FromJson(const json& root) {
     Values values;
+    ReadOldPrompts(root, values.game);
     const auto it = root.find(Section);
     if (it == root.end() || !it->is_object()) {
         return values;
@@ -195,6 +215,7 @@ json ToJson(const Values& values) {
         {"frame_rate", game.frame_rate},
         {"aspect", game.aspect},
         {"render_size", game.render_size},
+        {"button_prompts", game.button_prompts},
         {"extras", std::move(extras)},
         {"texture_streaming_mb", values.texture_streaming_mb},
         {"shadow_quality", std::string(shadows)},

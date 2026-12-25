@@ -14,7 +14,8 @@
 // archives with Xbox or Switch Pro button art and text. The game files stay as they are: the
 // archive the game opens is served with a patched table of contents and the new member data
 // appended after the original bytes. A pack may also replace bytes of the game's executable that
-// its members depend on.
+// its members depend on. The packs are built into the program; one of the same layout in the user
+// folder's prompt_mods/GRR takes its place.
 namespace PromptPacks {
 
 /// Applies the code patches of the active packs to the loaded executable. A pack whose code does
@@ -36,5 +37,8 @@ std::filesystem::path InputOverrideFile();
 
 /// Whether motion sensors may be enabled while the button prompt pack is in use.
 bool MotionAllowed();
+
+/// Whether the program holds the pack of a button prompt layout.
+bool IsBuiltIn(std::string_view layout);
 
 } // namespace PromptPacks

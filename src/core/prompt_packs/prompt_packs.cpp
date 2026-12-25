@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include <SDL3/SDL_gamepad.h>
+#include <cmrc/cmrc.hpp>
 #include <nlohmann/json.hpp>
 #include <zlib.h>
 
@@ -32,6 +34,10 @@
 #include "common/types.h"
 #include "core/file_sys/fs.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "input/selected_pad.h"
+#include "video_core/grrport/settings.h"
+
+CMRC_DECLARE(grrport_prompt_mods);
 
 namespace PromptPacks {
 
@@ -90,7 +96,9 @@ enum class CodeState {
 
 struct Pack {
     std::string name; // The layout or the mod.
+    // In the user folder, or among the resources when built_in is set.
     std::filesystem::path dir;
+    bool built_in{};
     bool motion_controls{true};
     bool has_input_override{};
     std::vector<Member> members;
@@ -107,6 +115,23 @@ struct PackSet {
 // Button prompt layouts; each one's pack is the folder of the same name.
 constexpr std::array<std::string_view, 5> Layouts{"xbox", "switch", "steamdeck", "steamcontroller",
                                                   "keyboard"};
+// The game's own prompts, which need no pack.
+constexpr std::string_view OwnPrompts = "playstation";
+
+// The packs built into the program, in folders like those of the user folder's prompt_mods.
+constexpr const char* BuiltInPacks = "src/resources/prompt_mods";
+
+// Valve's pads. Under Steam Input SDL reports the vendor and product of the pad behind Steam's
+// virtual gamepad.
+constexpr u16 ValveVendor = 0x28DE;
+constexpr u16 SteamDeckProduct = 0x1205;
+constexpr u16 SteamVirtualGamepadProduct = 0x11FF;
+constexpr std::array<u16, 11> SteamControllerProducts{
+    0x1101, 0x1102, 0x1105, 0x1106, 0x1142, 0x1201, 0x1202, 0x1302, 0x1303, 0x1304, 0x1305,
+};
+// 8BitDo's pads. In the modes whose gyro SDL reads, SDL gives them no type of pad; their face
+// buttons carry the Xbox letters.
+constexpr u16 EightBitDoVendor = 0x2DC8;
 
 // An archive as the game sees it with the pack applied: the patched table of contents, the
 // original bytes after it, then the replaced members.
@@ -225,39 +250,80 @@ std::optional<std::vector<u8>> ReadHostFile(const std::filesystem::path& path) {
     return bytes;
 }
 
-// Reads a setting of config.json's GR2Fork section. A value of another type is ignored.
-template <typename T>
-std::optional<T> ReadSetting(const char* key) {
-    const std::array files{
-        Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "config.json",
-    };
-    for (const auto& path : files) {
-        std::ifstream file{path};
-        if (!file) {
-            continue;
-        }
-        const auto root = nlohmann::json::parse(file, nullptr, false);
-        if (!root.is_object()) {
-            continue;
-        }
-        const auto section = root.find("GR2Fork");
-        if (section == root.end() || !section->is_object()) {
-            continue;
-        }
-        if (const auto value = Field<T>(*section, key)) {
-            return value;
-        }
-        if (section->contains(key)) {
-            LOG_WARNING(Loader, "Prompt packs: ignoring {} = {} in {}", key,
-                        section->at(key).dump(), Common::FS::PathToUTF8String(path));
-        }
+std::optional<std::vector<u8>> ReadPackFile(const Pack& pack, const std::filesystem::path& path) {
+    if (!pack.built_in) {
+        return ReadHostFile(path);
     }
-    return std::nullopt;
+    const auto files = cmrc::grrport_prompt_mods::get_filesystem();
+    const std::string name = path.generic_string();
+    if (!files.is_file(name)) {
+        return std::nullopt;
+    }
+    const cmrc::file file = files.open(name);
+    return std::vector<u8>(file.begin(), file.end());
 }
 
-std::string ReadLayout(const char* key) {
-    const auto layout = ReadSetting<std::string>(key);
-    return layout ? Common::ToLower(*layout) : "off";
+std::string_view LayoutOfValvePad(u16 product) {
+    if (product == SteamDeckProduct) {
+        return "steamdeck";
+    }
+    if (std::ranges::contains(SteamControllerProducts, product)) {
+        return "steamcontroller";
+    }
+    // Steam's virtual gamepad without the information of the pad behind it. Steam sets
+    // SteamDeck=1 on a Steam Deck, where that pad is most likely the built-in controls.
+    const char* const deck = SDL_getenv("SteamDeck");
+    if (product == SteamVirtualGamepadProduct && deck != nullptr && std::string_view{deck} == "1") {
+        return "steamdeck";
+    }
+    return {};
+}
+
+std::string_view LayoutOfPad(SDL_JoystickID id) {
+    const u16 vendor = SDL_GetGamepadVendorForID(id);
+    const std::string_view valve =
+        vendor == ValveVendor ? LayoutOfValvePad(SDL_GetGamepadProductForID(id)) : "";
+    if (!valve.empty()) {
+        return valve;
+    }
+    switch (SDL_GetGamepadTypeForID(id)) {
+    case SDL_GAMEPAD_TYPE_XBOX360:
+    case SDL_GAMEPAD_TYPE_XBOXONE:
+        return "xbox";
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+        return "switch";
+    case SDL_GAMEPAD_TYPE_STANDARD: {
+        // A pad of a vendor SDL does not know may name its layout itself.
+        const char* const name = SDL_GetGamepadNameForID(id);
+        const bool xbox = name != nullptr && std::string_view{name}.contains("Xbox");
+        return vendor == EightBitDoVendor || xbox ? "xbox" : OwnPrompts;
+    }
+    default:
+        return OwnPrompts;
+    }
+}
+
+// The layout of the pad that plays as player 1, which is the one picked in the launcher, else the
+// first. The window has started SDL's gamepads before it reads the packs.
+std::string_view PadLayout() {
+    SDL_UpdateJoysticks();
+    int count = 0;
+    SDL_JoystickID* const ids = SDL_GetGamepads(&count);
+    if (ids == nullptr || count == 0) {
+        SDL_free(ids);
+        return OwnPrompts;
+    }
+    const std::string picked = Input::SelectedPad::Guid();
+    const auto chosen = std::find_if(ids, ids + count, [&](SDL_JoystickID id) {
+        return !picked.empty() && Input::SelectedPad::GuidOf(id) == picked;
+    });
+    const SDL_JoystickID pad = chosen != ids + count ? *chosen : ids[0];
+    SDL_free(ids);
+    const std::string_view layout = LayoutOfPad(pad);
+    LOG_INFO(Input, "Pad {:04x}:{:04x}: {} button prompts", SDL_GetGamepadVendorForID(pad),
+             SDL_GetGamepadProductForID(pad), layout);
+    return layout;
 }
 
 bool IsSafeRelative(const std::filesystem::path& path) {
@@ -365,22 +431,28 @@ std::optional<Member> ParseMember(const nlohmann::json& object, const std::files
     return member;
 }
 
-// Loads prompt_mods/<game>/<folder>/pack.json. kind names the field that holds the folder name:
-// "layout" for a button prompt pack, "mod" for a mod pack.
+// Loads prompt_mods/<game>/<folder>/pack.json, the user folder's or else the built-in one. kind
+// names the field that holds the folder name: "layout" for a button prompt pack, "mod" for a mod
+// pack.
 std::optional<Pack> LoadPack(const std::string& game, const std::string& folder, const char* kind) {
     Pack pack{
         .name = folder,
         .dir =
             Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "prompt_mods" / game / folder,
     };
+    std::error_code ec;
+    pack.built_in = !std::filesystem::exists(pack.dir / "pack.json", ec);
+    if (pack.built_in) {
+        pack.dir = std::filesystem::path{BuiltInPacks} / game / folder;
+    }
     const auto manifest_path = pack.dir / "pack.json";
-    std::ifstream file{manifest_path};
-    if (!file) {
+    const auto manifest = ReadPackFile(pack, manifest_path);
+    if (!manifest) {
         LOG_ERROR(Loader, "Prompt packs: {} is missing, the {} pack is not applied",
                   Common::FS::PathToUTF8String(manifest_path), folder);
         return std::nullopt;
     }
-    const auto root = nlohmann::json::parse(file, nullptr, false);
+    const auto root = nlohmann::json::parse(*manifest, nullptr, false);
     const auto members = root.is_object() ? root.find("members") : root.end();
     const auto format = root.is_object() ? Field<u64>(root, "format") : std::nullopt;
     if (!format || *format == 0 || *format > MaxPackFormat ||
@@ -419,8 +491,8 @@ std::optional<Pack> LoadPack(const std::string& game, const std::string& folder,
         }
     }
     pack.motion_controls = Field<bool>(root, "motion_controls").value_or(true);
-    std::error_code ec;
-    pack.has_input_override = std::filesystem::is_regular_file(pack.dir / "input.ini", ec);
+    pack.has_input_override =
+        !pack.built_in && std::filesystem::is_regular_file(pack.dir / "input.ini", ec);
     LOG_INFO(Loader, "Prompt packs: {} {} {} with {} members", game, folder,
              Field<std::string>(root, "version").value_or("(no version)"), pack.members.size());
     return pack;
@@ -431,13 +503,16 @@ PackSet LoadPacks() {
     if (!Common::IsGravityRushRemastered()) {
         return set;
     }
-    const std::string layout = ReadLayout("grrPromptLayout");
+    std::string layout = GrrPort::Settings::Get().game.button_prompts;
+    if (layout == "auto") {
+        layout = PadLayout();
+    }
     if (std::find(Layouts.begin(), Layouts.end(), layout) != Layouts.end()) {
         if (auto pack = LoadPack("GRR", layout, "layout")) {
             set.layout = set.packs.size();
             set.packs.push_back(std::move(*pack));
         }
-    } else if (layout != "off") {
+    } else if (layout != OwnPrompts) {
         LOG_WARNING(Loader, "Prompt packs: unknown layout \"{}\", the game keeps its prompts",
                     layout);
     }
@@ -811,7 +886,7 @@ bool ApplyPack(const Pack& pack, std::map<std::string, Archive>& archives,
         }
         Archive& archive = archives.at(member.archive);
         const Entry entry = ReadEntry(archive.toc_bytes, archive.entries.at(member.path));
-        const auto delta = ReadHostFile(match->delta);
+        const auto delta = ReadPackFile(pack, match->delta);
         auto updated = delta ? ApplyDelta(*current, *delta) : std::nullopt;
         if (!updated || updated->size() != match->new_size || Crc32(*updated) != match->new_crc ||
             BlockCount(updated->size(), archive.toc.block_size) !=
@@ -1122,6 +1197,11 @@ std::filesystem::path InputOverrideFile() {
 bool MotionAllowed() {
     const Pack* pack = LayoutPack();
     return pack == nullptr || pack->motion_controls;
+}
+
+bool IsBuiltIn(std::string_view layout) {
+    return cmrc::grrport_prompt_mods::get_filesystem().is_file(
+        fmt::format("{}/GRR/{}/pack.json", BuiltInPacks, layout));
 }
 
 } // namespace PromptPacks
