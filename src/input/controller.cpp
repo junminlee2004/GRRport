@@ -350,8 +350,6 @@ bool GameController::SetVibration(u8 smallMotor, u8 largeMotor) {
     return true;
 }
 
-static bool is_first_check = true;
-
 void GameControllers::TryOpenSDLControllers() {
     using namespace Libraries::UserService;
     int controller_count;
@@ -443,14 +441,11 @@ void GameControllers::TryOpenSDLControllers() {
             }
         }
     }
-    if (is_first_check) [[unlikely]] {
-        is_first_check = false;
-        if (controller_count == 0) {
-            auto u = UserManagement.GetUserByPlayerIndex(1);
-            controllers[0]->user_id = u->user_id;
-            controllers[0]->ConnectController(nullptr);
-            UserManagement.LoginUser(u, 1);
-        }
+    // The keyboard and mouse play through the first slot, so it stays connected without a pad.
+    if (auto* u = UserManagement.GetUserByPlayerIndex(1); u && !slot_taken[0]) {
+        controllers[0]->user_id = u->user_id;
+        controllers[0]->ConnectController(nullptr);
+        UserManagement.LoginUser(u, 1);
     }
     SDL_free(new_joysticks);
 }
