@@ -27,6 +27,7 @@
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/tls.h"
+#include "video_core/grrport/grr/renderer.h"
 
 #ifndef _WIN32
 #include <signal.h>
@@ -125,6 +126,8 @@ void Linker::Execute(const std::vector<std::string>& args) {
         sigemptyset(&emptyset);
         pthread_sigmask(SIG_SETMASK, &emptyset, nullptr);
 #endif
+        GrrPort::Grr::Renderer::WaitUntilReady();
+
         // Have libSceSysmodule preload our libraries.
         Libraries::SysModule::sceSysmodulePreloadModuleForLibkernel();
 

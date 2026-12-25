@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -79,6 +80,9 @@
 namespace GrrPort::Grr::Renderer {
 
 namespace {
+
+// From Start until Init has returned.
+std::atomic<bool> g_starting{false};
 
 // Frames between two reports, about 10 s at the game's 60 frames per second.
 constexpr u32 ReportFrames = 600;
@@ -3987,7 +3991,10 @@ void Thread::Report() {
 
 void Thread::Run() {
     Common::SetCurrentThreadName("GRRport Render");
-    if (!StartError::Run([this] { return Init(); }, start_step)) {
+    const bool ready = StartError::Run([this] { return Init(); }, start_step);
+    g_starting = false;
+    g_starting.notify_all();
+    if (!ready) {
         Window::Fail("The game could not start its graphics. Update your graphics driver. The log "
                      "names what is missing.");
         return;
@@ -4035,7 +4042,12 @@ void Thread::Run() {
 
 } // namespace
 
+void WaitUntilReady() {
+    g_starting.wait(true);
+}
+
 void Start() {
+    g_starting = true;
     std::thread([] {
         static Thread thread;
         thread.Run();

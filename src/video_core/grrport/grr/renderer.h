@@ -10,4 +10,8 @@ namespace GrrPort::Grr::Renderer {
 /// Starts the render thread, which creates the window, the device and the scene ring.
 void Start();
 
+/// Waits until the renderer has built its pipelines, or failed to, so that no part of the game
+/// runs behind the start picture. Returns at once when the render thread was not started.
+void WaitUntilReady();
+
 } // namespace GrrPort::Grr::Renderer
