@@ -895,8 +895,10 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
         const float push = 0.05f * MenuMouse::Now().wheel +
                            0.5f * seconds * ((held & ButtonR2) != 0 ? 1.0f : 0.0f) -
                            0.5f * seconds * ((held & ButtonL2) != 0 ? 1.0f : 0.0f);
-        // The speed keeps 0.65 of itself a tick, so a shorter frame's push would go further.
-        const float even = (1.0f - std::pow(0.65f, FrameTicks())) / 0.35f;
+        // The frame rate patch scales the way of a speed as for a pinch, which sets it anew in each
+        // frame: a single push would go further in shorter frames.
+        const float ticks = FrameTicks();
+        const float even = 0.5f * ticks / (1.0f - std::pow(0.5f, ticks));
         Write(map + MapZoomSpeed,
               Read<float>(map + MapZoomSpeed) + even * push * Read<float>(map + MapZoom));
     }
