@@ -540,7 +540,7 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, vk
             Upscaler::Offset jitter) {
     const auto& dl = g_device->dispatch;
     const Scene::Header& header = *packet.header;
-    std::vector<Scene::Mover>& movers = SceneRing::Movers(packet.slot);
+    std::vector<Scene::Mover>& movers = SceneRing::ListsOf(packet.slot).movers;
     if (g_cut) {
         // Every place where it was: no motion.
         g_last = g_now;

@@ -8,6 +8,7 @@
 #include <vector>
 #include "common/types.h"
 #include "graphics/grrport/grr/scene.h"
+#include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/memory.h"
 
 namespace Xbyak {
@@ -71,16 +72,12 @@ bool CreateMask(vk::Extent2D extent);
 /// shader-read layout) that draws of Scene::ScreenTextureHeld read.
 void SetHeldFrame(vk::ImageView view);
 
-/// Render thread: the descriptors of the textures that the packet's draws need and that were queued
-/// as they were captured. slot is as for Record.
-std::vector<u32> Queued(const Scene::Header& header, const u8* slot);
-
 /// Render thread, outside a render pass, after the screen's target holds the frame: draws the
-/// packet's 2D draws over it (framebuffer, LoadPass's, of extent) and into the mask. slot is the
-/// packet's slot as the CPU sees it, at offset in the ring. With over_scene the target's alpha
-/// keeps the share of the scene that the draws leave, for the HDR window's present.
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
-            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene);
+/// packet's 2D draws over it (framebuffer, LoadPass's, of extent) and into the mask. With
+/// over_scene the target's alpha keeps the share of the scene that the draws leave, for the HDR
+/// window's present.
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Framebuffer framebuffer,
+            vk::Extent2D extent, bool over_scene);
 
 /// Draw thread, as a draw of the device wrapper is called: its CB_BLEND0_CONTROL, with the bit for
 /// a separate alpha blend, which the wrapper only sets as it writes the draw's commands

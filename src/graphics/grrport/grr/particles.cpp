@@ -266,6 +266,7 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
     };
     std::memcpy(g_slot + header.layout.particle_draws + header.particle_draws * sizeof(draw), &draw,
                 sizeof(draw));
+    SceneRing::NewLists().particle_draws.push_back(draw);
     header.particle_draws++;
     g_quads += quads;
     return Kept;
@@ -611,25 +612,23 @@ bool Create(const Device& device, vk::RenderPass overlay_pass) {
     return built;
 }
 
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
-            u32 program) {
-    if (header.particle_draws == 0 || header.particle_draws > Scene::MaxParticleDraws) {
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, u32 program) {
+    const Scene::Header& header = *packet.header;
+    if (header.particle_draws == 0) {
         return;
     }
     const auto& dl = g_device->dispatch;
     const std::array sets{Textures::Set(), g_set};
-    const std::array dynamic{static_cast<u32>(offset + header.layout.particle_draws),
-                             static_cast<u32>(offset + header.layout.particle_data)};
+    const std::array dynamic{static_cast<u32>(packet.offset + header.layout.particle_draws),
+                             static_cast<u32>(packet.offset + header.layout.particle_data)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, sets, dynamic, dl);
-    std::array<Scene::ParticleDraw, Scene::MaxParticleDraws> draws;
-    std::memcpy(draws.data(), slot + header.layout.particle_draws,
-                header.particle_draws * sizeof(Scene::ParticleDraw));
+    const auto& draws = SceneRing::ListsOf(packet.slot).particle_draws;
     const bool distortion = program != Scene::ParticlePlain;
     if (distortion) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_distortion_pipeline, dl);
     }
     u32 bound = Scene::ParticleBlends;
-    for (u32 i = 0; i < header.particle_draws; i++) {
+    for (u32 i = 0; i < draws.size(); i++) {
         const Scene::ParticleDraw& draw = draws[i];
         if (draw.blend >= Scene::ParticleBlends ||
             (distortion ? draw.program != program : draw.program > Scene::ParticleAlphaStep)) {

@@ -3066,8 +3066,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     for (u32 l = 0; l < Scene::LateEffects; l++) {
         // The particles after the effects drawn after the transparents (FUN_00428de0's order).
         if (l == 2 && header.particle_draws != 0) {
-            Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset,
-                              Scene::ParticlePlain);
+            Particles::Record(cmd, packet, Scene::ParticlePlain);
             if (header.effects[l].count != 0) {
                 BindMeshes(cmd, packet, constants);
             }
@@ -3082,8 +3081,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                     distort(0);
                 }
                 if (scene_copy_valid) {
-                    Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset,
-                                      Scene::ParticleDistortionBefore);
+                    Particles::Record(cmd, packet, Scene::ParticleDistortionBefore);
                 }
                 cmd.endRenderPass(dl);
                 CopyScene(cmd);
@@ -3091,8 +3089,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 BindMeshes(cmd, packet, constants);
                 distort(1);
                 distort(2);
-                Particles::Record(cmd, header, ring.mapped + packet.offset, packet.offset,
-                                  Scene::ParticleDistortion);
+                Particles::Record(cmd, packet, Scene::ParticleDistortion);
                 BindMeshes(cmd, packet, constants);
             }
             scene_copy_valid = header.scene_copy != 0;
@@ -3198,8 +3195,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     const u64 done = std::max(completed, repeats) - repeats;
     CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Uploads);
     Meshes::Upload(cmd, slot_index, drawn, done);
-    Textures::Upload(cmd, slot_index, drawn, done,
-                     Screen::Queued(header, ring.mapped + packet.offset));
+    Textures::Upload(cmd, slot_index, drawn, done, SceneRing::ListsOf(packet.slot).queued_textures);
     if (!held_frame_valid) {
         ClearToBlack(cmd, held_frame.image);
         held_frame_valid = true;
@@ -3224,8 +3220,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     } else {
         FrameGeneration::Reset();
     }
-    Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
-                   picture.extent, gain_valid);
+    Screen::Record(cmd, packet, screen_load_framebuffer, picture.extent, gain_valid);
     // ImGui's windows (prompts, notices) over the window.
     CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Windows);
     ImGuiRelay::Update(cmd, frame, completed);

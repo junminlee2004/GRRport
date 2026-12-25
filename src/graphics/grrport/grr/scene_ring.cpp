@@ -33,7 +33,7 @@ struct Slot {
     // Written by the draw thread before the slot is ready, read by the render thread while it is
     // in use.
     Scene::Header header;
-    std::vector<Scene::Mover> movers;
+    Lists lists;
 };
 
 std::array<Slot, Slots> g_slots;
@@ -87,6 +87,11 @@ u8* Begin(Scene::Layout& layout, bool keep) {
     const auto start_writing = [&](u32 i) {
         g_writing = i;
         g_slots[i].ring = offered;
+        Lists& lists = g_slots[i].lists;
+        lists.movers.clear();
+        lists.particle_draws.clear();
+        lists.screen_calls.clear();
+        lists.queued_textures.clear();
         layout = g_layout;
         return g_cpu + i * g_layout.bytes;
     };
@@ -129,14 +134,12 @@ u8* Begin(Scene::Layout& layout, bool keep) {
     return nullptr;
 }
 
-std::vector<Scene::Mover>& Movers(u32 slot) {
-    return g_slots[slot].movers;
+Lists& ListsOf(u32 slot) {
+    return g_slots[slot].lists;
 }
 
-std::vector<Scene::Mover>& NewMovers() {
-    std::vector<Scene::Mover>& movers = g_slots[g_writing].movers;
-    movers.clear();
-    return movers;
+Lists& NewLists() {
+    return g_slots[g_writing].lists;
 }
 
 void Publish(u64 frame, const Scene::Header& header) {

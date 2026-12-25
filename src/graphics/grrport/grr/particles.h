@@ -6,6 +6,7 @@
 #include <cstddef>
 #include "common/types.h"
 #include "graphics/grrport/grr/scene.h"
+#include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/memory.h"
 
 namespace Xbyak {
@@ -36,8 +37,7 @@ void BindCopy(vk::ImageView copy);
 
 /// Render thread, inside the pass over the scene with its viewport set: the packet's particles
 /// of program (Scene::ParticlePlain for both of JfParticle's plain programs, or a distortion
-/// list), at offset in the ring. Leaves its own pipeline and sets bound.
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
-            u32 program);
+/// list). Leaves its own pipeline and sets bound.
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, u32 program);
 
 } // namespace GrrPort::Grr::Particles

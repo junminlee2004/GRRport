@@ -2885,7 +2885,7 @@ void Capture(u64 packet, u64 renderer) {
         .cascade_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.caster_commands),
         .bone_rows = slot + layout.bones,
         .pixel_rows = slot + layout.pixels,
-        .movers = Motion::Wanted() ? &SceneRing::NewMovers() : nullptr,
+        .movers = Motion::Wanted() ? &SceneRing::NewLists().movers : nullptr,
     };
     g_drawn = {};
     g_not_drawn = {};

@@ -389,7 +389,7 @@ inline constexpr u32 ParticleWords =
 /// drawn instance (and as many indirect commands); shadow caster draws, which hold World in place
 /// of World * ViewProj (and as many commands a cascade); bone rows (3 rows of 4 floats a bone, a
 /// 3 x 4 matrix that maps a column vector); pixel rows (the pixel constants of the items drawn,
-/// their material, 4 floats a row); 2D draws (ScreenDraw, ScreenCall) and the words of their data.
+/// their material, 4 floats a row); 2D draws (ScreenDraw) and the words of their data.
 /// The first room, enough for the heaviest cutscenes and comics, as growing holds the picture for
 /// tens of ms; the renderer doubles one when a frame overflowed it or filled more than half of it,
 /// and the following frames have that room.
@@ -407,7 +407,7 @@ struct Capacities {
 /// draws, their commands, the solid draws' commands again, the frame's constants, the caster draws
 /// (the solid ones' matrices alone, then the others' draws from DrawsOfMatrices of their count on),
 /// the casters' commands (those of cascade c from caster_commands + c * cascade_commands_bytes),
-/// the bone rows, the pixel rows, the 2D draws, their calls and data, the particle draws and data;
+/// the bone rows, the pixel rows, the 2D draws and data, the particle draws and data;
 /// and the slot's size.
 struct Layout {
     Capacities size;
@@ -421,7 +421,6 @@ struct Layout {
     u64 bones;
     u64 pixels;
     u64 screen_draws;
-    u64 screen_calls;
     u64 screen_data;
     u64 particle_draws;
     u64 particle_data;
@@ -450,8 +449,7 @@ constexpr Layout MakeLayout(const Capacities& c) {
     l.bones = Align256(l.caster_commands + MaxCascades * l.cascade_commands_bytes);
     l.pixels = Align256(l.bones + u64{c.bone_rows} * 16);
     l.screen_draws = Align256(l.pixels + u64{c.pixel_rows} * 16);
-    l.screen_calls = l.screen_draws + u64{c.screen_draws} * sizeof(ScreenDraw);
-    l.screen_data = Align256(l.screen_calls + u64{c.screen_draws} * sizeof(ScreenCall));
+    l.screen_data = Align256(l.screen_draws + u64{c.screen_draws} * sizeof(ScreenDraw));
     l.particle_draws = Align256(l.screen_data + u64{c.screen_words} * 4);
     l.particle_data = l.particle_draws + MaxParticleDraws * sizeof(ParticleDraw);
     l.bytes = Align256(l.particle_data + ParticleWords * 4ull);
@@ -654,8 +652,6 @@ struct Header {
     /// left out (01-spectrum-methodology.md section 9); the frame has no 3D scene, only the 2D
     /// pass.
     u32 screen_draws = 0;
-    /// Of them, those with a queued texture (ScreenCall::queued).
-    u32 queued_screen_draws = 0;
     // The 2D draws marked inside are cut off by the screen's 16:9 middle.
     u32 screen_inside = 0;
     u32 screen_words = 0;

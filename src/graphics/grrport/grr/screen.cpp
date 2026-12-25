@@ -609,7 +609,11 @@ void AddDraw(const Scene::ScreenDraw& draw, const Scene::ScreenCall& call) {
     }
     const u32 n = header.screen_draws++;
     std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
-    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
+    SceneRing::Lists& lists = SceneRing::NewLists();
+    lists.screen_calls.push_back(call);
+    if (call.queued != 0) {
+        lists.queued_textures.insert(lists.queued_textures.end(), {draw.texture, draw.luma});
+    }
 }
 
 // Draws a box of the page's.
@@ -1023,9 +1027,6 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .scrolled = part != Part::Other && !g_page.boxes.empty(),
         .queued = queued,
     };
-    if (queued != 0) {
-        header.queued_screen_draws++;
-    }
     header.screen_held |= texture == Scene::ScreenTextureHeld;
     if (part == Part::Text && !g_page_drawn) {
         g_page_texts.emplace_back(draw, call);
@@ -1671,23 +1672,9 @@ void SetHeldFrame(vk::ImageView view) {
         {}, g_device->dispatch);
 }
 
-std::vector<u32> Queued(const Scene::Header& header, const u8* slot) {
-    std::vector<u32> queued;
-    for (u32 i = 0; i < header.screen_draws && queued.size() < 2 * header.queued_screen_draws;
-         i++) {
-        Scene::ScreenCall call;
-        std::memcpy(&call, slot + header.layout.screen_calls + i * sizeof(call), sizeof(call));
-        if (call.queued != 0) {
-            Scene::ScreenDraw draw;
-            std::memcpy(&draw, slot + header.layout.screen_draws + i * sizeof(draw), sizeof(draw));
-            queued.insert(queued.end(), {draw.texture, draw.luma});
-        }
-    }
-    return queued;
-}
-
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
-            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene) {
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Framebuffer framebuffer,
+            vk::Extent2D extent, bool over_scene) {
+    const Scene::Header& header = *packet.header;
     const auto& dl = g_device->dispatch;
     if (!g_mask_cleared) {
         ClearMask(cmd);
@@ -1697,8 +1684,8 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
         return;
     }
     const std::array sets{Textures::Set(), g_set};
-    const std::array dynamic{static_cast<u32>(offset + header.layout.screen_draws),
-                             static_cast<u32>(offset + header.layout.screen_data)};
+    const std::array dynamic{static_cast<u32>(packet.offset + header.layout.screen_draws),
+                             static_cast<u32>(packet.offset + header.layout.screen_data)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, sets, dynamic, dl);
     const PushConstants constants{{1.0f / extent.width, 1.0f / extent.height,
                                    static_cast<float>(header.screen_size[0]) / extent.width,
@@ -1706,9 +1693,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
                       &constants, dl);
     const auto& back_pipelines = over_scene ? g_scene_pipelines : g_back_pipelines;
-    std::vector<Scene::ScreenCall> calls(header.screen_draws);
-    std::memcpy(calls.data(), slot + header.layout.screen_calls,
-                header.screen_draws * sizeof(Scene::ScreenCall));
+    const auto& calls = SceneRing::ListsOf(packet.slot).screen_calls;
     for (u32 i = 0; i < header.screen_draws;) {
         // A run of draws into one target: the screen's target or the mask.
         const u32 target = calls[i].target;

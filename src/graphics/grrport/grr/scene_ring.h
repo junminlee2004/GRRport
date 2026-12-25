@@ -33,11 +33,23 @@ bool TakenUp();
 /// frame is one the game captures.
 u8* Begin(Scene::Layout& layout, bool keep);
 
-/// The slot's draws of one instance (Scene::Mover): the render thread's while it draws the slot.
-std::vector<Scene::Mover>& Movers(u32 slot);
+/// What the render thread reads of a slot beside its header: the CPU reads the ring's memory
+/// slowly.
+struct Lists {
+    /// The draws of one instance, for the motion vectors.
+    std::vector<Scene::Mover> movers;
+    std::vector<Scene::ParticleDraw> particle_draws;
+    std::vector<Scene::ScreenCall> screen_calls;
+    /// The descriptors of the textures that the 2D draws need and that were queued as those were
+    /// captured.
+    std::vector<u32> queued_textures;
+};
 
-/// Draw thread: those of the slot Begin returned, none yet.
-std::vector<Scene::Mover>& NewMovers();
+/// The slot's: the render thread's while it draws the slot.
+Lists& ListsOf(u32 slot);
+
+/// Draw thread: those of the slot Begin returned, empty at first.
+Lists& NewLists();
 
 /// Draw thread: the slot Begin returned holds frame's scene, described by header.
 void Publish(u64 frame, const Scene::Header& header);
