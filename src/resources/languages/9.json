@@ -208,6 +208,8 @@
     "Change Button...": "버튼 변경...",
     "Clear Button": "버튼 해제",
     "Every function has its default button again.": "모든 기능의 버튼을 기본값으로 되돌렸습니다.",
+    "Trophy List in Game": "게임 내 트로피 목록",
+    "Hold up to three buttons on the controller together for\n{0}\n\nNothing changes in {1} s.": "다음 기능에 사용할 컨트롤러 버튼을 최대 세 개까지 함께 누르고 계세요.\n{0}\n\n{1}초 후 변경 없이 닫힙니다.",
     "Stick": "스틱",
     "Right Pad": "오른쪽 패드",
     "Play": "플레이",

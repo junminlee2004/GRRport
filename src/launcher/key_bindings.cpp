@@ -292,7 +292,7 @@ struct PadInput {
     SDL_GamepadAxis axis;
 };
 
-constexpr std::array<PadInput, 16> PadInputs{{
+constexpr std::array<PadInput, 20> PadInputs{{
     {"cross", SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_AXIS_INVALID},
     {"circle", SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_AXIS_INVALID},
     {"square", SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_AXIS_INVALID},
@@ -309,6 +309,10 @@ constexpr std::array<PadInput, 16> PadInputs{{
     {"pad_down", SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_AXIS_INVALID},
     {"pad_left", SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_AXIS_INVALID},
     {"pad_right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_AXIS_INVALID},
+    {"lpaddle_high", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, SDL_GAMEPAD_AXIS_INVALID},
+    {"rpaddle_high", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, SDL_GAMEPAD_AXIS_INVALID},
+    {"lpaddle_low", SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, SDL_GAMEPAD_AXIS_INVALID},
+    {"rpaddle_low", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, SDL_GAMEPAD_AXIS_INVALID},
 }};
 
 // A pad button's name as the layout's prompts show it: the face buttons by position, the rest by
@@ -355,6 +359,19 @@ std::wstring PadText(std::string_view layout, std::string_view name) {
     if (name == "pad_right") {
         return Tr(L"D-pad right");
     }
+    // The back paddles as the Controller tab names them.
+    if (name == "lpaddle_high") {
+        return L"L4";
+    }
+    if (name == "rpaddle_high") {
+        return L"R4";
+    }
+    if (name == "lpaddle_low") {
+        return L"L5";
+    }
+    if (name == "rpaddle_low") {
+        return L"R5";
+    }
     return Wide(name);
 }
 
@@ -385,7 +402,7 @@ std::vector<Game::Function> Listed(const Editor& editor) {
 struct Capture {
     std::wstring function;
     HFONT font = nullptr;
-    // Takes up to three keys held together, once they are all released.
+    // Takes up to three keys or pad buttons held together, once they are all released.
     bool combination = false;
     // Takes a pad button instead of a key or mouse button.
     bool pad = false;
@@ -418,7 +435,7 @@ void Finish(Capture& capture, std::string key) {
 
 // Adds a key to the combination; one the input handler does not know is passed over.
 void Press(Capture& capture, std::string key) {
-    if (!Input::string_to_keyboard_key_map.contains(key)) {
+    if (!capture.pad && !Input::string_to_keyboard_key_map.contains(key)) {
         return;
     }
     if (capture.inputs.size() < CombinationInputs &&
@@ -440,7 +457,8 @@ void Release(Capture& capture, const std::string& key) {
     capture.done = true;
 }
 
-// The pad buttons pressed now on any open pad.
+// The pad buttons pressed now on any open pad. A button binding takes no back paddle: the paddles
+// have their own lists on the Controller tab.
 std::set<std::string_view> PressedPadInputs(const Capture& capture) {
     SDL_UpdateGamepads();
     std::set<std::string_view> pressed;
@@ -449,7 +467,7 @@ std::set<std::string_view> PressedPadInputs(const Capture& capture) {
             const bool down = input.button != SDL_GAMEPAD_BUTTON_INVALID
                                   ? SDL_GetGamepadButton(pad, input.button)
                                   : SDL_GetGamepadAxis(pad, input.axis) > TriggerPressed;
-            if (down) {
+            if (down && (capture.combination || !input.name.contains("paddle"))) {
                 pressed.insert(input.name);
             }
         }
@@ -460,6 +478,19 @@ std::set<std::string_view> PressedPadInputs(const Capture& capture) {
 void PollPads(Capture& capture) {
     const std::set<std::string_view> pressed = PressedPadInputs(capture);
     std::erase_if(capture.held, [&](std::string_view name) { return !pressed.contains(name); });
+    if (capture.combination) {
+        for (const std::string_view name : pressed) {
+            if (!capture.held.contains(name)) {
+                Press(capture, std::string(name));
+            }
+        }
+        for (const std::string& name : std::set{capture.down}) {
+            if (!pressed.contains(name)) {
+                Release(capture, name);
+            }
+        }
+        return;
+    }
     for (const std::string_view name : pressed) {
         if (!capture.held.contains(name)) {
             Finish(capture, std::string(name));
@@ -560,12 +591,16 @@ LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
         const HGDIOBJ old_font = SelectObject(dc, capture->font);
         SetBkMode(dc, TRANSPARENT);
-        const std::wstring text = Tr(
-            capture->pad ? L"Press a button on the controller for\n{0}\n\nNothing changes in {1} s."
-            : capture->combination
-                ? L"Hold up to three keys together for\n{0}\n\nNothing changes in {1} s."
-                : L"Press a key or mouse button for\n{0}\n\nNothing changes in {1} s.",
-            {capture->function, std::to_wstring(capture->seconds_left)});
+        const std::wstring text =
+            Tr(capture->pad && capture->combination
+                   ? L"Hold up to three buttons on the controller together for\n{0}\n\nNothing "
+                     L"changes in {1} s."
+               : capture->pad
+                   ? L"Press a button on the controller for\n{0}\n\nNothing changes in {1} s."
+               : capture->combination
+                   ? L"Hold up to three keys together for\n{0}\n\nNothing changes in {1} s."
+                   : L"Press a key or mouse button for\n{0}\n\nNothing changes in {1} s.",
+               {capture->function, std::to_wstring(capture->seconds_left)});
         InflateRect(&area, 0, -MulDiv(area.bottom, 1, 10));
         DrawTextW(dc, text.c_str(), -1, &area, DT_CENTER | DT_WORDBREAK);
         SelectObject(dc, old_font);
@@ -578,7 +613,7 @@ LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 }
 
 // Waits for a key or mouse button over owner, for a combination of keys when combination is set,
-// or for a pad button in the Button Bindings dialog. Empty when the countdown ends first.
+// or for pad buttons when editor is one of the pad's. Empty when the countdown ends first.
 std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& function,
                        bool combination = false) {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -1113,6 +1148,35 @@ std::optional<Input::PadBindings::Map> EditPadBindings(HWND owner,
         return std::nullopt;
     }
     return editor.buttons;
+}
+
+std::string CaptureButtons(HWND owner, HFONT font, UINT dpi, const std::wstring& function) {
+    Editor editor;
+    editor.pad = true;
+    editor.font = font;
+    editor.dpi = dpi;
+    return CaptureKey(owner, editor, function, true);
+}
+
+std::wstring ButtonsText(std::string_view inputs, std::string_view layout) {
+    std::wstring text;
+    for (const std::string& input : KeysOf(inputs)) {
+        text += (text.empty() ? L"" : L" + ") + PadText(layout, input);
+    }
+    return text.empty() ? Tr(L"None") : text;
+}
+
+std::wstring ButtonUse(const Input::PadBindings::Map& buttons, std::string_view input) {
+    for (const auto& [button, bound] : buttons) {
+        if (bound != input) {
+            continue;
+        }
+        const auto functions = Game::Functions();
+        const auto function = std::ranges::find(functions, button, &GameButton);
+        return function != functions.end() ? Tr(Wide(function->label))
+                                           : PadText("playstation", button);
+    }
+    return {};
 }
 
 } // namespace GrrPort::Launcher

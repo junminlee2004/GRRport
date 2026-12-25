@@ -208,6 +208,8 @@
     "Change Button...": "變更按鈕...",
     "Clear Button": "清除按鈕",
     "Every function has its default button again.": "所有功能都已恢復為預設按鈕。",
+    "Trophy List in Game": "遊戲內獎盃清單",
+    "Hold up to three buttons on the controller together for\n{0}\n\nNothing changes in {1} s.": "請同時按住控制器上最多三個要指定給以下功能的按鈕：\n{0}\n\n{1} 秒後將不做任何變更。",
     "Stick": "操作桿",
     "Right Pad": "右觸控板",
     "Play": "開始遊戲",

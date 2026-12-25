@@ -205,6 +205,8 @@
     "Change Button...": "เปลี่ยนปุ่ม...",
     "Clear Button": "ล้างปุ่ม",
     "Every function has its default button again.": "ทุกฟังก์ชันกลับไปใช้ปุ่มเริ่มต้นแล้ว",
+    "Trophy List in Game": "รายการถ้วยรางวัลในเกม",
+    "Hold up to three buttons on the controller together for\n{0}\n\nNothing changes in {1} s.": "กดปุ่มบนคอนโทรลเลอร์ค้างไว้พร้อมกันได้สูงสุดสามปุ่มสำหรับ\n{0}\n\nจะไม่มีอะไรเปลี่ยนใน {1} วินาที",
     "Stick": "สติ๊ก",
     "Right Pad": "แพดขวา",
     "Play": "เล่น",

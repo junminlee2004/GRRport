@@ -208,6 +208,8 @@
     "Change Button...": "ボタンを変更...",
     "Clear Button": "ボタンを解除",
     "Every function has its default button again.": "すべての操作を既定のボタンに戻しました。",
+    "Trophy List in Game": "ゲーム内のトロフィーリスト",
+    "Hold up to three buttons on the controller together for\n{0}\n\nNothing changes in {1} s.": "次の操作に割り当てるボタンを最大3つ同時に押し続けてください:\n{0}\n\nあと{1}秒で変更せずに戻ります。",
     "Stick": "スティック",
     "Right Pad": "右パッド",
     "Play": "プレイ",

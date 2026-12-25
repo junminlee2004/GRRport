@@ -82,6 +82,7 @@
     "No button was pressed; {0} keeps its button.": "Nenhum botão premido; {0} mantém o seu botão.",
     "Double-click a function, then press its button on the controller.": "Faça duplo clique numa função e prima o botão no comando.",
     "Every function has its default button again.": "Todas as funções voltaram aos botões predefinidos.",
+    "Hold up to three buttons on the controller together for\n{0}\n\nNothing changes in {1} s.": "Mantenha premidos até três botões do comando em simultâneo para\n{0}\n\nNada muda em {1} s.",
     "Stick": "Manípulo",
     "Right Pad": "Painel direito",
     "If your game dump is in .pkg format, please extract it beforehand.": "Se o seu dump do jogo estiver em formato .pkg, extraia-o primeiro.",

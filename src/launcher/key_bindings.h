@@ -48,4 +48,17 @@ std::optional<Input::PadBindings::Map> EditPadBindings(HWND owner,
                                                        const Input::PadBindings::Map& buttons,
                                                        std::string_view layout);
 
+/// Waits over owner for up to three pad buttons, back paddles included, held together until all
+/// are let go, and returns them as an input config line's inputs. Empty when the countdown ends
+/// first.
+std::string CaptureButtons(HWND owner, HFONT font, UINT dpi, const std::wstring& function);
+
+/// The text of an input config line's pad buttons ("l3,r3" -> "L3 + R3"), named as layout's
+/// prompts show them.
+std::wstring ButtonsText(std::string_view inputs, std::string_view layout);
+
+/// What a pad button does with those bindings: a game function, or else the PlayStation button it
+/// presses. Empty for nothing.
+std::wstring ButtonUse(const Input::PadBindings::Map& buttons, std::string_view input);
+
 } // namespace GrrPort::Launcher

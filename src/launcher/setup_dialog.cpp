@@ -127,6 +127,11 @@ enum Control : int {
     IdProxyPassword,
     IdProxyNote,
     IdTrophies,
+    IdTrophyList,
+    IdTrophyButtonsLabel,
+    IdTrophyButtons,
+    IdTrophyButtonsChange,
+    IdTrophyButtonsClear,
     IdControllerGroup,
     IdMotion,
     IdGyroSwap,
@@ -285,6 +290,15 @@ constexpr int FolderPathInset = 18;
 constexpr int FolderPathDrop = 18;
 constexpr int PathsNoteTop = 262;
 constexpr RECT ImportSaveButton{18, 281, 288, 304};
+
+// The Trophies tab: the pad buttons that open the trophy list in the game, below their heading.
+constexpr int TrophyListTop = 192;
+constexpr int TrophyButtonsTop = 214;
+constexpr int TrophyInputsWidth = 150;
+constexpr int TrophyChangeLeft = 356;
+constexpr int TrophyChangeWidth = 110;
+constexpr int TrophyClearLeft = 472;
+constexpr int TrophyClearWidth = 90;
 
 // The Controller tab: the controller settings in two columns of group boxes.
 constexpr RECT ControllerGroup{18, 88, 290, 280};
@@ -761,6 +775,9 @@ struct Dialog {
     std::filesystem::path global_config;
     HotkeyInputs hotkeys_saved;
     HotkeyInputs hotkeys;
+    // The pad buttons that open the trophy list in the game, there and as edited.
+    std::string trophy_buttons_saved;
+    std::string trophy_buttons;
     // Ok saved a change of the Paths tab, which the executable takes when it starts.
     bool restart = false;
 };
@@ -1238,6 +1255,21 @@ bool ReadTouchSwipe(const std::filesystem::path& file) {
     return on;
 }
 
+constexpr std::string_view TrophyButtonsPrefix = "hotkey_trophy_list_pad=";
+
+// The global input config's pad buttons for the trophy list: its last line of them.
+std::string ReadTrophyButtons(const std::filesystem::path& file) {
+    std::string inputs;
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);) {
+        const std::string compact = Compact(line);
+        if (compact.starts_with(TrophyButtonsPrefix)) {
+            inputs = compact.substr(TrophyButtonsPrefix.size());
+        }
+    }
+    return inputs == "unmapped" ? std::string{} : inputs;
+}
+
 Deadzones DefaultDeadzones() {
     Deadzones deadzones{};
     for (size_t i = 0; i < Sticks.size(); ++i) {
@@ -1349,6 +1381,41 @@ std::string PadNamesLayout(const Dialog& dialog) {
     return std::string(layout == KeyboardPrompts ? "playstation" : layout);
 }
 
+void ShowTrophyButtons(const Dialog& dialog) {
+    SetText(Item(dialog, IdTrophyButtons),
+            Phrase{L"{0}", {ButtonsText(dialog.trophy_buttons, PadNamesLayout(dialog))}});
+}
+
+// Takes pad buttons for the trophy list. The game gives a single button that does something else
+// already to that, so such a button is turned down.
+void ChangeTrophyButtons(HWND window, Dialog& dialog) {
+    const std::wstring label = Language::Text(L"Trophy List in Game");
+    std::string inputs = CaptureButtons(window, dialog.font, dialog.dpi, label);
+    if (inputs.empty()) {
+        return;
+    }
+    std::wstring use = ButtonUse(
+        dialog.pad_bindings ? *dialog.pad_bindings : Input::PadBindings::Read(dialog.input_config),
+        inputs);
+    const PaddleBindings paddles = ShownPaddles(dialog);
+    for (size_t i = 0; i < paddles.size(); ++i) {
+        if (paddles[i] > 0 && inputs == Paddles[i].name) {
+            use = Language::Text(PaddleButtons[paddles[i]].second);
+        }
+    }
+    if (!use.empty()) {
+        const std::array<std::wstring, 3> values{ButtonsText(inputs, PadNamesLayout(dialog)), use,
+                                                 label};
+        MessageBoxW(
+            window,
+            Language::Text(L"{0} is already used by {1}; {2} keeps its key.", values).c_str(),
+            label.c_str(), MB_OK | MB_ICONWARNING);
+        return;
+    }
+    dialog.trophy_buttons = std::move(inputs);
+    ShowTrophyButtons(dialog);
+}
+
 // The gamepads connected now, in SDL's order.
 std::vector<Pad> ListPads() {
     std::vector<Pad> pads;
@@ -1430,6 +1497,8 @@ void ShowController(Dialog& dialog) {
     dialog.global_config = Input::GetInputConfigFile("global");
     dialog.hotkeys_saved = ReadHotkeys(dialog.global_config);
     dialog.hotkeys = dialog.hotkeys_saved;
+    dialog.trophy_buttons_saved = ReadTrophyButtons(dialog.global_config);
+    dialog.trophy_buttons = dialog.trophy_buttons_saved;
     dialog.deadzones = ReadDeadzones(dialog.input_config);
     ShowDeadzones(dialog, dialog.deadzones);
     dialog.paddles = ReadPaddles(dialog.input_config);
@@ -1508,6 +1577,11 @@ bool SaveHotkeys(const Dialog& dialog) {
             continue;
         }
         lines.push_back({name + "=", name + " = " + (inputs.empty() ? "unmapped" : inputs)});
+    }
+    if (dialog.trophy_buttons != dialog.trophy_buttons_saved) {
+        lines.push_back({std::string(TrophyButtonsPrefix),
+                         "hotkey_trophy_list_pad = " +
+                             (dialog.trophy_buttons.empty() ? "unmapped" : dialog.trophy_buttons)});
     }
     return lines.empty() || SaveConfigLines(dialog.global_config, lines);
 }
@@ -2274,6 +2348,23 @@ void Build(HWND window, Dialog& dialog) {
                           {Wide(GamePatches::ShadNetTrophies)}};
     MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_LINK, trophies, WS_TABSTOP,
                 IdTrophies, LabelLeft, FullscreenTop, ExtrasList.right - LabelLeft, CheckHeight);
+    MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_STATICW, L"Trophy List in Game",
+                SS_LEFT, IdTrophyList, LabelLeft, TrophyListTop, ExtrasList.right - LabelLeft,
+                CheckHeight);
+    MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_STATICW, L"Controller",
+                SS_LEFT | SS_CENTERIMAGE, IdTrophyButtonsLabel, LabelLeft, TrophyButtonsTop,
+                LabelWidth, ComboHeight);
+    MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_STATICW, L"",
+                SS_CENTER | SS_CENTERIMAGE | SS_SUNKEN, IdTrophyButtons, ComboLeft,
+                TrophyButtonsTop, TrophyInputsWidth, ComboHeight);
+    MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_BUTTONW, L"Change Button...",
+                BS_PUSHBUTTON | WS_TABSTOP, IdTrophyButtonsChange, TrophyChangeLeft,
+                TrophyButtonsTop, TrophyChangeWidth, ComboHeight);
+    MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_BUTTONW, L"Clear Button",
+                BS_PUSHBUTTON | WS_TABSTOP, IdTrophyButtonsClear, TrophyClearLeft, TrophyButtonsTop,
+                TrophyClearWidth, ComboHeight);
+    KeepTabOrder({Item(dialog, IdTrophies), Item(dialog, IdTrophyButtonsChange),
+                  Item(dialog, IdTrophyButtonsClear)});
 
     const HWND list =
         MakeControl(dialog, dialog.pages[ExtrasPage], page_origin, WC_LISTVIEWW, L"",
@@ -2472,6 +2563,8 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             dialog.key_bindings = DefaultKeyBindings();
             dialog.pad_bindings = Input::PadBindings::Defaults();
             dialog.hotkeys = DefaultHotkeys();
+            dialog.trophy_buttons = Compact(Input::TrophyListButtonsDefault);
+            ShowTrophyButtons(dialog);
             ShowLanguage(dialog, GeneralSettings{}.console_language.value);
             // Another user folder holds other saves, so its mode is no setting to reset.
             ShowPaths(dialog, {}, Checked(dialog, IdGlobalFolder));
@@ -2545,6 +2638,17 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             if (auto edited = EditPadBindings(window, buttons, PadNamesLayout(dialog))) {
                 dialog.pad_bindings = std::move(edited);
             }
+        }
+        break;
+    case IdTrophyButtonsChange:
+        if (code == BN_CLICKED) {
+            ChangeTrophyButtons(window, dialog);
+        }
+        break;
+    case IdTrophyButtonsClear:
+        if (code == BN_CLICKED) {
+            dialog.trophy_buttons.clear();
+            ShowTrophyButtons(dialog);
         }
         break;
     case IDOK: {
@@ -2634,6 +2738,9 @@ INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
                 static_cast<size_t>(SendMessageW(dialog->tab, TCM_GETCURSEL, 0, 0));
             if (shown == ControllerPage) {
                 ShowPads(*dialog);
+            }
+            if (shown == TrophiesPage) {
+                ShowTrophyButtons(*dialog);
             }
             for (size_t i = 0; i < PageCount; ++i) {
                 ShowWindow(dialog->pages[i], i == shown ? SW_SHOW : SW_HIDE);
