@@ -121,12 +121,12 @@ static bool FilterTcbAccess(const ZydisDecodedOperand* operands) {
 }
 
 #if defined(_WIN32)
+static constexpr u32 TlsSlotsOffset = 0x1480;
+static constexpr u32 TlsExpansionSlotsOffset = 0x1780;
+static constexpr u32 TlsMinimumAvailable = 64;
+
 static void RetrieveTcbPointer(Xbyak::Reg dst, Xbyak::CodeGenerator& c, ZyanI64 offset) {
     // The following logic is based on the Kernel32.dll asm of TlsGetValue
-    static constexpr u32 TlsSlotsOffset = 0x1480;
-    static constexpr u32 TlsExpansionSlotsOffset = 0x1780;
-    static constexpr u32 TlsMinimumAvailable = 64;
-
     const auto slot = GetTcbKey();
 
     // Load the pointer to the table of TLS slots.
@@ -146,6 +146,26 @@ static void RetrieveTcbPointer(Xbyak::Reg dst, Xbyak::CodeGenerator& c, ZyanI64 
         // TCB starts with a pointer to self. Dereference this to get the correct data.
         c.mov(dst, qword[dst + offset]);
     }
+}
+
+// Reads the TCB's own address from its TLS slot in the thread's block, in place: the usual
+// instruction with another segment and displacement. Leaves other forms, and a slot past the
+// block's own, to GenerateTcbAccess.
+static void GenerateTcbAccessInPlace(void* address, const ZydisDecodedInstruction& instruction,
+                                     const ZydisDecodedOperand* operands, Xbyak::CodeGenerator& c) {
+    std::array<u8, 9> code;
+    if (instruction.length != code.size() || operands[1].mem.disp.value != 0 ||
+        GetTcbKey() >= TlsMinimumAvailable) {
+        return;
+    }
+    std::memcpy(code.data(), address, code.size());
+    if (code[0] != 0x64) {
+        return;
+    }
+    code[0] = 0x65;
+    const u32 slot = TlsSlotsOffset + GetTcbKey() * static_cast<u32>(sizeof(LPVOID));
+    std::memcpy(&code[5], &slot, sizeof(slot));
+    c.db(code.data(), code.size());
 }
 #endif
 
@@ -1290,7 +1310,13 @@ static const std::unordered_map<ZydisMnemonic, std::vector<PatchInfo>> Patches =
     // FS segment patches
     // For most of these, Windows needs a trampoline while other platforms do not.
     {ZYDIS_MNEMONIC_XOR, {{FilterTcbAccess, GenerateTcbExclusiveOr, need_tcb_trampoline}}},
-    {ZYDIS_MNEMONIC_MOV, {{FilterTcbAccess, GenerateTcbAccess, need_tcb_trampoline}}},
+    {ZYDIS_MNEMONIC_MOV,
+     {
+#if defined(_WIN32)
+         {FilterTcbAccess, GenerateTcbAccessInPlace, false},
+#endif
+         {FilterTcbAccess, GenerateTcbAccess, need_tcb_trampoline},
+     }},
     {ZYDIS_MNEMONIC_CMP, {{FilterTcbAccess, GenerateTcbCompare, need_tcb_trampoline}}}
 #endif
 };

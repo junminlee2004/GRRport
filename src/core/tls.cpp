@@ -32,15 +32,10 @@ namespace Core {
 
 // Windows
 
-static DWORD slot = 0;
-static std::once_flag slot_alloc_flag;
-
-static void AllocTcbKey() {
-    slot = TlsAlloc();
-}
+// Taken as the program starts, while the thread's block has slots left (cpu_patches.cpp).
+static const DWORD slot = TlsAlloc();
 
 u32 GetTcbKey() {
-    std::call_once(slot_alloc_flag, &AllocTcbKey);
     return slot;
 }
 
