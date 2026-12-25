@@ -30,11 +30,24 @@ struct Label {
 /// config. Buttons with no key bound are missing.
 std::map<std::string, Label> BoundLabels();
 
-/// Draws labels, by slot button, into the members of the keyboard pack, keyed by lower-case
-/// archive and member path, as slots describes; font is the game's DIN Round. Buttons without
-/// a label show a dash. False when a member could not be drawn; the members are unusable then.
+/// Members of the packs, by lower-case archive and member path.
+using Members = std::map<std::pair<std::string, std::string>, std::vector<u8>>;
+
+/// Pad prompts to change, for Compose: Pad::Changed, and the keyboard pack's members.
+struct PadChanges {
+    std::map<std::string, std::string> shown;
+    const Members& blank;
+};
+
+/// Draws labels, by slot button, into the members of the keyboard pack, as slots describes; font
+/// is the game's DIN Round. Buttons without a label show a dash. False when a member could not be
+/// drawn; the members are unusable then.
+///
+/// With pad, members are a pad layout's or the game's own, and only the prompts of the buttons in
+/// pad change: a glyph becomes the one of the button it shows, or a key with the label when the
+/// font has none, and a texture is drawn on its blank copy.
 bool Compose(const nlohmann::json& slots, std::span<const u8> font,
-             const std::map<std::string, Label>& labels,
-             std::map<std::pair<std::string, std::string>, std::vector<u8>>& members);
+             const std::map<std::string, Label>& labels, Members& members,
+             const PadChanges* pad = nullptr);
 
 } // namespace PromptPacks::Keyboard

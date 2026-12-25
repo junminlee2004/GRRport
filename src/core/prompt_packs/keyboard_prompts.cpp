@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <set>
 #include <string_view>
 
 #include <ft2build.h>
@@ -285,6 +286,21 @@ bool PaintLabel(const Font& font, const Label& label, const nlohmann::json& slot
     return FT_Outline_Render(font.library, &outline, &params) == 0;
 }
 
+// Copies the texture at offset in from over the same texture in to. False when they differ in size.
+bool CopyTexture(const std::vector<u8>& from, std::vector<u8>& to, size_t offset) {
+    if (offset + GnfHeader > from.size() || offset + GnfHeader > to.size() ||
+        std::memcmp(from.data() + offset + 0x18, to.data() + offset + 0x18, 12) != 0) {
+        return false;
+    }
+    u32 size;
+    std::memcpy(&size, from.data() + offset + 12, sizeof(size));
+    if (size > from.size() - offset || size > to.size() - offset) {
+        return false;
+    }
+    std::memcpy(to.data() + offset, from.data() + offset, size);
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------- font
 // A glyph record of the glyf table, with every coordinate in two bytes.
 std::vector<u8> GlyphRecord(const Shape& shape) {
@@ -410,24 +426,52 @@ bool ReplaceGlyphs(std::vector<u8>& font, const std::map<FT_UInt, Shape>& shapes
     return true;
 }
 
-// Cuts each label out of its glyph's key cap. A mouse stands on its own, without a key cap.
+// Cuts each label out of its glyph's key cap. A mouse stands on its own, without a key cap. For a
+// pad only its changed buttons' glyphs change, and blank has the key caps.
 bool ComposeFont(const Font& names, const std::vector<const nlohmann::json*>& slots,
-                 const std::map<std::string, Label>& labels, std::vector<u8>& member) {
+                 const std::map<std::string, Label>& labels, std::vector<u8>& member,
+                 const PadChanges* pad, std::span<const u8> blank) {
     const Font font{member};
-    if (font.face == nullptr) {
+    const Font keys{blank};
+    if (font.face == nullptr || keys.face == nullptr) {
         return false;
     }
+    const auto glyph_of = [&](const nlohmann::json& slot) {
+        return FT_Get_Char_Index(font.face,
+                                 static_cast<u8>(slot.at("glyph").get<std::string>()[0]));
+    };
     std::map<FT_UInt, Shape> shapes;
     for (const nlohmann::json* slot : slots) {
-        const FT_UInt glyph =
-            FT_Get_Char_Index(font.face, static_cast<u8>(slot->at("glyph").get<std::string>()[0]));
-        if (glyph == 0 || FT_Load_Glyph(font.face, glyph, LoadFlags) != 0) {
+        const std::string button = slot->at("button").get<std::string>();
+        const FT_UInt glyph = glyph_of(*slot);
+        if (glyph == 0) {
             return false;
         }
-        const auto found = labels.find(slot->at("button").get<std::string>());
+        if (pad != nullptr) {
+            const auto shown = pad->shown.find(button);
+            if (shown == pad->shown.end()) {
+                continue;
+            }
+            const auto source = std::ranges::find_if(slots, [&](const nlohmann::json* other) {
+                return other->at("button").get<std::string>() == shown->second;
+            });
+            if (source != slots.end()) {
+                if (FT_Load_Glyph(font.face, glyph_of(**source), LoadFlags) != 0) {
+                    return false;
+                }
+                AppendOutline(shapes[glyph], font.face->glyph->outline);
+                continue;
+            }
+        }
+        const FT_UInt key_glyph =
+            FT_Get_Char_Index(keys.face, static_cast<u8>(slot->at("glyph").get<std::string>()[0]));
+        if (key_glyph == 0 || FT_Load_Glyph(keys.face, key_glyph, LoadFlags) != 0) {
+            return false;
+        }
+        const auto found = labels.find(button);
         const Label& label = found != labels.end() ? found->second : Dash;
         Shape shape;
-        AppendOutline(shape, font.face->glyph->outline);
+        AppendOutline(shape, keys.face->glyph->outline);
         const FT_BBox key = Bounds(shape);
         const float height = static_cast<float>(key.yMax - key.yMin);
         Shape cut = IsMouse(label) ? Trace(names, label, height / 1.45f, height)
@@ -449,34 +493,61 @@ bool ComposeFont(const Font& names, const std::vector<const nlohmann::json*>& sl
 } // namespace
 
 bool Compose(const nlohmann::json& slots, std::span<const u8> font,
-             const std::map<std::string, Label>& labels,
-             std::map<std::pair<std::string, std::string>, std::vector<u8>>& members) {
+             const std::map<std::string, Label>& labels, Members& members, const PadChanges* pad) {
     const Font names{font};
     if (names.face == nullptr) {
         LOG_ERROR(Loader, "Prompt packs: the keyboard prompts' font did not load");
         return false;
     }
     try {
-        std::map<std::pair<std::string, std::string>, std::vector<const nlohmann::json*>> glyphs;
+        // The textures a pad's changed buttons are on, by member and offset.
+        std::set<std::pair<Members::key_type, size_t>> textures;
+        for (const nlohmann::json& slot : slots) {
+            if (pad == nullptr || slot.contains("glyph") ||
+                !pad->shown.contains(slot.at("button").get<std::string>())) {
+                continue;
+            }
+            const Members::key_type key{Common::ToLower(slot.at("archive").get<std::string>()),
+                                        Common::ToLower(slot.at("member").get<std::string>())};
+            const size_t offset = slot.at("offset").get<size_t>();
+            if (textures.emplace(key, offset).second &&
+                !CopyTexture(pad->blank.at(key), members.at(key), offset)) {
+                LOG_ERROR(Loader, "Prompt packs: {} is not the size of its blank texture",
+                          key.second);
+                return false;
+            }
+        }
+        std::map<Members::key_type, std::vector<const nlohmann::json*>> glyphs;
         for (const nlohmann::json& slot : slots) {
             const std::pair key{Common::ToLower(slot.at("archive").get<std::string>()),
                                 Common::ToLower(slot.at("member").get<std::string>())};
             const auto label = labels.find(slot.at("button").get<std::string>());
             if (slot.contains("glyph")) {
                 glyphs[key].push_back(&slot);
-            } else if (!PaintLabel(names, label != labels.end() ? label->second : Dash, slot,
-                                   members.at(key))) {
+                continue;
+            }
+            if (pad != nullptr && !textures.contains({key, slot.at("offset").get<size_t>()})) {
+                continue;
+            }
+            if (!PaintLabel(names, label != labels.end() ? label->second : Dash, slot,
+                            members.at(key))) {
                 LOG_ERROR(Loader, "Prompt packs: no key can be drawn on {}", key.second);
                 return false;
             }
         }
         for (const auto& [key, keys] : glyphs) {
-            if (!ComposeFont(names, keys, labels, members.at(key))) {
+            std::vector<u8>& member = members.at(key);
+            if (!ComposeFont(names, keys, labels, member, pad,
+                             pad != nullptr ? pad->blank.at(key) : member)) {
                 LOG_ERROR(Loader, "Prompt packs: no key can be drawn in {}", key.second);
                 return false;
             }
         }
-        LOG_INFO(Loader, "Prompt packs: drew {} keyboard prompts", slots.size());
+        if (pad != nullptr) {
+            LOG_INFO(Loader, "Prompt packs: {} pad buttons show their bindings", pad->shown.size());
+        } else {
+            LOG_INFO(Loader, "Prompt packs: drew {} keyboard prompts", slots.size());
+        }
     } catch (const std::exception& e) { // Damaged slots.
         LOG_ERROR(Loader, "Prompt packs: the keyboard slots are missing or damaged: {}", e.what());
         return false;

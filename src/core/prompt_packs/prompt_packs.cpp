@@ -35,9 +35,13 @@
 #include "common/singleton.h"
 #include "common/string_util.h"
 #include "common/types.h"
+#include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/prompt_packs/keyboard_prompts.h"
+#include "core/prompt_packs/pad_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "input/input_handler.h"
+#include "input/pad_bindings.h"
 #include "input/selected_pad.h"
 #include "video_core/grrport/settings.h"
 
@@ -116,6 +120,10 @@ struct Pack {
 struct PackSet {
     std::vector<Pack> packs;
     std::optional<std::size_t> layout;
+    // The keyboard pack when a pad's buttons are bound otherwise than by default: its blank
+    // members take their names. Only the members its slots name.
+    std::optional<Pack> pad_blank;
+    std::string pad_layout;
 };
 
 // Button prompt layouts; each one's pack is the folder of the same name.
@@ -507,6 +515,13 @@ std::optional<Pack> LoadPack(const std::string& game, const std::string& folder,
     return pack;
 }
 
+// The pad bindings of the player's input config.
+Input::PadBindings::Map PlayerPadBindings() {
+    const std::string serial{Common::ElfInfo::Instance().GameSerial()};
+    return Input::PadBindings::Read(
+        Input::GetInputConfigFile(EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : serial));
+}
+
 PackSet LoadPacks() {
     PackSet set;
     if (!Common::IsGravityRushRemastered()) {
@@ -524,6 +539,20 @@ PackSet LoadPacks() {
     } else if (layout != OwnPrompts) {
         LOG_WARNING(Loader, "Prompt packs: unknown layout \"{}\", the game keeps its prompts",
                     layout);
+    }
+    // The keyboard's prompts follow its keys already.
+    if (layout != "keyboard" && !Pad::Changed(PlayerPadBindings()).empty()) {
+        if (auto blank = LoadPack("GRR", "keyboard", "layout"); blank && blank->slots.is_array()) {
+            std::erase_if(blank->members, [&](const Member& member) {
+                return std::ranges::none_of(blank->slots, [&](const nlohmann::json& slot) {
+                    return slot.is_object() &&
+                           NormalizeMemberPath(Field<std::string>(slot, "member").value_or("")) ==
+                               member.path;
+                });
+            });
+            set.pad_blank = std::move(*blank);
+            set.pad_layout = layout;
+        }
     }
     return set;
 }
@@ -580,10 +609,11 @@ const Pack* LayoutPack() {
 }
 
 bool HasArchive(const PackSet& set, const std::string& name) {
-    return std::ranges::any_of(set.packs, [&](const Pack& pack) {
+    const auto holds = [&](const Pack& pack) {
         return std::ranges::any_of(pack.members,
                                    [&](const Member& member) { return member.archive == name; });
-    });
+    };
+    return std::ranges::any_of(set.packs, holds) || (set.pad_blank && holds(*set.pad_blank));
 }
 
 bool ReadAt(IFile& file, u64 offset, std::span<u8> dst) {
@@ -937,7 +967,7 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
         }
         entry.entries.emplace(path, 0);
     };
-    for (const Pack& pack : set.packs) {
+    const auto want_pack = [&](const Pack& pack) {
         for (const Member& member : pack.members) {
             want(member.archive, member.archive_name, member.path);
             for (const Source& source : member.sources) {
@@ -947,6 +977,10 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
         if (!pack.slots.empty()) {
             want(KeyFontArchive, KeyFontArchive, KeyFontPath);
         }
+    };
+    std::ranges::for_each(set.packs, want_pack);
+    if (set.pad_blank) {
+        want_pack(*set.pad_blank);
     }
     for (auto& [name, archive] : archives) {
         if (name == opened) {
@@ -968,6 +1002,23 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
 
     std::map<MemberKey, std::vector<u8>> members;
     std::vector<MemberKey> order;
+    const auto compose = [&](const Pack& pack, const std::map<std::string, Keyboard::Label>& labels,
+                             Keyboard::Members& drawn_on, const Keyboard::PadChanges* pad) {
+        const auto font = ReadOriginal(archives, KeyFontArchive, KeyFontPath);
+        bool drawn = false;
+        if (font) {
+            // The game's threads have small stacks, and FreeType takes 16 KiB of one to draw.
+            std::thread{[&] {
+                // An exception that leaves a thread ends the game.
+                try {
+                    drawn = Keyboard::Compose(pack.slots, *font, labels, drawn_on, pad);
+                } catch (const std::exception& e) {
+                    LOG_ERROR(Loader, "Prompt packs: no bound prompts: {}", e.what());
+                }
+            }}.join();
+        }
+        return drawn;
+    };
     for (const Pack& pack : set.packs) {
         if (pack.code_state == CodeState::Pending || pack.code_state == CodeState::Failed) {
             LOG_ERROR(Loader,
@@ -982,26 +1033,36 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
             }
             continue;
         }
-        if (!pack.slots.empty()) {
-            const auto font = ReadOriginal(archives, KeyFontArchive, KeyFontPath);
-            bool drawn = false;
-            if (font) {
-                // The game's threads have small stacks, and FreeType takes 16 KiB of one to draw.
-                std::thread{[&] {
-                    // An exception that leaves a thread ends the game.
-                    try {
-                        drawn =
-                            Keyboard::Compose(pack.slots, *font, Keyboard::BoundLabels(), members);
-                    } catch (const std::exception& e) {
-                        LOG_ERROR(Loader, "Prompt packs: no keyboard prompts: {}", e.what());
-                    }
-                }}.join();
+        if (!pack.slots.empty() && !compose(pack, Keyboard::BoundLabels(), members, nullptr)) {
+            LOG_ERROR(Loader, "Prompt packs: the {} pack is not applied", pack.name);
+            // The layout's pack is the first, so every member so far is one of its own.
+            members.clear();
+        }
+    }
+    if (set.pad_blank) {
+        // The prompts are drawn into the members as the layout left them, else the game's own.
+        std::map<MemberKey, std::vector<u8>> blank;
+        std::vector<MemberKey> blank_order;
+        bool ready = ApplyPack(*set.pad_blank, archives, blank, blank_order);
+        auto drawn = members;
+        for (const MemberKey& key : blank_order) {
+            if (!drawn.contains(key)) {
+                auto original = ReadOriginal(archives, key.first, key.second);
+                ready = ready && original;
+                drawn.emplace(key, original ? std::move(*original) : std::vector<u8>{});
             }
-            if (!drawn) {
-                LOG_ERROR(Loader, "Prompt packs: the {} pack is not applied", pack.name);
-                // The layout's pack is the first, so every member so far is one of its own.
-                members.clear();
+        }
+        const auto bindings = PlayerPadBindings();
+        const Keyboard::PadChanges pad{Pad::Changed(bindings), blank};
+        if (ready && compose(*set.pad_blank, Pad::Labels(set.pad_layout, bindings), drawn, &pad)) {
+            members = std::move(drawn);
+            for (const MemberKey& key : blank_order) {
+                if (std::ranges::find(order, key) == order.end()) {
+                    order.push_back(key);
+                }
             }
+        } else {
+            LOG_ERROR(Loader, "Prompt packs: the prompts do not follow the button bindings");
         }
     }
 
