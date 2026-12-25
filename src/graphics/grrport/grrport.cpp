@@ -19,6 +19,7 @@
 #include "core/memory.h"
 #include "graphics/grrport/grr/clock.h"
 #include "graphics/grrport/grr/comics.h"
+#include "graphics/grrport/grr/costumes.h"
 #include "graphics/grrport/grr/field_of_view.h"
 #include "graphics/grrport/grr/frame_capture.h"
 #include "graphics/grrport/grr/hud.h"
@@ -245,6 +246,7 @@ void Install(VAddr module_base, std::string_view name) {
         if (Grr::Comics::Install(module_base, c, StubAreaSize)) {
             Grr::TitleExit::Install();
         }
+        Grr::Costumes::Install();
         Grr::VitaMenus::Install(module_base, c, StubAreaSize);
         Grr::Scripts::Install(module_base, c, StubAreaSize);
     }
