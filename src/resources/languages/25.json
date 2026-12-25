@@ -280,7 +280,7 @@
     "Field of View": "Οπτικό πεδίο",
     "Level of Detail": "Επίπεδο λεπτομέρειας",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Ορίζει μαζί τις παρακάτω επιλογές γραφικών. Αν αλλάξει μία, γίνεται «Προσαρμοσμένο».",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Ευκρίνεια και απόσταση των σκιών. Οι χαμηλές ρυθμίσεις τρέχουν πιο γρήγορα.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Ευκρίνεια και απόσταση των σκιών. Οι χαμηλές ρυθμίσεις τρέχουν πιο γρήγορα. Η Υψηλή και η Μέγιστη χρειάζονται περισσότερη μνήμη γραφικών.",
     "Darkens corners and creases where little light gets in.": "Σκουραίνει γωνίες και εσοχές με λίγο φως.",
     "Blurs what is far from the camera's focus.": "Θολώνει ό,τι είναι μακριά από την εστίαση της κάμερας.",
     "Lets bright lights glow into what is around them.": "Κάνει τα έντονα φώτα να λάμπουν γύρω τους.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Επιλέγει το στυλ μενού της αρχικής έκδοσης στο PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Επιλέγει το στυλ μενού της remastered έκδοσης στο PS4.",
-    "Some settings will require a restart to take effect.": "Ορισμένες ρυθμίσεις απαιτούν επανεκκίνηση."
+    "Some settings will require a restart to take effect.": "Ορισμένες ρυθμίσεις απαιτούν επανεκκίνηση.",
+    "High": "Υψηλή",
+    "Max": "Μέγιστη"
   }
 }

@@ -280,7 +280,7 @@
     "Field of View": "Näkökenttä",
     "Level of Detail": "Yksityiskohtien taso",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Asettaa alla olevat grafiikka-asetukset kerralla. Yhden muutos vaihtaa tilaksi ”Mukautettu”.",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Varjojen terävyys ja etäisyys. Matalampi taso on nopeampi.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Varjojen terävyys ja etäisyys. Matalampi taso on nopeampi. Korkea ja Suurin vaativat enemmän näyttömuistia.",
     "Darkens corners and creases where little light gets in.": "Tummentaa nurkat ja raot, joihin osuu vähän valoa.",
     "Blurs what is far from the camera's focus.": "Sumentaa sen, mikä on kaukana kameran tarkennuksesta.",
     "Lets bright lights glow into what is around them.": "Saa kirkkaat valot hehkumaan ympärilleen.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Valitsee alkuperäisen PS Vita -version valikkotyylin.",
     "Selects the menu UI style of the remastered version on PS4.": "Valitsee remasteroidun PS4-version valikkotyylin.",
-    "Some settings will require a restart to take effect.": "Jotkin asetukset vaativat uudelleenkäynnistyksen."
+    "Some settings will require a restart to take effect.": "Jotkin asetukset vaativat uudelleenkäynnistyksen.",
+    "High": "Korkea",
+    "Max": "Suurin"
   }
 }

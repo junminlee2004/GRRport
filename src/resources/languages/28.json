@@ -280,7 +280,7 @@
     "Field of View": "Góc nhìn",
     "Level of Detail": "Mức độ chi tiết",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Đặt cùng lúc các tùy chọn đồ họa bên dưới. Đổi một mục sẽ chuyển thành \"Tùy chỉnh\".",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Độ sắc nét và khoảng cách của bóng. Mức thấp chạy nhanh hơn.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Độ sắc nét và khoảng cách của bóng. Mức thấp chạy nhanh hơn. Cao và Tối đa cần nhiều bộ nhớ video hơn.",
     "Darkens corners and creases where little light gets in.": "Làm tối các góc và khe ít ánh sáng.",
     "Blurs what is far from the camera's focus.": "Làm mờ những gì ở xa tiêu điểm của camera.",
     "Lets bright lights glow into what is around them.": "Làm ánh sáng mạnh tỏa ra xung quanh.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Chọn kiểu menu của phiên bản gốc trên PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Chọn kiểu menu của phiên bản làm lại trên PS4.",
-    "Some settings will require a restart to take effect.": "Một số cài đặt cần khởi động lại."
+    "Some settings will require a restart to take effect.": "Một số cài đặt cần khởi động lại.",
+    "High": "Cao",
+    "Max": "Tối đa"
   }
 }

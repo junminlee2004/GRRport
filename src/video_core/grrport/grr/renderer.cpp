@@ -264,6 +264,7 @@ private:
                      const vk::PipelineVertexInputStateCreateInfo& vertex_input, Pass target,
                      const PipelineStates& states, std::span<const u32> geometry_code = {});
     bool CreateShadows();
+    bool SizeShadows(u32 sides);
     void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     bool CreatePipelines();
     bool CreateBloom();
@@ -505,6 +506,8 @@ private:
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
     Image shadow_map;
+    // Its sides as they were asked for.
+    u32 shadow_sides = 0;
     std::array<vk::ImageView, Scene::MaxCascades> shadow_layers{};
     std::array<vk::Framebuffer, Scene::MaxCascades> shadow_framebuffers{};
     vk::RenderPass shadow_pass;
@@ -1769,13 +1772,6 @@ bool Thread::CreateSky() {
 
 bool Thread::CreateShadows() {
     const auto& dl = d.dispatch;
-    shadow_map = memory->CreateImage(DepthFormat, {ShadowSize, ShadowSize},
-                                     vk::ImageUsageFlagBits::eDepthStencilAttachment |
-                                         vk::ImageUsageFlagBits::eSampled,
-                                     vk::ImageAspectFlagBits::eDepth, Scene::MaxCascades);
-    if (!shadow_map.image) {
-        return false;
-    }
     const vk::AttachmentDescription attachment{
         .format = DepthFormat,
         .samples = vk::SampleCountFlagBits::e1,
@@ -1827,31 +1823,6 @@ bool Thread::CreateShadows() {
                           },
                           nullptr, dl)
                       .value;
-    for (u32 c = 0; c < Scene::MaxCascades; c++) {
-        shadow_layers[c] =
-            d.device
-                .createImageView(
-                    {
-                        .image = shadow_map.image,
-                        .viewType = vk::ImageViewType::e2D,
-                        .format = DepthFormat,
-                        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, c, 1},
-                    },
-                    nullptr, dl)
-                .value;
-        shadow_framebuffers[c] = d.device
-                                     .createFramebuffer(
-                                         {
-                                             .renderPass = shadow_pass,
-                                             .attachmentCount = 1,
-                                             .pAttachments = &shadow_layers[c],
-                                             .width = ShadowSize,
-                                             .height = ShadowSize,
-                                             .layers = 1,
-                                         },
-                                         nullptr, dl)
-                                     .value;
-    }
     // The game's shadow sampler: four texels compared as less, their results mixed.
     shadow_sampler = d.device
                          .createSampler(
@@ -1946,6 +1917,58 @@ bool Thread::CreateShadows() {
         return false;
     }
     frame_set = sets[0];
+    return SizeShadows(ShadowSize);
+}
+
+// The shadow maps, sides texels a side, their framebuffers and the frame set's view of them, with
+// the GPU idle. Where there is no room for more, they are as the game's.
+bool Thread::SizeShadows(u32 sides) {
+    const auto& dl = d.dispatch;
+    for (u32 c = 0; c < Scene::MaxCascades; c++) {
+        d.device.destroyFramebuffer(std::exchange(shadow_framebuffers[c], nullptr), nullptr, dl);
+        d.device.destroyImageView(std::exchange(shadow_layers[c], nullptr), nullptr, dl);
+    }
+    memory->Destroy(shadow_map);
+    shadow_layout_set = false;
+    const u32 most = d.gpu.getProperties(dl).limits.maxImageDimension2D;
+    for (const u32 size : {std::min(sides, most), ShadowSize}) {
+        shadow_map = memory->CreateImage(DepthFormat, {size, size},
+                                         vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                             vk::ImageUsageFlagBits::eSampled,
+                                         vk::ImageAspectFlagBits::eDepth, Scene::MaxCascades);
+        if (shadow_map.image) {
+            break;
+        }
+    }
+    shadow_sides = sides;
+    if (!shadow_map.image) {
+        return false;
+    }
+    for (u32 c = 0; c < Scene::MaxCascades; c++) {
+        shadow_layers[c] =
+            d.device
+                .createImageView(
+                    {
+                        .image = shadow_map.image,
+                        .viewType = vk::ImageViewType::e2D,
+                        .format = DepthFormat,
+                        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, c, 1},
+                    },
+                    nullptr, dl)
+                .value;
+        shadow_framebuffers[c] = d.device
+                                     .createFramebuffer(
+                                         {
+                                             .renderPass = shadow_pass,
+                                             .attachmentCount = 1,
+                                             .pAttachments = &shadow_layers[c],
+                                             .width = shadow_map.extent.width,
+                                             .height = shadow_map.extent.height,
+                                             .layers = 1,
+                                         },
+                                         nullptr, dl)
+                                     .value;
+    }
     const vk::DescriptorImageInfo shadow_info{
         .sampler = shadow_sampler,
         .imageView = shadow_map.view,
@@ -2091,15 +2114,16 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         return;
     }
     const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
+    const u32 size = std::min(header.shadow_size, shadow_map.extent.width);
     const vk::Viewport viewport{
-        .y = static_cast<float>(header.shadow_size),
-        .width = static_cast<float>(header.shadow_size),
-        .height = -static_cast<float>(header.shadow_size),
+        .y = static_cast<float>(size),
+        .width = static_cast<float>(size),
+        .height = -static_cast<float>(size),
         .maxDepth = 1.0f,
     };
     // The whole layer clears: a lookup just past the part in use finds light.
-    const vk::Rect2D layer{.extent = {ShadowSize, ShadowSize}};
-    const vk::Rect2D area{.extent = {header.shadow_size, header.shadow_size}};
+    const vk::Rect2D layer{.extent = shadow_map.extent};
+    const vk::Rect2D area{.extent = {size, size}};
     const Scene::Layout& where = header.layout;
     const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
     const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.caster_draws,
@@ -3855,7 +3879,8 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         game_extent = scene_extent = vk::Extent2D{width, height};
     }
     const bool resized =
-        !present || swapchain->Stale() || size.width != extent.width || size.height != extent.height ||
+        !present || swapchain->Stale() || size.width != extent.width ||
+        size.height != extent.height ||
         (!again && (depth.extent != scene_extent || screen_target.extent != picture.extent ||
                     window_hdr != static_cast<bool>(gain.image)));
     u32 image = 0;
@@ -3866,6 +3891,11 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         wanted != anisotropy && d.device.waitIdle(dl) == vk::Result::eSuccess) {
         anisotropy = wanted;
         Textures::SetAnisotropy(anisotropy);
+    }
+    if (const u32 sides = again ? shadow_sides : Scene::ShadowSides(packet.header->shadow_size);
+        sides != shadow_sides && d.device.waitIdle(dl) == vk::Result::eSuccess &&
+        !SizeShadows(sides)) {
+        return false;
     }
     // A change of the picture's size leaves the held frame as it is until the next capture: the
     // game captures once, and a menu or a comic shows it for minutes.

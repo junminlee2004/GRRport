@@ -313,7 +313,7 @@
     "Field of View": "Поле зрения",
     "Level of Detail": "Детализация",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Меняет сразу все настройки графики ниже. Если изменить одну, станет «Пользовательское».",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Чёткость и дальность теней. Чем ниже, тем быстрее игра.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Чёткость и дальность теней. Чем ниже, тем быстрее игра. Высокое и Максимум требуют больше видеопамяти.",
     "Darkens corners and creases where little light gets in.": "Затемняет углы и щели, куда попадает мало света.",
     "Blurs what is far from the camera's focus.": "Размывает то, что далеко от фокуса камеры.",
     "Lets bright lights glow into what is around them.": "Яркий свет мягко озаряет всё вокруг.",
@@ -339,6 +339,8 @@
     "Remastered": "Ремастер",
     "Selects the menu UI style of the original version on PS Vita.": "Выбирает стиль меню оригинальной версии для PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Выбирает стиль меню обновлённой версии для PS4.",
-    "Some settings will require a restart to take effect.": "Некоторые настройки требуют перезапуска."
+    "Some settings will require a restart to take effect.": "Некоторые настройки требуют перезапуска.",
+    "High": "Высокое",
+    "Max": "Максимум"
   }
 }

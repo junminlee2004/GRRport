@@ -280,7 +280,7 @@
     "Field of View": "Synsfelt",
     "Level of Detail": "Detaljeniveau",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Indstiller grafikvalgene nedenfor på én gang. Ændres et af dem, bliver det til \"Brugerdefineret\".",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Hvor skarpe og fjerne skyggerne er. Lavere kører hurtigere.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Hvor skarpe og fjerne skyggerne er. Lavere kører hurtigere. Høj og Maks. kræver mere videohukommelse.",
     "Darkens corners and creases where little light gets in.": "Gør hjørner og sprækker med lidt lys mørkere.",
     "Blurs what is far from the camera's focus.": "Slører det, der er langt fra kameraets fokus.",
     "Lets bright lights glow into what is around them.": "Lader kraftigt lys gløde ud over omgivelserne.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Vælger menustilen fra den originale version på PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Vælger menustilen fra den remasterede version på PS4.",
-    "Some settings will require a restart to take effect.": "Nogle indstillinger kræver en genstart."
+    "Some settings will require a restart to take effect.": "Nogle indstillinger kræver en genstart.",
+    "High": "Høj",
+    "Max": "Maks."
   }
 }

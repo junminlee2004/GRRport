@@ -313,7 +313,7 @@
     "Field of View": "시야각",
     "Level of Detail": "디테일 수준",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "아래 그래픽 옵션을 한 번에 설정합니다. 하나라도 바꾸면 [사용자 지정]이 됩니다.",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "그림자의 선명도와 표시 거리입니다. 낮을수록 빠릅니다.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "그림자의 선명도와 표시 거리입니다. 낮을수록 빠릅니다. 높음과 최대는 비디오 메모리를 더 많이 씁니다.",
     "Darkens corners and creases where little light gets in.": "빛이 잘 닿지 않는 구석과 틈을 어둡게 합니다.",
     "Blurs what is far from the camera's focus.": "카메라 초점에서 먼 곳을 흐리게 합니다.",
     "Lets bright lights glow into what is around them.": "밝은 빛이 주변으로 번지게 합니다.",
@@ -339,6 +339,8 @@
     "Remastered": "리마스터",
     "Selects the menu UI style of the original version on PS Vita.": "PS Vita 오리지널 버전의 메뉴 UI를 선택합니다.",
     "Selects the menu UI style of the remastered version on PS4.": "PS4 리마스터 버전의 메뉴 UI를 선택합니다.",
-    "Some settings will require a restart to take effect.": "일부 설정은 다시 시작해야 적용됩니다."
+    "Some settings will require a restart to take effect.": "일부 설정은 다시 시작해야 적용됩니다.",
+    "High": "높음",
+    "Max": "최대"
   }
 }

@@ -280,7 +280,7 @@
     "Field of View": "Látómező",
     "Level of Detail": "Részletesség",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Egyszerre állítja be a lenti grafikai beállításokat. Ha egyet módosítasz, „Egyéni” lesz.",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Az árnyékok élessége és távolsága. Az alacsonyabb gyorsabb.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Az árnyékok élessége és távolsága. Az alacsonyabb gyorsabb. A Magas és a Max. több videomemóriát igényel.",
     "Darkens corners and creases where little light gets in.": "Sötétíti a sarkokat és réseket, ahová kevés fény jut.",
     "Blurs what is far from the camera's focus.": "Elmossa, ami távol van a kamera fókuszától.",
     "Lets bright lights glow into what is around them.": "Az erős fények ragyogását a környezetükre is kiterjeszti.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Az eredeti PS Vita-verzió menüstílusát választja.",
     "Selects the menu UI style of the remastered version on PS4.": "A felújított PS4-verzió menüstílusát választja.",
-    "Some settings will require a restart to take effect.": "Egyes beállításokhoz újraindítás szükséges."
+    "Some settings will require a restart to take effect.": "Egyes beállításokhoz újraindítás szükséges.",
+    "High": "Magas",
+    "Max": "Max."
   }
 }

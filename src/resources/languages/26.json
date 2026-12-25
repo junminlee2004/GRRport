@@ -280,7 +280,7 @@
     "Field of View": "Câmp vizual",
     "Level of Detail": "Nivel de detaliu",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Setează deodată opțiunile grafice de mai jos. Dacă schimbi una, devine „Personalizat”.",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Claritatea și distanța umbrelor. Setările mai mici rulează mai rapid.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Claritatea și distanța umbrelor. Setările mai mici rulează mai rapid. Ridicat și Maxim cer mai multă memorie video.",
     "Darkens corners and creases where little light gets in.": "Întunecă colțurile și crăpăturile unde ajunge puțină lumină.",
     "Blurs what is far from the camera's focus.": "Estompează ce este departe de focalizarea camerei.",
     "Lets bright lights glow into what is around them.": "Face luminile puternice să strălucească în jurul lor.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Selectează stilul meniului din versiunea originală pentru PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Selectează stilul meniului din versiunea remasterizată pentru PS4.",
-    "Some settings will require a restart to take effect.": "Unele setări necesită o repornire."
+    "Some settings will require a restart to take effect.": "Unele setări necesită o repornire.",
+    "High": "Ridicat",
+    "Max": "Maxim"
   }
 }

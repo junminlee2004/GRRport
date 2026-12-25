@@ -313,7 +313,7 @@
     "Field of View": "视野",
     "Level of Detail": "细节层次",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "一次设置下方的画质选项。更改任意一项后会变为“自定义”。",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "阴影的清晰度和显示距离。设置越低，运行越快。",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "阴影的清晰度和显示距离。设置越低，运行越快。“高”和“最高”需要更多显存。",
     "Darkens corners and creases where little light gets in.": "让光线难以到达的角落和缝隙变暗。",
     "Blurs what is far from the camera's focus.": "让远离镜头焦点的景物变模糊。",
     "Lets bright lights glow into what is around them.": "让强光晕染到周围。",
@@ -339,6 +339,8 @@
     "Remastered": "重制版",
     "Selects the menu UI style of the original version on PS Vita.": "选择 PS Vita 原版的菜单界面风格。",
     "Selects the menu UI style of the remastered version on PS4.": "选择 PS4 重制版的菜单界面风格。",
-    "Some settings will require a restart to take effect.": "部分设置需要重新启动才会生效。"
+    "Some settings will require a restart to take effect.": "部分设置需要重新启动才会生效。",
+    "High": "高",
+    "Max": "最高"
   }
 }

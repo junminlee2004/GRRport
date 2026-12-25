@@ -615,7 +615,8 @@ constexpr GraphicsColumn LeftColumn{LabelLeft, 130, 152, 122};
 constexpr GraphicsColumn RightColumn{280, 170, 454, 123};
 
 // In the order of Settings::Quality.
-constexpr std::array<const wchar_t*, 4> QualityChoices{L"PS4 Original", L"Medium", L"Low", L"Off"};
+constexpr std::array<const wchar_t*, 6> QualityChoices{L"Max",    L"High", L"PS4 Original",
+                                                       L"Medium", L"Low",  L"Off"};
 constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x", L"16x"};

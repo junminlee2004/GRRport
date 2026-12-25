@@ -280,7 +280,7 @@
     "Field of View": "Поле зору",
     "Level of Detail": "Деталізація",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Змінює одразу всі налаштування графіки нижче. Якщо змінити одне, стане «Користувацька».",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Чіткість і дальність тіней. Що нижче, то швидша гра.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Чіткість і дальність тіней. Що нижче, то швидша гра. Висока та Максимум потребують більше відеопам'яті.",
     "Darkens corners and creases where little light gets in.": "Затемнює кути й щілини, куди потрапляє мало світла.",
     "Blurs what is far from the camera's focus.": "Розмиває те, що далеко від фокуса камери.",
     "Lets bright lights glow into what is around them.": "Яскраве світло м’яко осяює все навколо.",
@@ -306,6 +306,8 @@
     "Remastered": "Ремастер",
     "Selects the menu UI style of the original version on PS Vita.": "Вибирає стиль меню оригінальної версії для PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Вибирає стиль меню оновленої версії для PS4.",
-    "Some settings will require a restart to take effect.": "Деякі налаштування потребують перезапуску."
+    "Some settings will require a restart to take effect.": "Деякі налаштування потребують перезапуску.",
+    "High": "Висока",
+    "Max": "Максимум"
   }
 }

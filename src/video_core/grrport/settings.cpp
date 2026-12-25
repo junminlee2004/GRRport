@@ -63,10 +63,8 @@ constexpr std::pair<VSync, std::string_view> VSyncNames[] = {
 };
 
 constexpr std::pair<Quality, std::string_view> QualityNames[] = {
-    {Quality::Original, "original"},
-    {Quality::Medium, "medium"},
-    {Quality::Low, "low"},
-    {Quality::Off, "off"},
+    {Quality::Max, "max"},       {Quality::High, "high"}, {Quality::Original, "original"},
+    {Quality::Medium, "medium"}, {Quality::Low, "low"},   {Quality::Off, "off"},
 };
 
 void ReadGraphics(const json& section, Graphics& graphics) {

@@ -280,7 +280,7 @@
     "Field of View": "Zorné pole",
     "Level of Detail": "Úroveň detailů",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Nastaví najednou možnosti grafiky níže. Změnou jedné z nich se přepne na „Vlastní“.",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Ostrost a dosah stínů. Nižší nastavení běží rychleji.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Ostrost a dosah stínů. Nižší nastavení běží rychleji. Vysoké a Max. potřebují více videopaměti.",
     "Darkens corners and creases where little light gets in.": "Ztmaví rohy a štěrbiny, kam dopadá málo světla.",
     "Blurs what is far from the camera's focus.": "Rozostří to, co je daleko od zaostření kamery.",
     "Lets bright lights glow into what is around them.": "Jasná světla září do svého okolí.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Vybere styl nabídek původní verze pro PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Vybere styl nabídek remasterované verze pro PS4.",
-    "Some settings will require a restart to take effect.": "Některá nastavení vyžadují restart."
+    "Some settings will require a restart to take effect.": "Některá nastavení vyžadují restart.",
+    "High": "Vysoké",
+    "Max": "Max."
   }
 }

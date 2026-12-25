@@ -279,7 +279,7 @@
     "Field of View": "‫مجال الرؤية‬",
     "Level of Detail": "مستوى التفاصيل",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "‫يضبط خيارات الرسومات أدناه دفعة واحدة. تغيير أحدها يجعله \"مخصص\".‬",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "‫مدى وضوح الظلال وبعدها. الإعدادات الأقل أسرع.‬",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "‫مدى وضوح الظلال وبعدها. الإعدادات الأقل أسرع.‬ يحتاج عالٍ وأقصى إلى ذاكرة فيديو أكبر.",
     "Darkens corners and creases where little light gets in.": "‫يعتّم الزوايا والشقوق التي يصلها ضوء قليل.‬",
     "Blurs what is far from the camera's focus.": "‫يموّه ما هو بعيد عن تركيز الكاميرا.‬",
     "Lets bright lights glow into what is around them.": "‫يجعل الأضواء الساطعة تتوهج على ما حولها.‬",
@@ -305,6 +305,8 @@
     "Remastered": "المحسّن",
     "Selects the menu UI style of the original version on PS Vita.": "يختار نمط قوائم الإصدار الأصلي على PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "يختار نمط قوائم الإصدار المحسّن على PS4.",
-    "Some settings will require a restart to take effect.": "تتطلب بعض الإعدادات إعادة التشغيل."
+    "Some settings will require a restart to take effect.": "تتطلب بعض الإعدادات إعادة التشغيل.",
+    "High": "عالٍ",
+    "Max": "أقصى"
   }
 }

@@ -226,10 +226,11 @@ Row HudSwitch(std::string_view tip) {
 }
 
 constexpr u32 PresetCount = static_cast<u32>(Settings::Presets.size());
-constexpr std::array<Settings::Quality, 4> ShadowLevels{
-    Settings::Quality::Off, Settings::Quality::Low, Settings::Quality::Medium,
-    Settings::Quality::Original};
-constexpr std::array<std::string_view, 4> ShadowNames{"Off", "Low", "Medium", "PS4 Original"};
+constexpr std::array<Settings::Quality, 6> ShadowLevels{
+    Settings::Quality::Off,      Settings::Quality::Low,  Settings::Quality::Medium,
+    Settings::Quality::Original, Settings::Quality::High, Settings::Quality::Max};
+constexpr std::array<std::string_view, 6> ShadowNames{"Off",          "Low",  "Medium",
+                                                      "PS4 Original", "High", "Max"};
 // In MB; 0 for the memory the driver gives.
 constexpr std::array<u32, 9> StreamingSizes{0, 1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384};
 
@@ -253,11 +254,13 @@ const std::vector<Row>& OwnRows() {
             },
             false,
             "Sets the graphics options below at once. Changing one of them makes it Custom."},
-        Row{"Shadows", ShadowLevels.size(), ShadowLevels.size() - 1,
+        Row{"Shadows", ShadowLevels.size(), IndexIn(ShadowLevels, Settings::Quality::Original),
             [](const Values& v) { return IndexIn(ShadowLevels, v.graphics.shadows); },
             [](Values& v, u32 choice) { v.graphics.shadows = ShadowLevels[choice]; },
             [](u32 choice) { return Say(ShadowNames[choice]); }, false,
-            "How sharp and how far away the shadows are. Lower settings run faster."},
+            "How sharp and how far away the shadows are. Lower settings run faster. High and Max "
+            "need "
+            "more video memory."},
         GraphicsSwitch<&Settings::Graphics::ambient_occlusion>(
             "Ambient Occlusion", "Darkens corners and creases where little light gets in."),
         GraphicsSwitch<&Settings::Graphics::depth_of_field>(

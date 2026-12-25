@@ -10,7 +10,7 @@
     "Circle": "Cercle",
     "No button was pressed; {0} keeps its button.": "Aucun bouton pressé; {0} garde son bouton.",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Règle d'un coup les options graphiques ci-dessous. En modifier une le passe en « Personnalisé ».",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Netteté et distance des ombres. Un réglage plus bas est plus fluide.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Netteté et distance des ombres. Un réglage plus bas est plus fluide. Élevé et Maximum demandent plus de mémoire vidéo.",
     "Darkens corners and creases where little light gets in.": "Assombrit les coins et les creux peu éclairés.",
     "Blurs what is far from the camera's focus.": "Rend flou ce qui est loin de la mise au point.",
     "Lets bright lights glow into what is around them.": "Fait rayonner les lumières vives autour d'elles.",
@@ -36,6 +36,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Choisit le style de menu de la version originale sur PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Choisit le style de menu de la version remastérisée sur PS4.",
-    "Some settings will require a restart to take effect.": "Certains réglages nécessitent un redémarrage."
+    "Some settings will require a restart to take effect.": "Certains réglages nécessitent un redémarrage.",
+    "High": "Élevé",
+    "Max": "Maximum"
   }
 }

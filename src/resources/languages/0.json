@@ -313,7 +313,7 @@
     "Field of View": "視野角",
     "Level of Detail": "詳細度",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "下のグラフィック設定をまとめて変更します。どれかを変えると「カスタム」になります。",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "影の鮮明さと表示距離です。低いほど動作が軽くなります。",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "影の鮮明さと表示距離です。低いほど動作が軽くなります。「高」と「最高」はより多くのビデオメモリを使います。",
     "Darkens corners and creases where little light gets in.": "光が届きにくい隅やすき間を暗くします。",
     "Blurs what is far from the camera's focus.": "カメラのピントから離れたものをぼかします。",
     "Lets bright lights glow into what is around them.": "明るい光を周囲ににじませます。",
@@ -339,6 +339,8 @@
     "Remastered": "リマスター",
     "Selects the menu UI style of the original version on PS Vita.": "PS Vitaのオリジナル版のメニューUIを選択します。",
     "Selects the menu UI style of the remastered version on PS4.": "PS4のリマスター版のメニューUIを選択します。",
-    "Some settings will require a restart to take effect.": "一部の設定は再起動後に反映されます。"
+    "Some settings will require a restart to take effect.": "一部の設定は再起動後に反映されます。",
+    "High": "高",
+    "Max": "最高"
   }
 }

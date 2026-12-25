@@ -280,7 +280,7 @@
     "Field of View": "ขอบเขตการมองเห็น",
     "Level of Detail": "ระดับรายละเอียด",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "ตั้งค่ากราฟิกด้านล่างพร้อมกัน หากเปลี่ยนค่าใดจะกลายเป็น \"กำหนดเอง\"",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "ความคมชัดและระยะของเงา ยิ่งต่ำยิ่งทำงานเร็ว",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "ความคมชัดและระยะของเงา ยิ่งต่ำยิ่งทำงานเร็ว สูงและสูงสุดต้องใช้หน่วยความจำวิดีโอมากขึ้น",
     "Darkens corners and creases where little light gets in.": "ทำให้มุมและซอกที่แสงเข้าถึงน้อยมืดลง",
     "Blurs what is far from the camera's focus.": "เบลอสิ่งที่อยู่ห่างจากจุดโฟกัสของกล้อง",
     "Lets bright lights glow into what is around them.": "ทำให้แสงจ้าเรืองออกไปรอบๆ",
@@ -306,6 +306,8 @@
     "Remastered": "รีมาสเตอร์",
     "Selects the menu UI style of the original version on PS Vita.": "เลือกรูปแบบเมนูของเวอร์ชันต้นฉบับบน PS Vita",
     "Selects the menu UI style of the remastered version on PS4.": "เลือกรูปแบบเมนูของเวอร์ชันรีมาสเตอร์บน PS4",
-    "Some settings will require a restart to take effect.": "การตั้งค่าบางอย่างต้องเริ่มเกมใหม่"
+    "Some settings will require a restart to take effect.": "การตั้งค่าบางอย่างต้องเริ่มเกมใหม่",
+    "High": "สูง",
+    "Max": "สูงสุด"
   }
 }

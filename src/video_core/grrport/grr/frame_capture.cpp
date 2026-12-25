@@ -76,9 +76,8 @@ constexpr u64 CasterSlopeBias = 0x2a30;
 constexpr u64 ShadowSplit = 0x8a0;
 constexpr u64 CascadeTexture = 0x8f0;
 constexpr u64 CascadeSize = 0x968;
-constexpr float ShadowTexel = 1.0f / Scene::ShadowSize;
 // The shadow maps' texels a side in the order of Settings::Quality.
-constexpr std::array<u32, 3> ShadowSizes{Scene::ShadowSize, 1536, 1024};
+constexpr std::array<u32, 5> ShadowSizes{8192, 4096, Scene::ShadowSize, 1536, 1024};
 constexpr u64 PointLightConstants = 0x2d10;
 constexpr u32 PointLightBytes = 0x420;
 constexpr u32 PointLightRecordBytes = 32;
@@ -1693,8 +1692,11 @@ bool g_lod_known = false;
 // The frame's constants, and the light's view-projection and crops of its shadow pass.
 Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
     Scene::FrameConstants frame{};
-    if (Read<u8>(packet + ShadowsOn) != 0 && g_graphics.shadows != Settings::Quality::Off) {
+    const bool draws = g_graphics.shadows != Settings::Quality::Off;
+    if (draws) {
         header.shadow_size = ShadowSizes[static_cast<u32>(g_graphics.shadows)];
+    }
+    if (draws && Read<u8>(packet + ShadowsOn) != 0) {
         header.cascades = Read<u32>(packet + ShadowMode) == 2 ? Scene::MaxCascades : 1;
         header.caster_slope_bias = Read<float>(packet + CasterSlopeBias);
     }
@@ -1710,9 +1712,11 @@ Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
 
 // The characters' shadow (Scene::FrameConstants::character_shadow and the rest), as
 // FUN_00675560 and Reflection_gso make it; without its constants in the frame's constant memory
-// it stays 0. scale is the part of the shadow map's sides in use.
-void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, float scale,
+// it stays 0. The shadow maps have size texels a side in use.
+void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, u32 size,
                             Scene::FrameConstants& frame) {
+    const float sides = static_cast<float>(Scene::ShadowSides(size));
+    const float scale = static_cast<float>(size) / sides;
     frame.shadow_mode = Read<u32>(packet + ShadowMode);
     const u64 constants = Read<u64>(packet + FrameVertexConstants);
     if (constants != 0 && (constants == block || constants == overflow) &&
@@ -1730,7 +1734,7 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, float scale,
                 Read<std::array<float, 4>>(rows + (ShadowOffsetRow - CharacterShadowRow) * 16ull);
             // It keeps a surface from shadowing itself, so it grows with the shadow map's texels.
             for (float& offset : frame.shadow_offset) {
-                offset /= scale;
+                offset *= static_cast<float>(Scene::ShadowSize) / static_cast<float>(size);
             }
         }
     }
@@ -1742,9 +1746,9 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, float scale,
                                     Read<float>(cascade + CascadeTexture + 0x14) * scale,
                                     Read<float>(cascade + CascadeTexture + 0x30) * scale,
                                     Read<float>(cascade + CascadeTexture + 0x34) * scale};
-        const auto size = Read<std::array<u32, 2>>(cascade + CascadeSize);
-        const float x = first[0] != 0 ? ShadowTexel * size[0] / first[0] : 0.0f;
-        const float y = first[1] != 0 ? ShadowTexel * size[1] / first[1] : 0.0f;
+        const auto own = Read<std::array<u32, 2>>(cascade + CascadeSize);
+        const float x = first[0] != 0 ? own[0] / sides / first[0] : 0.0f;
+        const float y = first[1] != 0 ? own[1] / sides / first[1] : 0.0f;
         frame.cascade_texel[c] = {x, y, x, y};
     }
 }
@@ -2829,8 +2833,7 @@ void Capture(u64 packet, u64 renderer) {
     header.keys = std::min(Read<u32>(packet + QueueCount), Scene::MaxMarkers);
     Scene::FrameConstants frame = CaptureCascades(packet, header);
     CaptureLight(packet, block, overflow, frame, header);
-    CaptureCharacterShadow(packet, block, overflow,
-                           static_cast<float>(header.shadow_size) / Scene::ShadowSize, frame);
+    CaptureCharacterShadow(packet, block, overflow, header.shadow_size, frame);
     CaptureComposite(packet, renderer, frame, header);
     CaptureSsao(packet, header);
     CaptureSky(packet, frame, header);

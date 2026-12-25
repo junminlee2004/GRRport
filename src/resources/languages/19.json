@@ -280,7 +280,7 @@
     "Field of View": "Görüş Alanı",
     "Level of Detail": "Ayrıntı Düzeyi",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Aşağıdaki grafik ayarlarını birden değiştirir. Birini değiştirirseniz \"Özel\" olur.",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Gölgelerin keskinliği ve uzaklığı. Düşük ayarlar daha hızlı çalışır.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Gölgelerin keskinliği ve uzaklığı. Düşük ayarlar daha hızlı çalışır. Yüksek ve En yüksek daha fazla video belleği gerektirir.",
     "Darkens corners and creases where little light gets in.": "Az ışık alan köşeleri ve aralıkları karartır.",
     "Blurs what is far from the camera's focus.": "Kameranın odağından uzakta kalanları bulanıklaştırır.",
     "Lets bright lights glow into what is around them.": "Parlak ışıkların çevresine yayılmasını sağlar.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "PS Vita'daki orijinal sürümün menü stilini seçer.",
     "Selects the menu UI style of the remastered version on PS4.": "PS4'teki yenilenmiş sürümün menü stilini seçer.",
-    "Some settings will require a restart to take effect.": "Bazı ayarlar yeniden başlatma gerektirir."
+    "Some settings will require a restart to take effect.": "Bazı ayarlar yeniden başlatma gerektirir.",
+    "High": "Yüksek",
+    "Max": "En yüksek"
   }
 }

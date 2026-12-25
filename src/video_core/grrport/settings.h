@@ -70,8 +70,11 @@ struct Game {
     std::map<std::string, bool> extras;
 };
 
-/// A pass's quality: Original draws it as the game does, the lower ones cost less and show less.
+/// A pass's quality: Original draws it as the game does, the lower ones cost less and show less,
+/// and the higher ones the other way round.
 enum class Quality : u32 {
+    Max,
+    High,
     Original,
     Medium,
     Low,
@@ -90,7 +93,8 @@ inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60
 
 /// What the renderer draws and how finely. Every one takes effect while the game runs.
 struct Graphics {
-    /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024; Off draws none.
+    /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024, High 4096 and Max
+    /// 8192; Off draws none.
     Quality shadows{Quality::Original};
     bool ambient_occlusion{true};
     bool depth_of_field{true};

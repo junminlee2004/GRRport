@@ -165,7 +165,7 @@
     "Hold up to three keys together for\n{0}\n\nNothing changes in {1} s.": "Mantenha premidas até três teclas em simultâneo para\n{0}\n\nNada muda em {1} s.",
     "Time Unlocked": "Obtido em",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Define de uma vez as opções gráficas abaixo. Alterar uma delas muda para “Personalizado”.",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Nitidez e distância das sombras. Níveis mais baixos são mais fluidos.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Nitidez e distância das sombras. Níveis mais baixos são mais fluidos. Alto e Máximo precisam de mais memória de vídeo.",
     "Darkens corners and creases where little light gets in.": "Escurece cantos e fendas onde chega pouca luz.",
     "Blurs what is far from the camera's focus.": "Desfoca o que está longe do foco da câmara.",
     "Lets bright lights glow into what is around them.": "Faz as luzes fortes brilharem à sua volta.",
@@ -193,6 +193,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Seleciona o estilo de menu da versão original na PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Seleciona o estilo de menu da versão remasterizada na PS4.",
-    "Some settings will require a restart to take effect.": "Algumas definições requerem um reinício."
+    "Some settings will require a restart to take effect.": "Algumas definições requerem um reinício.",
+    "High": "Alto",
+    "Max": "Máximo"
   }
 }

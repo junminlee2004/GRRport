@@ -280,7 +280,7 @@
     "Field of View": "Bidang Pandang",
     "Level of Detail": "Tingkat Detail",
     "Sets the graphics options below at once. Changing one of them makes it Custom.": "Mengatur opsi grafis di bawah sekaligus. Mengubah salah satunya menjadikannya \"Kustom\".",
-    "How sharp and how far away the shadows are. Lower settings run faster.": "Ketajaman dan jarak bayangan. Setelan rendah berjalan lebih cepat.",
+    "How sharp and how far away the shadows are. Lower settings run faster. High and Max need more video memory.": "Ketajaman dan jarak bayangan. Setelan rendah berjalan lebih cepat. Tinggi dan Maksimal memerlukan lebih banyak memori video.",
     "Darkens corners and creases where little light gets in.": "Menggelapkan sudut dan celah yang minim cahaya.",
     "Blurs what is far from the camera's focus.": "Mengaburkan yang jauh dari fokus kamera.",
     "Lets bright lights glow into what is around them.": "Membuat cahaya terang berpendar ke sekitarnya.",
@@ -306,6 +306,8 @@
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Memilih gaya menu dari versi asli di PS Vita.",
     "Selects the menu UI style of the remastered version on PS4.": "Memilih gaya menu dari versi remaster di PS4.",
-    "Some settings will require a restart to take effect.": "Beberapa pengaturan memerlukan mulai ulang."
+    "Some settings will require a restart to take effect.": "Beberapa pengaturan memerlukan mulai ulang.",
+    "High": "Tinggi",
+    "Max": "Maksimal"
   }
 }
