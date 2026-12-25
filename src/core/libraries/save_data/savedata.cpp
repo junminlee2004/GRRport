@@ -577,7 +577,6 @@ Error PS4_SYSV_ABI sceSaveDataDirNameSearch(const OrbisSaveDataDirNameSearchCond
         PSF sfo;
         if (!sfo.Open(sfo_path)) {
             LOG_ERROR(Lib_SaveData, "Failed to read SFO: {}", fmt::UTF(sfo_path.u8string()));
-            ASSERT_MSG(false, "Failed to read SFO");
         }
 
         size_t size = Common::FS::GetDirectorySize(dir_path);
