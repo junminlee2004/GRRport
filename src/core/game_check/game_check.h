@@ -35,6 +35,9 @@ bool HoldUserFolder();
 /// The title ID of the game Find found, such as CUSA01130.
 std::string TitleId();
 
+/// Whether Find found the game's archives extracted over the dump.
+bool LooseFiles();
+
 /// The copies of a file of the game Find found, the update's before the game's.
 std::vector<std::vector<u8>> Files(std::string_view path);
 

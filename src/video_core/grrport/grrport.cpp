@@ -14,6 +14,7 @@
 #include "common/gravity_rush.h"
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
+#include "core/game_check/game_check.h"
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
 #include "video_core/grrport/grr/clock.h"
@@ -21,6 +22,7 @@
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/loading_tip.h"
+#include "video_core/grrport/grr/loose_files.h"
 #include "video_core/grrport/grr/mouse_camera.h"
 #include "video_core/grrport/grr/region.h"
 #include "video_core/grrport/grr/scripts.h"
@@ -216,6 +218,9 @@ void Install(VAddr module_base, std::string_view name) {
     g_fios_stubs = c.getCurr<u8*>();
     c.nop(FiosStubBytes);
     InstallPictures(module_base, c);
+    if (GameCheck::LooseFiles()) {
+        Grr::LooseFiles::Install(module_base, c, StubAreaSize);
+    }
     if (!Grr::FrameCapture::Install(module_base, c, StubAreaSize)) {
         Window::Fail(NotDrawn);
         return;

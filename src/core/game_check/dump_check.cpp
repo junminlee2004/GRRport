@@ -45,6 +45,11 @@ constexpr std::array Archives{
             "5bb7c2cf7e4b6409d20b056088f4f1767e67db5f14a68bcf1fa359e6b80a22ac"},
 };
 
+// The folders the five archives hold between them.
+constexpr std::array ExtractedFolders{"bp",   "eaf",  "font", "gcd",  "gfx", "gfx1",
+                                      "gfx2", "hkx",  "lua",  "mp4",  "sxd", "sys",
+                                      "tex",  "tex1", "tex2", "tex3", "txb", "xml"};
+
 // The table of contents' length, header included, is a big-endian word of a PSARC file's header.
 constexpr u64 HeaderBytes = 32;
 constexpr u64 HeaderTocLength = 12;
@@ -111,6 +116,22 @@ std::vector<std::string> CompareDump(std::string_view title_id, std::string_view
     }
     LogDumpAgain();
     return differing;
+}
+
+bool IsExtracted(IBackend& game, IBackend* update) {
+    const auto any = [&](auto&& holds) {
+        return holds(game) || (update != nullptr && holds(*update));
+    };
+    if (std::ranges::any_of(Archives, [&](const Archive& archive) {
+            return any([&](IBackend& files) {
+                return files.Exists(archive.path) && !files.IsDirectory(archive.path);
+            });
+        })) {
+        return false;
+    }
+    return std::ranges::all_of(ExtractedFolders, [&](const char* folder) {
+        return any([&](IBackend& files) { return files.IsDirectory(folder); });
+    });
 }
 
 void LogDumpAgain() {

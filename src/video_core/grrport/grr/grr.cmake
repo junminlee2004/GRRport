@@ -24,6 +24,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/hud.h
     ${CMAKE_CURRENT_LIST_DIR}/loading_tip.cpp
     ${CMAKE_CURRENT_LIST_DIR}/loading_tip.h
+    ${CMAKE_CURRENT_LIST_DIR}/loose_files.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/loose_files.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
     ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.cpp

@@ -49,7 +49,7 @@ constexpr std::array UpdateSuffixes{"-patch", "-UPDATE"};
 
 constexpr std::string_view ParamSfo = "sce_sys/param.sfo";
 // A part of the game that an update does not hold whole, as its archive or extracted.
-constexpr std::string_view FirstArchive = "arc/arc_0_ep_0_0";
+constexpr std::string_view FirstArchive = "arc/arc_0_ep_0_0.psarc";
 constexpr std::string_view GameFolder = "xml";
 constexpr std::string_view NpBind = "sce_sys/npbind.dat";
 
@@ -58,6 +58,7 @@ constexpr std::string_view PkgNote =
 
 // Set by Find before anything reads it.
 std::string g_title_id;
+bool g_loose_files = false;
 // The roots of the game Find found, the update's first.
 std::vector<std::filesystem::path> g_roots;
 
@@ -221,9 +222,13 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     LOG_INFO(Loader, "GRRport: Gravity Rush Remastered {} version {} in {}; update in {}", id,
              version.value_or("unknown"), Common::FS::PathToUTF8String(*root),
              update_root ? Common::FS::PathToUTF8String(*update_root) : "the game's folder");
-    if (const std::vector<std::string> differing =
-            CompareDump(id, version.value_or(""), *game, update.get());
-        !differing.empty()) {
+    // The reference is of the archives.
+    g_loose_files = IsExtracted(*game, update.get());
+    if (g_loose_files) {
+        LOG_INFO(Loader, "GRRport: the archives are extracted; their files are not compared");
+    } else if (const std::vector<std::string> differing =
+                   CompareDump(id, version.value_or(""), *game, update.get());
+               !differing.empty()) {
         std::string names;
         for (const std::string& name : differing) {
             names += '\n' + name;
@@ -277,8 +282,8 @@ std::vector<Part> ListParts(const std::filesystem::path& folder) {
             continue;
         }
         Part part{.root = root, .title_id = TitleIdOf(*files)};
-        part.game = name == part.title_id || files->Exists(std::string{FirstArchive} + ".psarc") ||
-                    files->IsDirectory(FirstArchive) || files->IsDirectory(GameFolder);
+        part.game =
+            name == part.title_id || files->Exists(FirstArchive) || files->IsDirectory(GameFolder);
         part.named_update = std::ranges::any_of(
             UpdateSuffixes, [&](const char* suffix) { return name == part.title_id + suffix; });
         const bool named = part.named_update || name == part.title_id;
@@ -425,6 +430,10 @@ bool HoldUserFolder() {
 
 std::string TitleId() {
     return g_title_id;
+}
+
+bool LooseFiles() {
+    return g_loose_files;
 }
 
 std::vector<std::vector<u8>> Files(std::string_view path) {
