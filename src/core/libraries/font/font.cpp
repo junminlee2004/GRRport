@@ -233,7 +233,7 @@ s32 PS4_SYSV_ABI sceFontAttachDeviceCacheBuffer(OrbisFontLib library, void* buff
 }
 
 s32 PS4_SYSV_ABI sceFontBindRenderer(OrbisFontHandle fontHandle, OrbisFontRenderer renderer) {
-    LOG_INFO(Lib_Font, "called");
+    LOG_TRACE(Lib_Font, "called");
     LOG_DEBUG(Lib_Font, "{}",
               formatParams({
                   Param("fontHandle", fontHandle),
@@ -823,7 +823,7 @@ s32 PS4_SYSV_ABI sceFontGetKerning(OrbisFontHandle fontHandle, u32 preCode, u32 
 }
 
 s32 PS4_SYSV_ABI sceFontGetScalePixel(OrbisFontHandle fontHandle, float* out_w, float* out_h) {
-    LOG_INFO(Lib_Font, "called");
+    LOG_TRACE(Lib_Font, "called");
 
     if (!fontHandle) {
         if (out_w) {
@@ -1364,7 +1364,7 @@ s32 PS4_SYSV_ABI sceFontRenderCharGlyphImageHorizontal(OrbisFontHandle fontHandl
                                                        OrbisFontRenderSurface* surf, float x,
                                                        float y, OrbisFontGlyphMetrics* metrics,
                                                        OrbisFontRenderOutput* result) {
-    LOG_INFO(Lib_Font, "called");
+    LOG_TRACE(Lib_Font, "called");
 
     if (!fontHandle) {
         ClearRenderOutputs(metrics, result);
@@ -1478,7 +1478,7 @@ s32 PS4_SYSV_ABI sceFontRenderCharGlyphImageHorizontal(OrbisFontHandle fontHandl
 void PS4_SYSV_ABI sceFontRenderSurfaceInit(OrbisFontRenderSurface* renderSurface, void* buffer,
                                            int bufWidthByte, int pixelSizeByte, int widthPixel,
                                            int heightPixel) {
-    LOG_INFO(Lib_Font, "called");
+    LOG_TRACE(Lib_Font, "called");
 
     if (!renderSurface) {
         LOG_ERROR(Lib_Font, "NULL_POINTER");
@@ -1514,7 +1514,7 @@ void PS4_SYSV_ABI sceFontRenderSurfaceInit(OrbisFontRenderSurface* renderSurface
 }
 
 s32 PS4_SYSV_ABI sceFontSetScalePixel(OrbisFontHandle fontHandle, float w, float h) {
-    LOG_INFO(Lib_Font, "called");
+    LOG_TRACE(Lib_Font, "called");
 
     if (!fontHandle) {
         LOG_ERROR(Lib_Font, "INVALID_HANDLE");
@@ -1552,7 +1552,7 @@ s32 PS4_SYSV_ABI sceFontSetScalePixel(OrbisFontHandle fontHandle, float w, float
 }
 
 s32 PS4_SYSV_ABI sceFontSetupRenderScalePixel(OrbisFontHandle fontHandle, float w, float h) {
-    LOG_INFO(Lib_Font, "called");
+    LOG_TRACE(Lib_Font, "called");
 
     if (!fontHandle) {
         LOG_ERROR(Lib_Font, "INVALID_HANDLE");
@@ -1772,7 +1772,7 @@ s32 PS4_SYSV_ABI sceFontSupportSystemFonts(OrbisFontLib library) {
 }
 
 s32 PS4_SYSV_ABI sceFontUnbindRenderer(OrbisFontHandle fontHandle) {
-    LOG_INFO(Lib_Font, "called");
+    LOG_TRACE(Lib_Font, "called");
     LOG_DEBUG(Lib_Font, "{}", formatParams({Param("fontHandle", fontHandle)}));
 
     auto* font = GetNativeFont(fontHandle);
