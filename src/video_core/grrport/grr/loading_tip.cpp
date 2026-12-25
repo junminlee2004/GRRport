@@ -8,6 +8,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/loading_tip.h"
+#include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/hooks.h"
 
@@ -108,8 +109,12 @@ void PS4_SYSV_ABI OnOpenMenus() {
                 reinterpret_cast<const void*>(g_base + DefaultStyle - Hooks::CodeBase),
                 style.size());
     std::memcpy(style.data() + StyleSize, TipStyle.data(), sizeof(TipStyle));
-    reinterpret_cast<DrawTextFunction>(g_base + DrawText - Hooks::CodeBase)(TipX, TipY,
-                                                                            style.data(), TipKey);
+    // Over the title's black page, which the game draws after its texts: the page's own texts come
+    // last, and it takes them while it is scrolled, here by nothing that shows.
+    constexpr float Unmoved = 0.001f;
+    Screen::ShowBoxes(Unmoved, {});
+    reinterpret_cast<DrawTextFunction>(g_base + DrawText - Hooks::CodeBase)(
+        TipX - Screen::OwnTextShift, TipY, style.data(), TipKey);
 }
 
 } // namespace

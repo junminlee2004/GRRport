@@ -1006,7 +1006,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .target = static_cast<u8>(target),
         .blend = static_cast<u8>(blend),
         .inside = inside,
-        .scrolled = part != Part::Other,
+        .scrolled = part != Part::Other && !g_page.boxes.empty(),
         .queued = queued,
     };
     if (queued != 0) {
