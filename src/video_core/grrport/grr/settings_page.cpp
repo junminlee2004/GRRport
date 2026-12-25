@@ -450,12 +450,20 @@ u32 Direction(const Pad& pad, Clock::time_point now) {
 }
 
 using Colour = std::array<float, 4>;
+
+// The boxes' colours are linear, about the square of what shows, and the texts' are not.
+constexpr Colour Linear(float red, float green, float blue) {
+    return {red * red, green * green, blue * blue, 1.0f};
+}
+
 constexpr Colour Ink{0.0f, 0.0f, 0.0f, 1.0f};
-constexpr Colour Paper{0.95f, 0.93f, 0.88f, 1.0f};
 constexpr Colour White{1.0f, 1.0f, 1.0f, 1.0f};
-constexpr Colour Panel{0.07f, 0.035f, 0.12f, 1.0f};
-constexpr Colour Band{0.2f, 0.09f, 0.32f, 1.0f};
-constexpr Colour Grey{0.25f, 0.24f, 0.26f, 1.0f};
+constexpr Colour Paper = Linear(0.95f, 0.93f, 0.88f);
+constexpr Colour Panel = Linear(0.17f, 0.09f, 0.26f);
+constexpr Colour Band = Linear(0.32f, 0.17f, 0.46f);
+constexpr Colour Grey = Linear(0.5f, 0.48f, 0.52f);
+// What the page's panels lie on.
+constexpr Colour Sheet = Linear(0.914f, 0.831f, 0.718f);
 
 // The page's rows of the screen, how far down the port's list starts, and its rows' height.
 constexpr float PageTop = 83.0f;
@@ -580,6 +588,7 @@ void DrawPage(float scroll, bool bar) {
     const u32 language = Texts::Shown();
     if (scroll > 0.0f) {
         const float list = PageTop + PageHeight - scroll;
+        boxes.push_back({{42.0f, list - Margin, 918.0f, PageBottom}, Sheet});
         AddFramed(boxes, {45.0f, list, 611.0f, list + ListHeight()}, Panel);
         const Values values = Settings::Get();
         const std::vector<Row>& rows = OwnRows();

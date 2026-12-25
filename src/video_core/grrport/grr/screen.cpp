@@ -667,6 +667,18 @@ enum class Part {
     Text,
 };
 
+constexpr float TextShift = OwnTextShift / 480.0f;
+
+// Whether a draw's vertices, in clip space, are those of one of the port's texts.
+bool IsOwnText(u64 vertex_data, u32 vertices, u32 stride) {
+    for (u32 v = 0; v < vertices; v++) {
+        if (Read<float>(vertex_data + u64{v} * stride) > -TextShift / 2) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Moves the constants of a draw of the menu's page, which holds more than fits its rows. The
 // page's border and what lies behind it span the screen and stay; the header starts with the
 // line beside the tab's name.
@@ -696,10 +708,6 @@ Part Scroll(std::array<u8, MaxBlockBytes>& constants, u64 vertex_data, u32 verti
         }
         std::memcpy(constants.data(), m.data(), sizeof(m));
     };
-    if (right < -OwnTextShift / 2) {
-        move(OwnTextShift, 0.0f);
-        return Part::Text;
-    }
     constexpr std::array<float, 2> HeaderLine{45.0f, 92.0f};
     if (!g_page_drawn && top >= HeaderLine[0] && bottom <= HeaderLine[1] && right - left > 100.0f) {
         DrawPage();
@@ -905,6 +913,11 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         }
     }
 
+    if (g_page.scroll != 0.0f && vertex < Scene::ScreenVertex3DMap1Color &&
+        IsOwnText(vertex_data, vertices, stride)) {
+        part = Part::Text;
+    }
+
     const u64 skin_bytes = skinned ? u64{vertices} * SkinBytes : 0;
     const u64 bone_bytes = u64{bones} * BoneRows * 16;
     const u64 words = u64{Words(u64{count} * index_bytes)} + Words(u64{vertices} * stride) +
@@ -916,6 +929,13 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     }
     const u32 index_word = indexed ? Append(indices, u64{count} * index_bytes) : 0;
     const u32 vertex_word = Append(vertex_data, u64{vertices} * stride);
+    if (part == Part::Text) {
+        for (u32 v = 0; v < vertices; v++) {
+            auto at = Read<std::array<float, 2>>(vertex_data + u64{v} * stride);
+            at = {(at[0] + TextShift) * g_fit[0], at[1] * g_fit[1]};
+            Write(vertex_word + v * stride / 4, at.data(), sizeof(at));
+        }
+    }
     const u32 vertex_constants = Append(vertex_block.data, vertex_block.bytes);
     const u32 pixel_constants = Append(pixel_block.data, pixel_block.bytes);
     const u32 skin_word = skinned ? Append(skin_data, skin_bytes) : 0;
