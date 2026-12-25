@@ -82,7 +82,7 @@ vk::Extent2D BarSize(vk::Extent2D window) {
 }
 
 s32 BarTop(vk::Extent2D window) {
-    return static_cast<s32>(window.height - window.height / 12 - BarSize(window).height);
+    return static_cast<s32>(window.height / 12);
 }
 
 // The picture's colour at a window pixel, as the linear blit to the window gives it, or black
