@@ -129,6 +129,16 @@ enum class FrameGeneration : u32 {
     Fsr316,
 };
 
+/// How the game's frames keep their latency low. Each starts its frame at the vblank before the
+/// game reads the pad; Reflex and Anti-Lag 2 add their drivers' sleep there, and Universal delays
+/// the start by the time the last frames waited for the game's draw thread.
+enum class LowLatency : u32 {
+    Off,
+    Reflex,
+    AntiLag2,
+    Universal,
+};
+
 /// The choices of Graphics::upscale_sharpening, from none, UpscaleSharpeningStep apart.
 inline constexpr u32 UpscaleSharpeningStep = 5;
 inline constexpr std::array<u32, 21> UpscaleSharpeningLevels{
@@ -145,7 +155,7 @@ inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 
 inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 
 /// What the renderer draws and how finely. Every one takes effect while the game runs, but for the
-/// upscaler and the frame generation.
+/// upscaler, the frame generation and the low latency.
 struct Graphics {
     /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024, High 4096 and Max
     /// 6144; Off draws none.
@@ -175,6 +185,9 @@ struct Graphics {
     /// The generated frames, which the window shows while it is SDR. The renderer reads it when it
     /// starts. Presets leave it.
     FrameGeneration frame_generation{FrameGeneration::Off};
+    /// How the game keeps its latency low, which is off where the GPU lacks the mode. The renderer
+    /// reads it when it starts. Presets leave it.
+    LowLatency low_latency{LowLatency::Off};
 
     bool operator==(const Graphics&) const = default;
 };

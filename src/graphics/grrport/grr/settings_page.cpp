@@ -232,12 +232,14 @@ constexpr std::array<std::string_view, 6> ShadowNames{"Off",          "Low",  "M
 // In MB; 0 for the memory the driver gives.
 constexpr std::array<u32, 9> StreamingSizes{0, 1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384};
 
-// In the order of Settings::Upscaler, Settings::UpscaleQuality and Settings::FrameGeneration.
+// In the order of Settings::Upscaler, UpscaleQuality, FrameGeneration and LowLatency.
 constexpr std::array<std::string_view, 7> UpscalerNames{"Off",  "FSR 3.1", "FSR 4", "DLSS",
                                                         "XeSS", "SGSR 2",  "FSR 1"};
 constexpr std::array<std::string_view, 5> UpscaleQualityNames{"Native AA", "Quality", "Balanced",
                                                               "Performance", "Ultra Performance"};
 constexpr std::array<std::string_view, 3> FrameGenerationNames{"Off", "FSR 3.1.4", "FSR 3.1.6"};
+constexpr std::array<std::string_view, 4> LowLatencyNames{"Off", "NVIDIA Reflex", "AMD Anti-Lag 2",
+                                                          "Universal"};
 
 // The choices up to Last that the GPU runs. Install asks for them first, so that the look at the
 // GPU does not stall play. A saved choice they lack shows as the first one, Off.
@@ -257,6 +259,7 @@ const std::vector<decltype(Last)>& Running() {
 }
 constexpr auto Upscalers = Running<Settings::Upscaler::Fsr1>;
 constexpr auto FrameGenerations = Running<Settings::FrameGeneration::Fsr316>;
+constexpr auto LowLatencies = Running<Settings::LowLatency::Universal>;
 
 std::vector<Row> MakeRows() {
     return std::vector<Row>{
@@ -353,6 +356,15 @@ std::vector<Row> MakeRows() {
             true,
             "Makes a frame between each two the game draws, for smoother motion, at the cost of a "
             "little more input delay."},
+        Row{"Low Latency", static_cast<u32>(LowLatencies().size()), 0,
+            [](const Values& v) { return IndexIn(LowLatencies(), v.graphics.low_latency); },
+            [](Values& v, u32 choice) { v.graphics.low_latency = LowLatencies()[choice]; },
+            [](u32 choice) {
+                return Say(LowLatencyNames[static_cast<u32>(LowLatencies()[choice])]);
+            },
+            true,
+            "Starts each frame as late as it can, so the picture shows your input sooner. "
+            "Universal works on any graphics card."},
         Row{"Fullscreen", 2, 0, [](const Values&) -> u32 { return Window::IsFullscreen(); },
             [](Values& v, u32 choice) {
                 v.display.fullscreen = choice != 0;

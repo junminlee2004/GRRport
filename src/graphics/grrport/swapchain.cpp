@@ -7,6 +7,7 @@
 #include <span>
 
 #include "common/logging/log.h"
+#include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/settings.h"
 #include "graphics/grrport/swapchain.h"
 #include "graphics/grrport/vblank.h"
@@ -101,7 +102,10 @@ bool Swapchain::Create(u32 width, u32 height) {
     const std::array families{d.queue_family, d.present_family};
     const bool shared = pace && d.present_family != d.queue_family;
     const vk::SwapchainKHR old = swapchain;
+    Grr::LowLatency::SwapchainGone();
+    const vk::SwapchainLatencyCreateInfoNV latency{.latencyModeEnable = true};
     const vk::SwapchainCreateInfoKHR info{
+        .pNext = Grr::LowLatency::ReflexSwapchain() ? &latency : nullptr,
         .surface = d.surface,
         .minImageCount = image_count,
         .imageFormat = surface_format.format,
@@ -130,6 +134,7 @@ bool Swapchain::Create(u32 width, u32 height) {
         return false;
     }
     swapchain = created;
+    Grr::LowLatency::SwapchainMade(swapchain);
     format = surface_format.format;
     hdr = surface_format.colorSpace == vk::ColorSpaceKHR::eHdr10St2084EXT;
     if (hdr && d.hdr_metadata) {
@@ -202,23 +207,25 @@ bool Swapchain::Acquire(vk::Semaphore acquired, u32& index) {
     return true;
 }
 
-bool Swapchain::Present(u32 index) {
+bool Swapchain::Present(u32 index, u64 id) {
     std::scoped_lock lock{mutex};
-    return PresentOn(d.queue, index);
+    return PresentOn(d.queue, index, id);
 }
 
-void Swapchain::PresentPaced(u32 index) {
+void Swapchain::PresentPaced(u32 index, u64 id) {
     {
         std::scoped_lock lock{mutex};
-        if (!PresentOn(d.present_queue, index)) {
+        if (!PresentOn(d.present_queue, index, id)) {
             outdated = true;
         }
     }
     presented.notify_one();
 }
 
-bool Swapchain::PresentOn(vk::Queue queue, u32 index) {
+bool Swapchain::PresentOn(vk::Queue queue, u32 index, u64 id) {
+    const vk::PresentIdKHR present_id{.swapchainCount = 1, .pPresentIds = &id};
     const vk::PresentInfoKHR info{
+        .pNext = id != 0 ? &present_id : nullptr,
         .waitSemaphoreCount = 1,
         .pWaitSemaphores = &rendered[index],
         .swapchainCount = 1,

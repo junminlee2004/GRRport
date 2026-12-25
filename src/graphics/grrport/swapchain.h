@@ -27,13 +27,13 @@ public:
     /// Acquires the next image, signalling acquired; false when the swapchain needs creating.
     bool Acquire(vk::Semaphore acquired, u32& index);
 
-    /// Presents image index after its rendered semaphore; false when the swapchain needs
-    /// creating.
-    bool Present(u32 index);
+    /// Presents image index after its rendered semaphore, by an id if it is not 0; false when the
+    /// swapchain needs creating.
+    bool Present(u32 index, u64 id = 0);
 
     /// The thread of the paced presents: presents as Present does, through the device's present
     /// queue. Outdated tells when the swapchain needs creating.
-    void PresentPaced(u32 index);
+    void PresentPaced(u32 index, u64 id = 0);
 
     /// The settings' VSync choice changed since Create.
     bool Stale() const;
@@ -88,7 +88,7 @@ public:
 
 private:
     void Destroy();
-    bool PresentOn(vk::Queue queue, u32 index);
+    bool PresentOn(vk::Queue queue, u32 index, u64 id);
 
     const Device& d;
     // Acquires and presents may come from two threads; a paced present signals presented.

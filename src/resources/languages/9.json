@@ -366,6 +366,8 @@
     "Upscaler Quality": "업스케일러 품질",
     "Upscaler Sharpening": "업스케일러 선명도",
     "Frame Generation": "프레임 생성",
+    "Low Latency": "낮은 지연 시간",
+    "Universal": "범용",
     "Native AA": "네이티브 AA",
     "Quality": "품질",
     "Balanced": "균형",
@@ -374,6 +376,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "장면을 더 낮은 해상도로 그린 뒤 렌더링 해상도의 선명한 화면으로 재구성합니다. 안티앨리어싱을 대신합니다.",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "업스케일러가 장면을 렌더링 해상도보다 얼마나 작게 그리는지입니다. '네이티브 AA'는 원래 크기로, '울트라 성능'은 3분의 1로 그려 가장 빠르고 가장 흐릿합니다.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "업스케일러 화면을 선명하게 합니다. '끔'으로 하면 업스케일러가 만든 그대로 둡니다.",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "게임이 그리는 두 프레임 사이에 프레임을 하나씩 만들어 움직임을 부드럽게 합니다. 대신 입력 지연이 조금 늘어납니다."
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "게임이 그리는 두 프레임 사이에 프레임을 하나씩 만들어 움직임을 부드럽게 합니다. 대신 입력 지연이 조금 늘어납니다.",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "각 프레임을 최대한 늦게 시작해 입력이 화면에 더 빨리 반영되게 합니다. '범용'은 모든 그래픽 카드에서 작동합니다."
   }
 }

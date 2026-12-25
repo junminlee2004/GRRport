@@ -68,17 +68,18 @@ constexpr int UpscalerTop = 336;
 constexpr int UpscaleQualityTop = 364;
 constexpr int UpscaleSharpeningTop = 392;
 constexpr int FrameGenerationTop = 440;
-constexpr int MenuStyleTop = 468;
-constexpr int LanguageTop = 496;
-constexpr int VolumeTop = 524;
-constexpr int AudioBackendTop = 572;
-constexpr int HdrTop = 600;
-constexpr int HdrPeakTop = 628;
-constexpr int HdrWhiteTop = 676;
-constexpr int CrashCatcherTop = 724;
-constexpr int AudioDeviceTop = 752;
-constexpr int PadSpeakerDeviceTop = 780;
-constexpr int DisplayPageBottom = 810;
+constexpr int LowLatencyTop = 468;
+constexpr int MenuStyleTop = 496;
+constexpr int LanguageTop = 524;
+constexpr int VolumeTop = 552;
+constexpr int AudioBackendTop = 600;
+constexpr int HdrTop = 628;
+constexpr int HdrPeakTop = 656;
+constexpr int HdrWhiteTop = 704;
+constexpr int CrashCatcherTop = 752;
+constexpr int AudioDeviceTop = 780;
+constexpr int PadSpeakerDeviceTop = 808;
+constexpr int DisplayPageBottom = 838;
 
 // The Graphics tab: the preset, the lists' rows PassStep apart, the switches right of them with the
 // HUD's in a grey box, then the note. Labels fit their longest translation.

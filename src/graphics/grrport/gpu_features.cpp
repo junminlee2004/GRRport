@@ -47,7 +47,12 @@ GpuFeatures Detect() {
         .pApplicationName = "GRRport",
         .apiVersion = VK_API_VERSION_1_2,
     };
-    const vk::InstanceCreateInfo info{.pApplicationInfo = &application};
+    const char* const layer = AntiLagLayer(dispatch);
+    const vk::InstanceCreateInfo info{
+        .pApplicationInfo = &application,
+        .enabledLayerCount = layer != nullptr ? 1u : 0u,
+        .ppEnabledLayerNames = &layer,
+    };
     const auto [result, instance] = vk::createInstance(info, nullptr, dispatch);
     if (result != vk::Result::eSuccess) {
         return {};
@@ -101,6 +106,47 @@ bool GpuFeatures::Runs(Settings::FrameGeneration generation) const {
     }
 }
 
+bool GpuFeatures::Runs(Settings::LowLatency mode) const {
+    switch (mode) {
+    case Settings::LowLatency::Reflex:
+        return reflex;
+    case Settings::LowLatency::AntiLag2:
+        return anti_lag;
+    default:
+        return true;
+    }
+}
+
+bool RunsLowLatency(vk::PhysicalDevice gpu, const vk::detail::DispatchLoaderDynamic& dispatch,
+                    Settings::LowLatency mode) {
+    if (mode == Settings::LowLatency::Off || mode == Settings::LowLatency::Universal) {
+        return true;
+    }
+    const auto [result, extensions] = gpu.enumerateDeviceExtensionProperties(nullptr, dispatch);
+    const auto supported =
+        gpu.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan12Features,
+                         vk::PhysicalDevicePresentIdFeaturesKHR,
+                         vk::PhysicalDeviceAntiLagFeaturesAMD>(dispatch);
+    if (mode == Settings::LowLatency::AntiLag2) {
+        return Has(extensions, VK_AMD_ANTI_LAG_EXTENSION_NAME) &&
+               supported.get<vk::PhysicalDeviceAntiLagFeaturesAMD>().antiLag;
+    }
+    // Reflex's markers name presents by their ids, and its sleep signals a timeline semaphore.
+    return Has(extensions, VK_NV_LOW_LATENCY_2_EXTENSION_NAME) &&
+           Has(extensions, VK_KHR_PRESENT_ID_EXTENSION_NAME) &&
+           supported.get<vk::PhysicalDevicePresentIdFeaturesKHR>().presentId &&
+           supported.get<vk::PhysicalDeviceVulkan12Features>().timelineSemaphore;
+}
+
+const char* AntiLagLayer(const vk::detail::DispatchLoaderDynamic& dispatch) {
+    static constexpr const char* Name = "VK_LAYER_MESA_anti_lag";
+    const auto [result, layers] = vk::enumerateInstanceLayerProperties(dispatch);
+    const bool found = std::ranges::any_of(layers, [](const vk::LayerProperties& layer) {
+        return std::string_view{layer.layerName.data()} == Name;
+    });
+    return found ? Name : nullptr;
+}
+
 GpuFeatures FeaturesOf(vk::PhysicalDevice gpu, const vk::detail::DispatchLoaderDynamic& dispatch) {
     const auto [result, extensions] = gpu.enumerateDeviceExtensionProperties(nullptr, dispatch);
     // A structure of an extension the GPU lacks stays zero.
@@ -139,6 +185,8 @@ GpuFeatures FeaturesOf(vk::PhysicalDevice gpu, const vk::detail::DispatchLoaderD
     features.dlss = GrrFsr3::DlssAvailable(gpu, dispatch);
     features.xess =
         properties.get().properties.apiVersion >= VK_API_VERSION_1_3 && GrrFsr3::XessAvailable();
+    features.reflex = RunsLowLatency(gpu, dispatch, Settings::LowLatency::Reflex);
+    features.anti_lag = RunsLowLatency(gpu, dispatch, Settings::LowLatency::AntiLag2);
     return features;
 }
 

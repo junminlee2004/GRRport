@@ -11,6 +11,7 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
+#include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/vblank.h"
 #include "imgui/imgui_layer.h"
@@ -258,6 +259,13 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             } else {
                 Flip(request);
                 flipped = true;
+                // GRRport: with low latency on, the game's frames wait for the vblank before their
+                // input instead of at their flips.
+                if (GrrPort::Grr::LowLatency::On()) {
+                    while (const auto next = receive_request()) {
+                        Flip(next);
+                    }
+                }
             }
         }
 
@@ -283,6 +291,9 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             vblank_status.process_time = Libraries::Kernel::sceKernelGetProcessTime();
             vblank_status.tsc = Libraries::Kernel::sceKernelReadTsc();
             main_port.vblank_cv.notify_all();
+        }
+        if (flipped) {
+            GrrPort::Grr::LowLatency::OnFlipVblank();
         }
         // After the events, which the game waits for.
         if (const auto now = std::chrono::steady_clock::now();

@@ -366,6 +366,8 @@
     "Upscaler Quality": "Qualità upscaler",
     "Upscaler Sharpening": "Nitidezza upscaler",
     "Frame Generation": "Generazione di fotogrammi",
+    "Low Latency": "Bassa latenza",
+    "Universal": "Universale",
     "Native AA": "AA nativo",
     "Quality": "Qualità",
     "Balanced": "Bilanciato",
@@ -374,6 +376,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Disegna la scena a una risoluzione più bassa e ricostruisce un'immagine nitida alla risoluzione di rendering. Sostituisce l'anti-aliasing.",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Quanto più piccola della risoluzione di rendering l'upscaler disegna la scena. AA nativo la disegna a dimensione piena; Ultra prestazioni a un terzo, la più veloce e meno nitida.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Rende più nitida l'immagine dell'upscaler. Disattivato la lascia come l'ha creata l'upscaler.",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Crea un fotogramma tra ogni coppia disegnata dal gioco per un movimento più fluido, al costo di un po' più di ritardo di input."
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Crea un fotogramma tra ogni coppia disegnata dal gioco per un movimento più fluido, al costo di un po' più di ritardo di input.",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Avvia ogni fotogramma il più tardi possibile, così l'immagine mostra prima i tuoi comandi. Universale funziona con qualsiasi scheda video."
   }
 }

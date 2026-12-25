@@ -366,6 +366,8 @@
     "Upscaler Quality": "升頻品質",
     "Upscaler Sharpening": "升頻銳利度",
     "Frame Generation": "影格生成",
+    "Low Latency": "低延遲",
+    "Universal": "通用",
     "Native AA": "原生 AA",
     "Quality": "品質",
     "Balanced": "平衡",
@@ -374,6 +376,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "以較低解析度繪製場景，再重建為渲染解析度的清晰畫面。會取代反鋸齒。",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "升頻技術以比渲染解析度小多少的尺寸繪製場景。「原生 AA」 以完整尺寸繪製；「超高效能」以三分之一繪製，最快也最柔和。",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "讓升頻後的畫面更銳利。「關閉」時保持升頻技術的原始輸出。",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "在遊戲繪製的每兩個影格之間生成一個影格，讓動作更流暢，但輸入延遲會稍微增加。"
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "在遊戲繪製的每兩個影格之間生成一個影格，讓動作更流暢，但輸入延遲會稍微增加。",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "盡可能延後每個影格的開始時間，讓畫面更快反映你的操作。「通用」適用於任何顯示卡。"
   }
 }

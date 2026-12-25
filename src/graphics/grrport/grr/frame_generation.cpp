@@ -96,6 +96,7 @@ struct PacedFrame {
     vk::Fence done;
     u32 generated = 0;
     u32 image = 0;
+    LowLatency::Frame input;
     // The thread has waited for done.
     bool waited = false;
 };
@@ -514,7 +515,9 @@ void PresentPaced() {
             g_paced.front().waited = true;
         }
         g_paced_moved.notify_all();
-        frame.swapchain->PresentPaced(frame.generated);
+        LowLatency::BeforePresent(frame.input);
+        frame.swapchain->PresentPaced(frame.generated, LowLatency::PresentId(frame.input));
+        LowLatency::AfterPresent(frame.input);
         WaitHalfFrame(shown);
         frame.swapchain->PresentPaced(frame.image);
         {
@@ -747,13 +750,17 @@ vk::ImageView GeneratedView() {
     return g_output_view;
 }
 
-void HandPresents(Swapchain& swapchain, vk::Fence done, u32 generated, u32 image) {
+void HandPresents(Swapchain& swapchain, vk::Fence done, u32 generated, u32 image,
+                  const LowLatency::Frame& input) {
     static std::once_flag started;
     std::call_once(started, [] { std::thread(PresentPaced).detach(); });
     {
         std::scoped_lock lock{g_paced_mutex};
-        g_paced.push_back(
-            {.swapchain = &swapchain, .done = done, .generated = generated, .image = image});
+        g_paced.push_back({.swapchain = &swapchain,
+                           .done = done,
+                           .generated = generated,
+                           .image = image,
+                           .input = input});
     }
     g_paced_moved.notify_all();
 }

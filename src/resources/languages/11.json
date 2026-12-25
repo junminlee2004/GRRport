@@ -366,6 +366,8 @@
     "Upscaler Quality": "超分辨率质量",
     "Upscaler Sharpening": "超分辨率锐化",
     "Frame Generation": "帧生成",
+    "Low Latency": "低延迟",
+    "Universal": "通用",
     "Native AA": "原生 AA",
     "Quality": "质量",
     "Balanced": "平衡",
@@ -374,6 +376,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "以较低分辨率绘制场景，再重建为渲染分辨率的清晰画面。会取代抗锯齿。",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "超分辨率以比渲染分辨率小多少的尺寸绘制场景。“原生 AA” 以完整尺寸绘制；“超级性能”以三分之一绘制，最快也最柔和。",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "让超分辨率后的画面更锐利。“关闭”时保持超分辨率的原始输出。",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "在游戏绘制的每两帧之间生成一帧，让动作更流畅，但输入延迟会稍微增加。"
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "在游戏绘制的每两帧之间生成一帧，让动作更流畅，但输入延迟会稍微增加。",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "尽可能推迟每帧的开始时间，让画面更快反映你的操作。“通用”适用于任何显卡。"
   }
 }

@@ -104,6 +104,8 @@ enum Control : int {
     IdUpscaleSharpeningValue,
     IdFrameGenerationLabel,
     IdFrameGeneration,
+    IdLowLatencyLabel,
+    IdLowLatency,
     IdLanguageLabel,
     IdLanguage,
     IdAudioBackendLabel,
@@ -475,6 +477,7 @@ constexpr std::array FirstRows{
 };
 constexpr std::array SecondRows{
     Row{IdFrameGenerationLabel, IdFrameGeneration, L"Frame Generation", FrameGenerationTop},
+    Row{IdLowLatencyLabel, IdLowLatency, L"Low Latency", LowLatencyTop},
     Row{IdMenuStyleLabel, IdMenuStyle, L"Menu Style", MenuStyleTop},
     Row{IdLanguageLabel, IdLanguage, L"Language", LanguageTop},
 };
@@ -492,12 +495,16 @@ constexpr int MaxVolume = 500; // The volume hotkeys' limit.
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
 
-// In the order of Settings::Upscaler, Settings::UpscaleQuality and Settings::FrameGeneration.
+// In the order of Settings::Upscaler, UpscaleQuality, FrameGeneration and LowLatency.
 constexpr std::array<const wchar_t*, 7> UpscalerChoices{L"Off",  L"FSR 3.1", L"FSR 4", L"DLSS",
                                                         L"XeSS", L"SGSR 2",  L"FSR 1"};
 constexpr std::array<const wchar_t*, 5> UpscaleQualityChoices{L"Native AA", L"Quality", L"Balanced",
                                                               L"Performance", L"Ultra Performance"};
 constexpr std::array<const wchar_t*, 3> FrameGenerationChoices{L"Off", L"FSR 3.1.4", L"FSR 3.1.6"};
+constexpr std::array<const wchar_t*, 4> LowLatencyChoices{L"Off", L"NVIDIA Reflex",
+                                                          L"AMD Anti-Lag 2", L"Universal"};
+// The lists whose entries depend on the GPU.
+constexpr std::array GpuLists{IdUpscaler, IdFrameGeneration, IdLowLatency};
 
 // In the order of Settings::Quality.
 constexpr std::array<const wchar_t*, 6> QualityChoices{L"Max",    L"High", L"PS4 Original",
@@ -1495,10 +1502,16 @@ void FillRenderSizes(const Dialog& dialog, int chosen) {
     ShowUpscaleSizes(dialog);
 }
 
-// Whether the GPU runs an entry of the Upscaler or the Frame Generation list.
+// Whether the GPU runs an entry of one of the GpuLists.
 bool GpuRuns(int list, int entry) {
-    return list == IdUpscaler ? DetectedGpu().Runs(static_cast<Settings::Upscaler>(entry))
-                              : DetectedGpu().Runs(static_cast<Settings::FrameGeneration>(entry));
+    switch (list) {
+    case IdUpscaler:
+        return DetectedGpu().Runs(static_cast<Settings::Upscaler>(entry));
+    case IdFrameGeneration:
+        return DetectedGpu().Runs(static_cast<Settings::FrameGeneration>(entry));
+    default:
+        return DetectedGpu().Runs(static_cast<Settings::LowLatency>(entry));
+    }
 }
 
 // A saved choice the GPU does not run shows as Off and stays saved until another is picked.
@@ -1509,18 +1522,22 @@ void ShowGpuChoices(const Dialog& dialog) {
     };
     show(IdUpscaler, static_cast<int>(graphics.upscaler));
     show(IdFrameGeneration, static_cast<int>(graphics.frame_generation));
+    show(IdLowLatency, static_cast<int>(graphics.low_latency));
     ShowUpscaleSizes(dialog);
 }
 
-// Takes the entry picked in the Upscaler or the Frame Generation list. One the GPU does not run
-// gives way to the last choice.
+// Takes the entry picked in one of the GpuLists. One the GPU does not run gives way to the last
+// choice.
 void TakeGpuChoice(Dialog& dialog, int list) {
     const int entry = Selected(Item(dialog, list));
     if (GpuRuns(list, entry)) {
+        Settings::Graphics& graphics = dialog.values.graphics;
         if (list == IdUpscaler) {
-            dialog.values.graphics.upscaler = static_cast<Settings::Upscaler>(entry);
+            graphics.upscaler = static_cast<Settings::Upscaler>(entry);
+        } else if (list == IdFrameGeneration) {
+            graphics.frame_generation = static_cast<Settings::FrameGeneration>(entry);
         } else {
-            dialog.values.graphics.frame_generation = static_cast<Settings::FrameGeneration>(entry);
+            graphics.low_latency = static_cast<Settings::LowLatency>(entry);
         }
     }
     ShowGpuChoices(dialog);
@@ -2009,7 +2026,7 @@ void DrawGpuEntry(HWND combo, const DRAWITEMSTRUCT& item) {
     }
 }
 
-// The Upscaler and the Frame Generation list, owner-drawn for the entries the GPU does not run.
+// One of the GpuLists, owner-drawn for the entries the GPU does not run.
 // The arrow keys, a controller's directions among them, pass over those.
 LRESULT CALLBACK GpuList(HWND combo, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR,
                          DWORD_PTR) {
@@ -2068,7 +2085,7 @@ void BuildDisplay(Dialog& dialog, POINT page_origin) {
         page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_STATICW, row.text,
                                          SS_LEFT | SS_CENTERIMAGE, row.label, LabelLeft, row.top,
                                          LabelWidth, ComboHeight));
-        const bool gpu = row.combo == IdUpscaler || row.combo == IdFrameGeneration;
+        const bool gpu = std::ranges::contains(GpuLists, row.combo);
         const HWND combo = MakeControl(dialog, display_page, page_origin, WC_COMBOBOXW, L"",
                                        CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP |
                                            (gpu ? CBS_OWNERDRAWFIXED | CBS_HASSTRINGS : 0),
@@ -2548,6 +2565,7 @@ void FillLists(Dialog& dialog) {
     }
     AddTexts(Item(dialog, IdUpscaler), UpscalerChoices);
     AddTexts(Item(dialog, IdFrameGeneration), FrameGenerationChoices);
+    AddTexts(Item(dialog, IdLowLatency), LowLatencyChoices);
     AddText(Item(dialog, IdMenuStyle), L"Original");
     AddText(Item(dialog, IdMenuStyle), L"Remastered");
     for (const std::string_view name : AudioDevices::Backends) {
@@ -2759,7 +2777,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         ShowPreset(dialog);
         return;
     }
-    if (code == CBN_SELCHANGE && (id == IdUpscaler || id == IdFrameGeneration)) {
+    if (code == CBN_SELCHANGE && std::ranges::contains(GpuLists, id)) {
         TakeGpuChoice(dialog, id);
         return;
     }

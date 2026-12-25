@@ -6,6 +6,7 @@
 #include <chrono>
 
 #include "graphics/grrport/device.h"
+#include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/grr/upscaler.h"
 #include "graphics/grrport/memory.h"
 
@@ -55,7 +56,8 @@ vk::ImageView GeneratedView();
 
 /// Has the thread of the paced presents show both images of a submitted frame, whose fence is done:
 /// the generated one as soon as the GPU has made both, and its own half a frame later.
-void HandPresents(Swapchain& swapchain, vk::Fence done, u32 generated, u32 image);
+void HandPresents(Swapchain& swapchain, vk::Fence done, u32 generated, u32 image,
+                  const LowLatency::Frame& input);
 
 /// Before a frame's own image is presented, whose generated one was at presented: waits until half
 /// a frame after it.

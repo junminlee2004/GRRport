@@ -335,6 +335,8 @@
     "Upscaler Quality": "Oppskaleringskvalitet",
     "Upscaler Sharpening": "Oppskaleringsskarphet",
     "Frame Generation": "Bildegenerering",
+    "Low Latency": "Lav forsinkelse",
+    "Universal": "Universell",
     "Native AA": "Native AA",
     "Quality": "Kvalitet",
     "Balanced": "Balansert",
@@ -343,6 +345,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Tegner scenen i lavere oppløsning og gjenskaper et skarpt bilde i gjengivelsesoppløsningen. Erstatter kantutjevningen.",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Hvor mye mindre enn gjengivelsesoppløsningen scenen tegnes. «Native AA» tegner den i full størrelse, «Ultraytelse» i en tredjedel, raskest og mykest.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Gjør oppskaleringens bilde skarpere. «Av» lar det være som det er.",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Lager et bilde mellom hvert par bilder spillet tegner. Bevegelser blir jevnere, men styringen får litt mer forsinkelse."
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Lager et bilde mellom hvert par bilder spillet tegner. Bevegelser blir jevnere, men styringen får litt mer forsinkelse.",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Starter hvert bilde så sent som mulig, slik at bildet viser styringen din raskere. Universell fungerer på alle grafikkort."
   }
 }

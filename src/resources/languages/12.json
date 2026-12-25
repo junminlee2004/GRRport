@@ -335,6 +335,8 @@
     "Upscaler Quality": "Skaalauksen laatu",
     "Upscaler Sharpening": "Skaalauksen terävyys",
     "Frame Generation": "Ruutujen generointi",
+    "Low Latency": "Pieni viive",
+    "Universal": "Yleinen",
     "Native AA": "Natiivi-AA",
     "Quality": "Laatu",
     "Balanced": "Tasapainotettu",
@@ -343,6 +345,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Piirtää näkymän pienemmällä tarkkuudella ja rakentaa siitä terävän kuvan renderöintitarkkuudella. Korvaa reunanpehmennyksen.",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Kuinka paljon renderöintitarkkuutta pienempänä näkymä piirretään. ”Natiivi-AA” piirtää sen täysikokoisena, ”Ultrasuorituskyky” kolmasosana: nopein ja pehmein.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Terävöittää skaalauksen kuvaa. ”Pois” jättää sen ennalleen.",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Luo kuvan jokaisen kahden pelin piirtämän kuvan väliin. Liike on sulavampaa, mutta ohjausviive kasvaa hieman."
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Luo kuvan jokaisen kahden pelin piirtämän kuvan väliin. Liike on sulavampaa, mutta ohjausviive kasvaa hieman.",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Aloittaa jokaisen kuvan mahdollisimman myöhään, joten ohjauksesi näkyy kuvassa nopeammin. Yleinen toimii kaikilla näytönohjaimilla."
   }
 }

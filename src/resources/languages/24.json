@@ -335,6 +335,8 @@
     "Upscaler Quality": "Felskálázás minősége",
     "Upscaler Sharpening": "Felskálázás élessége",
     "Frame Generation": "Képkocka-generálás",
+    "Low Latency": "Alacsony késleltetés",
+    "Universal": "Univerzális",
     "Native AA": "Natív AA",
     "Quality": "Minőség",
     "Balanced": "Kiegyensúlyozott",
@@ -343,6 +345,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Kisebb felbontásban rajzolja a jelenetet, és éles képet épít belőle a renderelési felbontásban. Az élsimítás helyébe lép.",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Mennyivel kisebb a jelenet a renderelési felbontásnál. A „Natív AA” teljes méretben rajzolja, az „Ultra teljesítmény” harmadakkorában: ez a leggyorsabb és a leglágyabb.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Élesíti a felskálázott képet. A „Ki” úgy hagyja, ahogy van.",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Minden két kirajzolt képkocka közé készít egyet. A mozgás simább, de a bemeneti késleltetés kicsit nő."
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Minden két kirajzolt képkocka közé készít egyet. A mozgás simább, de a bemeneti késleltetés kicsit nő.",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "A lehető legkésőbb kezd minden képkockát, így a kép hamarabb mutatja a bemenetet. Az Univerzális minden videokártyán működik."
   }
 }

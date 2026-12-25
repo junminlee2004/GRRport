@@ -24,6 +24,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_generation.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_generation.h
+    ${CMAKE_CURRENT_LIST_DIR}/low_latency.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/low_latency.h
     ${CMAKE_CURRENT_LIST_DIR}/game_work.cpp
     ${CMAKE_CURRENT_LIST_DIR}/game_work.h
     ${CMAKE_CURRENT_LIST_DIR}/hud.cpp

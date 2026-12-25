@@ -366,6 +366,8 @@
     "Upscaler Quality": "Upscaler-Qualität",
     "Upscaler Sharpening": "Upscaler-Schärfe",
     "Frame Generation": "Frame-Generierung",
+    "Low Latency": "Niedrige Latenz",
+    "Universal": "Universell",
     "Native AA": "Natives AA",
     "Quality": "Qualität",
     "Balanced": "Ausgewogen",
@@ -374,6 +376,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Zeichnet die Szene in niedrigerer Auflösung und baut ein scharfes Bild in der Renderauflösung auf. Ersetzt die Kantenglättung.",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Wie viel kleiner als die Renderauflösung der Upscaler die Szene zeichnet. Natives AA zeichnet sie in voller Größe, Ultra-Leistung in einem Drittel, am schnellsten und weichsten.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Schärft das Bild des Upscalers. Aus lässt es so, wie der Upscaler es erzeugt.",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Erzeugt zwischen je zwei gezeichneten Frames einen weiteren für flüssigere Bewegung, auf Kosten etwas höherer Eingabeverzögerung."
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Erzeugt zwischen je zwei gezeichneten Frames einen weiteren für flüssigere Bewegung, auf Kosten etwas höherer Eingabeverzögerung.",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Startet jeden Frame so spät wie möglich, damit das Bild deine Eingaben früher zeigt. Universell funktioniert mit jeder Grafikkarte."
   }
 }

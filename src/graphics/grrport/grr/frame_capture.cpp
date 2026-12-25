@@ -23,6 +23,7 @@
 #include "graphics/grrport/grr/exposure.h"
 #include "graphics/grrport/grr/frame_capture.h"
 #include "graphics/grrport/grr/game_work.h"
+#include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/grr/meshes.h"
 #include "graphics/grrport/grr/motion.h"
 #include "graphics/grrport/grr/particles.h"
@@ -2796,7 +2797,8 @@ u8* g_pending_slot = nullptr;
 void PublishPending() {
     Particles::Begin(nullptr, nullptr);
     if (g_pending_slot != nullptr) {
-        SceneRing::Publish(++g_frame, g_pending_header);
+        LowLatency::Publishes(++g_frame);
+        SceneRing::Publish(g_frame, g_pending_header);
         g_pending_slot = nullptr;
     }
 }

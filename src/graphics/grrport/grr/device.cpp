@@ -15,7 +15,9 @@
 
 #include "common/logging/log.h"
 #include "graphics/grrport/crash_catcher.h"
+#include "graphics/grrport/gpu_features.h"
 #include "graphics/grrport/grr/device.h"
+#include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/grr/upscaler.h"
 #include "graphics/grrport/pipelines.h"
@@ -191,10 +193,19 @@ bool CreateInstance(Device& d) {
         .apiVersion = version,
     };
     const bool validation = HasValidation(d);
+    std::vector<const char*> layers;
+    if (validation) {
+        layers.push_back(ValidationLayer);
+    }
+    if (Settings::Get().graphics.low_latency == Settings::LowLatency::AntiLag2) {
+        if (const char* const layer = AntiLagLayer(d.dispatch)) {
+            layers.push_back(layer);
+        }
+    }
     const vk::InstanceCreateInfo info{
         .pApplicationInfo = &application,
-        .enabledLayerCount = validation ? 1u : 0u,
-        .ppEnabledLayerNames = &ValidationLayer,
+        .enabledLayerCount = static_cast<u32>(layers.size()),
+        .ppEnabledLayerNames = layers.data(),
         .enabledExtensionCount = static_cast<u32>(extensions.size()),
         .ppEnabledExtensionNames = extensions.data(),
     };
@@ -339,6 +350,7 @@ bool CreateDevice(SDL_Window* window, Device& d) {
         extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     }
     CrashCatcher::Extend(d, available, extensions, features);
+    LowLatency::ExtendDevice(d, extensions, features, features12);
     vk::DeviceCreateInfo info{
         .pNext = &features,
         .queueCreateInfoCount = present_family && !present_in_family ? 2u : 1u,

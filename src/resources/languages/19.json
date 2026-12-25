@@ -335,6 +335,8 @@
     "Upscaler Quality": "Yükseltme Kalitesi",
     "Upscaler Sharpening": "Yükseltme Keskinliği",
     "Frame Generation": "Kare Oluşturma",
+    "Low Latency": "Düşük Gecikme",
+    "Universal": "Evrensel",
     "Native AA": "Yerel AA",
     "Quality": "Kalite",
     "Balanced": "Dengeli",
@@ -343,6 +345,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Sahneyi daha düşük çözünürlükte çizer ve işleme çözünürlüğünde net bir görüntü oluşturur. Kenar yumuşatmanın yerini alır.",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Sahnenin işleme çözünürlüğünden ne kadar küçük çizildiği. \"Yerel AA\" tam boyutta, \"Ultra Performans\" üçte bir boyutta çizer: en hızlısı ve en yumuşağı.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Yükseltilen görüntüyü keskinleştirir. \"Kapalı\" olduğu gibi bırakır.",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Oyunun çizdiği her iki kare arasına bir kare ekler. Hareket daha akıcı olur, giriş gecikmesi biraz artar."
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Oyunun çizdiği her iki kare arasına bir kare ekler. Hareket daha akıcı olur, giriş gecikmesi biraz artar.",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Her kareyi olabildiğince geç başlatır, böylece görüntü girişinizi daha erken gösterir. Evrensel her ekran kartında çalışır."
   }
 }

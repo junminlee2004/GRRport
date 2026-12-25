@@ -335,6 +335,8 @@
     "Upscaler Quality": "คุณภาพการอัปสเกล",
     "Upscaler Sharpening": "ความคมชัดการอัปสเกล",
     "Frame Generation": "การสร้างเฟรม",
+    "Low Latency": "ความหน่วงต่ำ",
+    "Universal": "สากล",
     "Native AA": "AA แบบเนทีฟ",
     "Quality": "คุณภาพ",
     "Balanced": "สมดุล",
@@ -343,6 +345,7 @@
     "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "วาดฉากที่ความละเอียดต่ำกว่าแล้วสร้างภาพคมชัดที่ความละเอียดการเรนเดอร์ ใช้แทนการลบรอยหยัก",
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "ฉากถูกวาดเล็กกว่าความละเอียดการเรนเดอร์เท่าใด \"AA แบบเนทีฟ\" วาดเต็มขนาด \"ประสิทธิภาพสูงสุด\" วาดที่หนึ่งในสาม เร็วที่สุดและนุ่มที่สุด",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "เพิ่มความคมชัดให้ภาพที่อัปสเกล \"ปิด\" จะคงภาพไว้ตามเดิม",
-    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "สร้างเฟรมแทรกระหว่างทุกสองเฟรมที่เกมวาด ภาพเคลื่อนไหวลื่นขึ้น แต่การควบคุมหน่วงขึ้นเล็กน้อย"
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "สร้างเฟรมแทรกระหว่างทุกสองเฟรมที่เกมวาด ภาพเคลื่อนไหวลื่นขึ้น แต่การควบคุมหน่วงขึ้นเล็กน้อย",
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "เริ่มแต่ละเฟรมให้ช้าที่สุดเท่าที่ทำได้ ภาพจึงแสดงการควบคุมของคุณเร็วขึ้น สากลใช้ได้กับการ์ดจอทุกรุ่น"
   }
 }

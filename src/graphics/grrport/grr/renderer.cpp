@@ -27,6 +27,7 @@
 #include "graphics/grrport/grr/dof.h"
 #include "graphics/grrport/grr/exposure.h"
 #include "graphics/grrport/grr/frame_generation.h"
+#include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/grr/meshes.h"
 #include "graphics/grrport/grr/motion.h"
 #include "graphics/grrport/grr/particles.h"
@@ -325,7 +326,8 @@ private:
     bool Frame(const SceneRing::Packet& packet);
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
                 const SceneRing::Packet& packet);
-    bool Show(const Slot& slot, u32 image, std::optional<u32> generated);
+    bool Show(const Slot& slot, u32 image, std::optional<u32> generated,
+              const LowLatency::Frame& input);
     void ReadTimes(u32 slot_index);
     void PublishStats();
     void KeepOverlayOff() const;
@@ -2695,6 +2697,7 @@ bool Thread::Init() {
     Upscaler::Start(d, *memory);
     scene_extent = Upscaler::RenderExtent(output_extent);
     FrameGeneration::Start(d, *memory);
+    LowLatency::Start(d);
     swapchain = std::make_unique<Swapchain>(d, hdr);
     swapchain->SetTwoAcquired(FrameGeneration::Active());
     // A minimised window has no size to create a swapchain with.
@@ -3977,13 +3980,20 @@ void Thread::ReadTimes(u32 slot_index) {
 
 // Presents the frame's image, half a frame after the generated one if there is one. False when the
 // swapchain needs creating.
-bool Thread::Show(const Slot& slot, u32 image, std::optional<u32> generated) {
+bool Thread::Show(const Slot& slot, u32 image, std::optional<u32> generated,
+                  const LowLatency::Frame& input) {
+    const auto present = [&](u32 index) {
+        LowLatency::BeforePresent(input);
+        const bool current = swapchain->Present(index, LowLatency::PresentId(input));
+        LowLatency::AfterPresent(input);
+        return current;
+    };
     if (!generated) {
         FrameGeneration::WaitPresents();
-        return swapchain->Present(image);
+        return present(image);
     }
     if (swapchain->Paced()) {
-        FrameGeneration::HandPresents(*swapchain, slot.done, *generated, image);
+        FrameGeneration::HandPresents(*swapchain, slot.done, *generated, image, input);
         return true;
     }
     // The half frame counts from when the GPU has made both, unless FIFO gives each image a refresh
@@ -3992,7 +4002,7 @@ bool Thread::Show(const Slot& slot, u32 image, std::optional<u32> generated) {
         (void)d.device.waitForFences(slot.done, true, UINT64_MAX, d.dispatch);
     }
     const auto shown = std::chrono::steady_clock::now();
-    const bool current = swapchain->Present(*generated);
+    const bool current = present(*generated);
     FrameGeneration::WaitHalfFrame(shown);
     return swapchain->Present(image) && current;
 }
@@ -4114,7 +4124,10 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     const std::array acquired{slot.acquired, slot.acquired_generated};
     const std::array rendered{swapchain->Rendered(image),
                               swapchain->Rendered(generated.value_or(image))};
+    const LowLatency::Frame input = again ? LowLatency::Frame{} : LowLatency::FrameOf(packet.frame);
+    const vk::LatencySubmissionPresentIdNV latency{.presentID = LowLatency::PresentId(input)};
     const vk::SubmitInfo submit{
+        .pNext = latency.presentID != 0 ? &latency : nullptr,
         .waitSemaphoreCount = images,
         .pWaitSemaphores = acquired.data(),
         .pWaitDstStageMask = wait_stages.data(),
@@ -4134,11 +4147,12 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         }
         return true;
     }
+    LowLatency::Submitted(input);
     slot.scene = packet.slot;
     slot.frame = frame;
     slot.timed = timestamps && !again;
     const auto showing = std::chrono::steady_clock::now();
-    const bool shown = Show(slot, image, generated);
+    const bool shown = Show(slot, image, generated, input);
     if (generated) {
         waited += std::chrono::steady_clock::now() - showing;
     }
@@ -4197,6 +4211,7 @@ void Thread::Report() {
              frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
              timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0, draws,
              commands, markers);
+    LOG_INFO(Render_Vulkan, "GRRport: {}", LowLatency::Report());
     // An overlay can enter the process after the renderer started.
     KeepOverlayOff();
     const Meshes::Stats m = Meshes::TakeStats();
@@ -4249,6 +4264,10 @@ void Thread::Run() {
     KeepOverlayOff();
     u64 seen = 0;
     while (!lost) {
+        // With low latency on, the newest scene is taken once the GPU has room for it, not before.
+        if (LowLatency::On()) {
+            (void)d.device.waitForFences(slots[next_slot].done, true, UINT64_MAX, d.dispatch);
+        }
         SceneRing::Packet packet;
         if (!SceneRing::Take(seen, packet)) {
             // Paused with F9 the game publishes nothing.

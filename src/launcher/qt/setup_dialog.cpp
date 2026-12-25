@@ -230,12 +230,14 @@ constexpr int MaxVolume = 500; // The volume hotkeys' limit.
 // In the order of Settings::VSync.
 constexpr std::array<std::string_view, 3> VSyncNames{"Off", "Double Buffered", "Triple Buffered"};
 
-// In the order of Settings::Upscaler, Settings::UpscaleQuality and Settings::FrameGeneration.
+// In the order of Settings::Upscaler, UpscaleQuality, FrameGeneration and LowLatency.
 constexpr std::array<std::string_view, 7> UpscalerChoices{"Off",  "FSR 3.1", "FSR 4", "DLSS",
                                                           "XeSS", "SGSR 2",  "FSR 1"};
 constexpr std::array<std::string_view, 5> UpscaleQualityChoices{"Native AA", "Quality", "Balanced",
                                                                 "Performance", "Ultra Performance"};
 constexpr std::array<std::string_view, 3> FrameGenerationChoices{"Off", "FSR 3.1.4", "FSR 3.1.6"};
+constexpr std::array<std::string_view, 4> LowLatencyChoices{"Off", "NVIDIA Reflex",
+                                                            "AMD Anti-Lag 2", "Universal"};
 
 // In the order of Settings::Quality.
 constexpr std::array<std::string_view, 6> QualityChoices{"Max",    "High", "PS4 Original",
@@ -472,6 +474,7 @@ struct Dialog {
     QComboBox* upscale_quality = nullptr;
     QSlider* upscale_sharpening = nullptr;
     QComboBox* frame_generation = nullptr;
+    QComboBox* low_latency = nullptr;
     QComboBox* language = nullptr;
     QComboBox* hdr = nullptr;
     QSlider* hdr_peak = nullptr;
@@ -1179,8 +1182,8 @@ void ShowPreset(const Dialog& dialog) {
     dialog.preset->setCurrentIndex(static_cast<int>(Settings::MatchPreset(ReadGraphics(dialog))));
 }
 
-// An upscaler or a frame generation the GPU does not run shows as Off and stays saved until another
-// is picked.
+// An upscaler, a frame generation or a low latency mode the GPU does not run shows as Off and stays
+// saved until another is picked.
 void ShowGraphics(Dialog& dialog, const Settings::Values& values) {
     for (size_t i = 0; i < GraphicsRows.size(); ++i) {
         dialog.graphics[i]->setCurrentIndex(GraphicsRows[i].get(values));
@@ -1193,6 +1196,7 @@ void ShowGraphics(Dialog& dialog, const Settings::Values& values) {
     };
     dialog.upscaler->setCurrentIndex(shown(values.graphics.upscaler));
     dialog.frame_generation->setCurrentIndex(shown(values.graphics.frame_generation));
+    dialog.low_latency->setCurrentIndex(shown(values.graphics.low_latency));
     dialog.upscale_quality->setCurrentIndex(static_cast<int>(values.graphics.upscale_quality));
     dialog.upscale_sharpening->setValue(
         IndexOf(Settings::UpscaleSharpeningLevels, values.graphics.upscale_sharpening));
@@ -1546,6 +1550,7 @@ void BuildDisplay(Dialog& dialog, QWidget* page) {
                        return Percent(static_cast<int>(Settings::UpscaleSharpeningLevels[level]));
                    });
     dialog.frame_generation = MakeRow(dialog, page, "Frame Generation", FrameGenerationTop);
+    dialog.low_latency = MakeRow(dialog, page, "Low Latency", LowLatencyTop);
     dialog.menu_style = MakeRow(dialog, page, "Menu Style", MenuStyleTop);
     dialog.language = MakeRow(dialog, page, "Language", LanguageTop);
     dialog.volume =
@@ -1972,6 +1977,7 @@ void FillLists(Dialog& dialog) {
     }
     AddTexts(dialog, dialog.upscaler, UpscalerChoices);
     AddTexts(dialog, dialog.frame_generation, FrameGenerationChoices);
+    AddTexts(dialog, dialog.low_latency, LowLatencyChoices);
     // The keys and a controller pass over the entries the GPU does not run, which are grey.
     const auto offer = [](QComboBox* combo, auto last) {
         const auto* const entries = qobject_cast<QStandardItemModel*>(combo->model());
@@ -1981,6 +1987,7 @@ void FillLists(Dialog& dialog) {
     };
     offer(dialog.upscaler, Settings::Upscaler::Fsr1);
     offer(dialog.frame_generation, Settings::FrameGeneration::Fsr316);
+    offer(dialog.low_latency, Settings::LowLatency::Universal);
     AddText(dialog, dialog.menu_style, "Original");
     AddText(dialog, dialog.menu_style, "Remastered");
     for (const auto& [name, prompts] : PromptChoices) {
@@ -2063,6 +2070,9 @@ void ConnectControls(Dialog& dialog) {
     });
     QObject::connect(dialog.frame_generation, &QComboBox::activated, window, [&dialog](int chosen) {
         dialog.values.graphics.frame_generation = static_cast<Settings::FrameGeneration>(chosen);
+    });
+    QObject::connect(dialog.low_latency, &QComboBox::activated, window, [&dialog](int chosen) {
+        dialog.values.graphics.low_latency = static_cast<Settings::LowLatency>(chosen);
     });
     for (QComboBox* const combo : dialog.graphics) {
         QObject::connect(combo, &QComboBox::activated, window, [&dialog] { ShowPreset(dialog); });

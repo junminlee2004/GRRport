@@ -87,6 +87,13 @@ constexpr std::pair<FrameGeneration, std::string_view> FrameGenerationNames[] = 
     {FrameGeneration::Fsr316, "fsr316"},
 };
 
+constexpr std::pair<LowLatency, std::string_view> LowLatencyNames[] = {
+    {LowLatency::Off, "off"},
+    {LowLatency::Reflex, "reflex"},
+    {LowLatency::AntiLag2, "anti_lag_2"},
+    {LowLatency::Universal, "universal"},
+};
+
 // The choice whose name the section holds; a name the table lacks leaves the value.
 template <typename Choice, size_t N>
 void ReadName(const json& section, const char* key,
@@ -130,6 +137,7 @@ void ReadGraphics(const json& section, Graphics& graphics) {
     ReadName(section, "upscale_quality", UpscaleQualityNames, graphics.upscale_quality);
     choice("upscale_sharpening", UpscaleSharpeningLevels, graphics.upscale_sharpening);
     ReadName(section, "frame_generation", FrameGenerationNames, graphics.frame_generation);
+    ReadName(section, "low_latency", LowLatencyNames, graphics.low_latency);
 }
 
 void ReadGame(const json& section, Game& game) {
@@ -255,6 +263,7 @@ json ToJson(const Values& values) {
         {"upscale_quality", NameOf(UpscaleQualityNames, graphics.upscale_quality)},
         {"upscale_sharpening", graphics.upscale_sharpening},
         {"frame_generation", NameOf(FrameGenerationNames, graphics.frame_generation)},
+        {"low_latency", NameOf(LowLatencyNames, graphics.low_latency)},
         {"proxy_host", values.proxy.host},
         {"proxy_port", values.proxy.port},
         {"proxy_username", values.proxy.username},
