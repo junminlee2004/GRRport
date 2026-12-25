@@ -43,7 +43,7 @@ using Texts::Say;
 // through its seven rows and stores the option whose value changed.
 constexpr Hooks::Entry PageFrame{0x759ab0, 6, Hooks::FramePrologue};
 // int FUN_012c8700(view, key): asks a question each frame, 0 while it is open, 2 for yes and -2
-// for no.
+// for no. The answer it returns while the question fades out is not the last one.
 constexpr Hooks::Entry AskQuestion{0x12c8700, 6, Hooks::FramePrologue};
 
 // void FUN_012c7fb0(view): draws a question. The view's bubbles are the objects at + 0x40, yes, and
@@ -1177,8 +1177,8 @@ s32 PS4_SYSV_ABI OnAskQuestion(u64 view, const char* key) {
         g_question = Question::Title;
     }
     const s32 answer = g_ask_question(view, key);
-    if (answer == 0) {
-        return 0;
+    if (answer != AnswerYes && answer != AnswerNo) {
+        return answer;
     }
     g_answered = true;
     if (key == nullptr || std::string_view(key) != TitleQuestion) {
