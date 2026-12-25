@@ -80,13 +80,15 @@ constexpr u64 Questions = 0x2308f50;
 // Not 0 while the game does not let the touch pad open the select menu.
 constexpr u64 NoSelect = 0x22d6615;
 
-// The pad the menus read: the buttons pressed since the last frame.
+// The pad the menus read: the buttons held, and those pressed since the last frame.
 constexpr u64 ActivePlayer = 0x22a34e4;
 constexpr u64 PlayerUsers = 0x22ef900;
 constexpr u64 PlayerBytes = 0x260;
 constexpr u64 PadState = 0x40f490;
 constexpr u64 PadPressed = 0x4;
 constexpr u32 ButtonTriangle = 0x1000;
+constexpr u32 ButtonL2 = 0x100;
+constexpr u32 ButtonR2 = 0x200;
 constexpr u32 ButtonR1 = 0x800;
 constexpr u32 ButtonTouchPad = 0x100000;
 // The number of the bit of the button that goes back.
@@ -193,11 +195,15 @@ void Set(u64 at, u32 bits) {
     Write(at, Read<u32>(at) | bits);
 }
 
-// Where the buttons are that were pressed since the last frame.
-u64 Pressed() {
+u64 Pad() {
     using Function = u64 PS4_SYSV_ABI (*)(u32);
     const u32 user = Load<u32>(PlayerUsers + Load<u32>(ActivePlayer) * PlayerBytes);
-    return reinterpret_cast<Function>(g_base + PadState - Hooks::CodeBase)(user) + PadPressed;
+    return reinterpret_cast<Function>(g_base + PadState - Hooks::CodeBase)(user);
+}
+
+// Where the buttons are that were pressed since the last frame.
+u64 Pressed() {
+    return Pad() + PadPressed;
 }
 
 u32 CancelBit() {
@@ -308,8 +314,12 @@ void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
-// The wheel makes the map larger or smaller by some 14% a notch.
+// The wheel makes the map larger or smaller by some 14% a notch, R2 and L2 fourfold in a second.
 void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
+    static Clock::time_point last;
+    const Clock::time_point now = Clock::now();
+    const float seconds = std::min(std::chrono::duration<float>(now - last).count(), 0.05f);
+    last = now;
     const u64 map = registers->rdi;
     if (!g_free || static_cast<u8>(registers->rsi) != 0 || Read<s32>(map + MapState) != MapReady ||
         Read<u8>(map + MapAsks) != 0 || Read<u32>(map + MapLevel) > 1) {
@@ -317,7 +327,10 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
     }
     const s32 ring = Read<s32>(map + MapRing);
     if (ring == 0 || ring == 3) {
-        const float push = 0.05f * MenuMouse::Now().wheel;
+        const u32 held = Read<u32>(Pad());
+        const float push = 0.05f * MenuMouse::Now().wheel +
+                           0.5f * seconds * ((held & ButtonR2) != 0 ? 1.0f : 0.0f) -
+                           0.5f * seconds * ((held & ButtonL2) != 0 ? 1.0f : 0.0f);
         Write(map + MapZoomSpeed,
               Read<float>(map + MapZoomSpeed) + push * Read<float>(map + MapZoom));
     }
