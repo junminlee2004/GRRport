@@ -684,8 +684,8 @@ std::vector<Pad> ListPads() {
         return pads;
     }
     for (int i = 0; i < count; ++i) {
-        const char* const name = SDL_GetGamepadNameForID(ids[i]);
-        pads.push_back({Wide(name != nullptr ? name : ""), Input::SelectedPad::GuidOf(ids[i])});
+        pads.push_back(
+            {Wide(Input::SelectedPad::NameOf(ids[i])), Input::SelectedPad::GuidOf(ids[i])});
     }
     SDL_free(ids);
     return pads;
