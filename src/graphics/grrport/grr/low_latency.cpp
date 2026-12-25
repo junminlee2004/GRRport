@@ -76,6 +76,7 @@ u64 g_drawn = 0;
 
 // For the report: frames, and their times in nanoseconds.
 std::atomic<u64> g_starts{0};
+Clock::time_point g_reported = Clock::now();
 std::atomic<u64> g_vblank_ns{0};
 std::atomic<u64> g_sleep_ns{0};
 std::atomic<u64> g_draw_ns{0};
@@ -360,9 +361,8 @@ std::string Report() {
     const auto take = [](std::atomic<u64>& value) {
         return static_cast<double>(value.exchange(0, std::memory_order_relaxed));
     };
-    static Clock::time_point last;
     const Clock::time_point now = Clock::now();
-    const std::chrono::duration<double> since = now - std::exchange(last, now);
+    const std::chrono::duration<double> since = now - std::exchange(g_reported, now);
     const double frames = std::max(take(g_starts), 1.0);
     const double starts = frames * 1e6;
     const double presents = std::max(take(g_presents), 1.0) * 1e6;
