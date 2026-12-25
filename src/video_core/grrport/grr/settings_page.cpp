@@ -1299,6 +1299,14 @@ void AddBubble(std::vector<Screen::Box>& boxes, const std::array<float, 4>& area
             boxes.push_back({{left + in, bottom - y - 1.0f, right - in, bottom - y}, colour});
         }
         boxes.push_back({{left, top + radius, right, bottom - radius}, colour});
+        // Its tail, which leans to the left as those of the page's bubbles do.
+        constexpr float TailHeight = 18.0f;
+        for (float y = 0.0f; y < TailHeight; y += 1.0f) {
+            const float tip = area[0] + 60.0f + y * 0.5f;
+            boxes.push_back({{tip + edge, top - TailHeight + y + edge, tip + y - edge,
+                              top + y - TailHeight + edge + 1.0f},
+                             colour});
+        }
     };
     fill(0.0f, Ink);
     fill(3.0f, White);
@@ -1308,15 +1316,15 @@ void DrawNotice(u32 language) {
     std::vector<Screen::Box> boxes;
     AddBubble(boxes, NoticeArea);
     AddBubble(boxes, OkArea);
-    constexpr float Size = 0.66f;
+    constexpr float Size = 0.85f;
     constexpr float Em = 22.5f;
     const float middle = (NoticeArea[0] + NoticeArea[2]) / 2;
     const std::vector<std::string> lines =
         Lines(Say(RestartNotice, language), (NoticeArea[2] - NoticeArea[0] - 60.0f) / (Em * Size));
-    float y = (NoticeArea[1] + NoticeArea[3]) / 2 - 13.0f * static_cast<float>(lines.size() - 1);
+    float y = (NoticeArea[1] + NoticeArea[3]) / 2 - 15.0f * static_cast<float>(lines.size() - 1);
     for (const std::string& line : lines) {
         DrawText(middle, y, Size, Ink, MiddleText, line);
-        y += 26.0f;
+        y += 30.0f;
     }
     DrawText((OkArea[0] + OkArea[2]) / 2, (OkArea[1] + OkArea[3]) / 2, Size, Ink, MiddleText,
              Say("OK", language));
@@ -1593,7 +1601,8 @@ void EnterOwnRows() {
 }
 
 u32 Resumed() {
-    return std::exchange(g_leaving, 0);
+    // The menu leaves a tab only once the question is over.
+    return g_leaving == 0 || ReturningToTitle() ? 0 : std::exchange(g_leaving, 0);
 }
 
 } // namespace GrrPort::Grr::SettingsPage

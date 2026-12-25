@@ -744,13 +744,15 @@ Part Scroll(std::array<u8, MaxBlockBytes>& constants, u64 vertex_data, u32 verti
     }
     if (g_page.menu == Menu::VitaOptions) {
         // The name, and the panels at the bottom left with the bubbles on them.
-        constexpr float NameBottom = 60.0f;
+        constexpr float NameBottom = 80.0f;
         constexpr float SlidersLeft = 470.0f;
         constexpr float SwitchesBottom = 290.0f;
         if (bottom <= NameBottom || (left < SlidersLeft && bottom > SwitchesBottom)) {
             return Part::Other;
         }
-        move(0.0f, g_page.scroll);
+        // The last slider reaches a little past the page's end.
+        constexpr float Past = 1.03f;
+        move(0.0f, g_page.scroll * Past);
         return Part::Scrolled;
     }
     constexpr std::array<float, 2> HeaderLine{45.0f, 92.0f};
