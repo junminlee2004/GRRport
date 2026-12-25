@@ -65,8 +65,9 @@ struct Game {
     std::string render_size{"1080p"};
     /// The PS Vita version's menus in play, which the PS4's still has.
     bool vita_menus = false;
-    /// The button prompts: "auto" shows those of player 1's pad, "playstation" the game's own, and
-    /// "xbox", "switch", "steamdeck", "steamcontroller" and "keyboard" the pack of that name.
+    /// The button prompts: "auto" shows those of the device used last, first those of player 1's
+    /// pad, "playstation" the game's own, and "xbox", "switch", "steamdeck", "steamcontroller" and
+    /// "keyboard" the pack of that name.
     std::string button_prompts{"auto"};
     /// Extras the player turned on or off, by patch name; the others keep the patch file's flag.
     std::map<std::string, bool> extras;

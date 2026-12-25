@@ -79,6 +79,9 @@ static constexpr FT_Int32 kFtLoadFlagsRender =
 
 } // namespace
 
+// The library allows one thread at a time to open or close faces.
+static std::mutex g_faces_mutex;
+
 FT_Face CreateFreeTypeFaceFromBytes(const unsigned char* data, std::size_t size,
                                     u32 subfont_index) {
     if (!data || size == 0) {
@@ -89,6 +92,7 @@ FT_Face CreateFreeTypeFaceFromBytes(const unsigned char* data, std::size_t size,
         return nullptr;
     }
     FT_Face face = nullptr;
+    std::scoped_lock lock{g_faces_mutex};
     if (FT_New_Memory_Face(lib, reinterpret_cast<const FT_Byte*>(data), static_cast<FT_Long>(size),
                            static_cast<FT_Long>(subfont_index), &face) != 0) {
         LOG_DEBUG(Lib_Font, "CreateFreeTypeFaceFromBytes: failed size={} subfont_index={}", size,
@@ -105,6 +109,7 @@ void DestroyFreeTypeFace(FT_Face& face) {
     if (!face) {
         return;
     }
+    std::scoped_lock lock{g_faces_mutex};
     FT_Done_Face(face);
     face = nullptr;
 }
@@ -705,6 +710,69 @@ FaceMetrics LoadFaceMetrics(FT_Face face) {
         m.use_typo = (os2->fsSelection & (1u << 7)) != 0;
     }
     return m;
+}
+
+bool ReplaceFontMemory(std::span<const u8> from, std::span<const u8> to) {
+    // A font's bytes with the face that measures them and the one that draws them, each of which
+    // has a lock of its own. Those taken out stay open: they come back.
+    struct Faces {
+        std::vector<unsigned char> bytes;
+        FT_Face measured;
+        void* drawn;
+    };
+    static std::vector<Faces> spare;
+    Libraries::Font::OrbisFontHandle handle{};
+    FontState* state = nullptr;
+    {
+        std::scoped_lock lock{g_state_mutex};
+        const auto found = std::ranges::find_if(g_font_state, [&](const auto& font) {
+            return font.second.ext_ft_face != nullptr &&
+                   std::ranges::equal(font.second.ext_face_data, from);
+        });
+        if (found == g_font_state.end()) {
+            return false;
+        }
+        handle = found->first;
+        state = &found->second;
+    }
+    auto faces = std::ranges::find_if(
+        spare, [&](const Faces& other) { return std::ranges::equal(other.bytes, to); });
+    if (faces == spare.end()) {
+        std::vector<unsigned char> bytes{to.begin(), to.end()};
+        const FT_Face measured = CreateFreeTypeFaceFromBytes(bytes.data(), bytes.size(), 0);
+        const FT_Face drawn = CreateFreeTypeFaceFromBytes(bytes.data(), bytes.size(), 0);
+        if (measured == nullptr || drawn == nullptr) {
+            LOG_ERROR(Lib_Font, "The replacement of a font could not be opened");
+            return true;
+        }
+        faces = spare.insert(spare.end(), Faces{std::move(bytes), measured, drawn});
+    }
+    auto* const font = GetNativeFont(handle);
+    u32 lock_word = 0;
+    if (!AcquireFontLock(font, lock_word)) {
+        return false;
+    }
+    std::swap(state->ext_face_data, faces->bytes);
+    std::swap(state->ext_ft_face, faces->measured);
+    ReleaseFontLock(font, lock_word);
+
+    // The entry of a font in memory, whose mode is 1.
+    void* object = nullptr;
+    auto* const entry = reinterpret_cast<FontCtxEntry*>(AcquireFontCtxEntry(
+        static_cast<u8*>(static_cast<FontLibOpaque*>(font->library)->external_fonts_ctx),
+        font->open_info.ctx_entry_index, 1, &object, &lock_word));
+    if (entry == nullptr) {
+        return true;
+    }
+    if (auto* const drawing = static_cast<FontObj*>(object)) {
+        std::swap(drawing->ft_face, faces->drawn);
+        // The glyph it holds is the other face's.
+        drawing->cached_glyph_index_0x64 = 0;
+        drawing->cached_units_x_0x68 = 0;
+        drawing->cached_units_y_0x70 = 0;
+    }
+    entry->lock_mode1 = lock_word & 0x7fffffffu;
+    return true;
 }
 
 void PopulateStateMetrics(FontState& st, const FaceMetrics& m) {

@@ -5,11 +5,16 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <ranges>
 #include <set>
+#include <unordered_map>
 #include <utility>
+#include <fmt/format.h>
 
 #include "common/logging/log.h"
 #include "core/language/language.h"
+#include "core/prompt_packs/prompt_packs.h"
 #include "graphics/grrport/grr/texts.h"
 #include "graphics/grrport/hooks.h"
 
@@ -23,6 +28,15 @@ constexpr Hooks::Entry FindText{0x4748d0, 6, Hooks::FramePrologue};
 constexpr u64 GameTexts = 0x22d3e88;
 constexpr u64 TextsLanguage = 0x20;
 
+// The languages' names in the names of their files, txb/<bank>_<language>.txb, and the banks whose
+// texts have button prompts. A file: at BankCount the count of its texts, from BankKeys the hashes
+// of their keys in ascending order, then as many offsets of their records from the offsets' end.
+constexpr u64 LanguageNames = 0x1aca0e0;
+constexpr std::array<const char*, 4> Banks{"ui_datafile1", "ingame_ep_datafile1",
+                                           "ingame_cm_datafile1", "missionlog_datafile1"};
+constexpr size_t BankCount = 0xc;
+constexpr size_t BankKeys = 0x10;
+
 // A record: its length in characters and in bytes and its count of runs, 2 bytes each, its layout,
 // the text and a zero, then from the next multiple of 4 the runs.
 constexpr size_t RecordHead = 8;
@@ -33,6 +47,52 @@ constexpr u64 DrawTextAt = 0x46b7f0;
 constexpr u64 DefaultStyle = 0x22d3d30;
 constexpr size_t StyleBytes = 0x58;
 constexpr size_t StyleSize = 0x28;
+
+// A style's margin around its characters.
+constexpr u64 StyleMargin = 0x3c;
+
+// void FUN_0125c4a0(picture, text, style, flags): makes the picture of a text's characters. The
+// byte at PictureMark is unused.
+constexpr Hooks::Entry MakePicture{0x125c4a0, 6, Hooks::FramePrologue};
+constexpr u64 PictureMark = 0x45;
+// void FUN_005ac8e0(drawn, page): draws one of a page's items, a text, whose picture is made once,
+// when the page is or when it gets another key. The item, in the page's array of them: its class,
+// whose kind is TextKind, and the text's own object, with its picture, its style or null, and its
+// key.
+constexpr Hooks::Entry DrawPageText{0x5ac8e0, 6, Hooks::FramePrologue};
+constexpr u64 DrawnItem = 0x14;
+constexpr u32 ItemBytes = 0xa0;
+constexpr u64 ItemClass = 0x8;
+constexpr u64 ClassKind = 0x10;
+constexpr u32 TextKind = 1;
+constexpr u64 ItemText = 0x98;
+constexpr u64 TextPicture = 0x10;
+constexpr u64 TextStyle = 0x40;
+constexpr u64 TextKey = 0x70;
+// Frees a text's picture once no frame draws it (FUN_0046f9c0), and makes the picture of a key's
+// text, in the default style (FUN_0046fba0) or in another (FUN_0046fb20), with PageMargin.
+constexpr u64 FreePicture = 0x46f9c0;
+constexpr u64 PictureOf = 0x46fba0;
+constexpr u64 StyledPictureOf = 0x46fb20;
+constexpr float PageMargin = 6.0f;
+
+// void FUN_0057f800(): draws the captions at the bottom of the screen, which wait in Captions, each
+// with the runs of its style and its text.
+constexpr Hooks::Entry DrawCaptions{0x57f800, 6, Hooks::FramePrologue};
+constexpr u64 Captions = 0x22d6480;
+constexpr u64 CaptionCount = 8;
+constexpr u64 CaptionRunCount = 0x28;
+constexpr u64 CaptionRuns = 0x30;
+constexpr u64 CaptionText = 0x68;
+// The allocator that has the runs (FUN_005ef0e0).
+constexpr u64 AllocatorOf = 0x5ef0e0;
+constexpr u32 CaptionMemory = 0x300;
+
+// A string of the game: its characters, there themselves in a room of at most 15, else a pointer
+// to them; and what sets one (FUN_0125d620).
+constexpr u64 StringBytes = 0x8;
+constexpr u64 StringRoom = 0x20;
+constexpr u64 AssignString = 0x125d620;
 
 using DrawTextFunction = void PS4_SYSV_ABI (*)(float x, float y, const void* style,
                                                const char* key);
@@ -62,15 +122,294 @@ size_t RunsAt(size_t bytes) {
     return RecordHead + (bytes / 4 + 1) * 4;
 }
 
-const u8* PS4_SYSV_ABI OnFindText(u64 texts, const char* key, u32 language) {
-    if (key != nullptr) {
-        for (const Source source : g_sources) {
-            if (const u8* const record = source(key, language)) {
-                return record;
+std::vector<u8> Encode(const Record& record) {
+    const std::array<u16, 3> head{static_cast<u16>(Characters(record.text)),
+                                  static_cast<u16>(record.text.size()),
+                                  static_cast<u16>(record.runs.size())};
+    const size_t runs = RunsAt(record.text.size());
+    std::vector<u8> bytes(runs + record.runs.size() * sizeof(Run));
+    std::memcpy(bytes.data(), head.data(), sizeof(head));
+    std::memcpy(bytes.data() + sizeof(head), record.layout.data(), sizeof(record.layout));
+    std::memcpy(bytes.data() + RecordHead, record.text.data(), record.text.size());
+    std::memcpy(bytes.data() + runs, record.runs.data(), record.runs.size() * sizeof(Run));
+    return bytes;
+}
+
+// The game keeps the texts it has drawn by what they say and by their runs, whose last byte it does
+// not read. It tells the prompts of one layout from another's, whose font may use the same
+// characters.
+void Mark(Record& record, u8 prompts) {
+    for (Run& run : record.runs) {
+        run.look[3] = prompts;
+    }
+}
+
+// The hash the game finds a key by, FNV-1a.
+u32 HashOf(std::string_view key) {
+    u32 hash = 0x811c9dc5;
+    for (const char c : key) {
+        hash = (hash ^ static_cast<u8>(c)) * 0x1000193;
+    }
+    return hash;
+}
+
+// The texts of a layout's file, in the order of their keys' hashes.
+struct BankFile {
+    BankFile(const PromptPacks::Prompts& prompts, const char* bank, const char* language) {
+        const auto file = prompts.File(fmt::format("txb/{}_{}.txb", bank, language));
+        if (!file.empty()) {
+            keys = reinterpret_cast<u64>(file.data()) + BankKeys;
+            count = Load<u32>(keys - BankKeys + BankCount);
+        }
+    }
+    u32 Key(u32 i) const {
+        return Load<u32>(keys + i * sizeof(u32));
+    }
+    const u8* Text(u32 i) const {
+        const u64 offsets = keys + count * sizeof(u32);
+        return reinterpret_cast<const u8*>(offsets + count * sizeof(u32) +
+                                           Load<u32>(offsets + i * sizeof(u32)));
+    }
+
+    u64 keys = 0;
+    u32 count = 0;
+};
+
+// The text of a key with a layout's prompts, as its file has it.
+std::optional<Record> InFiles(const PromptPacks::Prompts& prompts, u32 hash, const char* language) {
+    for (const char* const bank : Banks) {
+        const BankFile file{prompts, bank, language};
+        const auto indices = std::views::iota(0u, file.count);
+        const auto found =
+            std::ranges::lower_bound(indices, hash, {}, [&](u32 i) { return file.Key(i); });
+        if (found != indices.end() && file.Key(*found) == hash) {
+            return Decode(file.Text(*found));
+        }
+    }
+    return std::nullopt;
+}
+
+// The hash of the key that has a text. The few texts that several keys have say the same with
+// another layout's prompts too.
+std::optional<u32> KeyOf(const PromptPacks::Prompts& prompts, const Record& text,
+                         const char* language) {
+    for (const char* const bank : Banks) {
+        const BankFile file{prompts, bank, language};
+        for (u32 i = 0; i < file.count; i++) {
+            const u8* const record = file.Text(i);
+            const u64 at = reinterpret_cast<u64>(record);
+            if (Load<u16>(at + 2) == text.text.size() && Load<u16>(at + 4) == text.runs.size() &&
+                std::memcmp(record + RecordHead, text.text.data(), text.text.size()) == 0) {
+                return file.Key(i);
             }
         }
     }
-    return g_find_text(texts, key, language);
+    return std::nullopt;
+}
+
+// A text with the changes the game made to the one before it: the alignment, and a colour or font
+// in all the runs that have it.
+Record Changed(const Record& before, const Record& now, Record next) {
+    if (now.layout[0] != before.layout[0]) {
+        next.layout[0] = now.layout[0];
+    }
+    const size_t runs = std::min(before.runs.size(), now.runs.size());
+    for (Run& run : next.runs) {
+        for (const size_t part : {0, 1}) {
+            for (size_t i = 0; i < runs; i++) {
+                if (before.runs[i].look[part] == run.look[part]) {
+                    run.look[part] = now.runs[i].look[part];
+                    break;
+                }
+            }
+        }
+    }
+    return next;
+}
+
+u64 IdOf(std::string_view key, u32 language) {
+    return u64{language} << 32 | HashOf(key);
+}
+
+const char* NameOf(u32 language) {
+    return Load<const char*>(g_base + LanguageNames - Hooks::CodeBase + language * sizeof(u64));
+}
+
+// The game's record of a key, own, as its file has it with the prompts shown now. One that is not
+// from the files with prompts stays as it is.
+const u8* WithPrompts(const char* key, u32 language, const u8* own) {
+    const PromptPacks::Prompts* const prompts = PromptPacks::Shown();
+    if (prompts == nullptr || own == nullptr) {
+        return own;
+    }
+    struct Text {
+        const PromptPacks::Prompts* prompts = nullptr;
+        const u8* record = nullptr;
+    };
+    static std::mutex mutex;
+    static std::unordered_map<u64, Text> texts;
+    std::scoped_lock lock{mutex};
+    Text& text = texts[IdOf(key, language)];
+    if (text.prompts != prompts) {
+        const Record now = Decode(own);
+        const char* const name = NameOf(language);
+        const auto started = InFiles(*PromptPacks::Of(0), HashOf(key), name);
+        text = {prompts, Keep(started && started->text == now.text
+                                  ? InFiles(*prompts, HashOf(key), name).value_or(now)
+                                  : now)};
+    }
+    return text.record;
+}
+
+// What the game gets for a key whose record is made: a copy, which stays at its address while made
+// does. The game changes its records in place, and a copy takes over the changes of the one before.
+// own is the game's own record if that came before the first copy.
+const u8* Copy(u64 id, const u8* made, const u8* own, const char* language) {
+    struct Text {
+        const u8* made = nullptr;
+        const u8* record = nullptr;
+        // The record before the game changed it.
+        Record before;
+        std::unordered_map<const u8*, std::vector<u8>> copies;
+    };
+    static std::mutex mutex;
+    static std::array<std::unordered_map<u64, Text>, 2> texts;
+    std::scoped_lock lock{mutex};
+    const auto [found, added] = texts[own != nullptr ? 1 : 0].try_emplace(id);
+    Text& text = found->second;
+    if (added && own != nullptr) {
+        text.record = own;
+        text.before =
+            InFiles(*PromptPacks::Of(0), static_cast<u32>(id), language).value_or(Decode(own));
+    }
+    if (text.made == made) {
+        return text.record;
+    }
+    const Record next = Decode(made);
+    const std::vector<u8> bytes =
+        Encode(text.record != nullptr ? Changed(text.before, Decode(text.record), next) : next);
+    std::vector<u8>& kept = text.copies.try_emplace(made, bytes).first->second;
+    std::ranges::copy(bytes, kept.begin());
+    text.made = made;
+    text.before = next;
+    text.record = kept.data();
+    return text.record;
+}
+
+// The number of the prompts shown at this thread's last lookup.
+thread_local u8 g_found = 0;
+
+const u8* PS4_SYSV_ABI OnFindText(u64 texts, const char* key, u32 language) {
+    const PromptPacks::Prompts* const prompts = PromptPacks::Shown();
+    g_found = prompts != nullptr ? prompts->number : u8{0};
+    if (key != nullptr) {
+        for (const Source source : g_sources) {
+            if (const u8* const record = source(key, language)) {
+                return Copy(IdOf(key, language), record, nullptr, nullptr);
+            }
+        }
+    }
+    const u8* const own = g_find_text(texts, key, language);
+    if (own == nullptr || key == nullptr || prompts == nullptr) {
+        return own;
+    }
+    return Copy(IdOf(key, language), WithPrompts(key, language, own), own, NameOf(language));
+}
+
+// The characters of a string of the game.
+const char* StringAt(u64 address) {
+    return Load<u64>(address + StringRoom) > 0xf
+               ? Load<const char*>(address + StringBytes)
+               : reinterpret_cast<const char*>(address + StringBytes);
+}
+
+// Marks a picture with the prompts of the text it is made of, which the game has just looked up.
+void PS4_SYSV_ABI OnMakePicture(u32, const Hooks::Arguments* arguments, u64) {
+    *reinterpret_cast<u8*>(arguments->rdi + PictureMark) = g_found;
+}
+
+// Gives the captions in the game's queue the prompts shown now. It holds a caption's text and runs
+// themselves, not its key.
+void PS4_SYSV_ABI OnDrawCaptions(u32, const Hooks::Registers*, u64) {
+    const PromptPacks::Prompts* const prompts = PromptPacks::Shown();
+    if (prompts == nullptr) {
+        return;
+    }
+    const auto at = [](u64 address) { return g_base + address - Hooks::CodeBase; };
+    for (u64 i = 0; i < CaptionCount; i++) {
+        const u64 caption = Load<u64>(at(Captions) + i * sizeof(u64));
+        if (caption == 0 || Load<u32>(caption + CaptionRunCount) == 0) {
+            continue;
+        }
+        const u64 runs = Load<u64>(caption + CaptionRuns);
+        const u8 number = Load<Run>(runs).look[3];
+        if (number == prompts->number) {
+            continue;
+        }
+        Record now{.text = StringAt(caption + CaptionText)};
+        now.runs.resize(Load<u32>(caption + CaptionRunCount));
+        std::memcpy(now.runs.data(), reinterpret_cast<const void*>(runs),
+                    now.runs.size() * sizeof(Run));
+        const PromptPacks::Prompts* const made = PromptPacks::Of(number);
+        const char* const language = NameOf(Shown());
+        const auto hash = made != nullptr ? KeyOf(*made, now, language) : std::nullopt;
+        Record next = now;
+        if (const auto other = hash ? InFiles(*prompts, *hash, language) : std::nullopt) {
+            const Record before = *InFiles(*made, *hash, language);
+            now.layout = before.layout;
+            next = Changed(before, now, *other);
+        }
+        Mark(next, prompts->number);
+        // An allocator: what its functions get first, and the functions.
+        const auto* const memory = reinterpret_cast<const u64*>(
+            reinterpret_cast<u64 PS4_SYSV_ABI (*)(u32)>(at(AllocatorOf))(CaptionMemory));
+        const u64 bytes = next.runs.size() * sizeof(Run);
+        const u64 room =
+            reinterpret_cast<u64 PS4_SYSV_ABI (*)(u64, u64)>(memory[1])(memory[0], bytes);
+        std::memcpy(reinterpret_cast<void*>(room), next.runs.data(), bytes);
+        *reinterpret_cast<u64*>(caption + CaptionRuns) = room;
+        *reinterpret_cast<u32*>(caption + CaptionRunCount) = static_cast<u32>(next.runs.size());
+        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, u64)>(memory[4])(memory[0], runs);
+        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(at(AssignString))(
+            caption + CaptionText, next.text.c_str());
+    }
+}
+
+// A page's text whose picture has other prompts than those shown now gets a new one.
+void PS4_SYSV_ABI OnDrawPageText(u32, const Hooks::Registers* registers, u64) {
+    const PromptPacks::Prompts* const prompts = PromptPacks::Shown();
+    if (prompts == nullptr) {
+        return;
+    }
+    const u64 item = Load<u64>(registers->rsi) +
+                     Load<u32>(Load<u64>(registers->rdi) + DrawnItem) * u64{ItemBytes};
+    if (Load<u32>(Load<u64>(item + ItemClass) + ClassKind) != TextKind) {
+        return;
+    }
+    const u64 text = Load<u64>(item + ItemText);
+    const u64 picture = Load<u64>(text + TextPicture);
+    if (picture == 0 || Load<u8>(picture + PictureMark) == prompts->number) {
+        return;
+    }
+    const char* const key = StringAt(text + TextKey);
+    const u64 style = Load<u64>(text + TextStyle);
+    if (OnFindText(Bank(), key, Shown()) == nullptr) {
+        *reinterpret_cast<u8*>(picture + PictureMark) = prompts->number;
+        return;
+    }
+    const auto at = [](u64 address) { return g_base + address - Hooks::CodeBase; };
+    reinterpret_cast<void PS4_SYSV_ABI (*)(u64)>(at(FreePicture))(text + TextPicture);
+    if (style == 0) {
+        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(at(PictureOf))(text + TextPicture,
+                                                                                 key);
+        return;
+    }
+    // As the game does it.
+    float& margin = *reinterpret_cast<float*>(style + StyleMargin);
+    const float before = std::exchange(margin, PageMargin);
+    reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*, u64)>(at(StyledPictureOf))(
+        text + TextPicture, key, style);
+    margin = before;
 }
 
 } // namespace
@@ -104,20 +443,13 @@ Record Decode(const u8* record) {
     return decoded;
 }
 
-const u8* Keep(const Record& record) {
-    const std::array<u16, 3> head{static_cast<u16>(Characters(record.text)),
-                                  static_cast<u16>(record.text.size()),
-                                  static_cast<u16>(record.runs.size())};
-    const size_t runs = RunsAt(record.text.size());
-    std::vector<u8> bytes(runs + record.runs.size() * sizeof(Run));
-    std::memcpy(bytes.data(), head.data(), sizeof(head));
-    std::memcpy(bytes.data() + sizeof(head), record.layout.data(), sizeof(record.layout));
-    std::memcpy(bytes.data() + RecordHead, record.text.data(), record.text.size());
-    std::memcpy(bytes.data() + runs, record.runs.data(), record.runs.size() * sizeof(Run));
+const u8* Keep(Record record) {
+    const PromptPacks::Prompts* const prompts = PromptPacks::Shown();
+    Mark(record, prompts != nullptr ? prompts->number : 0);
     static std::mutex mutex;
     static std::set<std::vector<u8>> kept;
     std::scoped_lock lock{mutex};
-    return kept.insert(std::move(bytes)).first->data();
+    return kept.insert(Encode(record)).first->data();
 }
 
 Record Plain(std::string text, const Record& like) {
@@ -182,7 +514,7 @@ void Add(Source source) {
 }
 
 const u8* Own(const char* key, u32 language) {
-    return g_find_text(Bank(), key, language);
+    return WithPrompts(key, language, g_find_text(Bank(), key, language));
 }
 
 u32 Shown() {
@@ -211,6 +543,15 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return false;
     }
     g_find_text = reinterpret_cast<FindTextFunction>(const_cast<void*>(original));
+    if (Hooks::ObserveReturn(module_base, MakePicture, c, capacity, &OnMakePicture, 0) !=
+            Hooks::Result::Hooked ||
+        Hooks::ObserveEntry(module_base, DrawPageText, c, capacity, &OnDrawPageText, 0) !=
+            Hooks::Result::Hooked ||
+        Hooks::ObserveEntry(module_base, DrawCaptions, c, capacity, &OnDrawCaptions, 0) !=
+            Hooks::Result::Hooked) {
+        LOG_ERROR(Loader, "GRRport: the pages' texts and captions are not the expected code: they "
+                          "keep the button prompts they had when they appeared");
+    }
     return true;
 }
 

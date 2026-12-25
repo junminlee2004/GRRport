@@ -1166,6 +1166,7 @@ void ControllerOutput::FinalizeUpdate(u8 gamepad_index) {
         case HOTKEY_RELOAD_INPUTS:
             if (new_button_state) {
                 ParseInputConfig(std::string(Common::ElfInfo::Instance().GameSerial()));
+                PromptPacks::OnBindings();
             }
             break;
         case HOTKEY_FULLSCREEN:

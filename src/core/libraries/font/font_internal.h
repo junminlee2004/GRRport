@@ -22,6 +22,7 @@
 #include <mutex>
 #include <new>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -801,6 +802,9 @@ bool LoadGuestFileBytes(const std::filesystem::path& host_path,
                         std::vector<unsigned char>& out_bytes);
 bool LoadGuestPathBytes(const char* guest_path, std::vector<unsigned char>& out_bytes);
 FaceMetrics LoadFaceMetrics(FT_Face face);
+/// One thread: the font opened from the bytes of one file gets the glyphs of another with the same
+/// line metrics. False while no such font is open.
+bool ReplaceFontMemory(std::span<const u8> from, std::span<const u8> to);
 void PopulateStateMetrics(FontState& st, const FaceMetrics& m);
 float ComputeSysfontScaleFactor(FT_Face face, int units_per_em);
 s32 ComputeSysfontShiftValue(FT_Face face);

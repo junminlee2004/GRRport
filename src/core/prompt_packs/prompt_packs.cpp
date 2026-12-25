@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <fstream>
@@ -35,12 +36,15 @@
 #include "common/path_util.h"
 #include "common/singleton.h"
 #include "common/string_util.h"
+#include "common/thread.h"
 #include "common/types.h"
 #include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
+#include "core/libraries/font/font_internal.h"
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "core/prompt_packs/pad_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/settings.h"
 #include "input/input_handler.h"
 #include "input/pad_bindings.h"
@@ -132,6 +136,13 @@ constexpr std::array<std::string_view, 5> Layouts{"xbox", "switch", "steamdeck",
                                                   "keyboard"};
 // The game's own prompts, which need no pack.
 constexpr std::string_view OwnPrompts = "playstation";
+
+// A pad's stick or trigger counts as input from half its way, and the mouse once it has moved this
+// many pixels with no pad input for PadQuiet ns: Steam Input and gyro aiming move it while a pad
+// plays.
+constexpr int AxisInput = 16384;
+constexpr float MouseInput = 64.0f;
+constexpr Uint64 PadQuiet = 2'000'000'000;
 
 // The packs built into the program, in folders like those of the user folder's prompt_mods.
 constexpr const char* BuiltInPacks = "src/resources/prompt_mods";
@@ -527,15 +538,12 @@ Input::PadBindings::Map PlayerPadBindings() {
         Input::GetInputConfigFile(EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : serial));
 }
 
-PackSet LoadPacks() {
+// The Automatic setting, and the layout the game started with then.
+std::atomic<bool> g_automatic{false};
+std::string g_started;
+
+PackSet LoadPacks(std::string layout) {
     PackSet set;
-    if (!Common::IsGravityRushRemastered()) {
-        return set;
-    }
-    std::string layout = GrrPort::Settings::Get().game.button_prompts;
-    if (layout == "auto") {
-        layout = PadLayout();
-    }
     if (std::find(Layouts.begin(), Layouts.end(), layout) != Layouts.end()) {
         if (auto pack = LoadPack("GRR", layout, "layout")) {
             set.layout = set.packs.size();
@@ -576,7 +584,15 @@ PackSet& LoadedPacks() {
             return none;
         }
         loaded = true;
-        set = LoadPacks();
+        if (Common::IsGravityRushRemastered()) {
+            std::string layout = GrrPort::Settings::Get().game.button_prompts;
+            if (layout == "auto") {
+                layout = PadLayout();
+                g_automatic = true;
+            }
+            g_started = layout;
+            set = LoadPacks(layout);
+        }
     }
     return set;
 }
@@ -954,18 +970,29 @@ bool ApplyPack(const Pack& pack, std::map<std::string, Archive>& archives,
 }
 
 std::atomic<bool> g_menu_keys{false};
+// The files that replaced the game's own when it opened its archives, once g_opened is set.
+std::map<MemberKey, std::vector<u8>> g_start_files;
+std::atomic<bool> g_opened{false};
 
 // The font the keyboard prompts name keys in: the game's own DIN Round.
 constexpr const char* KeyFontArchive = "arc_0_ep_0_0.psarc";
 constexpr const char* KeyFontPath = "font/dinroundoffcpro.ttf";
 
-// Applies every pack at the first open of an archive one of them replaces members of. The
-// archives sit in one folder. A pack that fails to verify is left out and the others still apply.
-std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
-    std::string_view guest_path, const std::string& opened, IFile& opened_file,
-    const PackSet& set) {
-    const std::string folder{guest_path.substr(0, guest_path.find_last_of('/') + 1)};
+// The members the packs of a set replace, in the order of the packs.
+struct Composed {
     std::map<std::string, Archive> archives;
+    std::map<MemberKey, std::vector<u8>> members;
+    std::vector<MemberKey> order;
+    bool menu_keys{};
+};
+
+// Applies every pack. The archives sit in one folder; opened, if any, is one of them. A pack that
+// fails to verify is left out and the others still apply. The members of every that no pack
+// replaces come as they are.
+Composed Compose(const std::string& folder, const std::string& opened, IFile* opened_file,
+                 const PackSet& set, const Pack* every = nullptr) {
+    Composed composed;
+    auto& [archives, members, order, menu_keys] = composed;
     const auto want = [&](const std::string& archive, const std::string& name,
                           const std::string& path) {
         Archive& entry = archives[archive];
@@ -989,9 +1016,12 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
     if (set.pad_blank) {
         want_pack(*set.pad_blank);
     }
+    if (every != nullptr) {
+        want_pack(*every);
+    }
     for (auto& [name, archive] : archives) {
         if (name == opened) {
-            archive.file = &opened_file;
+            archive.file = opened_file;
         } else {
             g_opening_archives = true;
             archive.owned = Common::Singleton<Core::FileSys::MntPoints>::Instance()->Open(
@@ -1007,8 +1037,6 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
         }
     }
 
-    std::map<MemberKey, std::vector<u8>> members;
-    std::vector<MemberKey> order;
     const auto compose = [&](const Pack& pack, const std::map<std::string, Keyboard::Label>& labels,
                              Keyboard::Members& drawn_on, const Keyboard::PadChanges* pad) {
         const auto font = ReadOriginal(archives, KeyFontArchive, KeyFontPath);
@@ -1044,7 +1072,7 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
             continue;
         }
         if (compose(pack, Keyboard::BoundLabels(), members, nullptr)) {
-            g_menu_keys = std::ranges::any_of(
+            menu_keys = std::ranges::any_of(
                 pack.slots, [](const nlohmann::json& slot) { return slot.contains("from"); });
         } else {
             LOG_ERROR(Loader, "Prompt packs: the {} pack is not applied", pack.name);
@@ -1078,7 +1106,26 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
             LOG_ERROR(Loader, "Prompt packs: the prompts do not follow the button bindings");
         }
     }
+    if (every != nullptr) {
+        for (const Member& member : every->members) {
+            const MemberKey key{member.archive, member.path};
+            if (!members.contains(key)) {
+                members[key] =
+                    ReadOriginal(archives, key.first, key.second).value_or(std::vector<u8>{});
+            }
+        }
+    }
+    return composed;
+}
 
+// The archives with the members the packs replace, at the first open of one of them.
+std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
+    std::string_view guest_path, const std::string& opened, IFile& opened_file,
+    const PackSet& set) {
+    auto [archives, members, order, menu_keys] =
+        Compose(std::string{guest_path.substr(0, guest_path.find_last_of('/') + 1)}, opened,
+                &opened_file, set);
+    g_menu_keys = menu_keys;
     std::unordered_map<std::string, std::shared_ptr<Overlay>> built;
     std::unordered_map<std::string, u64> replaced;
     for (const MemberKey& key : order) {
@@ -1101,6 +1148,7 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
         AppendBlocks(member->second, archive.toc, overlay->toc, entry.block, archive.compress,
                      overlay->data);
         ++replaced[key.first];
+        g_start_files.insert(members.extract(member));
     }
     std::unordered_map<std::string, std::shared_ptr<const Overlay>> overlays;
     for (auto& [name, overlay] : built) {
@@ -1240,7 +1288,195 @@ private:
     u64 m_pos{};
 };
 
+// The folder of the game's archives.
+constexpr const char* ArchiveFolder = "/app0/arc/";
+constexpr std::string_view ButtonFont = "font/gravity_gaiji.ttf";
+
+std::atomic<const Prompts*> g_shown{nullptr};
+// By their number.
+std::array<std::atomic<const Prompts*>, 256> g_prompts{};
+// The prompts wanted. In the low byte the layout of the device used last: 0 for that of the start,
+// else by its place in Layouts from 1, and OwnPrompts after them. Above it how often the bindings
+// changed.
+std::atomic<u32> g_wanted{0};
+constexpr u32 NewBindings = 0x100;
+
+std::string_view LayoutAt(u32 wanted) {
+    const u32 place = wanted % NewBindings;
+    return place == 0                ? std::string_view{g_started}
+           : place <= Layouts.size() ? Layouts[place - 1]
+                                     : OwnPrompts;
+}
+
+// Shows the prompts wanted last, for as long as the game runs. They are made when first wanted.
+void FollowInput() {
+    Common::SetCurrentThreadName("GRRport:Prompts");
+    // An exception that leaves a thread ends the game.
+    try {
+        // The keyboard's pack replaces every file that has prompts.
+        const auto every = LoadPack("GRR", "keyboard", "layout");
+        if (!every) {
+            return;
+        }
+        constexpr std::chrono::milliseconds Again{100};
+        while (!g_opened) {
+            std::this_thread::sleep_for(Again);
+        }
+        u32 count = 0;
+        // The same files keep their number.
+        const auto add = [&](Composed composed, bool menu_keys) -> const Prompts* {
+            auto prompts = std::make_unique<Prompts>(static_cast<u8>(count), menu_keys);
+            for (auto& [key, bytes] : composed.members) {
+                prompts->files.emplace(key.second, std::move(bytes));
+            }
+            for (u32 i = 0; i < count; i++) {
+                if (g_prompts[i].load()->files == prompts->files) {
+                    return g_prompts[i];
+                }
+            }
+            if (count == g_prompts.size()) {
+                LOG_ERROR(Input, "Prompt packs: too many bindings, the prompts stay as they are");
+                return g_shown;
+            }
+            return g_prompts[count++] = prompts.release();
+        };
+        Composed start = Compose(ArchiveFolder, {}, nullptr, {}, &*every);
+        for (auto& [key, bytes] : g_start_files) {
+            start.members.insert_or_assign(key, std::move(bytes));
+        }
+        const Prompts& started = *add(std::move(start), g_menu_keys);
+        std::map<u32, const Prompts*> made{{0, &started}};
+        const Prompts* shown = &started;
+        for (u32 current = 0;;) {
+            g_wanted.wait(current);
+            const u32 wanted = g_wanted;
+            const auto [prompts, first] = made.try_emplace(wanted);
+            if (first) {
+                Composed composed = Compose(ArchiveFolder, {}, nullptr,
+                                            LoadPacks(std::string{LayoutAt(wanted)}), &*every);
+                const bool menu_keys = composed.menu_keys;
+                prompts->second = add(std::move(composed), menu_keys);
+            }
+            const Prompts* const next = prompts->second;
+            if (next == nullptr || next == shown) {
+                current = wanted;
+                continue;
+            }
+            // The font goes first: a text drawn with the old one after it was looked up anew would
+            // stay. The game may not have opened it yet.
+            if (!Libraries::Font::Internal::ReplaceFontMemory(shown->File(ButtonFont),
+                                                              next->File(ButtonFont))) {
+                std::this_thread::sleep_for(Again);
+                continue;
+            }
+            g_shown = shown = next;
+            GrrPort::Grr::Textures::ShowPrompts(started, *next);
+            LOG_INFO(Input, "Prompt packs: {} button prompts", LayoutAt(wanted));
+            current = wanted;
+        }
+    } catch (const std::exception& e) {
+        LOG_ERROR(Loader, "Prompt packs: the prompts stay as they are: {}", e.what());
+    }
+}
+
+void StartFollowing() {
+    static std::once_flag started;
+    std::call_once(started, [] { std::thread(FollowInput).detach(); });
+    g_wanted.notify_one();
+}
+
 } // namespace
+
+std::span<const u8> Prompts::File(std::string_view path) const {
+    const auto it = files.find(NormalizeMemberPath(path));
+    return it != files.end() ? std::span<const u8>{it->second} : std::span<const u8>{};
+}
+
+const Prompts* Shown() {
+    return g_shown.load(std::memory_order_acquire);
+}
+
+const Prompts* Of(u8 number) {
+    return g_prompts[number];
+}
+
+void OnInput(const SDL_Event& event) {
+    if (!g_automatic) {
+        return;
+    }
+    // The layout of each pad, the time of the last pad input and the mouse's move since.
+    static std::unordered_map<SDL_JoystickID, std::string_view> pads;
+    static Uint64 pad_time{};
+    static float moved{};
+    std::optional<SDL_JoystickID> pad;
+    std::string_view layout;
+    switch (event.type) {
+    case SDL_EVENT_KEY_DOWN:
+        layout = "keyboard";
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        // The mouse events SDL makes of touches are the touch screen's, which shows no prompts.
+        if (event.button.which != SDL_TOUCH_MOUSEID) {
+            layout = "keyboard";
+        }
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        // The wheel or a move over the window while another program has the focus plays nothing.
+        if (SDL_GetKeyboardFocus() != nullptr) {
+            layout = "keyboard";
+        }
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        if (event.motion.which == SDL_TOUCH_MOUSEID || SDL_GetKeyboardFocus() == nullptr) {
+            break;
+        }
+        if (event.motion.timestamp < pad_time + PadQuiet) {
+            moved = 0.0f;
+            break;
+        }
+        moved += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
+        if (moved >= MouseInput) {
+            moved = 0.0f;
+            layout = "keyboard";
+        }
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        pad = event.gbutton.which;
+        break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (std::abs(event.gaxis.value) >= AxisInput) {
+            pad = event.gaxis.which;
+        }
+        break;
+    case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+        pad = event.gtouchpad.which;
+        break;
+    default:
+        break;
+    }
+    if (pad) {
+        const auto it = pads.find(*pad);
+        layout = it != pads.end() ? it->second : pads[*pad] = LayoutOfPad(*pad);
+        pad_time = event.common.timestamp;
+        moved = 0.0f;
+    }
+    if (layout.empty()) {
+        return;
+    }
+    const auto place = std::ranges::find(Layouts, layout) - Layouts.begin();
+    const u32 wanted = layout == g_started ? 0 : static_cast<u32>(place + 1);
+    u32 before = g_wanted;
+    while (!g_wanted.compare_exchange_weak(before, before / NewBindings * NewBindings + wanted)) {
+    }
+    if (before % NewBindings != wanted) {
+        StartFollowing();
+    }
+}
+
+void OnBindings() {
+    g_wanted += NewBindings;
+    StartFollowing();
+}
 
 void ApplyCodePatches() {
     for (Pack& pack : LoadedPacks().packs) {
@@ -1276,10 +1512,18 @@ std::unique_ptr<IFile> WrapArchive(std::string_view guest_path, std::unique_ptr<
         return file;
     }
     const auto name = ArchiveName(guest_path);
-    if (!name || !HasArchive(ActivePacks(), *name)) {
+    if (!name) {
         return file;
     }
-    auto overlay = GetOverlay(guest_path, *name, *file, ActivePacks());
+    const PackSet& set = ActivePacks();
+    if (!HasArchive(set, *name)) {
+        if (set.packs.empty() && !set.pad_blank) {
+            g_opened = true;
+        }
+        return file;
+    }
+    auto overlay = GetOverlay(guest_path, *name, *file, set);
+    g_opened = true;
     if (!overlay) {
         // Checking the packs moved the position of the file the game now reads itself.
         file->Seek(0, Common::FS::SeekOrigin::SetOrigin);
@@ -1331,7 +1575,8 @@ std::filesystem::path InputOverrideFile() {
 }
 
 bool HasMenuKeys() {
-    return g_menu_keys;
+    const Prompts* const shown = Shown();
+    return shown != nullptr ? shown->menu_keys : g_menu_keys.load();
 }
 
 bool MotionAllowed() {

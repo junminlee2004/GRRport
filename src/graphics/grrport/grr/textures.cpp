@@ -20,6 +20,7 @@
 #include <xxhash.h>
 
 #include "common/logging/log.h"
+#include "core/prompt_packs/prompt_packs.h"
 #include "graphics/amdgpu/pixel_format.h"
 #include "graphics/amdgpu/resource.h"
 #include "graphics/amdgpu/tiling.h"
@@ -55,9 +56,12 @@ constexpr Hooks::Entry CopyPixels{0x41bdde, 5, {0xe8, 0x7d, 0x54, 0xff, 0xff}};
 constexpr u32 GnfMagic = 0x20464e47;
 constexpr u64 GnfContents = 0x4;
 constexpr u64 GnfCount = 0x9;
+constexpr u64 GnfBytes = 0xc;
 constexpr u64 GnfSharps = 0x10;
 constexpr u64 SharpBytes = 0x20;
 constexpr u64 SharpSize = 0x1c;
+// The sizes of the GNF data with button prompts.
+constexpr std::array<u32, 5> PromptBytes{20992, 33024, 83200, 107776, 1188352};
 // FUN_0041ba60(texture, owner, serial, format, width, height, ...) builds a texture whose data the
 // game writes afterwards (the fonts' glyphs through sceFont, the movies' planes, solid colours, a
 // failed GNF build's stand-in); FUN_0041bb70(texture, owner, serial, header, ?) one from an image
@@ -473,7 +477,8 @@ bool ReadsOpaque(const Layout& layout, std::span<const u8> data) {
     }
 }
 
-// Copies the data of the texture the game just built into a job.
+// Copies the data of the texture the game just built into a job. An image the texture has already
+// is replaced.
 void Register(u64 texture, u64 gnf, u32 index) {
     const u32 serial = Read<u32>(texture + SerialOffset);
     const u64 record = Read<u64>(texture + TextureMemory);
@@ -528,13 +533,43 @@ void Register(u64 texture, u64 gnf, u32 index) {
     }
     g_opaque[job.handle].store(opaque, std::memory_order_relaxed);
     g_whole[job.handle].store(false, std::memory_order_relaxed);
-    if (!g_table.Insert(Entry(serial, job.handle))) {
+    const u64 entry = Entry(serial, job.handle);
+    const u64 replaced = g_table.Load(serial);
+    if (replaced != 0 ? !g_table.Exchange(replaced, entry) : !g_table.Insert(entry)) {
         g_free.push(job.handle);
         g_counts.collisions++;
         return;
     }
+    if (replaced != 0) {
+        g_unloaded.push_back(static_cast<u32>(replaced & HandleMask) - 1);
+    }
     g_job_bytes += job.data.size();
     g_jobs.push_back(std::move(job));
+}
+
+// The textures that may show button prompts, by their address: the serial, the hash of their GNF
+// data's pixels as the game has them and the texture's index in it.
+struct Prompt {
+    u32 serial;
+    u64 hash;
+    u32 index;
+};
+// Taken before g_mutex.
+std::mutex g_prompt_mutex;
+std::unordered_map<u64, Prompt> g_prompts;
+// By the hash of the pixels the game has: the GNF data shown, none until the prompts change.
+std::unordered_map<u64, u64> g_prompt_data;
+
+// Whether the GNF data at gnf may have button prompts.
+bool MayPrompt(u64 gnf) {
+    return Read<u32>(gnf) == GnfMagic &&
+           std::ranges::contains(PromptBytes, Read<u32>(gnf + GnfBytes));
+}
+
+u64 HashPixels(u64 gnf) {
+    const u64 pixels = 8 + Read<u32>(gnf + GnfContents);
+    return XXH3_64bits(reinterpret_cast<const void*>(gnf + pixels),
+                       Read<u32>(gnf + GnfBytes) - pixels);
 }
 
 // Takes the serial's entry out of the table and hands its handle to the render thread.
@@ -757,13 +792,28 @@ void PS4_SYSV_ABI OnRuntimeBuild(u32, const Hooks::Registers* registers, u64) {
 }
 
 void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
-    if (arguments->rsi != 0) {
-        Register(arguments->rsi, arguments->rdx, static_cast<u32>(arguments->rcx));
+    const u64 texture = arguments->rsi;
+    const u32 index = static_cast<u32>(arguments->rcx);
+    if (texture == 0) {
+        return;
     }
+    if (!MayPrompt(arguments->rdx)) {
+        Register(texture, arguments->rdx, index);
+        return;
+    }
+    const u64 hash = HashPixels(arguments->rdx);
+    std::scoped_lock lock{g_prompt_mutex};
+    g_prompts.insert_or_assign(texture, Prompt{Read<u32>(texture + SerialOffset), hash, index});
+    const auto shown = g_prompt_data.find(hash);
+    Register(texture, shown != g_prompt_data.end() ? shown->second : arguments->rdx, index);
 }
 
 void PS4_SYSV_ABI OnFree(u32, const Hooks::Registers* registers, u64) {
     if (registers->rdi != 0) {
+        {
+            std::scoped_lock lock{g_prompt_mutex};
+            g_prompts.erase(registers->rdi);
+        }
         DropPictures(Read<u32>(registers->rdi + SerialOffset));
         Unregister(registers->rdi);
     }
@@ -1364,6 +1414,28 @@ MoviePlanes FindMovie(u64 texture) {
         }
     }
     return {};
+}
+
+void ShowPrompts(const PromptPacks::Prompts& started, const PromptPacks::Prompts& next) {
+    std::scoped_lock lock{g_prompt_mutex};
+    for (const auto& [path, bytes] : started.files) {
+        const std::span<const u8> shown = next.File(path);
+        if (!path.starts_with("gcd/") || shown.size() != bytes.size()) {
+            continue;
+        }
+        const u64 file = reinterpret_cast<u64>(bytes.data());
+        for (u64 at = 0; at + GnfSharps <= bytes.size(); at += GnfSharps) {
+            if (MayPrompt(file + at) && at + Read<u32>(file + at + GnfBytes) <= bytes.size()) {
+                g_prompt_data[HashPixels(file + at)] = reinterpret_cast<u64>(shown.data()) + at;
+            }
+        }
+    }
+    for (const auto& [texture, prompt] : g_prompts) {
+        const auto data = g_prompt_data.find(prompt.hash);
+        if (data != g_prompt_data.end() && Read<u32>(texture + SerialOffset) == prompt.serial) {
+            Register(texture, data->second, prompt.index);
+        }
+    }
 }
 
 u32 AddPicture(u32 width, u32 height, std::span<const u8> texels) {

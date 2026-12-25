@@ -4,10 +4,13 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_joystick.h>
 
 #include "common/types.h"
@@ -37,6 +40,31 @@ void FixArchiveStat(std::string_view guest_path, Core::FileSys::FileStat& stat);
 /// Reads a file of the game's as it is on the disk, loose under /app0 or else from the archive at
 /// archive_path. Empty when neither has it.
 std::vector<u8> ReadGameFile(std::string_view archive_path, std::string_view path);
+
+/// The files of the game with button prompts, as they are with the prompts of one layout.
+struct Prompts {
+    /// 0 for those the game started with, else another number for each layout and its bindings.
+    u8 number{};
+    bool menu_keys{};
+    /// By lower-case path. Every layout has the same ones.
+    std::map<std::string, std::vector<u8>> files;
+
+    std::span<const u8> File(std::string_view path) const;
+};
+
+/// Main thread, for every event of the window: on the Automatic setting the prompts become those of
+/// the device the player used last. The game keeps the files it read at its start, so what it reads
+/// from them is replaced where it is used: its texts, its button font and its pictures.
+void OnInput(const SDL_Event& event);
+
+/// The input config was read again while the game runs: draws the prompts of the player's bindings
+/// anew.
+void OnBindings();
+
+/// Any thread: the prompts shown now, null until they first change while the game runs; and those
+/// of a number shown so far, from then on, of which 0 are the ones the game started with.
+const Prompts* Shown();
+const Prompts* Of(u8 number);
 
 /// The input config lines the button prompt pack applies on top of the player's own config, or an
 /// empty path when no button prompt pack is active.

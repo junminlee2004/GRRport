@@ -8,6 +8,10 @@
 #include "common/types.h"
 #include "graphics/grrport/memory.h"
 
+namespace PromptPacks {
+struct Prompts;
+}
+
 namespace Xbyak {
 class CodeGenerator;
 }
@@ -91,6 +95,10 @@ struct MoviePlanes {
     bool queued = false;
 };
 MoviePlanes FindMovie(u64 texture);
+
+/// Any thread: the pictures of button prompts, those the game has built and those it builds from
+/// now on, become next's. started are those in the files the game reads.
+void ShowPrompts(const PromptPacks::Prompts& started, const PromptPacks::Prompts& next);
 
 /// Any thread: queues a picture of the port's own, sRGB R8G8B8A8 texels in rows, whose image is
 /// never freed. Its serial, 0 without room; FindPicture finds its descriptor, 0 until its upload.

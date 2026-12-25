@@ -25,6 +25,7 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/system/userservice.h"
+#include "core/prompt_packs/prompt_packs.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/screenshot.h"
 #include "graphics/grrport/window.h"
@@ -147,6 +148,7 @@ void WindowSDL::WaitEvent() {
         return;
     }
 
+    PromptPacks::OnInput(event);
     GrrPort::Grr::MenuMouse::Watch(event);
     if (ImGui::Core::ProcessEvent(&event)) {
         return;
@@ -228,6 +230,7 @@ void WindowSDL::WaitEvent() {
         break;
     case SDL_EVENT_RELOAD_INPUTS:
         Input::ParseInputConfig(std::string(Common::ElfInfo::Instance().GameSerial()));
+        PromptPacks::OnBindings();
         break;
     case SDL_EVENT_SCREENSHOT:
         GrrPort::Screenshot::Request();

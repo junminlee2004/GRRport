@@ -38,7 +38,7 @@ struct Record {
 Record Decode(const u8* record);
 
 /// The record as the game reads it, in memory that stays: the game keeps pointers to it.
-const u8* Keep(const Record& record);
+const u8* Keep(Record record);
 
 /// A text in one run, with the look of another.
 Record Plain(std::string text, const Record& like);
@@ -69,7 +69,7 @@ using Source = const u8* (*)(std::string_view key, u32 language);
 /// Adds a source. Before Install.
 void Add(Source source);
 
-/// The game's own record of a key, or null.
+/// The game's own record of a key, with the button prompts shown now, or null.
 const u8* Own(const char* key, u32 language);
 
 /// The language the game shows, one of its own numbers.
