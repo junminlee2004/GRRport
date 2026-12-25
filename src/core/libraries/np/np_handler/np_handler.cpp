@@ -140,6 +140,15 @@ void NpHandler::Initialize() {
         return;
     }
 
+    // Without an account nothing is asked of the server.
+    const auto logged_in = UserManagement.GetLoggedInUsers(); // get all login users
+    if (std::ranges::none_of(logged_in, [](const User* u) {
+            return u != nullptr && u->shadnet_enabled && !u->shadnet_npid.empty();
+        })) {
+        LOG_INFO(NpHandler, "no user has a shadNet account, offline mode");
+        return;
+    }
+
     {
         const auto [host, port] = ParseServerAddress();
         const ShadNet::ProbeInfo probe = ShadNet::ProbeServer(host, port);
@@ -185,7 +194,6 @@ void NpHandler::Initialize() {
         }
     }
 
-    const auto logged_in = UserManagement.GetLoggedInUsers(); // get all login users
     int connected_count = 0;
     for (int i = 0; i < Libraries::UserService::ORBIS_USER_SERVICE_MAX_LOGIN_USERS; ++i) {
         const User* u = logged_in[i];
