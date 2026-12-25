@@ -34,6 +34,7 @@
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
 #include "core/game_check/game_patches.h"
+#include "core/game_check/start_report.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net_discovery.h"
@@ -456,7 +457,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     ASSERT_MSG(mnt->Exists(guest_eboot_path), "Guest app's main executable {} does not exist",
                guest_eboot_path);
 
-    // The log starts with the system and the game.
+    // The log starts with the build, the system and the game.
+    LOG_INFO(Config, "GRRport build {} of {}", Common::g_scm_desc, Common::g_scm_rev);
     hwinfo::Memory ram;
     hwinfo::OS os;
     const auto cpus = hwinfo::getAllCPUs();
@@ -466,6 +468,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                  cpu.numLogicalCores());
     }
     LOG_INFO(Config, "Total RAM: {} GB", std::round(ram.total_Bytes() / pow(1024, 3)));
+    GrrPort::GameCheck::LogGpus();
     LOG_INFO(Config, "Operating System: {}", os.name());
 
     if (param_sfo_exists) {
@@ -476,6 +479,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         LOG_INFO(Loader, "PSVR Supported: {}", (bool)psf_attributes.support_ps_vr.Value());
         LOG_INFO(Loader, "PSVR Required: {}", (bool)psf_attributes.require_ps_vr.Value());
     }
+    GrrPort::GameCheck::LogStart();
     if (!args.empty()) {
         const auto argc = std::min<size_t>(args.size(), 32);
         for (auto i = 0; i < argc; i++) {

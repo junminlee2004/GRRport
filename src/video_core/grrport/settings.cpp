@@ -280,4 +280,9 @@ bool Set(const Values& values) {
     return Write(values);
 }
 
+std::string Describe() {
+    std::scoped_lock lock{g_mutex};
+    return ToJson(Loaded()).dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
 } // namespace GrrPort::Settings

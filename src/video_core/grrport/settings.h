@@ -199,4 +199,7 @@ Graphics LiveGraphics();
 /// Any thread: stores the settings and writes them to config.json, keeping its other sections.
 bool Set(const Values& values);
 
+/// The settings in use, with the keys config.json holds them under, on one line.
+std::string Describe();
+
 } // namespace GrrPort::Settings

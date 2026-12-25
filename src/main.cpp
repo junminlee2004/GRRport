@@ -8,13 +8,10 @@
 #include <iostream>
 #include <memory>
 #include <optional>
-#include <span>
 #include <vector>
 #include <CLI/CLI.hpp>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_messagebox.h>
-#include <fmt/format.h>
-#include <fmt/ranges.h>
 
 #include "GRRport.h"
 #include "common/arch.h"
@@ -25,6 +22,7 @@
 #include "core/emulator_state.h"
 #include "core/file_sys/fs.h"
 #include "core/game_check/game_check.h"
+#include "core/game_check/start_report.h"
 #include "core/user_settings.h"
 #include "video_core/grrport/settings.h"
 
@@ -42,6 +40,7 @@ int main(int argc, char* argv[]) {
     GrrPort::Launcher::AttachTerminal();
     SetConsoleOutputCP(CP_UTF8);
 #endif
+    GrrPort::GameCheck::RememberStart(argc, argv);
 
     // -nolauncher starts the game at once. CLI11 takes no long names after a single dash.
     [[maybe_unused]] bool noLauncher = false;
@@ -147,7 +146,8 @@ int main(int argc, char* argv[]) {
     // Initialize main log with default config
     Common::Log::Setup(Common::FS::LOG_FILE);
 
-    LOG_INFO(Debug, "Run: {}", fmt::join(std::span(argv, argc), " "));
+    // For a start that ends before the game's log.
+    GrrPort::GameCheck::LogLaunch();
 
     // GRRport: Steam hides the real gamepads from the programs it starts, which leaves its own
     // virtual pad, one without motion sensors. SDL lists every gamepad again.

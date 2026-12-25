@@ -446,6 +446,9 @@ public:
     std::filesystem::path GetFontsDir();
     void SetAddonInstallDir(const std::filesystem::path& dir);
 
+    /// The values in use of a config.json section, with the keys the file holds them under.
+    nlohmann::json GetGroupValues(std::string_view section) const;
+
 private:
     GeneralSettings m_general{};
     NetworkSettings m_network{};

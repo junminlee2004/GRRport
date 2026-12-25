@@ -76,6 +76,16 @@ void EmulatorSettingsImpl::SetAddonInstallDir(const std::filesystem::path& dir) 
     m_general.addon_install_dir.value = dir;
 }
 
+json EmulatorSettingsImpl::GetGroupValues(std::string_view section) const {
+    return VisitGroup(*this, section, [](const auto& group) {
+        json values = group;
+        for (const auto& item : group.GetOverrideableFields()) {
+            values[item.key] = item.get_for_save(&group);
+        }
+        return values;
+    });
+}
+
 // ── Game-specific override management ────────────────────────────────
 void EmulatorSettingsImpl::ClearGameSpecificOverrides() {
     ClearGroupOverrides(m_general);
