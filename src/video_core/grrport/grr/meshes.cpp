@@ -398,6 +398,8 @@ Pool g_vertices{"vertex",
 Pool g_indices{"index", vk::BufferUsageFlagBits::eIndexBuffer, 1, 4};
 // The device's largest buffer, and largest single allocation.
 u64 g_max_buffer_bytes = 0;
+// The last frame a pool could not grow in.
+u64 g_failed_growth = ~u64{0};
 std::vector<Buffer> g_staging;
 std::vector<Allocation> g_allocations;
 std::vector<OldBuffer> g_old_buffers;
@@ -691,6 +693,10 @@ void Free(Pool& pool, Place& place) {
 // Adds a quarter to pool, or room for units more when they are more: copies the old buffer into the
 // new one in cmd. False when the device has no buffer or memory that large.
 bool Grow(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame) {
+    // Hundreds of meshes may wait: a failed allocation for each would stall the frame.
+    if (frame == g_failed_growth) {
+        return false;
+    }
     const auto& dl = g_device->dispatch;
     const u64 added = Common::AlignUp(std::max(pool.units / 4, units), PoolUnits);
     const u64 bytes = (pool.units + added) * pool.unit_bytes;
@@ -711,6 +717,7 @@ bool Grow(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame) {
                     "GRRport: the mesh {} pool cannot grow to {} MB (the device's largest buffer "
                     "is {} MB)",
                     pool.name, bytes >> 20, g_max_buffer_bytes >> 20);
+        g_failed_growth = frame;
         return false;
     }
     // The uploads into the old buffer, of earlier frames and this one, before its copy; the copy
