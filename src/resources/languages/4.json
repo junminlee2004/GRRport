@@ -95,6 +95,8 @@
     "Horizontal Sensitivity": "Horizontale Empfindlichkeit",
     "Vertical Sensitivity": "Vertikale Empfindlichkeit",
     "Gravity Shift Camera": "Kamera bei veränderter Schwerkraft",
+    "Special Attack Camera Sensitivity": "Kameraempfindlichkeit (Spezialangriff)",
+    "Gravity Slide Camera Sensitivity": "Kameraempfindlichkeit (Gravitationsgleiten)",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Bei shadNet registrieren: <a href=\"{0}\">{0}</a>",
     "Online ID": "Online-ID",
     "Password": "Passwort",

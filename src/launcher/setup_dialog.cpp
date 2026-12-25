@@ -197,6 +197,12 @@ enum Control : int {
     IdShiftVerticalLabel,
     IdShiftVertical,
     IdShiftVerticalValue,
+    IdAttackCameraLabel,
+    IdAttackCamera,
+    IdAttackCameraValue,
+    IdSlideCameraLabel,
+    IdSlideCamera,
+    IdSlideCameraValue,
     IdKeyBindings,
     IdPresetLabel,
     IdPreset,
@@ -463,6 +469,8 @@ struct Speed {
     int top;
     int (EmulatorSettingsImpl::*get)() const;
     void (EmulatorSettingsImpl::*set)(const int&, bool);
+    int low = MinMouseSpeed;
+    int high = MaxMouseSpeed;
 };
 
 struct Camera {
@@ -492,6 +500,26 @@ constexpr std::array Cameras{
                   L"Vertical Sensitivity", 268, &EmulatorSettingsImpl::GetMouseShiftVertical,
                   &EmulatorSettingsImpl::SetMouseShiftVertical}}},
 };
+
+// Below the groups, one on each side: of the stick and the mouse.
+constexpr std::array SpecialCameras{
+    Speed{IdAttackCameraLabel, IdAttackCamera, IdAttackCameraValue,
+          L"Special Attack Camera Sensitivity", 334,
+          &EmulatorSettingsImpl::GetSpecialAttackCameraSensitivity,
+          &EmulatorSettingsImpl::SetSpecialAttackCameraSensitivity, 0, MaxCameraSpeed},
+    Speed{IdSlideCameraLabel, IdSlideCamera, IdSlideCameraValue,
+          L"Gravity Slide Camera Sensitivity", 334,
+          &EmulatorSettingsImpl::GetSlideCameraSensitivity,
+          &EmulatorSettingsImpl::SetSlideCameraSensitivity, 0, MaxCameraSpeed},
+};
+
+template <typename Function>
+void EachSpeed(const Function& function) {
+    for (const Camera& camera : Cameras) {
+        std::ranges::for_each(camera.speeds, function);
+    }
+    std::ranges::for_each(SpecialCameras, function);
+}
 
 struct Pad {
     std::wstring name;
@@ -1291,13 +1319,11 @@ void ShowSliderValue(const Dialog& dialog, HWND bar) {
     if (GetDlgCtrlID(bar) == IdGyroDeadzone) {
         SetWindowTextW(Item(dialog, IdGyroDeadzoneValue), DegreesPerSecond(value).c_str());
     }
-    for (const Camera& camera : Cameras) {
-        for (const Speed& speed : camera.speeds) {
-            if (speed.bar == GetDlgCtrlID(bar)) {
-                SetWindowTextW(Item(dialog, speed.value), (std::to_wstring(value) + L"%").c_str());
-            }
+    EachSpeed([&](const Speed& speed) {
+        if (speed.bar == GetDlgCtrlID(bar)) {
+            SetWindowTextW(Item(dialog, speed.value), (std::to_wstring(value) + L"%").c_str());
         }
-    }
+    });
     for (const Stick& stick : Sticks) {
         for (const Slider& slider : stick.sliders) {
             if (slider.bar == GetDlgCtrlID(bar)) {
@@ -1378,13 +1404,10 @@ void ShowController(Dialog& dialog) {
         Check(dialog, toggle.id, (EmulatorSettings.*toggle.get)());
     }
     ShowMouseDpi(dialog, std::clamp(EmulatorSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi));
-    for (const Camera& camera : Cameras) {
-        for (const Speed& speed : camera.speeds) {
-            ShowMouseSpeed(
-                dialog, speed,
-                std::clamp((EmulatorSettings.*speed.get)(), MinMouseSpeed, MaxMouseSpeed));
-        }
-    }
+    EachSpeed([&](const Speed& speed) {
+        ShowMouseSpeed(dialog, speed,
+                       std::clamp((EmulatorSettings.*speed.get)(), speed.low, speed.high));
+    });
     ShowGyroDeadzone(dialog, std::clamp(EmulatorSettings.GetGyroDeadzone(), 0, MaxGyroDeadzone));
     dialog.input_config = Input::GetInputConfigFile(
         EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
@@ -1411,12 +1434,10 @@ void SaveController(HWND window, const Dialog& dialog) {
         static_cast<int>(SendMessageW(Item(dialog, IdGyroDeadzone), TBM_GETPOS, 0, 0)), false);
     EmulatorSettings.SetMouseDpi(
         static_cast<int>(SendMessageW(Item(dialog, IdMouseDpi), TBM_GETPOS, 0, 0)), false);
-    for (const Camera& camera : Cameras) {
-        for (const Speed& speed : camera.speeds) {
-            (EmulatorSettings.*speed.set)(
-                static_cast<int>(SendMessageW(Item(dialog, speed.bar), TBM_GETPOS, 0, 0)), false);
-        }
-    }
+    EachSpeed([&](const Speed& speed) {
+        (EmulatorSettings.*speed.set)(
+            static_cast<int>(SendMessageW(Item(dialog, speed.bar), TBM_GETPOS, 0, 0)), false);
+    });
     EmulatorSettings.SetDefaultControllerId(dialog.default_pad);
     EmulatorSettings.Save();
     const int pad = Selected(Item(dialog, IdActivePad));
@@ -2117,26 +2138,31 @@ void Build(HWND window, Dialog& dialog) {
     SendMessageW(dpi_bar, TBM_SETRANGE, FALSE, MAKELPARAM(MinMouseDpi, MaxMouseDpi));
     SendMessageW(dpi_bar, TBM_SETPAGESIZE, 0, 25);
     mouse_order.push_back(dpi_bar);
+    const auto add_speed = [&](const Speed& speed, int left, int right) {
+        mouse_order.push_back(
+            add_mouse(WC_STATICW, speed.text, SS_LEFT, speed.label,
+                      {left, speed.top, right - SliderValueWidth, speed.top + InfoHeight}));
+        mouse_order.push_back(
+            add_mouse(WC_STATICW, L"", SS_RIGHT, speed.value,
+                      {right - SliderValueWidth, speed.top, right, speed.top + InfoHeight}));
+        const int bar_top = speed.top + SliderTop;
+        const HWND bar = add_mouse(
+            TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, speed.bar,
+            {left - SliderOverhang, bar_top, right + SliderOverhang, bar_top + SliderHeight});
+        SendMessageW(bar, TBM_SETRANGE, FALSE, MAKELPARAM(speed.low, speed.high));
+        SendMessageW(bar, TBM_SETPAGESIZE, 0, 10);
+        mouse_order.push_back(bar);
+    };
     for (const Camera& camera : Cameras) {
         mouse_order.push_back(
             add_mouse(WC_BUTTONW, camera.text, BS_GROUPBOX, camera.group, camera.area));
-        const int left = camera.area.left + GroupInset;
-        const int right = camera.area.right - GroupInset;
         for (const Speed& speed : camera.speeds) {
-            mouse_order.push_back(
-                add_mouse(WC_STATICW, speed.text, SS_LEFT, speed.label,
-                          {left, speed.top, right - SliderValueWidth, speed.top + InfoHeight}));
-            mouse_order.push_back(
-                add_mouse(WC_STATICW, L"", SS_RIGHT, speed.value,
-                          {right - SliderValueWidth, speed.top, right, speed.top + InfoHeight}));
-            const int bar_top = speed.top + SliderTop;
-            const HWND bar = add_mouse(
-                TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, speed.bar,
-                {left - SliderOverhang, bar_top, right + SliderOverhang, bar_top + SliderHeight});
-            SendMessageW(bar, TBM_SETRANGE, FALSE, MAKELPARAM(MinMouseSpeed, MaxMouseSpeed));
-            SendMessageW(bar, TBM_SETPAGESIZE, 0, 10);
-            mouse_order.push_back(bar);
+            add_speed(speed, camera.area.left + GroupInset, camera.area.right - GroupInset);
         }
+    }
+    for (size_t i = 0; i < SpecialCameras.size(); ++i) {
+        add_speed(SpecialCameras[i], Cameras[i].area.left + GroupInset,
+                  Cameras[i].area.right - GroupInset);
     }
     mouse_order.push_back(add_mouse(WC_BUTTONW, L"Key Bindings...", BS_PUSHBUTTON | WS_TABSTOP,
                                     IdKeyBindings, KeyBindingsButton));
@@ -2421,11 +2447,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             }
             ShowGyroDeadzone(dialog, InputSettings{}.gyro_deadzone.value);
             ShowMouseDpi(dialog, InputSettings{}.mouse_dpi.value);
-            for (const Camera& camera : Cameras) {
-                for (const Speed& speed : camera.speeds) {
-                    ShowMouseSpeed(dialog, speed, 100);
-                }
-            }
+            EachSpeed([&](const Speed& speed) { ShowMouseSpeed(dialog, speed, 100); });
             ShowDeadzones(dialog, DefaultDeadzones());
             ShowPaddles(dialog, {});
             Check(dialog, IdTouchSwipe, false);

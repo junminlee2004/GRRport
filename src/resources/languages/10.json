@@ -95,6 +95,8 @@
     "Horizontal Sensitivity": "水平靈敏度",
     "Vertical Sensitivity": "垂直靈敏度",
     "Gravity Shift Camera": "重力操控時的攝影機",
+    "Special Attack Camera Sensitivity": "必殺技攝影機靈敏度",
+    "Gravity Slide Camera Sensitivity": "重力滑行攝影機靈敏度",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "註冊 shadNet：<a href=\"{0}\">{0}</a>",
     "Online ID": "線上 ID",
     "Password": "密碼",

@@ -304,6 +304,8 @@ inline constexpr int MaxMouseDpi = 400;
 // The camera speeds the settings offer, in percent.
 inline constexpr int MinMouseSpeed = 10;
 inline constexpr int MaxMouseSpeed = 300;
+// The highest speed of the special attack and slide cameras, twice the game's own.
+inline constexpr int MaxCameraSpeed = 200;
 
 struct InputSettings {
     Setting<int> cursor_state{HideCursorState::Idle}; // specific
@@ -327,6 +329,10 @@ struct InputSettings {
     Setting<int> mouse_foot_vertical{100};    // specific
     Setting<int> mouse_shift_horizontal{100}; // specific
     Setting<int> mouse_shift_vertical{100};   // specific
+    // How fast the camera of the special attack turns and how far that of a gravity slide tilts by
+    // the stick, in percent of the game's own. The game's camera speed leaves both alone.
+    Setting<int> special_attack_camera_sensitivity{100}; // specific
+    Setting<int> slide_camera_sensitivity{100};          // specific
     Setting<bool> use_unified_input_config{true};
     Setting<std::string> default_controller_id{""};
     Setting<bool> background_controller_input{false}; // specific
@@ -354,6 +360,10 @@ struct InputSettings {
                                          &InputSettings::mouse_shift_horizontal),
             make_override<InputSettings>("mouse_shift_vertical",
                                          &InputSettings::mouse_shift_vertical),
+            make_override<InputSettings>("special_attack_camera_sensitivity",
+                                         &InputSettings::special_attack_camera_sensitivity),
+            make_override<InputSettings>("slide_camera_sensitivity",
+                                         &InputSettings::slide_camera_sensitivity),
             make_override<InputSettings>("background_controller_input",
                                          &InputSettings::background_controller_input),
             make_override<InputSettings>("is_circle_enter", &InputSettings::is_circle_enter),
@@ -366,6 +376,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(InputSettings, cursor_state, cursor_hide_time
                                    gyro_invert_roll, gyro_deadzone, mouse_dpi,
                                    mouse_foot_horizontal, mouse_foot_vertical,
                                    mouse_shift_horizontal, mouse_shift_vertical,
+                                   special_attack_camera_sensitivity, slide_camera_sensitivity,
                                    use_unified_input_config, default_controller_id,
                                    background_controller_input,
 
@@ -670,6 +681,8 @@ public:
     SETTING_FORWARD(m_input, MouseFootVertical, mouse_foot_vertical)
     SETTING_FORWARD(m_input, MouseShiftHorizontal, mouse_shift_horizontal)
     SETTING_FORWARD(m_input, MouseShiftVertical, mouse_shift_vertical)
+    SETTING_FORWARD(m_input, SpecialAttackCameraSensitivity, special_attack_camera_sensitivity)
+    SETTING_FORWARD(m_input, SlideCameraSensitivity, slide_camera_sensitivity)
     SETTING_FORWARD_BOOL(m_input, BackgroundControllerInput, background_controller_input)
     SETTING_FORWARD(m_input, DefaultControllerId, default_controller_id)
     SETTING_FORWARD_BOOL(m_input, UsingSpecialPad, use_special_pad)

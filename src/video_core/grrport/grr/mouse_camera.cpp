@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <numbers>
 #include <optional>
@@ -52,6 +53,10 @@ constexpr u64 ShiftOrientation = 0xb0;
 constexpr u64 ShiftOwnTurns = 0x17c;
 constexpr Hooks::Entry AttackCamera{0x4a14c0, 6, Hooks::FramePrologue};
 constexpr u64 AttackOrientation = 0x50;
+// vmulss xmm2, xmm2, [AttackTurnScale]: the stick's turn of this frame from the square of its tilt.
+// Steps keeps that constant right for the frame rate, so it is read where it is.
+constexpr Hooks::Entry AttackTurn{0x4a1676, 8, {0xc5, 0xea, 0x59, 0x15, 0x4e, 0xad, 0xf8, 0x00}};
+constexpr u64 AttackTurnScale = 0x142c3cc;
 
 // FUN_0048dff0(camera r14, ...) turns the first-person view by two speeds as the camera on foot,
 // slower while the view is narrow. Here it stores half the frame's turn to the side, in radians;
@@ -65,6 +70,8 @@ constexpr u64 ViewSpeedUp = 0x140;
 // FUN_0049f4e0, the camera of a slide, tilts by how far the stick is held and comes back with it.
 // It has no turn for the mouse to add to, so the mouse moves the stick.
 constexpr Hooks::Entry SlideCamera{0x49f4e0, 6, Hooks::FramePrologue};
+// vmovss xmm1, [rax + 0x3c8]: the stick up or down, of which it makes the tilt, 24 degrees at most.
+constexpr Hooks::Entry SlideTilt{0x4a0095, 8, {0xc5, 0xfa, 0x10, 0x88, 0xc8, 0x03}};
 
 // The stick in the cameras' manager, to the side and up.
 constexpr u64 StickSide = 0x22d53b0 + 0x3c0;
@@ -118,8 +125,10 @@ struct Vector {
     float z;
 };
 
-// The launcher's speeds. The first-person view and the special attack turn as the camera on foot.
+// The launcher's speeds. The first-person view turns as the camera on foot, and so does the special
+// attack's by its own sensitivity.
 Degrees g_foot{1.0f, 1.0f};
+Degrees g_attack{1.0f, 1.0f};
 Degrees g_shift{1.0f, 1.0f};
 
 template <typename T>
@@ -288,7 +297,7 @@ void PS4_SYSV_ABI OnShiftCamera(u32, const Hooks::Registers* registers, u64) {
 }
 
 void PS4_SYSV_ABI OnAttackCamera(u32, const Hooks::Registers* registers, u64) {
-    TurnOrientation(registers->rdi + AttackOrientation, g_foot);
+    TurnOrientation(registers->rdi + AttackOrientation, g_attack);
 }
 
 void PS4_SYSV_ABI OnSlideCamera(u32, const Hooks::Registers*, u64) {
@@ -333,7 +342,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_shift = {speed(EmulatorSettings.GetMouseShiftVertical()),
                speed(EmulatorSettings.GetMouseShiftHorizontal())};
     constexpr size_t StubBytes = 256;
-    constexpr size_t Stubs = 6;
+    constexpr size_t Stubs = 8;
     if (capacity - c.getSize() < Stubs * StubBytes) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the mouse's camera");
         return;
@@ -346,6 +355,35 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
                   entry.address);
         return false;
     };
+    // Replaces an instruction by the stub at c's end, which leaves its value in a register, times
+    // scale.
+    const auto scale = [&](const Hooks::Entry& entry, const u8* stub, const Xbyak::Xmm& value,
+                           float factor) {
+        Xbyak::Label constant;
+        c.vmulss(value, value, dword[rip + constant]);
+        c.jmp(reinterpret_cast<const void*>(module_base + entry.address + entry.size -
+                                            Hooks::CodeBase),
+              Xbyak::CodeGenerator::T_NEAR);
+        c.L(constant);
+        c.dd(std::bit_cast<u32>(factor));
+        observed(entry, Hooks::Replace(module_base, entry, c, capacity, stub));
+    };
+    const auto sensitivity = [](int percent) {
+        return std::clamp(percent, 0, MaxCameraSpeed) / 100.0f;
+    };
+    const float attack = sensitivity(EmulatorSettings.GetSpecialAttackCameraSensitivity());
+    g_attack = {g_foot.up * attack, g_foot.side * attack};
+    if (attack != 1.0f) {
+        const u8* stub = c.getCurr();
+        c.vmulss(xmm2, xmm2, dword[rip + &At<float>(AttackTurnScale)]);
+        scale(AttackTurn, stub, xmm2, attack);
+    }
+    if (const float slide = sensitivity(EmulatorSettings.GetSlideCameraSensitivity());
+        slide != 1.0f) {
+        const u8* stub = c.getCurr();
+        c.vmovss(xmm1, dword[rax + 0x3c8]);
+        scale(SlideTilt, stub, xmm1, slide);
+    }
     const auto at_entry = [&](const Hooks::Entry& entry, Hooks::EntryObserver observer) {
         return observed(entry, Hooks::ObserveEntry(module_base, entry, c, capacity, observer, 0));
     };
