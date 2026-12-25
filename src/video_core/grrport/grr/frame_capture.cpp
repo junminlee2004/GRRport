@@ -19,6 +19,7 @@
 #include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/exposure.h"
 #include "video_core/grrport/grr/frame_capture.h"
+#include "video_core/grrport/grr/game_work.h"
 #include "video_core/grrport/grr/meshes.h"
 #include "video_core/grrport/grr/particles.h"
 #include "video_core/grrport/grr/renderer.h"
@@ -2967,6 +2968,9 @@ void PS4_SYSV_ABI OnRenderFrameEnd(u32, const Hooks::Arguments*, u64) {
 
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_module_base = module_base;
+    if (Renderer::Wanted() && !EmulatedGpu::Wanted()) {
+        GameWork::Install(module_base, c, capacity);
+    }
     const Hooks::Result result =
         Hooks::ObserveEntry(module_base, DrawFrame, c, capacity, &OnDrawFrame, 0);
     if (result != Hooks::Result::Hooked && result != Hooks::Result::Chained) {
