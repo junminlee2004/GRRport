@@ -103,7 +103,9 @@ constexpr u64 ConfirmButton = 0x19e83b8;
 constexpr u64 Menu = 0x22da858;
 constexpr u64 TakesPad = 0x605a10;
 constexpr s32 SettingsTab = 3;
+constexpr u64 MenuState = 0x50;
 constexpr u64 MenuTab = 0x90;
+constexpr u64 MenuNextTab = 0x94;
 // While this flag of the menu's is set its script asks whether to leave for the title, and the tab
 // ignores the pad. The tab sets it on triangle, but not where FUN_0040af50 returns 4.
 constexpr char ReturnToTitle[] = "CodeTriggeredReturnToTitle";
@@ -973,7 +975,12 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
     if (std::abs(g_scroll_to - g_scroll) < 0.5f) {
         g_scroll = g_scroll_to;
     }
-    DrawPage(g_scroll, active);
+    // The page's frame runs under the menu's other tabs and the tutorials too.
+    const u64 menu = Load<u64>(Data(Menu));
+    if (Load<s32>(menu + MenuState) == StateActive && Load<s32>(menu + MenuTab) == SettingsTab &&
+        Load<s32>(menu + MenuNextTab) == -1) {
+        DrawPage(g_scroll, active);
+    }
 }
 
 struct Prompt {
