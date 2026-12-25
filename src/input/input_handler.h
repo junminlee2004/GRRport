@@ -51,6 +51,8 @@
 #define SDL_EVENT_MOUSE_WHEEL_OFF SDL_EVENT_USER + 10
 #define SDL_EVENT_SCREENSHOT SDL_EVENT_USER + 13
 #define SDL_EVENT_MOUSE_TO_TOUCHPAD_SWIPE SDL_EVENT_USER + 16
+// Steam's overlay took the input or gave it back (SteamOverlay).
+#define SDL_EVENT_STEAM_OVERLAY SDL_EVENT_USER + 19
 
 #define LEFTJOYSTICK_HALFMODE 0x00010000
 #define RIGHTJOYSTICK_HALFMODE 0x00020000
@@ -646,5 +648,9 @@ public:
 bool UpdatePressedKeys(InputEvent event);
 
 void ActivateOutputsFromInputs();
+
+// Lets go of every pad input as if each were released: the buttons and sticks, the touchpads'
+// fingers and the gyro's turn.
+void ReleasePadInputs();
 
 } // namespace Input
