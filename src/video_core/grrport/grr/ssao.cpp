@@ -174,7 +174,7 @@ vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass p
     const vk::PipelineDynamicStateCreateInfo dynamic_state{
         .dynamicStateCount = static_cast<u32>(dynamic.size()), .pDynamicStates = dynamic.data()};
     const auto [result, pipeline] =
-        d.device.createGraphicsPipeline({},
+        d.device.createGraphicsPipeline(d.pipeline_cache,
                                         {
                                             .stageCount = static_cast<u32>(stages.size()),
                                             .pStages = stages.data(),

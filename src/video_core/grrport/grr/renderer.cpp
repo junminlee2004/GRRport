@@ -1075,7 +1075,8 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                       : target == Pass::Gain      ? gain_pass
                                                   : post_pass,
     };
-    const auto [result, pipeline] = d.device.createGraphicsPipeline({}, info, nullptr, dl);
+    const auto [result, pipeline] =
+        d.device.createGraphicsPipeline(d.pipeline_cache, info, nullptr, dl);
     d.device.destroyShaderModule(vertex, nullptr, dl);
     d.device.destroyShaderModule(fragment, nullptr, dl);
     if (geometry) {
@@ -2664,7 +2665,7 @@ bool Thread::CreateDelay() {
     const vk::ShaderModule module = CreateModule(d, GRR_DELAY_COMP);
     const BuildNote note{module};
     delay = d.device
-                .createComputePipeline({},
+                .createComputePipeline(d.pipeline_cache,
                                        {
                                            .stage =
                                                {
@@ -3960,6 +3961,7 @@ void Thread::Run() {
                      "names what is missing.");
         return;
     }
+    Grr::SavePipelineCache(d);
     LogOverlays();
     KeepOverlayOff();
     u64 seen = 0;

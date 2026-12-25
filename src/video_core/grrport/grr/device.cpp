@@ -5,6 +5,8 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -14,6 +16,7 @@
 #include <fmt/format.h>
 
 #include "common/logging/log.h"
+#include "common/path_util.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/settings.h"
@@ -254,6 +257,69 @@ bool PickGpu(Device& d) {
 
 } // namespace
 
+namespace {
+
+std::filesystem::path PipelineCachePath() {
+    return Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "pipelines.bin";
+}
+
+// The bytes the cache was made from. The driver's data grows with each pipeline it adds.
+std::size_t g_cache_bytes = 0;
+
+void LoadPipelineCache(Device& d) {
+    std::vector<char> data;
+    if (std::ifstream in{PipelineCachePath(), std::ios::binary | std::ios::ate}; in.good()) {
+        data.resize(static_cast<std::size_t>(in.tellg()));
+        in.seekg(0);
+        if (!in.read(data.data(), static_cast<std::streamsize>(data.size()))) {
+            data.clear();
+        }
+    }
+    // The driver ignores what another driver or GPU wrote.
+    const auto [result, cache] = d.device.createPipelineCache(
+        {.initialDataSize = data.size(), .pInitialData = data.data()}, nullptr, d.dispatch);
+    if (result == vk::Result::eSuccess) {
+        d.pipeline_cache = cache;
+        g_cache_bytes = data.size();
+    }
+    LOG_INFO(Render_Vulkan, "GRRport: pipeline cache of {} bytes", g_cache_bytes);
+}
+
+} // namespace
+
+void SavePipelineCache(const Device& d) {
+    if (!d.pipeline_cache) {
+        return;
+    }
+    const auto [result, data] = d.device.getPipelineCacheData(d.pipeline_cache, d.dispatch);
+    if (result != vk::Result::eSuccess || data.empty() || data.size() == g_cache_bytes) {
+        return;
+    }
+    // Written beside the last file and renamed over it, so that a quit mid-write keeps that one.
+    const std::filesystem::path path = PipelineCachePath();
+    std::filesystem::path written = path;
+    written += ".new";
+    std::error_code error;
+    {
+        std::ofstream out{written, std::ios::binary | std::ios::trunc};
+        out.write(reinterpret_cast<const char*>(data.data()),
+                  static_cast<std::streamsize>(data.size()));
+        out.flush();
+        if (!out.good()) {
+            error = std::make_error_code(std::errc::io_error);
+        }
+    }
+    if (!error) {
+        std::filesystem::rename(written, path, error);
+    }
+    if (error) {
+        LOG_ERROR(Render_Vulkan, "GRRport: could not write the pipeline cache: {}",
+                  error.message());
+    } else {
+        LOG_INFO(Render_Vulkan, "GRRport: pipeline cache of {} bytes written", data.size());
+    }
+}
+
 bool CreateDevice(SDL_Window* window, Device& d) {
     if (!CreateInstance(d)) {
         return false;
@@ -337,6 +403,7 @@ bool CreateDevice(SDL_Window* window, Device& d) {
              properties.deviceName.data(), VK_API_VERSION_MAJOR(properties.apiVersion),
              VK_API_VERSION_MINOR(properties.apiVersion), d.queue_family, driver.driverName.data(),
              driver.driverInfo.data());
+    LoadPipelineCache(d);
     return true;
 }
 

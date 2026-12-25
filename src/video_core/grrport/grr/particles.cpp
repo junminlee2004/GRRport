@@ -396,7 +396,7 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
         .dynamicStateCount = static_cast<u32>(dynamic.size()), .pDynamicStates = dynamic.data()};
     const BuildNote note{vertex, fragment};
     const auto [result, pipeline] =
-        g_device->device.createGraphicsPipeline({},
+        g_device->device.createGraphicsPipeline(g_device->pipeline_cache,
                                                 {
                                                     .stageCount = static_cast<u32>(stages.size()),
                                                     .pStages = stages.data(),
