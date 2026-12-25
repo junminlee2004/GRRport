@@ -434,8 +434,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
         Paint(window, *state);
         return 0;
     case WM_TIMER:
-        // The offer waits for a dialog over the launcher to close.
-        if (wparam == UpdateTimer && IsWindowEnabled(window) &&
+        // The offer waits for a dialog over the launcher to close. A timer message still queued
+        // once the answer is taken finds none.
+        if (wparam == UpdateTimer && IsWindowEnabled(window) && state->found.valid() &&
             state->found.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
             KillTimer(window, UpdateTimer);
             const std::optional<Updater::Release> release = state->found.get();

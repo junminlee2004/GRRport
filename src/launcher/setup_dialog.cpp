@@ -1373,9 +1373,13 @@ bool SaveHotkeys(const Dialog& dialog) {
     for (size_t i = 0; i < dialog.hotkeys.size(); ++i) {
         const std::string name(Input::KeyboardHotkeys[i].name);
         const std::string& inputs = dialog.hotkeys[i];
+        // An unchanged hotkey keeps its lines: a config may give it several.
+        if (inputs == dialog.hotkeys_saved[i]) {
+            continue;
+        }
         lines.push_back({name + "=", name + " = " + (inputs.empty() ? "unmapped" : inputs)});
     }
-    return dialog.hotkeys == dialog.hotkeys_saved || SaveConfigLines(dialog.global_config, lines);
+    return lines.empty() || SaveConfigLines(dialog.global_config, lines);
 }
 
 // Lists Automatic, with the monitor's current size, then the monitor's sizes.
