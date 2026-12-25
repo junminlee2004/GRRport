@@ -719,8 +719,9 @@ void PS4_SYSV_ABI AfterMenu(u32, const Hooks::Arguments* arguments, u64) {
 
 using Corners = std::array<std::array<float, 2>, 7>;
 
-// The arrow, from its tip down its left side and around, in the screen's rows: its ink and the
-// white in it, drawn as unevenly as the menu's panels.
+// The arrow, from its tip down its left side and around, before Scale makes it rows of the screen:
+// its ink and the white in it, drawn as unevenly as the menu's panels.
+constexpr float Scale = 0.7f;
 constexpr Corners Ink{{{0.0f, 0.0f},
                        {1.0f, 45.0f},
                        {11.5f, 37.0f},
@@ -751,8 +752,8 @@ void Add(std::vector<Screen::Point>& points, const Corners& corners, std::array<
         const auto after = side(corner, corners[(i + 1) % count]);
         const float reach =
             std::max(1.0f + before[0] * after[0] + before[1] * after[1], 0.3f) / out;
-        points.push_back({{at[0] + corner[0] + (before[0] + after[0]) / reach,
-                           at[1] + corner[1] + (before[1] + after[1]) / reach},
+        points.push_back({{at[0] + corner[0] * Scale + (before[0] + after[0]) / reach,
+                           at[1] + corner[1] * Scale + (before[1] + after[1]) / reach},
                           {grey, grey, grey, 1.0f}});
     };
     const auto inner = [&](size_t i) { point(i, 1e-6f); };
