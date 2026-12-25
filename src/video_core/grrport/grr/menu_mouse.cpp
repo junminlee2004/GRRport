@@ -272,6 +272,8 @@ constexpr float ArrowWidth = 48.0f;
 // The tab a click goes to, which the menu reaches one after the other.
 std::optional<s32> g_tab;
 s64 g_tab_until = 0;
+// How long the menu may take to go there, as it refuses some tabs in some places.
+constexpr s64 TabPatience = 3000;
 
 // The buttons that lead to the tab under the mouse, or to the one it was on when it was pressed.
 u32 TabButtons(u64 menu) {
@@ -295,9 +297,7 @@ u32 TabButtons(u64 menu) {
                 g_tab = (i + FirstIcon) % IconTabs;
             }
         }
-        // The menu refuses some tabs in some places.
-        constexpr s64 Patience = 3000;
-        g_tab_until = Milliseconds() + Patience;
+        g_tab_until = Milliseconds() + TabPatience;
     }
     if (!g_tab || *g_tab == tab || Milliseconds() > g_tab_until) {
         g_tab.reset();
@@ -714,6 +714,9 @@ void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
     const u64 menu = registers->rdi;
     g_now = {};
     if (!MenuOpen() || Load<s32>(menu + MenuState) != StateActive || Asking()) {
+        if (g_tab && Asking()) {
+            g_tab_until = Milliseconds() + TabPatience;
+        }
         g_prompt = 0;
         return;
     }
