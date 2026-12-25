@@ -45,6 +45,7 @@
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/user_settings.h"
+#include "graphics/grr_fsr3/dlss_ngx.h"
 #include "graphics/grrport/start_error.h"
 
 #ifdef _WIN32
@@ -511,6 +512,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     // Create stdin/stdout/stderr
     Common::Singleton<FileSys::HandleTable>::Instance()->CreateStdHandles();
+
+    // The guest address space takes the space below 1 TiB that CUDA needs.
+    GrrFsr3::StartCudaForDlss();
 
     // Initialize components
     memory = Core::Memory::Instance();

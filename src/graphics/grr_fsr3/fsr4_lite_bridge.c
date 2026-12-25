@@ -1,0 +1,218 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <ffx_vk_fsr4_lite.h>
+#include <ffx_vk_fsr4_lite_assets.h>
+#include <ffx_vk_fsr4_lite_schedule.h>
+
+#include "graphics/grr_fsr3/fsr4_lite_bridge.h"
+
+_Static_assert(FFX_FSR4_VK_PASS_COUNT == GRR_FSR4_SHADER_COUNT, "The backend takes the 10 passes");
+_Static_assert(FFX_FSR4_PASS_COUNT == GRR_FSR4_SHADER_COUNT,
+               "The network is a pre-pass, the model passes and a post-pass");
+_Static_assert(GRR_FSR4_SHADER_COUNT + 1u == GRR_FSR4_FILE_COUNT,
+               "A model set is its shaders and the initializer");
+_Static_assert(FFX_FSR4_V07_INITIALIZER_BYTES == GRR_FSR4_INITIALIZER_BYTES,
+               "Initializer size of the provider");
+_Static_assert(FFX_FSR4_V07_ASSET_PATH_MAX == GRR_FSR4_NAME_MAX, "File name size of the provider");
+_Static_assert(FFX_FSR4_MODEL_PRESET_DRS == GRR_FSR4_PRESET_DRS, "Preset values of the provider");
+_Static_assert(FFX_API_RETURN_ERROR_PARAMETER == GRR_FSR4_API_ERROR_PARAMETER,
+               "Result codes of the provider");
+
+struct GrrFsr4Context {
+    FfxInterface iface; // The backend; iface.device points into scratch.
+    ffxContext provider;
+    void* scratch;
+    uint64_t memory_bytes;
+    // The backend keeps the entry point pointers of the shaders it was created with.
+    char entry_points[GRR_FSR4_SHADER_COUNT][GRR_FSR4_ENTRY_POINT_MAX];
+};
+
+static GrrFsr4Status MakeStatus(uint32_t stage, int32_t vk_result, uint32_t api_result) {
+    const GrrFsr4Status status = {stage, vk_result, api_result};
+    return status;
+}
+
+static FfxApiResource Resource(const GrrFsr4Image* image, uint32_t format, uint32_t state) {
+    FfxApiResource resource;
+    memset(&resource, 0, sizeof(resource));
+    resource.resource = (void*)image->view;
+    resource.description.type = FFX_RESOURCE_TYPE_TEXTURE2D;
+    resource.description.format = format;
+    resource.description.width = image->width;
+    resource.description.height = image->height;
+    resource.description.depth = 1;
+    resource.description.mipCount = 1;
+    resource.state = state;
+    return resource;
+}
+
+// The image stays in its layout. `access` is the last compute access before the dispatch; the
+// dispatch leaves the image readable by compute shaders.
+static VkResult SetImageState(GrrFsr4Context* context, const GrrFsr4Image* image,
+                              VkAccessFlags access) {
+    FfxFsr4VkExternalImageState state;
+    memset(&state, 0, sizeof(state));
+    state.structSize = sizeof(state);
+    state.image = image->image;
+    state.view = image->view;
+    state.layout = image->layout;
+    state.stageMask = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    state.accessMask = access;
+    state.restoreLayout = image->layout;
+    state.restoreStageMask = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    state.restoreAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    return ffxFsr4VkSetExternalImageState(&context->iface, &state);
+}
+
+bool GrrFsr4GetAssetNames(uint32_t preset, uint32_t output_width, uint32_t output_height,
+                          GrrFsr4AssetNames* names) {
+    FfxFsr4V07AssetSet set;
+    if (!ffxFsr4V07BuildAssetSet((FfxFsr4ModelPreset)preset, output_width, output_height, &set)) {
+        return false;
+    }
+    memset(names, 0, sizeof(*names));
+    memcpy(names->tier, set.tier, sizeof(set.tier));
+    for (uint32_t pass = 0; pass < FFX_FSR4_PASS_COUNT; ++pass) {
+        memcpy(names->files[pass], set.pass[pass], sizeof(set.pass[pass]));
+    }
+    memcpy(names->files[GRR_FSR4_SHADER_COUNT], set.initializer, sizeof(set.initializer));
+    return true;
+}
+
+uint64_t GrrFsr4ScratchBytes(uint32_t output_width, uint32_t output_height) {
+    return ffxFsr4GetDot4ScratchSize(output_width, output_height);
+}
+
+int32_t GrrFsr4ValidateShader(const GrrFsr4Shader* shader, uint32_t pass) {
+    const FfxFsr4VkShaderBlob blob = {shader->words, shader->size_bytes, shader->entry_point};
+    return ffxFsr4VkValidateShaderLayout(&blob, pass);
+}
+
+GrrFsr4Status GrrFsr4Create(const GrrFsr4CreateInfo* info, GrrFsr4Context** context) {
+    *context = NULL;
+    const size_t scratch_size = ffxFsr4VkGetScratchMemorySize();
+    GrrFsr4Context* ctx = (GrrFsr4Context*)calloc(1, sizeof(*ctx));
+    void* scratch = ctx ? calloc(1, scratch_size) : NULL;
+    if (!scratch) {
+        free(ctx);
+        return MakeStatus(GRR_FSR4_STAGE_HOST_MEMORY, 0, 0);
+    }
+    ctx->scratch = scratch;
+
+    FfxFsr4VkCreateInfo create;
+    memset(&create, 0, sizeof(create));
+    create.device = info->device;
+    create.physicalDevice = info->physical_device;
+    for (uint32_t pass = 0; pass < GRR_FSR4_SHADER_COUNT; ++pass) {
+        snprintf(ctx->entry_points[pass], GRR_FSR4_ENTRY_POINT_MAX, "%s",
+                 info->shaders[pass].entry_point);
+        create.shaders[pass].spirv = info->shaders[pass].words;
+        create.shaders[pass].sizeBytes = info->shaders[pass].size_bytes;
+        create.shaders[pass].entryPoint = ctx->entry_points[pass];
+        create.shaders[pass].subgroupSize = info->shaders[pass].subgroup_size;
+    }
+    create.modelInitializer = info->initializer;
+    create.modelInitializerSize = info->initializer_size;
+    create.scratchBuffer = scratch;
+    create.scratchBufferSize = scratch_size;
+    const VkResult backend = ffxFsr4VkCreateContext(&create, &ctx->iface);
+    if (backend != VK_SUCCESS) {
+        free(scratch);
+        free(ctx);
+        return MakeStatus(GRR_FSR4_STAGE_BACKEND, (int32_t)backend, 0);
+    }
+
+    ffxCreateContextDescUpscale desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    desc.maxRenderSize.width = info->max_render_width;
+    desc.maxRenderSize.height = info->max_render_height;
+    desc.maxUpscaleSize.width = info->max_output_width;
+    desc.maxUpscaleSize.height = info->max_output_height;
+    // The provider copies the interface during creation.
+    ffxFsr4V07SetBackendInterface(&ctx->iface);
+    const ffxReturnCode_t provider = ffxFsr4V07CreateContext(&ctx->provider, &desc.header, NULL);
+    ffxFsr4V07SetBackendInterface(NULL);
+    if (provider != FFX_API_RETURN_OK) {
+        ffxFsr4VkDestroyContext((FfxFsr4VkContext*)ctx->iface.device);
+        free(scratch);
+        free(ctx);
+        return MakeStatus(GRR_FSR4_STAGE_PROVIDER, 0, provider);
+    }
+
+    FfxApiEffectMemoryUsage usage;
+    memset(&usage, 0, sizeof(usage));
+    ctx->iface.fpGetEffectGpuMemoryUsage(&ctx->iface, 0, &usage);
+    ctx->memory_bytes = usage.totalUsageInBytes;
+    *context = ctx;
+    return MakeStatus(GRR_FSR4_STAGE_NONE, 0, 0);
+}
+
+uint64_t GrrFsr4MemoryBytes(const GrrFsr4Context* context) {
+    return context->memory_bytes;
+}
+
+GrrFsr4Status GrrFsr4Dispatch(GrrFsr4Context* context, const GrrFsr4DispatchInfo* info) {
+    VkResult result = ffxFsr4VkBeginFrame(&context->iface, info->frame_id);
+    if (result != VK_SUCCESS) {
+        return MakeStatus(GRR_FSR4_STAGE_BEGIN_FRAME, (int32_t)result, 0);
+    }
+    const struct {
+        const GrrFsr4Image* image;
+        VkAccessFlags access;
+    } images[] = {
+        {&info->color, VK_ACCESS_SHADER_WRITE_BIT},
+        {&info->depth, VK_ACCESS_SHADER_WRITE_BIT},
+        {&info->motion_vectors, VK_ACCESS_SHADER_WRITE_BIT},
+        {&info->output, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT},
+    };
+    for (size_t i = 0; i < sizeof(images) / sizeof(images[0]); ++i) {
+        result = SetImageState(context, images[i].image, images[i].access);
+        if (result != VK_SUCCESS) {
+            return MakeStatus(GRR_FSR4_STAGE_IMAGE_STATE, (int32_t)result, 0);
+        }
+    }
+
+    // Sharpening and every flag stay off; the provider reads none of the masks.
+    ffxDispatchDescUpscale desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+    desc.commandList = (void*)info->command_buffer;
+    desc.color = Resource(&info->color, FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT,
+                          FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.depth =
+        Resource(&info->depth, FFX_SURFACE_FORMAT_R32_FLOAT, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.motionVectors = Resource(&info->motion_vectors, FFX_SURFACE_FORMAT_R16G16_FLOAT,
+                                  FFX_API_RESOURCE_STATE_COMPUTE_READ);
+    desc.output = Resource(&info->output, FFX_SURFACE_FORMAT_R16G16B16A16_FLOAT,
+                           FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+    desc.jitterOffset.x = info->jitter_x;
+    desc.jitterOffset.y = info->jitter_y;
+    desc.motionVectorScale.x = info->motion_vector_scale_x;
+    desc.motionVectorScale.y = info->motion_vector_scale_y;
+    desc.renderSize.width = info->render_width;
+    desc.renderSize.height = info->render_height;
+    desc.upscaleSize.width = info->output_width;
+    desc.upscaleSize.height = info->output_height;
+    desc.preExposure = 1.0f;
+    desc.reset = info->reset != 0u;
+    const ffxReturnCode_t code = ffxFsr4V07Dispatch(&context->provider, &desc.header);
+    return code == FFX_API_RETURN_OK ? MakeStatus(GRR_FSR4_STAGE_NONE, 0, 0)
+                                     : MakeStatus(GRR_FSR4_STAGE_DISPATCH, 0, code);
+}
+
+int32_t GrrFsr4Retire(GrrFsr4Context* context, uint64_t completed_frame_id) {
+    return ffxFsr4VkRetireFrame(&context->iface, completed_frame_id);
+}
+
+void GrrFsr4Destroy(GrrFsr4Context* context) {
+    ffxFsr4V07DestroyContext(&context->provider, NULL);
+    ffxFsr4VkDestroyContext((FfxFsr4VkContext*)context->iface.device);
+    free(context->scratch);
+    free(context);
+}

@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "common/arch.h"
+#include "common/types.h"
+#include "graphics/grr_fsr3/fsr4_context.h"
+#include "graphics/renderer_vulkan/vk_common.h"
+
+namespace GrrFsr3 {
+
+/// Preset of DLSS, by the letter of NGX's render preset; Default lets the DLSS library choose.
+enum class DlssPreset : u8 { Default, E, J, K, L, M };
+
+/// DLSS quality modes, numbered as NVSDK_NGX_PerfQuality_Value.
+enum class DlssMode : u32 {
+    Performance = 0,
+    Balanced = 1,
+    Quality = 2,
+    UltraPerformance = 3,
+    Dlaa = 5,
+};
+
+/// Name of a quality mode.
+const char* DlssModeName(DlssMode mode);
+
+/// The render sizes a DLSS mode accepts for an output size.
+struct DlssRange {
+    vk::Extent2D optimal{};
+    vk::Extent2D min{};
+    vk::Extent2D max{};
+};
+
+/// One DLSS evaluation of the images of a context.
+struct DlssEvaluateInfo {
+    Fsr4Images images;
+    vk::Extent2D render_size{};
+    vk::Extent2D output_size{};
+    float jitter_x{}; ///< Render pixels, as the viewport jitter.
+    float jitter_y{};
+    float motion_vector_scale_x{}; ///< Gives the motion in render pixels.
+    float motion_vector_scale_y{};
+    bool reset{};
+};
+
+#if defined(ARCH_X86_64) && !defined(__APPLE__)
+
+/// Main thread, before the guest address space is reserved: with DLSS chosen, starts CUDA, which
+/// NGX needs, with the space below 512 GiB held, so that CUDA stays out of the game's memory.
+void StartCudaForDlss();
+
+/**
+ * While GRRport's instance extensions are chosen. With DLSS chosen in GRRport's graphics settings,
+ * appends the instance extensions NGX needs for DLSS when the DLSS library is in DlssDir() and the
+ * instance offers all of them.
+ */
+void ExtendInstance(std::vector<const char*>& extensions,
+                    const vk::detail::DispatchLoaderDynamic& dispatch);
+
+/// Right before GRRport's device is created: appends the device extensions NGX needs for DLSS when
+/// the physical device supports DLSS and all of them.
+void ExtendDeviceForDlss(vk::Instance instance, vk::PhysicalDevice physical_device,
+                         vk::DeviceCreateInfo& create_info,
+                         const vk::detail::DispatchLoaderDynamic& dispatch);
+
+/// Right after GRRport's device and dispatch are set up: starts NGX on the device.
+void OnDeviceCreated(vk::Instance instance, vk::PhysicalDevice physical_device, vk::Device device,
+                     const vk::detail::DispatchLoaderDynamic& dispatch);
+
+/// Whether gpu can run DLSS: an NVIDIA GPU that offers NGX's extensions and tensor cores, with the
+/// DLSS library in DlssDir(). It starts nothing, so the launcher asks before any device exists; the
+/// driver's own check comes with the device.
+bool DlssAvailable(vk::PhysicalDevice gpu, const vk::detail::DispatchLoaderDynamic& dispatch);
+
+/// The folder the DLSS library loads from: dlss in the user folder.
+std::filesystem::path DlssDir();
+
+/// Whether NGX runs DLSS on the device.
+bool DlssRunning();
+
+/// Why DLSS does not run.
+std::string DlssBootNotice();
+
+/// The render sizes the mode accepts, or empty with `notice` set.
+std::optional<DlssRange> DlssOptimalRange(DlssMode mode, DlssPreset preset,
+                                          vk::Extent2D output_size, std::string& notice);
+
+/// Render thread, while no other DLSS call runs: sets the mode and the preset that the next
+/// DlssCreate makes the NGX feature with.
+void DlssSetOptions(DlssMode mode, DlssPreset preset);
+
+/// Makes the NGX feature for the sizes, recording start-up commands in cmdbuf that must run before
+/// the first evaluation. Returns why it failed, or an empty string.
+std::string DlssCreate(vk::CommandBuffer cmdbuf, vk::Extent2D render_size,
+                       vk::Extent2D output_size);
+
+/// Evaluates DLSS into info.images.output, in VK_IMAGE_LAYOUT_GENERAL, from inputs in
+/// VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL. Returns why it failed, or an empty string.
+std::string DlssEvaluate(vk::CommandBuffer cmdbuf, const DlssEvaluateInfo& info);
+
+/// Releases the NGX feature, after the GPU finished every evaluation.
+void DlssFree();
+
+#else
+
+inline void StartCudaForDlss() {}
+inline void ExtendInstance(std::vector<const char*>&, const vk::detail::DispatchLoaderDynamic&) {}
+inline void ExtendDeviceForDlss(vk::Instance, vk::PhysicalDevice, vk::DeviceCreateInfo&,
+                                const vk::detail::DispatchLoaderDynamic&) {}
+inline void OnDeviceCreated(vk::Instance, vk::PhysicalDevice, vk::Device,
+                            const vk::detail::DispatchLoaderDynamic&) {}
+inline bool DlssAvailable(vk::PhysicalDevice, const vk::detail::DispatchLoaderDynamic&) {
+    return false;
+}
+inline bool DlssRunning() {
+    return false;
+}
+inline std::string DlssBootNotice() {
+    return "DLSS is not in this build";
+}
+inline std::optional<DlssRange> DlssOptimalRange(DlssMode, DlssPreset, vk::Extent2D, std::string&) {
+    return std::nullopt;
+}
+inline void DlssSetOptions(DlssMode, DlssPreset) {}
+inline std::string DlssCreate(vk::CommandBuffer, vk::Extent2D, vk::Extent2D) {
+    return "DLSS is not in this build";
+}
+inline std::string DlssEvaluate(vk::CommandBuffer, const DlssEvaluateInfo&) {
+    return "DLSS is not in this build";
+}
+inline void DlssFree() {}
+
+#endif
+
+} // namespace GrrFsr3

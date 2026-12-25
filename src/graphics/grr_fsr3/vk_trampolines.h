@@ -1,0 +1,20 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include "graphics/renderer_vulkan/vk_common.h"
+
+namespace GrrFsr3 {
+
+/// Sets the dispatcher of the Vulkan commands that the FidelityFX libraries and the FSR 4
+/// provider call: GRRport's device's. Call before the first FidelityFX call; it must outlive them.
+void SetDispatcher(const vk::detail::DispatchLoaderDynamic& dispatcher);
+
+/// Sets the pipeline cache for the pipelines they make without one.
+void SetPipelineCache(VkPipelineCache cache);
+
+/// The vkGetDeviceProcAddr for the FidelityFX SDK's backend, whose pipelines then take that cache.
+PFN_vkGetDeviceProcAddr DeviceProcAddr();
+
+} // namespace GrrFsr3

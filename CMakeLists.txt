@@ -889,6 +889,7 @@ add_compile_definitions(BOOST_ASIO_STANDALONE)
 target_include_directories(grrport PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/grrport/grrport.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/grr_fsr3/grr_fsr3.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/core/prompt_packs/prompt_packs.cmake")
 
 # embed resources
