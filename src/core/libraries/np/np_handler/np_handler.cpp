@@ -331,6 +331,9 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
             auth_state == ShadNet::ShadNetState::FailureToken) {
             std::lock_guard lock(m_mutex_clients);
             m_refused.insert(user_id);
+            ImGui::ShadNetNotify::Push(ImGui::ShadNetNotify::Kind::Warning,
+                                       "shadNet refused the Online ID or password. Check them in "
+                                       "the launcher's Online tab.");
         }
         handle_protocol_mismatch(auth_state);
         client->Stop();

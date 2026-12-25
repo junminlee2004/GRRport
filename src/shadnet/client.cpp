@@ -390,6 +390,12 @@ bool ShadNetClient::DoConnect() {
         return false;
     }
     const u32 total_sz = GetLE32(hdr + 3);
+    if (total_sz > SHAD_MAX_PACKET_SIZE) {
+        LOG_ERROR(ShadNet, "ServerInfo of {} bytes", total_sz);
+        DoDisconnect();
+        m_state = ShadNetState::FailureServerInfo;
+        return false;
+    }
     const u32 payload_sz = (total_sz > SHAD_HEADER_SIZE) ? total_sz - SHAD_HEADER_SIZE : 0;
     std::vector<u8> si_payload(payload_sz);
     if (payload_sz > 0 && !RecvN(si_payload.data(), payload_sz)) {
