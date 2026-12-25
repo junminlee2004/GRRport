@@ -344,8 +344,8 @@ void GameControllers::ResetLightbarColors() {
 
 bool GameController::SetVibration(u8 smallMotor, u8 largeMotor) {
     if (m_sdl_gamepad != nullptr && EmulatorSettings.IsVibrationEnabled()) {
-        return PadSpeaker::Rumble(m_sdl_gamepad, (smallMotor / 255.0f) * 0xFFFF,
-                                  (largeMotor / 255.0f) * 0xFFFF, -1);
+        return PadSpeaker::Rumble(m_sdl_gamepad, (largeMotor / 255.0f) * 0xFFFF,
+                                  (smallMotor / 255.0f) * 0xFFFF, -1);
     }
     return true;
 }
