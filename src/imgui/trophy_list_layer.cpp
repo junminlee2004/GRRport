@@ -80,16 +80,6 @@ size_t GradeIndex(char grade) {
     return static_cast<size_t>(std::ranges::find(Grades, grade) - Grades.begin());
 }
 
-// Whether a key or a pad button is held; the sticks and the mouse do not count.
-bool KeyHeld() {
-    for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_GamepadLStickLeft; ++key) {
-        if (ImGui::IsKeyDown(static_cast<ImGuiKey>(key))) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // The time a trophy was earned in the player's time zone.
 std::string TimeText(u64 seconds) {
     const std::time_t time = static_cast<std::time_t>(seconds);
@@ -216,7 +206,7 @@ void ListLayer::Draw() {
         closing = true;
     }
     if (closing) {
-        if (!KeyHeld()) {
+        if (!ImGui::Core::IsKeyHeld()) {
             Finish();
         }
         return;

@@ -18,10 +18,13 @@
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/emulator_state.h"
+#include "core/language/language.h"
 #include "imgui/imgui_std.h"
+#include "imgui/renderer/imgui_core.h"
 #include "imgui_internal.h"
 
 #include "video_core/grrport/frame_stats.h"
+#include "video_core/grrport/grr/exit_prompt.h"
 
 #include "widget/frame_graph.h"
 #include "widget/gpu_memory.h"
@@ -40,6 +43,8 @@ static constexpr std::array<float, 3> FpsScales{1.0f, 1.5f, 2.0f};
 static std::atomic<bool> visibility_toggled{false};
 static bool fps_pinned = false;
 static bool show_quit_window = false;
+// The pad is held from the game while the quit window is open.
+static bool quit_window_has_pad = false;
 
 static bool show_volume = false;
 static float volume_start_time;
@@ -228,6 +233,15 @@ void L::Draw() {
         PopFont();
     }
 
+    GrrPort::Grr::ExitPrompt::Draw();
+
+    if (show_quit_window && !quit_window_has_pad) {
+        ImGui::Core::AcquireGamepadInputCapture();
+        quit_window_has_pad = true;
+    } else if (!show_quit_window && quit_window_has_pad && !ImGui::Core::IsKeyHeld()) {
+        ImGui::Core::ReleaseGamepadInputCapture();
+        quit_window_has_pad = false;
+    }
     if (show_quit_window) {
         ImVec2 center = ImGui::GetMainViewport()->GetCenter();
         ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -236,10 +250,11 @@ void L::Draw() {
                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration |
                       ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
             SetWindowFontScale(1.5f);
-            Overlay::TextCentered("Are you sure you want to quit?");
+            Overlay::TextCentered(
+                GrrPort::Language::Text("Are you sure you want to quit to desktop?"));
             NewLine();
-            Text("Press Escape or Circle/B button to cancel");
-            Text("Press Enter or Cross/A button to quit");
+            Text("%s: Escape, Circle / B", GrrPort::Language::Text("Cancel").c_str());
+            Text("%s: Enter, Cross / A", GrrPort::Language::Text("Quit").c_str());
 
             if (IsKeyPressed(ImGuiKey_Escape, false) ||
                 (IsKeyPressed(ImGuiKey_GamepadFaceRight, false))) {

@@ -11,6 +11,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/device.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.h
+    ${CMAKE_CURRENT_LIST_DIR}/exit_prompt.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/exit_prompt.h
     ${CMAKE_CURRENT_LIST_DIR}/exposure.cpp
     ${CMAKE_CURRENT_LIST_DIR}/exposure.h
     ${CMAKE_CURRENT_LIST_DIR}/device.h

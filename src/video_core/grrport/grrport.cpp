@@ -17,10 +17,10 @@
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
 #include "video_core/grrport/grr/clock.h"
+#include "video_core/grrport/grr/exit_prompt.h"
 #include "video_core/grrport/grr/frame_capture.h"
-#include "video_core/grrport/grr/region.h"
-||||||| base
 #include "video_core/grrport/grr/hud.h"
+#include "video_core/grrport/grr/region.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/grr/tilt.h"
@@ -219,6 +219,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Region::Install(module_base, c, StubAreaSize);
     Grr::Tilt::Install(module_base, c, StubAreaSize);
     Grr::Hud::Install(module_base, c, StubAreaSize);
+    Grr::ExitPrompt::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort

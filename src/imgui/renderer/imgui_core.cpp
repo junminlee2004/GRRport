@@ -57,6 +57,15 @@ bool IsGamepadInputCaptured() {
     return force_gamepad_input_capture_count.load(std::memory_order_relaxed) > 0;
 }
 
+bool IsKeyHeld() {
+    for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_GamepadLStickLeft; ++key) {
+        if (IsKeyDown(static_cast<ImGuiKey>(key))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Initialize(const Frontend::WindowSDL& window) {
 
     const auto config_path = GetUserPath(Common::FS::PathType::UserDir) / "imgui.ini";
