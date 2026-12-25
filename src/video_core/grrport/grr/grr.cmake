@@ -22,8 +22,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/game_work.h
     ${CMAKE_CURRENT_LIST_DIR}/hud.cpp
     ${CMAKE_CURRENT_LIST_DIR}/hud.h
-    ${CMAKE_CURRENT_LIST_DIR}/menu_notes.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/menu_notes.h
+    ${CMAKE_CURRENT_LIST_DIR}/loading_tip.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/loading_tip.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
     ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.cpp
@@ -40,6 +40,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/scripts.cpp
     ${CMAKE_CURRENT_LIST_DIR}/scripts.h
     ${CMAKE_CURRENT_LIST_DIR}/serial_table.h
+    ${CMAKE_CURRENT_LIST_DIR}/settings_page.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/settings_page.h
     ${CMAKE_CURRENT_LIST_DIR}/screen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/screen.h
     ${CMAKE_CURRENT_LIST_DIR}/shake.cpp
@@ -50,6 +52,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/steps.h
     ${CMAKE_CURRENT_LIST_DIR}/sway.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sway.h
+    ${CMAKE_CURRENT_LIST_DIR}/texts.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/texts.h
     ${CMAKE_CURRENT_LIST_DIR}/textures.cpp
     ${CMAKE_CURRENT_LIST_DIR}/textures.h
     ${CMAKE_CURRENT_LIST_DIR}/tilt.cpp

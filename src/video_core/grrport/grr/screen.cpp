@@ -311,6 +311,10 @@ u32 g_logged_names = 0;
 std::array<u32, LostReasons> g_lost{};
 // Of the render thread: draws whose texture the frame's upload had no room for.
 std::atomic<u32> g_waiting = 0;
+
+// The Settings tab's scroll bar: its page, their count and the passes it still shows in, a byte
+// each.
+std::atomic<u32> g_scroll_bar = 0;
 u32 g_peak_draws = 0;
 u32 g_peak_words = 0;
 
@@ -1247,6 +1251,12 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     return true;
 }
 
+void ShowScrollBar(u32 page, u32 count) {
+    // The passes run behind the game's frames, so it outlasts one without a call.
+    constexpr u32 Passes = 3;
+    g_scroll_bar.store(page | (count << 8) | (Passes << 16), std::memory_order_relaxed);
+}
+
 void Begin(u8* slot, Scene::Header& header) {
     const u64 graphics = Read<u64>(g_module_base + Graphics - ImageBase);
     if (graphics == 0) {
@@ -1269,10 +1279,68 @@ void Begin(u8* slot, Scene::Header& header) {
     g_passes++;
 }
 
+// Draws a plain rectangle, given on the game's screen of 960 x 540.
+void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
+    Scene::Header& header = *g_header;
+    constexpr u32 Corners = 4;
+    // A position and a colour each, as ComicDemo2DColor_vso reads them.
+    std::array<std::array<float, 7>, Corners> vertices;
+    if (header.screen_draws == header.layout.size.screen_draws ||
+        header.screen_words + sizeof(vertices) / 4 > header.layout.size.screen_words) {
+        return;
+    }
+    for (u32 i = 0; i < Corners; i++) {
+        const float x = box[(i & 1) * 2];
+        const float y = box[(i >> 1) * 2 + 1];
+        vertices[i] = {(x / 480.0f - 1.0f) * g_fit[0],
+                       (1.0f - y / 270.0f) * g_fit[1],
+                       0.0f,
+                       colour[0],
+                       colour[1],
+                       colour[2],
+                       colour[3]};
+    }
+    constexpr u32 ColourAt = 3;
+    const Scene::ScreenDraw draw{
+        .programs =
+            Scene::ScreenVertex2DColor | (Scene::ScreenPixelColour << 8) | Scene::ScreenStrip,
+        .vertices = Append(reinterpret_cast<u64>(vertices.data()), sizeof(vertices)),
+        .stride = sizeof(vertices[0]) / 4,
+        .attributes = (NoAttribute << 8) | (ColourAt << 16),
+    };
+    const Scene::ScreenCall call{
+        .count = 3 * (Corners - 2),
+        .target = Scene::ScreenTargetBack,
+        .blend = Scene::ScreenBlendNone,
+    };
+    const u32 n = header.screen_draws++;
+    std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
+    std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
+}
+
+void DrawScrollBar() {
+    const u32 bar = g_scroll_bar.load(std::memory_order_relaxed);
+    if (bar >> 16 == 0) {
+        return;
+    }
+    g_scroll_bar.store(bar - (1u << 16), std::memory_order_relaxed);
+    // Beside the tab's three panels, in the ink and the paper of its other controls.
+    constexpr std::array<float, 4> Track{614.0f, 88.0f, 621.0f, 486.0f};
+    constexpr std::array<float, 4> Ink{0.05f, 0.05f, 0.05f, 1.0f};
+    constexpr std::array<float, 4> Paper{0.95f, 0.93f, 0.88f, 1.0f};
+    constexpr float Border = 1.5f;
+    const float top = Track[1] + Border;
+    const float page = (Track[3] - Border - top) / static_cast<float>((bar >> 8) & 0xff);
+    const float at = top + page * static_cast<float>(bar & 0xff);
+    DrawRectangle(Track, Ink);
+    DrawRectangle({Track[0] + Border, at, Track[2] - Border, at + page}, Paper);
+}
+
 void End() {
     if (!g_active) {
         return;
     }
+    DrawScrollBar();
     g_active = false;
     g_peak_draws = std::max(g_peak_draws, g_header->screen_draws);
     g_peak_words = std::max(g_peak_words, g_header->screen_words);

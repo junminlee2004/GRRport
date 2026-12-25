@@ -17,16 +17,18 @@
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
 #include "video_core/grrport/grr/clock.h"
-#include "video_core/grrport/grr/menu_notes.h"
 #include "video_core/grrport/grr/field_of_view.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/hud.h"
-#include "video_core/grrport/grr/region.h"
+#include "video_core/grrport/grr/loading_tip.h"
 #include "video_core/grrport/grr/mouse_camera.h"
+#include "video_core/grrport/grr/region.h"
 #include "video_core/grrport/grr/scripts.h"
+#include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/shake.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
+#include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/grr/tilt.h"
 #include "video_core/grrport/grr/title_exit.h"
 #include "video_core/grrport/grrport.h"
@@ -224,12 +226,15 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Region::Install(module_base, c, StubAreaSize);
     Grr::Tilt::Install(module_base, c, StubAreaSize);
     Grr::Hud::Install(module_base, c, StubAreaSize);
-    Grr::MenuNotes::Install(module_base, c, StubAreaSize);
     Grr::MouseCamera::Install(module_base, c, StubAreaSize);
     Grr::Shake::Install(module_base, c, StubAreaSize);
-    // It asks for changes to a script, so it comes before the scripts.
-    Grr::TitleExit::Install(module_base, c, StubAreaSize);
-    Grr::Scripts::Install(module_base, c, StubAreaSize);
+    if (Grr::Texts::Install(module_base, c, StubAreaSize)) {
+        Grr::LoadingTip::Install(module_base, c, StubAreaSize);
+        Grr::SettingsPage::Install(module_base, c, StubAreaSize);
+        // It asks for changes to a script, so it comes before the scripts.
+        Grr::TitleExit::Install(module_base, c, StubAreaSize);
+        Grr::Scripts::Install(module_base, c, StubAreaSize);
+    }
     Grr::FieldOfView::Install(module_base, c, StubAreaSize);
 }
 

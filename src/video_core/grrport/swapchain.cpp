@@ -35,12 +35,12 @@ vk::SurfaceFormatKHR PickFormat(const std::vector<vk::SurfaceFormatKHR>& formats
 
 // Without VSync frames show at once, double buffering waits for the display, and triple buffering
 // replaces the frame that waits. FIFO is the one mode every device has.
-vk::PresentModeKHR PickMode(const std::vector<vk::PresentModeKHR>& modes) {
+vk::PresentModeKHR PickMode(const std::vector<vk::PresentModeKHR>& modes, Settings::VSync vsync) {
     static constexpr std::array NoVSync{vk::PresentModeKHR::eImmediate,
                                         vk::PresentModeKHR::eMailbox};
     static constexpr std::array TripleBuffered{vk::PresentModeKHR::eMailbox};
     std::span<const vk::PresentModeKHR> preferred;
-    switch (Settings::Get().display.vsync) {
+    switch (vsync) {
     case Settings::VSync::Off:
         preferred = NoVSync;
         break;
@@ -83,6 +83,7 @@ bool Swapchain::Create(u32 width, u32 height) {
     if (caps.maxImageCount != 0) {
         image_count = std::min(image_count, caps.maxImageCount);
     }
+    vsync = Settings::LiveVSync();
     const vk::SwapchainKHR old = swapchain;
     const vk::SwapchainCreateInfoKHR info{
         .surface = d.surface,
@@ -95,7 +96,7 @@ bool Swapchain::Create(u32 width, u32 height) {
                       vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc,
         .preTransform = caps.currentTransform,
         .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
-        .presentMode = PickMode(modes),
+        .presentMode = PickMode(modes, vsync),
         .clipped = true,
         .oldSwapchain = old,
     };
@@ -139,6 +140,10 @@ bool Swapchain::Create(u32 width, u32 height) {
     LOG_INFO(Render_Vulkan, "GRRport: swapchain {}x{}, {} images, {}{}", extent.width,
              extent.height, images.size(), vk::to_string(info.presentMode), hdr ? ", HDR10" : "");
     return true;
+}
+
+bool Swapchain::Stale() const {
+    return vsync != Settings::LiveVSync();
 }
 
 void Swapchain::Destroy() {

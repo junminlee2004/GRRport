@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "video_core/grrport/device.h"
+#include "video_core/grrport/settings.h"
 
 namespace GrrPort {
 
@@ -26,6 +27,9 @@ public:
     /// Presents image index after its rendered semaphore; false when the swapchain needs
     /// creating.
     bool Present(u32 index);
+
+    /// The settings' VSync choice changed since Create.
+    bool Stale() const;
 
     vk::Format Format() const {
         return format;
@@ -53,6 +57,7 @@ private:
     const Device& d;
     const bool hdr_wanted;
     bool hdr = false;
+    Settings::VSync vsync{};
     vk::SwapchainKHR swapchain;
     vk::Format format = vk::Format::eUndefined;
     vk::Extent2D extent;

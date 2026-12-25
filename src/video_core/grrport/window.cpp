@@ -204,6 +204,10 @@ void ToggleFullscreen() {
     }
 }
 
+bool IsFullscreen() {
+    return g_window != nullptr && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
 void FreeCursor(bool free) {
     if (!SDL_RunOnMainThread(free ? &FreeCursorOnMainThread : &HoldCursorOnMainThread, nullptr,
                              false)) {

@@ -3855,7 +3855,7 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         game_extent = scene_extent = vk::Extent2D{width, height};
     }
     const bool resized =
-        !present || size.width != extent.width || size.height != extent.height ||
+        !present || swapchain->Stale() || size.width != extent.width || size.height != extent.height ||
         (!again && (depth.extent != scene_extent || screen_target.extent != picture.extent ||
                     window_hdr != static_cast<bool>(gain.image)));
     u32 image = 0;

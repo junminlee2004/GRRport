@@ -24,7 +24,6 @@
 #include "imgui_internal.h"
 
 #include "video_core/grrport/frame_stats.h"
-#include "video_core/grrport/grr/menu_notes.h"
 
 #include "widget/frame_graph.h"
 #include "widget/gpu_memory.h"
@@ -232,8 +231,6 @@ void L::Draw() {
         PopID();
         PopFont();
     }
-
-    GrrPort::Grr::MenuNotes::Draw();
 
     if (show_quit_window && !quit_window_has_pad) {
         ImGui::Core::AcquireGamepadInputCapture();

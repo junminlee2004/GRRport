@@ -282,6 +282,7 @@ struct ScreenDraw {
 static_assert(sizeof(ScreenDraw) == 52);
 inline constexpr u32 ScreenSkinWords = 5;
 inline constexpr u32 ScreenBoneCountShift = 24;
+inline constexpr u32 ScreenVertex2DColor = 1;
 inline constexpr u32 ScreenVertex3DMap1Color = 2;
 inline constexpr u32 ScreenVertex3DMap1ColorSkin = 4;
 inline constexpr u32 ScreenPixelColour = 0;

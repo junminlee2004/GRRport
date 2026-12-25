@@ -1,0 +1,66 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "common/types.h"
+
+namespace Xbyak {
+class CodeGenerator;
+}
+
+// The game's texts, which it looks up by key in the language it shows, with the port's own beside
+// them.
+namespace GrrPort::Grr::Texts {
+
+/// The first and the last character of a stretch, from 1, and its look, whose second byte is the
+/// font.
+struct Run {
+    u16 first;
+    u16 last;
+    std::array<u8, 4> look;
+};
+
+struct Record {
+    std::string text;
+    /// The alignment and a byte more.
+    std::array<u8, 2> layout{};
+    std::vector<Run> runs;
+};
+
+Record Decode(const u8* record);
+
+/// The record as the game reads it, in memory that stays: the game keeps pointers to it.
+const u8* Keep(const Record& record);
+
+/// A text in one run, with the look of another.
+Record Plain(std::string text, const Record& like);
+
+size_t Characters(std::string_view text);
+
+/// Asked at every lookup: the record of a key, from Keep, or null to leave it to the game.
+using Source = const u8* (*)(std::string_view key, u32 language);
+
+/// Adds a source. Before Install.
+void Add(Source source);
+
+/// The game's own record of a key, or null.
+const u8* Own(const char* key, u32 language);
+
+/// The language the game shows, one of its own numbers.
+u32 Shown();
+
+/// English text in one of the game's languages.
+std::string Say(std::string_view english, u32 language = Shown());
+
+/// When the executable loads, before what adds sources is put in place. False if the game's code
+/// is not the expected one: no source is asked then. Its stub goes to c, within capacity bytes.
+bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
+
+} // namespace GrrPort::Grr::Texts

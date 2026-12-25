@@ -312,6 +312,11 @@ Graphics LiveGraphics() {
     return Loaded().graphics;
 }
 
+VSync LiveVSync() {
+    std::scoped_lock lock{g_mutex};
+    return Loaded().display.vsync;
+}
+
 bool Set(const Values& values) {
     std::scoped_lock lock{g_mutex};
     return Write(values);

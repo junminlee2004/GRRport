@@ -15,8 +15,8 @@
 #include <SDL3/SDL_events.h>
 
 #include "common/logging/log.h"
-#include "core/language/language.h"
 #include "video_core/grrport/grr/scripts.h"
+#include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/grr/title_comic.h"
 #include "video_core/grrport/grr/title_exit.h"
 #include "video_core/grrport/hooks.h"
@@ -30,19 +30,12 @@ namespace {
 constexpr Hooks::Entry LoadComic{0x12b7330, 6, Hooks::FramePrologue};
 // void FUN_005fcfc0(job, file, to, size, 0, offset or -1 for the next bytes, -1, 1).
 constexpr Hooks::Entry ReadFile{0x5fcfc0, 6, Hooks::FramePrologue};
-// const u8* FUN_004748d0(texts, key, language): the record of a text, or null.
-constexpr Hooks::Entry FindText{0x4748d0, 6, Hooks::FramePrologue};
 
 // A comic's name, a std::string of the game's library, and its file.
 constexpr u64 ComicName = 0x10;
 constexpr u64 ComicNameCapacity = 0x28;
 constexpr u64 InlineCapacity = 15;
 constexpr u64 ComicFile = 0x34;
-
-// The game's texts, and in them the place of the language it shows among its 20.
-constexpr u64 Texts = 0x22d3e88;
-constexpr u64 TextsLanguage = 0x20;
-constexpr u32 LanguageCount = 20;
 
 constexpr const char* TitleScript = "/menu/title.lua";
 constexpr u32 NextBytes = 0xffffffff;
@@ -54,8 +47,6 @@ constexpr u32 MaxChunks = 4096;
 using LoadComicFunction = void PS4_SYSV_ABI (*)(u64 comic, u64 job);
 using ReadFileFunction = void PS4_SYSV_ABI (*)(u64 job, u32 file, u8* to, u32 size, u32 flag,
                                                u32 offset, u32 priority, u32 wait);
-using FindTextFunction = const u8* PS4_SYSV_ABI (*)(const void* texts, const char* key,
-                                                    u32 language);
 
 // What title.lua gets. ExitGuard stands in front of the script's own steps between the buttons
 // and handles those that lead to or from the exit button; buttons go New Game, Continue, Gallery,
@@ -130,7 +121,6 @@ constexpr std::string_view PromptExit =
 VAddr g_base = 0;
 LoadComicFunction g_load_comic = nullptr;
 ReadFileFunction g_read_file = nullptr;
-FindTextFunction g_find_text = nullptr;
 
 // The title's comic while its job loads it, or 0. Only that job uses the others.
 std::atomic<u64> g_loading{0};
@@ -146,21 +136,11 @@ T Load(u64 address) {
     return value;
 }
 
-// The game numbers its languages as the console does, but for its last, Latin American Spanish.
-int ConsoleLanguage(u32 language) {
-    return language == 19 ? 20 : static_cast<int>(language);
-}
-
-u32 CharacterCount(std::string_view text) {
-    return static_cast<u32>(
-        std::ranges::count_if(text, [](char c) { return (static_cast<u8>(c) & 0xc0) != 0x80; }));
-}
-
 // The width in Latin letters. East Asian characters, of three bytes, are twice as wide.
 u32 Width(std::string_view text) {
-    return CharacterCount(text) + static_cast<u32>(std::ranges::count_if(text, [](char c) {
-               return (static_cast<u8>(c) & 0xf0) == 0xe0;
-           }));
+    return static_cast<u32>(Texts::Characters(text)) +
+           static_cast<u32>(std::ranges::count_if(
+               text, [](char c) { return (static_cast<u8>(c) & 0xf0) == 0xe0; }));
 }
 
 // A button holds this many letters of the game's size beside its prompt, and the smallest text is
@@ -168,67 +148,28 @@ u32 Width(std::string_view text) {
 constexpr float ButtonWidth = 13.0f;
 constexpr u32 MaxWidth = 21;
 
-std::string Label(int console_language) {
-    std::string text = Language::TextIn(console_language, "Exit to Desktop");
-    return Width(text) <= MaxWidth ? text : Language::TextIn(console_language, "Quit Game");
+std::string Label(u32 language) {
+    std::string text = Texts::Say("Exit to Desktop", language);
+    return Width(text) <= MaxWidth ? text : Texts::Say("Quit Game", language);
 }
 
 float LabelScale() {
-    const u64 texts = Load<u64>(g_base + Texts - Hooks::CodeBase);
-    const u32 language = texts != 0 ? Load<u32>(texts + TextsLanguage) : 1;
-    const u32 width = Width(Label(ConsoleLanguage(language)));
+    const u32 width = Width(Label(Texts::Shown()));
     return std::min(1.0f, ButtonWidth / static_cast<float>(std::max(width, 1u)));
 }
 
-// A record is {u16 characters, u16 bytes, u16 styles, u8, u8}, the text, a zero and padding to 4
-// bytes, then for each style {u16 1, u16 characters, u8[4]}.
-constexpr size_t RecordText = 8;
-
-std::vector<u8> MakeRecord(const u8* like, std::string_view text) {
-    const auto style_offset = [](size_t bytes) { return (RecordText + bytes + 4) / 4 * 4; };
-    u16 like_bytes;
-    std::memcpy(&like_bytes, like + 2, sizeof(like_bytes));
-    const std::array<u16, 3> counts{static_cast<u16>(CharacterCount(text)),
-                                    static_cast<u16>(text.size()), 1};
-    std::vector<u8> record(style_offset(text.size()) + 8);
-    std::memcpy(record.data(), counts.data(), sizeof(counts));
-    std::memcpy(record.data() + 6, like + 6, 2);
-    std::memcpy(record.data() + RecordText, text.data(), text.size());
-    u8* const style = record.data() + style_offset(text.size());
-    std::memcpy(style, like + style_offset(like_bytes), 8);
-    std::memcpy(style + 2, counts.data(), sizeof(u16));
-    return record;
-}
-
-// The game keeps the records' addresses, so they stay for good.
-std::array<std::array<std::atomic<const u8*>, LanguageCount>, 2> g_records{};
-
-const u8* PS4_SYSV_ABI OnFindText(const void* texts, const char* key, u32 language) {
-    const bool label = std::strcmp(key, LabelKey) == 0;
-    if ((!label && std::strcmp(key, QuestionKey) != 0) || language >= LanguageCount) {
-        return g_find_text(texts, key, language);
-    }
-    std::atomic<const u8*>& kept = g_records[label ? 0 : 1][language];
-    if (const u8* const record = kept.load()) {
-        return record;
-    }
-    const u8* const like = g_find_text(texts, "title_credits", language);
-    if (like == nullptr) {
+const u8* FindText(std::string_view key, u32 language) {
+    const bool label = key == LabelKey;
+    if (!label && key != QuestionKey) {
         return nullptr;
     }
-    const int console_language = ConsoleLanguage(language);
-    const std::vector<u8> record =
-        MakeRecord(like, label ? Label(console_language)
-                               : Language::TextIn(console_language,
-                                                  "Are you sure you want to quit to desktop?"));
-    u8* const made = new u8[record.size()];
-    std::memcpy(made, record.data(), record.size());
-    const u8* expected = nullptr;
-    if (!kept.compare_exchange_strong(expected, made)) {
-        delete[] made;
-        return expected;
-    }
-    return made;
+    const u8* const like = Texts::Own("title_credits", language);
+    return like != nullptr
+               ? Texts::Keep(Texts::Plain(
+                     label ? Label(language)
+                           : Texts::Say("Are you sure you want to quit to desktop?", language),
+                     Texts::Decode(like)))
+               : nullptr;
 }
 
 bool IsTitle(u64 comic) {
@@ -332,12 +273,12 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
             const_cast<void*>(address));
         return true;
     };
-    if (!replace(FindText, &OnFindText, g_find_text) ||
-        !replace(ReadFile, &OnReadFile, g_read_file) ||
+    if (!replace(ReadFile, &OnReadFile, g_read_file) ||
         !replace(LoadComic, &OnLoadComic, g_load_comic)) {
         LOG_ERROR(Loader, "GRRport: the title screen is not loaded by the expected code");
         return;
     }
+    Texts::Add(&FindText);
     Scripts::Change(TitleScript,
                     {
                         {PlayIn, PlayInExit, 3},

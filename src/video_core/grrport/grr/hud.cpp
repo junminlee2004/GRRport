@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
+#include <atomic>
 #include <cstring>
 
 #include "common/logging/log.h"
@@ -40,7 +42,7 @@ T Load(u64 address) {
 void PS4_SYSV_ABI OnDrawCrosshair(u64 object) {
     const u64 models = Load<u64>(object + CrosshairModels);
     // The object has no list until its models are asked for; the game looks at this flag first.
-    if (Load<u8>(object + 0x11) != 0 && models != 0) {
+    if (!Shown(Part::Crosshair) && Load<u8>(object + 0x11) != 0 && models != 0) {
         const u64 ring = Load<u64>(models + ListRing);
         for (u64 node = Load<u64>(ring); node != ring; node = Load<u64>(node)) {
             const u64 model = Load<u64>(node + NodeModel);
@@ -52,33 +54,54 @@ void PS4_SYSV_ABI OnDrawCrosshair(u64 object) {
     g_draw_crosshair(object);
 }
 
-// The switches are entries without bytes in the patch file, on there: on shows the part.
-bool Hidden(const char* name) {
-    return !GamePatches::IsEnabled(name, "", true);
+DrawFunction g_draw_meter = nullptr;
+DrawFunction g_draw_bar = nullptr;
+std::array<std::atomic<bool>, PartNames.size()> g_shown{true, true, true};
+
+void PS4_SYSV_ABI OnDrawMeter(u64 object) {
+    if (Shown(Part::GravityMeter)) {
+        g_draw_meter(object);
+    }
 }
 
-void Check(Hooks::Result result, const char* name) {
-    if (result != Hooks::Result::Hooked) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the {} drawing is not the expected code", name);
+void PS4_SYSV_ABI OnDrawBar(u64 object) {
+    if (Shown(Part::HealthBar)) {
+        g_draw_bar(object);
     }
 }
 
 } // namespace
 
+bool Shown(Part part) {
+    return g_shown[static_cast<size_t>(part)].load(std::memory_order_relaxed);
+}
+
+void Show(Part part, bool shown) {
+    g_shown[static_cast<size_t>(part)].store(shown, std::memory_order_relaxed);
+}
+
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
-    if (Hidden("HUD Gravity Meter")) {
-        Check(Hooks::Return(module_base, GravityMeter), "gravity meter's");
-    }
-    if (Hidden("HUD Health Bar")) {
-        Check(Hooks::Return(module_base, HealthBar), "health bar's");
-    }
-    if (Hidden("HUD Crosshair")) {
+    struct Hook {
+        Part part;
+        Hooks::Entry entry;
+        DrawFunction target;
+        DrawFunction& original;
+    };
+    for (const Hook& hook :
+         {Hook{Part::GravityMeter, GravityMeter, &OnDrawMeter, g_draw_meter},
+          Hook{Part::HealthBar, HealthBar, &OnDrawBar, g_draw_bar},
+          Hook{Part::Crosshair, Crosshair, &OnDrawCrosshair, g_draw_crosshair}}) {
+        // The switches are entries without bytes in the patch file, on there.
+        Show(hook.part, GamePatches::IsEnabled(Name(hook.part), "", true));
         const void* original = nullptr;
-        const Hooks::Result result =
-            Hooks::Replace(module_base, Crosshair, c, capacity,
-                           reinterpret_cast<const void*>(&OnDrawCrosshair), &original);
-        g_draw_crosshair = reinterpret_cast<DrawFunction>(const_cast<void*>(original));
-        Check(result, "crosshair's");
+        if (Hooks::Replace(module_base, hook.entry, c, capacity,
+                           reinterpret_cast<const void*>(hook.target),
+                           &original) != Hooks::Result::Hooked) {
+            LOG_ERROR(Render_Vulkan, "GRRport: {} is not drawn by the expected code",
+                      Name(hook.part));
+            continue;
+        }
+        hook.original = reinterpret_cast<DrawFunction>(const_cast<void*>(original));
     }
 }
 

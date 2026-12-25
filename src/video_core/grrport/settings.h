@@ -220,6 +220,9 @@ Values Get();
 /// by another program, as the launcher beside a running game, is read within a second.
 Graphics LiveGraphics();
 
+/// Any thread, cheap enough for every frame: the VSync choice in use.
+VSync LiveVSync();
+
 /// Any thread: stores the settings and writes them to config.json, keeping its other sections.
 bool Set(const Values& values);
 
