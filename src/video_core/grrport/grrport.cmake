@@ -33,6 +33,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/start_error.h
     ${CMAKE_CURRENT_LIST_DIR}/swapchain.cpp
     ${CMAKE_CURRENT_LIST_DIR}/swapchain.h
+    ${CMAKE_CURRENT_LIST_DIR}/vblank.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/vblank.h
     ${CMAKE_CURRENT_LIST_DIR}/window.cpp
     ${CMAKE_CURRENT_LIST_DIR}/window.h)
 

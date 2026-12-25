@@ -8,6 +8,7 @@
 #include "common/logging/log.h"
 #include "video_core/grrport/settings.h"
 #include "video_core/grrport/swapchain.h"
+#include "video_core/grrport/vblank.h"
 
 namespace GrrPort {
 
@@ -139,6 +140,7 @@ bool Swapchain::Create(u32 width, u32 height) {
     }
     LOG_INFO(Render_Vulkan, "GRRport: swapchain {}x{}, {} images, {}{}", extent.width,
              extent.height, images.size(), vk::to_string(info.presentMode), hdr ? ", HDR10" : "");
+    Vblank::SetSynced(info.presentMode != vk::PresentModeKHR::eImmediate);
     return true;
 }
 

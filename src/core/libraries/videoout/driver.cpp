@@ -14,6 +14,7 @@
 #include "imgui/imgui_layer.h"
 #include "imgui/renderer/imgui_core.h"
 #include "video_core/grrport/grr/scene_ring.h"
+#include "video_core/grrport/vblank.h"
 
 extern Frontend::WindowSDL* g_window;
 
@@ -211,8 +212,8 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg) {
 }
 
 void VideoOutDriver::PresentThread(std::stop_token token) {
-    const std::chrono::nanoseconds vblank_period(1000000000 /
-                                                 EmulatorSettings.GetVblankFrequency());
+    const u32 frame_rate = EmulatorSettings.GetVblankFrequency();
+    std::chrono::nanoseconds vblank_period = GrrPort::Vblank::Period(frame_rate);
 
     Common::SetCurrentThreadName("GRRport:PresentThread");
     Common::SetCurrentThreadRealtime(vblank_period);
@@ -230,6 +231,11 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
     };
 
     while (!token.stop_requested()) {
+        // GRRport: the period follows the monitor's refresh rate while presents wait for it.
+        if (const auto period = GrrPort::Vblank::Period(frame_rate); period != vblank_period) {
+            vblank_period = period;
+            timer = Common::AccurateTimer{period};
+        }
         timer.Start();
 
         if (DebugState.IsGuestThreadsPaused()) {
