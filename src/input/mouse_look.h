@@ -5,9 +5,9 @@
 
 #include <utility>
 
-// The mouse turns the game's camera on foot directly. Each mouse event adds its movement here, and
-// each update of that camera takes what has come since the last. While it takes none, as in
-// menus, scenes and the cameras that read the stick themselves, the mouse moves the right stick.
+// The mouse turns the game's cameras directly. Each mouse event adds its movement here, and each
+// update of such a camera takes what has come since the last. While it takes none, as in
+// menus, scenes and the camera of a slide, the mouse moves the right stick.
 namespace Input::MouseLook {
 
 /// A mouse event: adds its movement in mouse counts, unless no camera takes the mouse.

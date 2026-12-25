@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <numbers>
+#include <optional>
 
 #include <xbyak/xbyak.h>
 
@@ -35,51 +38,160 @@ constexpr u64 InvertSide = 0x22d51b1;
 // The player's camera speed, 1 by default.
 constexpr u64 Sensitivity = 0x22d51b8;
 
-// The cameras that read the stick themselves: of a gravity shift, of the first-person view, of the
-// special attack and of a slide.
-constexpr std::array StickCameras{Hooks::Entry{0x492900, 6, Hooks::FramePrologue},
-                                  Hooks::Entry{0x48dff0, 6, Hooks::FramePrologue},
-                                  Hooks::Entry{0x4a14c0, 6, Hooks::FramePrologue},
-                                  Hooks::Entry{0x49f4e0, 6, Hooks::FramePrologue}};
+// Whether the game turns its cameras the other way than the stick: 0 when it does.
+constexpr u64 KeepSide = 0x22d58e0;
+constexpr u64 KeepUp = 0x22d58e1;
+
+// FUN_00492900(camera) turns the camera of a gravity shift, FUN_004a14c0(camera) that of the
+// special attack: each multiplies its orientation, a quaternion, by a small turn about the camera's
+// own axes, x for up and y for the side, and sets no limits. The mouse's turn goes there first.
+constexpr Hooks::Entry ShiftCamera{0x492900, 6, Hooks::FramePrologue};
+constexpr u64 ShiftOrientation = 0xb0;
+// The times left of the game's own turns of that camera, which end when the stick moves.
+constexpr u64 ShiftOwnTurns = 0x17c;
+constexpr Hooks::Entry AttackCamera{0x4a14c0, 6, Hooks::FramePrologue};
+constexpr u64 AttackOrientation = 0x50;
+
+// FUN_0048dff0(camera r14, ...) turns the first-person view by two speeds as the camera on foot,
+// slower while the view is narrow. Here it stores half the frame's turn to the side, in radians;
+// it reads the speed up (camera + 0x140) only later, for the turn and for its limits. Half of that
+// speed goes on into the next frame, so the mouse's part must be gone when the function returns.
+// Only xmm0 is still needed, and the next call drops it.
+constexpr Hooks::Entry ViewCamera{0x48dff0, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry ViewTurn{0x48eaa1, 8, {0xc5, 0xfa, 0x11, 0x85, 0xb0, 0xfe, 0xff, 0xff}};
+constexpr u64 ViewSpeedUp = 0x140;
+
+// FUN_0049f4e0, the camera of a slide, tilts by how far the stick is held and comes back with it.
+// It has no turn for the mouse to add to, so the mouse moves the stick.
+constexpr Hooks::Entry SlideCamera{0x49f4e0, 6, Hooks::FramePrologue};
+
+// The stick in the cameras' manager, to the side and up.
+constexpr u64 StickSide = 0x22d53b0 + 0x3c0;
+constexpr u64 StickUp = 0x22d53b0 + 0x3c8;
+// Too little to turn a camera. The game's own turns wait while the stick is not at 0.
+constexpr float Touched = 1e-6f;
 
 constexpr float DegreesPerCount = 0.023f;
 // The game checks its limits before it turns: a flick must not go far past them in one frame.
 constexpr float MaxDegreesUp = 5.0f;
 
 VAddr g_base = 0;
+// The first-person view's own speed up, while the mouse's is added to it.
+std::optional<float> g_view_speed;
+
+struct Degrees {
+    float up;
+    float side;
+};
 
 template <typename T>
-T Read(u64 address) {
-    return *reinterpret_cast<const T*>(g_base + address - Hooks::CodeBase);
+T& At(u64 address) {
+    return *reinterpret_cast<T*>(g_base + address - Hooks::CodeBase);
+}
+
+// The degrees a camera turns in this frame at speed 1.
+float FrameDegrees() {
+    return At<float>(TurnRate) * At<float>(FrameSeconds);
+}
+
+// The turn the mouse asks for since the last camera update, in the stick's directions. Nothing
+// while the game holds its cameras still: the mouse then moves the stick for whatever else reads
+// it.
+std::optional<Degrees> TakeTurn() {
+    const auto [dx, dy] = Input::MouseLook::Take();
+    if (!(FrameDegrees() > 0.0f) || ((At<u8>(StickLocks) | At<u8>(StickLocks + 4)) & 0x1f) != 0) {
+        Input::MouseLook::LeaveToStick();
+        return std::nullopt;
+    }
+    const float scale = DegreesPerCount * At<float>(Sensitivity);
+    return Degrees{dy * scale * (At<u8>(InvertUp) != 0 ? -1.0f : 1.0f),
+                   dx * scale * (At<u8>(InvertSide) != 0 ? -1.0f : 1.0f)};
+}
+
+float LimitUp(float degrees) {
+    return std::clamp(degrees, -MaxDegreesUp, MaxDegreesUp);
 }
 
 void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
-    const auto [dx, dy] = Input::MouseLook::Take();
-    const float frame_degrees = Read<float>(TurnRate) * Read<float>(FrameSeconds);
-    // While the game holds this camera still, the mouse moves the stick for whatever else reads it.
-    if (!(frame_degrees > 0.0f) ||
-        ((Read<u8>(StickLocks) | Read<u8>(StickLocks + 4)) & 0x1f) != 0) {
-        Input::MouseLook::LeaveToStick();
+    const std::optional<Degrees> turn = TakeTurn();
+    if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
         return;
     }
-    if (dx == 0.0f && dy == 0.0f) {
-        return;
-    }
-    const float scale = DegreesPerCount * Read<float>(Sensitivity);
-    const float degrees_side = dx * scale * (Read<u8>(InvertSide) != 0 ? -1.0f : 1.0f);
-    const float degrees_up = std::clamp(dy * scale * (Read<u8>(InvertUp) != 0 ? -1.0f : 1.0f),
-                                        -MaxDegreesUp, MaxDegreesUp);
-    *side += degrees_side / frame_degrees;
-    *up += degrees_up / frame_degrees;
+    *side += turn->side / FrameDegrees();
+    *up += LimitUp(turn->up) / FrameDegrees();
     // The game's own turns of the camera wait while the stick's speed is not 0.
     float& stick = *reinterpret_cast<float*>(camera + SideSpeed);
     if (stick == 0.0f) {
-        stick = 1e-6f;
+        stick = Touched;
     }
 }
 
-void PS4_SYSV_ABI OnStickCamera(u32, const Hooks::Registers*, u64) {
+// Multiplies the orientation by the mouse's turn, as the game does by the stick's. Returns whether
+// the mouse moved.
+bool TurnOrientation(u64 address) {
+    const std::optional<Degrees> turn = TakeTurn();
+    if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
+        return false;
+    }
+    constexpr float HalfRadians = std::numbers::pi_v<float> / 360.0f;
+    const float x = turn->up * HalfRadians * (At<u8>(KeepUp) != 0 ? 1.0f : -1.0f);
+    const float y = turn->side * HalfRadians * (At<u8>(KeepSide) != 0 ? 1.0f : -1.0f);
+    auto& q = *reinterpret_cast<std::array<float, 4>*>(address);
+    // q * (x, y, 0, 1), scaled to length 1.
+    const std::array turned{q[0] + q[3] * x - q[2] * y, q[1] + q[3] * y + q[2] * x,
+                            q[2] + q[0] * y - q[1] * x, q[3] - q[0] * x - q[1] * y};
+    const float length = std::sqrt(turned[0] * turned[0] + turned[1] * turned[1] +
+                                   turned[2] * turned[2] + turned[3] * turned[3]);
+    if (!(length > 0.0f)) {
+        return false;
+    }
+    for (size_t i = 0; i < q.size(); i++) {
+        q[i] = turned[i] / length;
+    }
+    return true;
+}
+
+void PS4_SYSV_ABI OnShiftCamera(u32, const Hooks::Registers* registers, u64) {
+    const u64 camera = registers->rdi;
+    if (!TurnOrientation(camera + ShiftOrientation)) {
+        return;
+    }
+    *reinterpret_cast<std::array<u32, 4>*>(camera + ShiftOwnTurns) = {};
+    // The game makes the stick anew in each frame, before its cameras.
+    if (At<float>(StickSide) == 0.0f && At<float>(StickUp) == 0.0f) {
+        At<float>(StickSide) = Touched;
+    }
+}
+
+void PS4_SYSV_ABI OnAttackCamera(u32, const Hooks::Registers* registers, u64) {
+    TurnOrientation(registers->rdi + AttackOrientation);
+}
+
+void PS4_SYSV_ABI OnSlideCamera(u32, const Hooks::Registers*, u64) {
     Input::MouseLook::LeaveToStick();
+}
+
+// rate is the game's TurnRate with its direction, narrow the share of it for a narrow view.
+void PS4_SYSV_ABI OnViewTurn(float* half_side, u64 camera, float rate, float narrow) {
+    const std::optional<Degrees> turn = TakeTurn();
+    if (!turn) {
+        return;
+    }
+    float& up = *reinterpret_cast<float*>(camera + ViewSpeedUp);
+    g_view_speed = up;
+    up += LimitUp(turn->up) / FrameDegrees();
+    *half_side +=
+        turn->side / At<float>(TurnRate) * rate * narrow * (std::numbers::pi_v<float> / 360.0f);
+}
+
+void PS4_SYSV_ABI OnViewEnd(u32, const Hooks::Arguments* arguments, u64) {
+    // The view did not come to its turn, or without a hook there never does.
+    if (!g_view_speed) {
+        Input::MouseLook::LeaveToStick();
+        return;
+    }
+    *reinterpret_cast<float*>(arguments->rdi + ViewSpeedUp) = *g_view_speed;
+    g_view_speed.reset();
 }
 
 } // namespace
@@ -88,34 +200,56 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     using namespace Xbyak::util;
     g_base = module_base;
     constexpr size_t StubBytes = 256;
-    if (capacity - c.getSize() < (StickCameras.size() + 1) * StubBytes) {
+    constexpr size_t Stubs = 6;
+    if (capacity - c.getSize() < Stubs * StubBytes) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the mouse's camera");
         return;
     }
-    // Without these the mouse would not reach their cameras, so it stays on the stick for all.
-    for (const Hooks::Entry& entry : StickCameras) {
-        const Hooks::Result result =
-            Hooks::ObserveEntry(module_base, entry, c, capacity, &OnStickCamera, 0);
-        if (result != Hooks::Result::Hooked && result != Hooks::Result::Chained) {
-            LOG_ERROR(Render_Vulkan, "GRRport: a camera is not the expected code: {:#x}",
-                      entry.address);
-            return;
+    const auto observed = [](const Hooks::Entry& entry, Hooks::Result result) {
+        if (result == Hooks::Result::Hooked || result == Hooks::Result::Chained) {
+            return true;
         }
+        LOG_ERROR(Render_Vulkan, "GRRport: a camera is not the expected code: {:#x}",
+                  entry.address);
+        return false;
+    };
+    const auto at_entry = [&](const Hooks::Entry& entry, Hooks::EntryObserver observer) {
+        return observed(entry, Hooks::ObserveEntry(module_base, entry, c, capacity, observer, 0));
+    };
+    // Without these the mouse would not reach their cameras, so it stays on the stick for the rest.
+    if (!at_entry(SlideCamera, &OnSlideCamera) || !at_entry(ShiftCamera, &OnShiftCamera) ||
+        !at_entry(AttackCamera, &OnAttackCamera) ||
+        !observed(ViewCamera,
+                  Hooks::ObserveReturn(module_base, ViewCamera, c, capacity, &OnViewEnd, 0))) {
+        return;
     }
-    const u8* const stub = c.getCurr();
+    // Calls the function, then goes on after the instructions that turn replaces.
+    const auto replace = [&](const Hooks::Entry& turn, const u8* stub, u64 function) {
+        c.mov(rax, function);
+        c.call(rax);
+        c.jmp(
+            reinterpret_cast<const void*>(module_base + turn.address + turn.size - Hooks::CodeBase),
+            Xbyak::CodeGenerator::T_NEAR);
+        if (Hooks::Replace(module_base, turn, c, capacity, stub) != Hooks::Result::Hooked) {
+            LOG_ERROR(Render_Vulkan, "GRRport: a camera's turn is not the expected code: {:#x}",
+                      turn.address);
+        }
+    };
+    const u8* stub = c.getCurr();
     c.vmovss(ptr[rbp - 0x40], xmm5);
     c.vmovss(ptr[rbp - 0x64], xmm3);
     c.lea(rdi, ptr[rbp - 0x40]);
     c.lea(rsi, ptr[rbp - 0x64]);
     c.mov(rdx, r13);
-    c.mov(rax, reinterpret_cast<u64>(&OnTurn));
-    c.call(rax);
-    c.jmp(reinterpret_cast<const void*>(module_base + TurnSpeeds.address + TurnSpeeds.size -
-                                        Hooks::CodeBase),
-          Xbyak::CodeGenerator::T_NEAR);
-    if (Hooks::Replace(module_base, TurnSpeeds, c, capacity, stub) != Hooks::Result::Hooked) {
-        LOG_ERROR(Render_Vulkan, "GRRport: the camera's turn is not the expected code");
-    }
+    replace(TurnSpeeds, stub, reinterpret_cast<u64>(&OnTurn));
+
+    stub = c.getCurr();
+    c.vmovss(ptr[rbp - 0x150], xmm0);
+    c.lea(rdi, ptr[rbp - 0x150]);
+    c.mov(rsi, r14);
+    c.vmovss(xmm0, ptr[rbp - 0x110]);
+    c.vmovss(xmm1, ptr[rbp - 0x120]);
+    replace(ViewTurn, stub, reinterpret_cast<u64>(&OnViewTurn));
 }
 
 } // namespace GrrPort::Grr::MouseCamera

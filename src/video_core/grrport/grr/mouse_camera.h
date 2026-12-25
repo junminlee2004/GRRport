@@ -11,8 +11,8 @@ namespace Xbyak {
 class CodeGenerator;
 }
 
-// The mouse turns the camera on foot by its own movement, in every frame it moves in, instead of
-// by the right stick.
+// The mouse turns the cameras on foot, of a gravity shift, of the first-person view and of the
+// special attack by its own movement, in every frame it moves in, instead of by the right stick.
 namespace GrrPort::Grr::MouseCamera {
 
 /// When the executable loads. Its stubs go to c, within capacity bytes.
