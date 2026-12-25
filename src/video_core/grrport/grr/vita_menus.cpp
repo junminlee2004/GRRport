@@ -71,6 +71,8 @@ constexpr u64 TouchNames = 0x30;
 constexpr u64 TouchComic = 0x38;
 constexpr u64 NodeName = 0x8;
 constexpr u32 NoName = 0xffffffff;
+// bool FUN_005d0a70(): whether the help is over the menu.
+constexpr u64 HelpShows = 0x5d0a70;
 // void FUN_005dfbd0(map, bool hides): a frame of the map, for which it adds the speed to the zoom.
 constexpr Hooks::Entry UpdateMap{0x5dfbd0, 6, Hooks::FramePrologue};
 constexpr u64 MapState = 0x144;
@@ -82,6 +84,22 @@ constexpr u64 MapZoomSpeed = 0x178;
 constexpr u64 MapZoom = 0x17c;
 // 0 for the city, 1 for a part of it, more on the way between them.
 constexpr u64 MapLevel = 0x1c8;
+// The city takes no pins, but for the map that is there to go to a place.
+constexpr u64 MapTravels = 0x151;
+constexpr u64 MapCentre = 0x170;
+// The pins, and those in the ring: lists that end at their heads.
+constexpr u64 MapPins = 0x2a8;
+constexpr u64 MapRingPins = 0x2b0;
+constexpr u64 PinNext = 0x10;
+constexpr u64 PinType = 0x64;
+constexpr u64 PinPlace = 0x78;
+// The function of a pin that says whether it shows.
+constexpr u64 PinShows = 0x48;
+// Floats: what the map shows at zoom 1 from its middle to its edges, its middle, and the city.
+constexpr u64 MapHalf = 0x22dc4b8;
+constexpr u64 MapMiddle = 0x22dc4b0;
+constexpr u64 CityFrom = 0x22dc150;
+constexpr u64 CityTo = 0x22dc158;
 // void FUN_005d2880(missions, bool hides): a frame of the missions, three columns of cards. A
 // column's scroll counts cards.
 constexpr Hooks::Entry UpdateMissions{0x5d2880, 6, Hooks::FramePrologue};
@@ -255,9 +273,10 @@ struct Slider {
     s32 steps = 0;
 };
 
-// The game's thread: what the comics have shown since the last frame, and the options page's
-// sliders while it takes input.
+// The game's thread: what the comics, and what the map has shown since the last
+// frame, and the options page's sliders while it takes input.
 std::vector<Target> g_parts;
+std::vector<Target> g_places;
 std::optional<std::array<Slider, SliderCount>> g_sliders;
 Lock g_lock;
 // The slider to move, and by how many steps.
@@ -306,6 +325,11 @@ u32 CancelBit() {
 bool ComicOpen(const char* name) {
     using Function = u8 PS4_SYSV_ABI (*)(const char*);
     return reinterpret_cast<Function>(g_base + IsOpen - Hooks::CodeBase)(name) != 0;
+}
+
+bool HelpOpen() {
+    using Function = u8 PS4_SYSV_ABI (*)();
+    return reinterpret_cast<Function>(g_base + HelpShows - Hooks::CodeBase)() != 0;
 }
 
 // The direction to go in this frame, at once and then again and again while it is held.
@@ -367,7 +391,16 @@ std::vector<Target> TakeTargets() {
             targets.push_back(part);
         }
     }
+    const size_t count = targets.size();
+    for (const Target& place : g_places) {
+        if (std::none_of(targets.begin(), targets.begin() + count, [&](const Target& target) {
+                return target.Holds(place.X(), place.Y());
+            })) {
+            targets.push_back(place);
+        }
+    }
     g_parts.clear();
+    g_places.clear();
     return targets;
 }
 
@@ -657,6 +690,66 @@ void PS4_SYSV_ABI OnTouchTest(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
+// A target around a place in the menus' measure: -1 to 1 across the screen, and up it.
+Target Around(u64 owner, float x, float y, float width, float height) {
+    const float middle = 480.0f + 480.0f * x;
+    const float level = 270.0f - 270.0f * y;
+    return {
+        owner, 0, middle - width / 2, level - height / 2, middle + width / 2, level + height / 2};
+}
+
+bool Locked(u64 owner) {
+    return g_lock.on && g_lock.taps == 0 && g_lock.target.owner == owner;
+}
+
+// Adds the pins that take touch now, and moves the map until the one the lock is on is in view.
+void AddPins(u64 map, bool ring) {
+    if (!ring && Read<u8>(map + MapTravels) == 0 && Read<u32>(map + MapLevel) == 0) {
+        return;
+    }
+    using Floats = std::array<float, 2>;
+    const Floats half = Load<Floats>(MapHalf);
+    const Floats middle = Load<Floats>(MapMiddle);
+    const Floats from = Load<Floats>(CityFrom);
+    const Floats to = Load<Floats>(CityTo);
+    const float zoom = Read<float>(map + MapZoom);
+    const auto add = [&](u64 pin) {
+        using Shows = u8 PS4_SYSV_ABI (*)(u64);
+        if ((Read<u32>(pin + PinType) & ~1u) == 8 ||
+            reinterpret_cast<Shows>(Read<u64>(Read<u64>(pin) + PinShows))(pin) == 0) {
+            return;
+        }
+        const Floats place = Read<Floats>(pin + PinPlace);
+        Floats centre = Read<Floats>(map + MapCentre);
+        Floats at;
+        for (u32 i = 0; i < 2; ++i) {
+            at[i] = (place[i] - (middle[i] + centre[i] - (from[i] + to[i]) / 2)) * zoom / half[i];
+        }
+        // It is touched above its tip.
+        at[1] += 16.0f / 272.0f;
+        g_places.push_back(Around(pin, at[0], at[1], 40.0f, 40.0f));
+        if (!ring && Locked(pin)) {
+            constexpr float Edge = 0.7f;
+            constexpr float Ease = 0.2f;
+            for (u32 i = 0; i < 2; ++i) {
+                centre[i] += Ease * (at[i] - std::clamp(at[i], -Edge, Edge)) * half[i] / zoom;
+            }
+            Write(map + MapCentre, centre);
+        }
+    };
+    if (ring) {
+        const u64 end = map + MapRingPins;
+        for (u64 entry = Read<u64>(end + 8); entry != end; entry = Read<u64>(entry + 8)) {
+            add(Read<u64>(entry + 0x10));
+        }
+    } else {
+        const u64 end = Read<u64>(map + MapPins);
+        for (u64 pin = Read<u64>(end + PinNext); pin != end; pin = Read<u64>(pin + PinNext)) {
+            add(pin);
+        }
+    }
+}
+
 void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     const u64 page = registers->rdi;
     if (Read<u8>(page + OptionsShow) == 0 || Read<s32>(page + OptionsState) != OptionsLoaded ||
@@ -684,6 +777,9 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
         return;
     }
     const s32 ring = Read<s32>(map + MapRing);
+    if (ring != 1 && !HelpOpen()) {
+        AddPins(map, ring == 2);
+    }
     if (ring == 0 || ring == 3) {
         const u32 held = Read<u32>(Pad());
         const float push = 0.05f * MenuMouse::Now().wheel +
