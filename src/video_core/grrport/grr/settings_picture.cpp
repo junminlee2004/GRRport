@@ -34,10 +34,8 @@ constexpr u32 LayoutMask = 0xf1ff0fff;
 constexpr u32 BlueFirstTiled = 0x90d00f2e;
 constexpr u32 TileTexels = 64;
 
-// What black and white become, and the part of its own colours the picture keeps, of 256.
-constexpr std::array<u32, 3> Shade{20, 9, 38};
-constexpr std::array<u32, 3> Light{184, 92, 204};
-constexpr u32 Kept = 154;
+// How bright the picture is behind the rows' white texts, of 256.
+constexpr u32 Brightness = 112;
 
 struct Image {
     u32 width = 0;
@@ -45,7 +43,7 @@ struct Image {
     std::vector<u8> texels;
 };
 
-// The picture at half its size, tinted, or an empty one.
+// The picture at half its size, darkened, or an empty one.
 Image Read(std::span<const u8> gnf) {
     std::array<u32, 9> words;
     if (gnf.size() < sizeof(words)) {
@@ -71,16 +69,11 @@ Image Read(std::span<const u8> gnf) {
             const u32 square = (x & 1) | ((y & 1) << 1) | ((x & 2) << 1) | ((y & 2) << 2);
             const u64 tile = u64{y / 4} * tiles_across + x / 4;
             const u8* const from = gnf.data() + data + (tile * TileTexels + square * 4) * 4;
-            std::array<u32, 3> colour;
-            for (u32 i = 0; i < 3; i++) {
-                const u32 c = 2 - i;
-                colour[i] = (from[c] + from[c + 4] + from[c + 8] + from[c + 12]) / 4;
-            }
-            const u32 grey = (77 * colour[0] + 150 * colour[1] + 29 * colour[2]) / 256;
             u8* const to = image.texels.data() + (u64{y} * width + x) * 4;
             for (u32 i = 0; i < 3; i++) {
-                const u32 value = (Kept * colour[i] + (256 - Kept) * grey) / 256;
-                to[i] = static_cast<u8>((Shade[i] * (255 - value) + Light[i] * value) / 255);
+                const u32 c = 2 - i;
+                const u32 sum = from[c] + from[c + 4] + from[c + 8] + from[c + 12];
+                to[i] = static_cast<u8>(sum * Brightness / (4 * 256));
             }
             to[3] = 255;
         }
