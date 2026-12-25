@@ -19,6 +19,8 @@
 #include "video_core/grrport/grr/clock.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/region.h"
+||||||| base
+#include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/grr/tilt.h"
@@ -216,6 +218,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Clock::Install(module_base, c, StubAreaSize);
     Grr::Region::Install(module_base, c, StubAreaSize);
     Grr::Tilt::Install(module_base, c, StubAreaSize);
+    Grr::Hud::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort

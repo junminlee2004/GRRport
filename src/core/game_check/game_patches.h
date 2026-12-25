@@ -88,7 +88,8 @@ struct Extra {
 };
 
 /// The patches the Cheats & extras tab lists, in the patch file's order: all but the frame rate
-/// and resolution patches.
+/// and resolution patches. One without bytes is a switch that GRRport's own code asks IsEnabled
+/// for.
 std::vector<Extra> Extras();
 
 /// Whether the built-in patch named name, of category category, applies. listed_on is its flag in

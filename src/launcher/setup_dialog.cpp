@@ -1348,7 +1348,7 @@ void Build(HWND window, Dialog& dialog) {
                 GetSystemMetricsForDpi(SM_CXVSCROLL, dialog.dpi) - Scaled(dialog, 4);
     SendMessageW(list, LVM_INSERTCOLUMNW, 0, reinterpret_cast<LPARAM>(&column));
     for (size_t i = 0; i < dialog.extras.size(); ++i) {
-        std::wstring name = Wide(dialog.extras[i].name);
+        std::wstring name = Language::Text(Wide(dialog.extras[i].name));
         LVITEMW item{};
         item.mask = LVIF_TEXT;
         item.iItem = static_cast<int>(i);

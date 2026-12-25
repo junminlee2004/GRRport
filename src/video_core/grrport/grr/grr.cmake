@@ -18,6 +18,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
     ${CMAKE_CURRENT_LIST_DIR}/game_work.cpp
     ${CMAKE_CURRENT_LIST_DIR}/game_work.h
+    ${CMAKE_CURRENT_LIST_DIR}/hud.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/hud.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
     ${CMAKE_CURRENT_LIST_DIR}/particles.cpp
