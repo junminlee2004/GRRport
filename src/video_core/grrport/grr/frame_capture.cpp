@@ -798,9 +798,9 @@ u32 FindTexture(u64 item, const MeshItemClass& item_class) {
 }
 
 // The descriptor of the texture an item holds at offset; 0, white, while there is none.
-u32 FindTextureAt(u64 item, u64 offset) {
+u32 FindTextureAt(u64 item, u64 offset, Textures::Use use = Textures::Use::Sample) {
     const u64 texture = Read<u64>(item + offset);
-    return texture != 0 ? Textures::FindMap(texture, g_frame) : 0;
+    return texture != 0 ? Textures::FindMap(texture, g_frame, use) : 0;
 }
 
 // The texture an item's pass binds to slot 1: its own for PassTextureCategories, else the one
@@ -1569,7 +1569,7 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
             draw.contour_width = Read<float>(address + 7 * 16);
             draw.contour_range = Read<float>(address + 7 * 16 + 4);
             draw.contour_cut = Read<float>(address + 8 * 16 + 12);
-            draw.contour_colour[1] = FindTextureAt(item, EnemyCasterMap);
+            draw.contour_colour[1] = FindTextureAt(item, EnemyCasterMap, Textures::Use::Whole);
         }
         if (vegetation && Read<u8>(item + VegetationWind) != 0) {
             const u64 record = address + VegetationHeader + n * stride;
@@ -2192,7 +2192,7 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
         std::memcpy(rows + SmokeEyeRow * 16ull, &descriptor, sizeof(descriptor));
     }
     if (deform) {
-        const u32 descriptor = FindTextureAt(item, DeformMap);
+        const u32 descriptor = FindTextureAt(item, DeformMap, Textures::Use::Whole);
         std::memcpy(rows + (Scene::DeformRows - 1) * 16ull + 4, &descriptor, sizeof(descriptor));
     }
     header.pixel_rows += row_count;
@@ -2412,7 +2412,7 @@ bool CaptureEnemy(Output& out, u64 item, u32 category, Scene::CommandRange& comm
     const std::array<float, 4> terms{
         Read<float>(address + layout->words[0] * 4), Read<float>(address + layout->words[1] * 4),
         Read<float>(address + layout->words[2] * 4),
-        std::bit_cast<float>(FindTextureAt(item, layout->displacement))};
+        std::bit_cast<float>(FindTextureAt(item, layout->displacement, Textures::Use::Whole))};
     std::memcpy(rows + (1 + layout->rows.size()) * 16ull, terms.data(), 16);
     header.pixel_rows += Scene::EnemyRows;
     const Bones bones = CaptureBones(out, item, range);
@@ -3088,7 +3088,7 @@ void Capture(u64 packet, u64 renderer) {
                    inverse, block, overflow);
     EndFills();
     if (const u64 pattern = Read<u64>(packet + DitherPattern); pattern != 0) {
-        frame.dither[0] = Textures::Find(pattern);
+        frame.dither[0] = Textures::Find(pattern, Textures::Use::Whole);
     }
     for (u32 c = 0; c < header.cascades; c++) {
         frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;

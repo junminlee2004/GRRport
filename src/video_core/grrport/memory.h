@@ -59,11 +59,23 @@ public:
         u64 usage;
         u64 budget;
         u64 own;
+        /// The part of own no buffer or image takes, which the next ones may.
+        u64 spare;
     };
     /// Render thread, once per frame: reads the budget again.
     void Refresh(u64 frame);
     Budget DeviceBudget() const {
         return device_budget;
+    }
+    /// Whether system memory holds what the device's has no room for: not on an integrated GPU,
+    /// whose memory is the system's.
+    bool HasHostRoom() const {
+        return !integrated;
+    }
+    /// Whether the budget was below SmallBudget at the start: what the CPU writes for the GPU each
+    /// frame then stays in system memory.
+    bool IsSmall() const {
+        return small_budget;
     }
     /// A buffer the GPU reads by device address as well as by binding.
     Buffer CreateBuffer(u64 size, vk::BufferUsageFlags usage, Placement placement,
@@ -95,6 +107,9 @@ private:
     u32 side_types = 0;
     u64 forced_budget = ~u64{0};
     bool integrated = false;
+    bool small_budget = false;
+    /// The largest heap.
+    u32 main_heap = 0;
     Budget device_budget{};
 };
 

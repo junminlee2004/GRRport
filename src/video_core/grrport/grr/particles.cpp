@@ -231,7 +231,8 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
         Read<u64>(vertex_program + ProgramBlockData) == 0) {
         return LostConstants;
     }
-    const u32 texture = Textures::Find(Read<u64>(device + DeviceTextures + slot * 8));
+    const u32 texture =
+        Textures::Find(Read<u64>(device + DeviceTextures + slot * 8), Textures::Use::Sample);
     if (texture == 0) {
         return LostTexture;
     }

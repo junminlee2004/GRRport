@@ -38,6 +38,11 @@ constexpr u64 LoggedBytes = 8_MB;
 // device memory of its own, and a driver takes only a few thousand of those.
 constexpr u64 LeastBlockRoom = 16_MB;
 
+// Device memory below this is tight for the game: 2 GB cards and smaller.
+constexpr u64 SmallBudget = 2_GB;
+// The window into device memory the CPU writes, a heap of its own, is at most this large.
+constexpr u64 MaxBarHeap = 512_MB;
+
 void LogLarge(const std::source_location& where, u64 bytes, std::string_view what) {
     if (bytes < LoggedBytes) {
         return;
@@ -130,6 +135,20 @@ bool Memory::Create() {
                  "{} MB of RAM",
                  forced_budget >> 20, installed >> 20);
     }
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(allocator, &properties);
+    u64 largest = 0;
+    for (u32 i = 0; i < properties->memoryHeapCount; i++) {
+        const VkMemoryHeap& heap = properties->memoryHeaps[i];
+        if ((heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0 && heap.size > largest) {
+            largest = heap.size;
+            main_heap = i;
+        }
+    }
+    Refresh(0);
+    small_budget = !integrated && device_budget.budget <= SmallBudget;
+    LOG_INFO(Render_Vulkan, "GRRport memory: {} of a budget of {} MB in use at the start",
+             device_budget.usage >> 20, device_budget.budget >> 20);
     return true;
 }
 
@@ -208,14 +227,23 @@ void Memory::Refresh(u64 frame) {
     std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
     vmaGetHeapBudgets(allocator, budgets.data());
     device_budget = {};
+    const VmaBudget& main = budgets[main_heap];
     for (u32 i = 0; i < properties->memoryHeapCount; i++) {
-        if (!integrated &&
-            (properties->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+        const VkMemoryHeap& heap = properties->memoryHeaps[i];
+        if (!integrated && (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+            continue;
+        }
+        const VmaStatistics& held = budgets[i].statistics;
+        device_budget.own += held.blockBytes;
+        device_budget.spare += held.blockBytes - held.allocationBytes;
+        // NVIDIA's driver counts the window's allocations in the main heap's usage as well: when
+        // that covers this allocator's blocks in both, the window counts once.
+        if (!integrated && i != main_heap && heap.size <= MaxBarHeap &&
+            main.usage >= main.statistics.blockBytes + held.blockBytes) {
             continue;
         }
         device_budget.usage += budgets[i].usage;
         device_budget.budget += budgets[i].budget;
-        device_budget.own += budgets[i].statistics.blockBytes;
     }
     device_budget.budget = std::min(device_budget.budget, forced_budget);
 }

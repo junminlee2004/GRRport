@@ -29,16 +29,25 @@ inline constexpr u32 FirstDescriptors = 1u << 14;
 /// When the executable loads: observes the GNF and run-time texture builds and the texture frees.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
+/// What a lookup is for: to ask about the texture, to sample it at the levels its size on screen
+/// takes, or to read its first level, which streaming then keeps.
+enum class Use {
+    Ask,
+    Sample,
+    Whole,
+};
+
 /// Threads that capture a frame: the descriptor of the texture object at texture, or 0 while it is
-/// not resident.
-u32 Find(u64 texture);
+/// not resident. One whose first levels streaming took is not resident for Use::Whole: its upload
+/// is queued (FindQueued).
+u32 Find(u64 texture, Use use = Use::Ask);
 
 /// Draw thread: the same for a texture an item draws with, which the game samples as the texture's
 /// own S# says; its top two bits are set where that clamps the coordinates, u then v
 /// (shaders/textures.glsl), and clear where it repeats them. A run-time texture's (the materials'
 /// default maps are solid colours) is FindRuntime's; one still queued is FindQueued's, white if the
 /// frame's Upload has no room for it. frame counts the scene's frames.
-u32 FindMap(u64 texture, u64 frame);
+u32 FindMap(u64 texture, u64 frame, Use use = Use::Sample);
 
 /// Threads that capture a frame: whether every texel of the texture of descriptor has more than
 /// half its alpha, so that a shadow caster is cut nowhere by it.
@@ -56,7 +65,7 @@ inline constexpr u64 RecheckFrames = 30;
 /// Draw thread, for the 2D pass's draws, when neither finds one: the descriptor of the texture, or
 /// of its copy, whose upload is queued, which the frame's Upload makes if it has room. 0 for
 /// others.
-u32 FindQueued(u64 texture);
+u32 FindQueued(u64 texture, Use use = Use::Whole);
 
 /// Render thread, after the frame's Upload: whether the texture of descriptor is uploaded.
 bool Uploaded(u32 descriptor);
@@ -89,8 +98,13 @@ void SetAnisotropy(u32 samples);
 /// textures the game freed once frames up to completed no longer sample them, and records into
 /// cmd the conversions of the textures built since, staged in slot's buffers: first the descriptors
 /// the frame needs. frame counts the render thread's frames; each frame draws the scene it took
-/// before this call.
+/// before this call. Then keeps the textures within the device memory's budget: the largest levels
+/// of those not drawn for longest move to system memory, then those of the others, and come back
+/// once there is room and a scene draws them.
 void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed, std::span<const u32> needed);
+
+/// Render thread: an allocation in device memory failed; the textures make room.
+void MakeRoom();
 
 /// The set with the samplers of shaders/textures.glsl at binding 1 and the texture array at binding
 /// 2 (the last, as its count varies), for fragment shaders. A frame binds the set Set returns after
@@ -120,6 +134,12 @@ struct Stats {
     /// Since the last call: copies of run-time textures, and their checks.
     u32 runtime_copies;
     u32 runtime_checks;
+    /// Streaming's quality, 0 the best; the textures without their largest levels, those levels'
+    /// bytes in system memory, and the bytes the textures may take.
+    u32 quality;
+    u32 reduced;
+    u64 saved_bytes;
+    u64 limit_bytes;
 };
 Stats TakeStats();
 

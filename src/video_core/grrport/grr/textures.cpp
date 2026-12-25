@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -99,6 +100,45 @@ constexpr u64 Alignment = 256;
 // The workgroups of one detile dispatch: the least maxComputeWorkGroupCount[0] Vulkan allows.
 constexpr u32 GroupsPerDispatch = 65535;
 constexpr u32 LoggedRejects = 8;
+
+// Streaming keeps the textures within a budget of device memory. The clock ticks every TickPeriod;
+// a texture is in use while a scene drew it within the last ShownTicks, and out of use once none
+// did for as long as the quality says: it then keeps the levels of at most Caps[Parked].
+constexpr auto TickPeriod = std::chrono::milliseconds{125};
+constexpr u32 ShownTicks = 2;
+constexpr std::array<u32, 8> Caps{1u << 16, 4096, 2048, 1024, 512, 256, 128, 64};
+constexpr u8 Parked = 6;
+// The qualities, best first: the cap of the textures in use, and the ticks after which one is out
+// of use.
+struct Quality {
+    u8 used;
+    u32 ticks;
+};
+constexpr std::array<Quality, 10> Qualities{{
+    {0, ~0u},
+    {0, 480},
+    {0, 80},
+    {0, 16},
+    {1, 16},
+    {2, 16},
+    {3, 16},
+    {4, 16},
+    {5, 16},
+    {6, 16},
+}};
+// Device memory the textures leave free: a sixteenth of the budget within these. A better quality
+// must leave RaiseMargin besides. The least the textures get.
+constexpr u64 LeastSpare = 32_MB;
+constexpr u64 MostSpare = 128_MB;
+constexpr u64 RaiseMargin = 32_MB;
+constexpr u64 LeastLimit = 64_MB;
+// The levels moved in a frame, each way: at most this, or one larger texture's.
+constexpr u64 MovedBytes = 16_MB;
+constexpr u32 MovedTextures = 64;
+// Images at least this large get memory of their own, which goes back to the device with them.
+constexpr u64 DedicatedBytes = 1_MB;
+// The frames an upload is tried again while no memory is left for its image.
+constexpr u32 UploadTries = 300;
 
 // The tilings the detile shaders convert, and the bits per texel or block of each shader.
 constexpr std::array<AmdGpu::TileMode, 4> TileModes{
@@ -236,6 +276,7 @@ struct Job {
     u32 serial;
     Layout layout;
     std::vector<u8> data;
+    u32 tries = 0;
 };
 
 SerialTable g_table;
@@ -243,6 +284,12 @@ SerialTable g_table;
 u32 g_max_descriptors = FirstDescriptors;
 // By handle, whether the texture is opaque (IsOpaque), set before its table entry.
 std::array<std::atomic<bool>, LargestArray> g_opaque{};
+// By handle: the tick a scene last drew the texture in, whether its image lacks its first levels,
+// and whether a draw reads its first level.
+std::atomic<u32> g_tick{0};
+std::array<std::atomic<u32>, LargestArray> g_used{};
+std::array<std::atomic<bool>, LargestArray> g_reduced{};
+std::array<std::atomic<bool>, LargestArray> g_whole{};
 
 // Guards the handles, the jobs, the unloaded handles and the counters below.
 std::mutex g_mutex;
@@ -252,6 +299,14 @@ u32 g_unused = 0;
 std::deque<Job> g_jobs;
 u64 g_job_bytes = 0;
 std::vector<u32> g_unloaded;
+// Reduced textures a draw reads the first level of: the handle of the image, and that of the whole
+// one its serial's entry holds already, which the next Upload makes.
+struct Restore {
+    u32 handle;
+    u32 whole;
+    u32 serial;
+};
+std::vector<Restore> g_restores;
 Stats g_counts{};
 // The run-time textures by the game's serial: the serial of their current copy, 0 before the
 // first; the last copy drawn, drawn until the current one is resident; the hash of the copied
@@ -270,7 +325,6 @@ std::atomic<u32> g_logged_rejects{0};
 // Render thread only.
 struct Slot {
     Buffer staging;
-    Buffer scratch;
     vk::DescriptorPool pool;
 };
 struct Retiring {
@@ -281,7 +335,48 @@ struct Retiring {
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
 std::vector<Slot> g_slots;
+// The detiled data of a frame's uploads, which its copies read before the next frame's detiles; and
+// those a larger one replaced, with the last frame that uses them.
+Buffer g_scratch;
+struct OldBuffer {
+    Buffer buffer;
+    u64 frame;
+};
+std::vector<OldBuffer> g_old_scratch;
 std::vector<Image> g_images;
+// A level in system memory, in rows of pitch texels (0: its width) and height lines.
+struct SavedLevel {
+    Buffer buffer;
+    u32 pitch;
+    u32 height;
+};
+// By handle, what streaming knows of the image that holds a texture's levels from first on. The
+// levels before are in saved.
+struct Residency {
+    u32 serial = 0;
+    // Whether scenes find this image; else a replaced one.
+    bool current = false;
+    // Whether its levels may move.
+    bool streams = false;
+    vk::ComponentMapping mapping;
+    vk::Extent2D extent;
+    u32 levels = 1;
+    u32 first = 0;
+    // The texels along a block's side, and its bytes.
+    u32 block = 1;
+    u32 block_bytes = 4;
+    // The bytes from each level on, from the format alone, and the first level under each cap.
+    std::array<u32, VideoCore::MAX_MIPS> bytes_from{};
+    std::array<u8, Caps.size()> first_at{};
+    std::vector<SavedLevel> saved;
+};
+std::vector<Residency> g_residency;
+u32 g_quality = 0;
+u32 g_reduced_count = 0;
+u64 g_limit = ~u64{0};
+u64 g_saved_bytes = 0;
+bool g_short = false;
+std::chrono::steady_clock::time_point g_tick_time;
 std::vector<Retiring> g_retiring;
 vk::DescriptorSetLayout g_set_layout;
 vk::DescriptorPool g_set_pool;
@@ -297,6 +392,7 @@ std::vector<OldSet> g_old_sets;
 Image& ImageAt(u32 handle) {
     if (handle >= g_images.size()) {
         g_images.resize(handle + 1);
+        g_residency.resize(handle + 1);
     }
     return g_images[handle];
 }
@@ -432,6 +528,7 @@ void Register(u64 texture, u64 gnf, u32 index) {
         g_free.pop();
     }
     g_opaque[job.handle].store(opaque, std::memory_order_relaxed);
+    g_whole[job.handle].store(false, std::memory_order_relaxed);
     if (!g_table.Insert(Entry(serial, job.handle))) {
         g_free.push(job.handle);
         g_counts.collisions++;
@@ -494,6 +591,52 @@ u32 Resident(u32 serial) {
     return (value & ReadyBit) != 0 ? static_cast<u32>(value & HandleMask) : 0;
 }
 
+// Notes that a scene draws with the texture of handle.
+void MarkUsed(u32 handle) {
+    const u32 tick = g_tick.load(std::memory_order_relaxed);
+    if (g_used[handle].load(std::memory_order_relaxed) != tick) {
+        g_used[handle].store(tick, std::memory_order_relaxed);
+    }
+}
+
+// Under g_mutex: a handle for a texture's new image, or none.
+constexpr u32 NoHandle = ~0u;
+u32 TakeHandle() {
+    if (g_free.empty()) {
+        return g_unused + 1 >= g_max_descriptors ? NoHandle : g_unused++;
+    }
+    const u32 handle = g_free.top();
+    g_free.pop();
+    return handle;
+}
+
+// The descriptor of the serial's entry, whose value is given, when its image has every level; else
+// queues the image that has.
+u32 FindWhole(u32 serial, u64 value) {
+    const u32 handle = static_cast<u32>(value & HandleMask) - 1;
+    g_whole[handle].store(true, std::memory_order_relaxed);
+    if (!g_reduced[handle].load(std::memory_order_relaxed)) {
+        return handle + 1;
+    }
+    std::scoped_lock lock{g_mutex};
+    const u32 whole = TakeHandle();
+    if (whole == NoHandle) {
+        return handle + 1;
+    }
+    g_opaque[whole].store(g_opaque[handle].load(std::memory_order_relaxed),
+                          std::memory_order_relaxed);
+    g_reduced[whole].store(false, std::memory_order_relaxed);
+    g_whole[whole].store(true, std::memory_order_relaxed);
+    g_used[whole].store(g_tick.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    // The render thread may have replaced the image meanwhile: the next frame finds that one.
+    if (!g_table.Exchange(value, Entry(serial, whole))) {
+        g_free.push(whole);
+        return handle + 1;
+    }
+    g_restores.push_back({handle, whole, serial});
+    return 0;
+}
+
 // The descriptor of the serial's entry, its texture resident or queued, or 0.
 u32 Queued(u32 serial) {
     return static_cast<u32>(Load(serial) & HandleMask);
@@ -520,6 +663,7 @@ u32 Copy(const Layout& layout, u64 data, bool first = false) {
         g_free.pop();
     }
     g_opaque[job.handle].store(opaque, std::memory_order_relaxed);
+    g_whole[job.handle].store(false, std::memory_order_relaxed);
     for (u32 i = 0; i < CopySerialTries; i++) {
         const u32 serial = g_next_copy;
         g_next_copy = g_next_copy == ~0u ? CopySerials : g_next_copy + 1;
@@ -666,6 +810,12 @@ void Retire(u64 frame, u64 completed) {
             g_resident_count--;
         }
         image = {};
+        Residency& residency = g_residency[r.handle];
+        for (SavedLevel& level : residency.saved) {
+            g_saved_bytes -= level.buffer.size;
+            g_memory->Destroy(level.buffer);
+        }
+        residency = {};
         std::scoped_lock lock{g_mutex};
         g_awaited.erase(r.handle + 1);
         g_free.push(r.handle);
@@ -711,7 +861,7 @@ void RecordDetile(vk::CommandBuffer cmd, Slot& slot, const Layout& layout, u64 p
     }
     const std::array buffers{
         vk::DescriptorBufferInfo{slot.staging.buffer, data, layout.size},
-        vk::DescriptorBufferInfo{slot.scratch.buffer, destination, layout.size},
+        vk::DescriptorBufferInfo{g_scratch.buffer, destination, layout.size},
         vk::DescriptorBufferInfo{slot.staging.buffer, params, sizeof(DetileParams)},
     };
     std::array<vk::WriteDescriptorSet, 3> writes{};
@@ -1024,6 +1174,9 @@ struct Pending {
     Image image;
     vk::Buffer source;
     u64 offset;
+    // The image's first level, and those before, for system memory.
+    u32 first = 0;
+    std::vector<SavedLevel> saved;
 };
 
 } // namespace
@@ -1047,23 +1200,32 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     return true;
 }
 
-u32 Find(u64 texture) {
-    return Resident(Read<u32>(texture + TextureSerial));
+u32 Find(u64 texture, Use use) {
+    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u64 value = Load(serial);
+    if ((value & ReadyBit) == 0) {
+        return 0;
+    }
+    const u32 descriptor = static_cast<u32>(value & HandleMask);
+    if (use != Use::Ask) {
+        MarkUsed(descriptor - 1);
+    }
+    return use == Use::Whole ? FindWhole(serial, value) : descriptor;
 }
 
 bool IsOpaque(u32 descriptor) {
     return g_opaque[descriptor - 1].load(std::memory_order_relaxed);
 }
 
-u32 FindMap(u64 texture, u64 frame) {
-    u32 descriptor = Find(texture);
+u32 FindMap(u64 texture, u64 frame, Use use) {
+    u32 descriptor = Find(texture, use);
     if (descriptor == 0) {
         descriptor = FindRuntime(texture, frame);
     }
     if (descriptor == 0) {
         // shortcut: a queued one past the smallest descriptor set stays white until its upload, as
         // the set may not hold it yet; worth more once a scene holds that many textures.
-        const u32 queued = FindQueued(texture);
+        const u32 queued = FindQueued(texture, use);
         descriptor = queued < FirstDescriptors ? queued : 0;
     }
     // The S#'s clamp_x and clamp_y, 0 to repeat.
@@ -1073,12 +1235,15 @@ u32 FindMap(u64 texture, u64 frame) {
                                  ((modes >> 3) != 0 ? 1u << 31 : 0u);
 }
 
-u32 FindQueued(u64 texture) {
+u32 FindQueued(u64 texture, Use use) {
     const u32 serial = Read<u32>(texture + TextureSerial);
     std::scoped_lock lock{g_mutex};
     const auto it = g_runtime.find(serial);
     const u32 descriptor = Queued(it != g_runtime.end() ? it->second.copy : serial);
     g_awaited.insert(descriptor);
+    if (use == Use::Whole && descriptor != 0) {
+        g_whole[descriptor - 1].store(true, std::memory_order_relaxed);
+    }
     return descriptor;
 }
 
@@ -1214,6 +1379,14 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
         return false;
     }
     FillWhite(0, g_descriptors);
+    g_scratch = memory.CreateBuffer(StagingBytes,
+                                    vk::BufferUsageFlagBits::eStorageBuffer |
+                                        vk::BufferUsageFlagBits::eTransferSrc,
+                                    Placement::Device);
+    if (!g_scratch.buffer) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no texture detile memory");
+        return false;
+    }
     const vk::DescriptorPoolSize size{vk::DescriptorType::eStorageBuffer, 3 * DetilesPerFrame};
     for (u32 i = 0; i < slots; i++) {
         Slot slot{
@@ -1221,25 +1394,21 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
                                            vk::BufferUsageFlagBits::eStorageBuffer |
                                                vk::BufferUsageFlagBits::eTransferSrc,
                                            Placement::Staging),
-            .scratch = memory.CreateBuffer(StagingBytes,
-                                           vk::BufferUsageFlagBits::eStorageBuffer |
-                                               vk::BufferUsageFlagBits::eTransferSrc,
-                                           Placement::Device),
             .pool = device.device
                         .createDescriptorPool(
                             {.maxSets = DetilesPerFrame, .poolSizeCount = 1, .pPoolSizes = &size},
                             nullptr, dl)
                         .value,
         };
-        if (slot.staging.mapped == nullptr || !slot.scratch.buffer || !slot.pool) {
+        if (slot.staging.mapped == nullptr || !slot.pool) {
             LOG_ERROR(Render_Vulkan, "GRRport: no texture staging");
             return false;
         }
         g_slots.push_back(slot);
     }
     LOG_INFO(Render_Vulkan,
-             "GRRport: textures: {} descriptors (up to {}), {} MB of staging and detile memory "
-             "per frame",
+             "GRRport: textures: {} descriptors (up to {}), {} MB of staging memory per frame and "
+             "of detile memory",
              g_descriptors, g_max_descriptors, StagingBytes >> 20);
     return true;
 }
@@ -1284,8 +1453,119 @@ bool GrowSet(u32 descriptor, u64 frame) {
     return true;
 }
 
-void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
-            std::span<const u32> needed) {
+namespace {
+
+// The image's extent from level first on.
+vk::Extent2D ExtentFrom(const Residency& r, u32 first) {
+    return {std::max(r.extent.width >> first, 1u), std::max(r.extent.height >> first, 1u)};
+}
+
+u64 LevelBytes(const Residency& r, u32 level) {
+    const vk::Extent2D extent = ExtentFrom(r, level);
+    return u64{(extent.width + r.block - 1) / r.block} * ((extent.height + r.block - 1) / r.block) *
+           r.block_bytes;
+}
+
+// The first level a texture last drawn age ticks ago keeps at the quality.
+u32 FirstAt(const Residency& r, bool whole, u32 quality, u32 age) {
+    const Quality& q = Qualities[quality];
+    return whole ? 0 : r.first_at[age > q.ticks ? Parked : q.used];
+}
+
+// What streaming knows of the texture of job before its image is made. The copies the game's
+// run-time textures are drawn from keep their one image.
+Residency& Describe(const Job& job) {
+    ImageAt(job.handle);
+    const Layout& layout = job.layout;
+    Residency& r = g_residency[job.handle];
+    r = {
+        .serial = job.serial,
+        .streams = job.serial < CopySerials && layout.levels > 1 && g_memory->HasHostRoom(),
+        .mapping = layout.mapping,
+        .extent = layout.extent,
+        .levels = layout.levels,
+        .block = layout.block ? 4u : 1u,
+        .block_bytes = layout.bits / 8,
+    };
+    u32 bytes = 0;
+    for (u32 level = r.levels; level-- > 0;) {
+        bytes += static_cast<u32>(LevelBytes(r, level));
+        r.bytes_from[level] = bytes;
+    }
+    for (u32 cap = 0; cap < Caps.size(); cap++) {
+        u32 first = 0;
+        while (first + 1 < r.levels &&
+               std::max(r.extent.width, r.extent.height) >> first > Caps[cap]) {
+            first++;
+        }
+        r.first_at[cap] = static_cast<u8>(first);
+    }
+    for (u32 level = 0; level < r.first_at.back(); level++) {
+        const vk::Extent2D extent = ExtentFrom(r, level);
+        r.streams &=
+            layout.mips[level].pitch >= extent.width && layout.mips[level].height >= extent.height;
+    }
+    return r;
+}
+
+// An image of the levels from first on.
+Image CreateLevels(const Residency& r, vk::Format format, u32 first) {
+    return g_memory->CreateTexture(format, ExtentFrom(r, first), r.levels - first, r.mapping, false,
+                                   (g_quality != 0 || g_memory->IsSmall()) &&
+                                       r.bytes_from[first] >= DedicatedBytes);
+}
+
+// A buffer in system memory for a level's bytes; none without memory.
+Buffer CreateSaved(u64 bytes) {
+    Buffer buffer = g_memory->CreateBuffer(
+        bytes, vk::BufferUsageFlagBits::eTransferSrc | vk::BufferUsageFlagBits::eTransferDst,
+        Placement::Staging);
+    g_saved_bytes += buffer.size;
+    return buffer;
+}
+
+void DestroySaved(std::vector<SavedLevel>& saved) {
+    for (SavedLevel& level : saved) {
+        g_saved_bytes -= level.buffer.size;
+        g_memory->Destroy(level.buffer);
+    }
+    saved.clear();
+}
+
+// The first level the upload of job puts in device memory, those before it in saved. Past the
+// textures' limit, one no frame waits for keeps what those out of use do.
+u32 FirstToUpload(const Job& job, const Residency& r, std::vector<SavedLevel>& saved) {
+    bool awaited;
+    {
+        std::scoped_lock lock{g_mutex};
+        awaited = g_awaited.contains(job.handle + 1);
+    }
+    const bool parked = !awaited && r.streams && g_image_bytes + r.bytes_from[0] > g_limit;
+    // One no scene has drawn yet is the first to go out of use.
+    const u32 age = parked ? Qualities[1].ticks + 1 : awaited ? 0 : Qualities.back().ticks;
+    g_used[job.handle].store(g_tick.load(std::memory_order_relaxed) - age,
+                             std::memory_order_relaxed);
+    if (!r.streams || g_whole[job.handle].load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    const u32 first = r.first_at[parked ? Parked : Qualities[g_quality].used];
+    for (u32 level = 0; level < first; level++) {
+        const VideoCore::MipInfo& mip = job.layout.mips[level];
+        const u64 bytes = u64{(mip.pitch + r.block - 1) / r.block} *
+                          ((mip.height + r.block - 1) / r.block) * r.block_bytes;
+        const Buffer buffer = mip.offset + bytes <= job.data.size() ? CreateSaved(bytes) : Buffer{};
+        if (!buffer.buffer) {
+            DestroySaved(saved);
+            return 0;
+        }
+        saved.push_back({buffer, mip.pitch, mip.height});
+    }
+    return first;
+}
+
+// Upload's part before streaming.
+void UploadJobs(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
+                std::span<const u32> needed) {
     Retire(frame, completed);
     if (!g_white_cleared) {
         g_white_cleared = true;
@@ -1306,8 +1586,16 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
         return true;
     });
 
+    std::erase_if(g_old_scratch, [completed](OldBuffer& old) {
+        if (completed < old.frame) {
+            return false;
+        }
+        g_memory->Destroy(old.buffer);
+        return true;
+    });
+
     // The frame's jobs within the staging buffer's size, or one larger job alone, for which the
-    // slot's staging and scratch buffers grow (no frame in flight uses them).
+    // slot's staging buffer (no frame in flight uses it) and the scratch buffer grow.
     Slot& slot = g_slots[slot_index];
     std::vector<Job> jobs;
     u64 staged = 0;
@@ -1340,12 +1628,13 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
     if (jobs.empty()) {
         return;
     }
-    if (staged > slot.staging.size) {
+    if (staged > std::min(slot.staging.size, g_scratch.size)) {
         const vk::BufferUsageFlags usage =
             vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc;
         Buffer staging = g_memory->CreateBuffer(staged, usage, Placement::Staging);
         Buffer scratch = g_memory->CreateBuffer(staged, usage, Placement::Device);
         if (staging.mapped == nullptr || !scratch.buffer) {
+            g_short = true;
             LOG_WARNING(Render_Vulkan, "GRRport: no staging memory for a texture of {} MB",
                         staged >> 20);
             for (Buffer* b : {&staging, &scratch}) {
@@ -1362,17 +1651,26 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
             return;
         }
         g_memory->Destroy(slot.staging);
-        g_memory->Destroy(slot.scratch);
+        g_old_scratch.push_back({g_scratch, frame});
         slot.staging = staging;
-        slot.scratch = scratch;
+        g_scratch = scratch;
     }
 
     const auto& dl = g_device->dispatch;
     (void)g_device->device.resetDescriptorPool(slot.pool, {}, dl);
+    // The frame before may still copy from the scratch buffer.
+    const vk::MemoryBarrier reused{
+        .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+        .dstAccessMask = vk::AccessFlagBits::eShaderWrite,
+    };
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader |
+                            vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eComputeShader, {}, reused, {}, {}, dl);
     std::vector<Pending> pending;
+    std::vector<Job> later;
     u64 offset = 0;
     u64 scratch = 0;
-    for (const Job& job : jobs) {
+    for (Job& job : jobs) {
         const Layout& layout = job.layout;
         // A texture freed since its build is retired with the unloaded ones.
         if (g_table.Load(job.serial) != Entry(job.serial, job.handle)) {
@@ -1386,11 +1684,20 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
             Drop(job, frame);
             continue;
         }
-        Image image = GrowSet(job.handle + 1, frame)
-                          ? g_memory->CreateTexture(layout.format, layout.extent, layout.levels,
-                                                    layout.mapping)
-                          : Image{};
+        const bool fits = GrowSet(job.handle + 1, frame);
+        Residency& residency = Describe(job);
+        std::vector<SavedLevel> saved;
+        const u32 first = FirstToUpload(job, residency, saved);
+        Image image = fits ? CreateLevels(residency, layout.format, first) : Image{};
         if (!image.image) {
+            DestroySaved(saved);
+            residency = {};
+            if (fits && job.tries < UploadTries) {
+                g_short = true;
+                job.tries++;
+                later.push_back(std::move(job));
+                continue;
+            }
             {
                 std::scoped_lock lock{g_mutex};
                 g_counts.no_room++;
@@ -1407,7 +1714,15 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
             std::memcpy(slot.staging.mapped + data, job.data.data(), job.data.size());
         }
         offset = AlignUp(data + job.data.size(), Alignment);
-        Pending upload{.job = &job, .image = image, .source = slot.staging.buffer, .offset = data};
+        g_image_bytes += image.size;
+        Pending upload{
+            .job = &job,
+            .image = image,
+            .source = slot.staging.buffer,
+            .offset = data,
+            .first = first,
+            .saved = std::move(saved),
+        };
         if (Tiled(layout.tile_mode) && !bytes) {
             DetileParams detile{
                 .micro_tiled_mips = layout.micro_tiled_mips,
@@ -1422,11 +1737,19 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
             }
             std::memcpy(slot.staging.mapped + params, &detile, sizeof(detile));
             RecordDetile(cmd, slot, layout, params, data, scratch);
-            upload.source = slot.scratch.buffer;
+            upload.source = g_scratch.buffer;
             upload.offset = scratch;
             scratch = AlignUp(scratch + job.data.size(), Alignment);
         }
-        pending.push_back(upload);
+        pending.push_back(std::move(upload));
+    }
+    if (!later.empty()) {
+        std::scoped_lock lock{g_mutex};
+        for (auto job = later.rbegin(); job != later.rend(); ++job) {
+            g_job_bytes += job->data.size();
+            g_jobs.push_front(std::move(*job));
+        }
+        g_left_behind = true;
     }
     if (pending.empty()) {
         return;
@@ -1439,8 +1762,8 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
             .oldLayout = vk::ImageLayout::eUndefined,
             .newLayout = vk::ImageLayout::eTransferDstOptimal,
             .image = upload.image.image,
-            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, upload.job->layout.levels, 0,
-                                 1},
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0,
+                                 upload.job->layout.levels - upload.first, 0, 1},
         });
     }
     const vk::MemoryBarrier detiled{
@@ -1453,7 +1776,14 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
     for (const Pending& upload : pending) {
         const Layout& layout = upload.job->layout;
         copies.clear();
-        for (u32 level = 0; level < layout.levels; level++) {
+        for (u32 level = 0; level < upload.first; level++) {
+            const vk::BufferCopy whole{
+                .srcOffset = upload.offset + layout.mips[level].offset,
+                .size = upload.saved[level].buffer.size,
+            };
+            cmd.copyBuffer(upload.source, upload.saved[level].buffer.buffer, whole, dl);
+        }
+        for (u32 level = upload.first; level < layout.levels; level++) {
             const VideoCore::MipInfo& mip = layout.mips[level];
             const u32 width = std::max(layout.extent.width >> level, 1u);
             const u32 height = std::max(layout.extent.height >> level, 1u);
@@ -1461,7 +1791,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
                 .bufferOffset = upload.offset + mip.offset,
                 .bufferRowLength = mip.pitch,
                 .bufferImageHeight = mip.height,
-                .imageSubresource = {vk::ImageAspectFlagBits::eColor, level, 0, 1},
+                .imageSubresource = {vk::ImageAspectFlagBits::eColor, level - upload.first, 0, 1},
                 .imageExtent = {std::min<u32>(mip.pitch, width), std::min<u32>(mip.height, height),
                                 1},
             });
@@ -1482,13 +1812,17 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
 
     // A texture freed during the upload keeps its image until it is retired.
     u64 bytes = 0;
-    for (const Pending& upload : pending) {
+    for (Pending& upload : pending) {
         const Job& job = *upload.job;
         ImageAt(job.handle) = upload.image;
         WriteDescriptor(job.handle + 1, upload.image.view);
         g_resident_count++;
-        g_image_bytes += upload.image.size;
         bytes += job.data.size();
+        Residency& residency = g_residency[job.handle];
+        residency.current = true;
+        residency.first = upload.first;
+        residency.saved = std::move(upload.saved);
+        g_reduced[job.handle].store(upload.first != 0, std::memory_order_relaxed);
     }
     std::scoped_lock lock{g_mutex};
     for (const Pending& upload : pending) {
@@ -1497,6 +1831,344 @@ void Upload(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
     }
     g_counts.uploaded += static_cast<u32>(pending.size());
     g_counts.uploaded_bytes += bytes;
+}
+
+// Chooses the best quality whose images fit what the device's budget leaves beside the rest of the
+// process and the spare memory.
+void Plan(u64 frame) {
+    if (!g_memory->HasHostRoom()) {
+        return;
+    }
+    g_memory->Refresh(frame);
+    const Memory::Budget budget = g_memory->DeviceBudget();
+    // What the allocator holds and has not given out takes the next images.
+    const u64 ours = g_image_bytes + budget.spare;
+    const u64 other = budget.usage > ours ? budget.usage - ours : 0;
+    const u64 kept = other + std::clamp(budget.budget / 16, LeastSpare, MostSpare);
+    g_limit = std::max(budget.budget > kept ? budget.budget - kept : 0, LeastLimit);
+    if (std::exchange(g_short, false)) {
+        g_limit = std::clamp(g_image_bytes / 4 * 3, LeastLimit, g_limit);
+    }
+    const u32 tick = g_tick.load(std::memory_order_relaxed);
+    u64 estimated = 0;
+    u64 actual = 0;
+    u32 reduced = 0;
+    for (u32 handle = 0; handle < g_images.size(); handle++) {
+        const Residency& r = g_residency[handle];
+        if (!r.current) {
+            continue;
+        }
+        estimated += r.bytes_from[r.first];
+        actual += g_images[handle].size;
+        reduced += r.first != 0;
+    }
+    g_reduced_count = reduced;
+    // The estimates leave out the driver's alignment and padding.
+    const double scale = estimated != 0 && actual > estimated
+                             ? static_cast<double>(actual) / static_cast<double>(estimated)
+                             : 1.0;
+    const auto fits = [&](u32 quality) {
+        u64 bytes = 0;
+        for (u32 handle = 0; handle < g_images.size(); handle++) {
+            const Residency& r = g_residency[handle];
+            if (r.current) {
+                const u32 age = tick - g_used[handle].load(std::memory_order_relaxed);
+                const bool whole = g_whole[handle].load(std::memory_order_relaxed);
+                bytes += r.bytes_from[r.streams ? FirstAt(r, whole, quality, age) : 0];
+            }
+        }
+        return static_cast<double>(bytes) * scale +
+                   static_cast<double>(quality < g_quality ? RaiseMargin : 0) <=
+               static_cast<double>(g_limit);
+    };
+    u32 quality = 0;
+    while (quality + 1 < Qualities.size() && !fits(quality)) {
+        quality++;
+    }
+    if (quality != g_quality) {
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: textures: quality {} (those in use up to {} pixels, those out of use "
+                 "for {} s up to {}): {} MB of images for a limit of {} MB; {} of a budget of {} "
+                 "MB in use; {} MB in system memory",
+                 quality, Caps[Qualities[quality].used],
+                 quality == 0 ? 0 : Qualities[quality].ticks / 8, Caps[Parked], g_image_bytes >> 20,
+                 g_limit >> 20, budget.usage >> 20, budget.budget >> 20, g_saved_bytes >> 20);
+        g_quality = quality;
+    }
+}
+
+// A texture whose image is to hold the levels from first on, in the handle to, which its serial's
+// entry holds already, or in a new one.
+struct Change {
+    u32 handle;
+    u32 first;
+    // The ticks since a scene last drew it.
+    u32 age = 0;
+    u32 to = NoHandle;
+};
+
+// Records the copies of each change's levels into a new image, and between the device's memory and
+// the system's, and lets the scenes captured from now on find it. The image replaced goes once no
+// frame samples it, as a freed texture's. done: false for the changes without memory.
+void RecordChanges(vk::CommandBuffer cmd, u64 frame, std::span<const Change> changes,
+                   std::vector<bool>& done) {
+    done.assign(changes.size(), false);
+    if (changes.empty()) {
+        return;
+    }
+    const auto& dl = g_device->dispatch;
+    struct Move {
+        u32 change;
+        u32 to;
+        Image image;
+        std::vector<SavedLevel> saved;
+    };
+    std::vector<Move> moves;
+    std::vector<vk::ImageMemoryBarrier> barriers;
+    const vk::ImageSubresourceRange all{vk::ImageAspectFlagBits::eColor, 0, VK_REMAINING_MIP_LEVELS,
+                                        0, 1};
+    for (u32 i = 0; i < changes.size(); i++) {
+        const Change& change = changes[i];
+        Move move{.change = i, .to = change.to};
+        if (move.to == NoHandle) {
+            std::scoped_lock lock{g_mutex};
+            move.to = TakeHandle();
+        }
+        if (move.to == NoHandle) {
+            continue;
+        }
+        const bool fits = GrowSet(move.to + 1, frame);
+        ImageAt(move.to);
+        const Residency& r = g_residency[change.handle];
+        const Image& old = g_images[change.handle];
+        bool made = fits;
+        for (u32 level = r.first; level < change.first && made; level++) {
+            const Buffer buffer = CreateSaved(LevelBytes(r, level));
+            made = static_cast<bool>(buffer.buffer);
+            if (made) {
+                move.saved.push_back({buffer, 0, 0});
+            }
+        }
+        if (made) {
+            move.image = CreateLevels(r, old.format, change.first);
+        }
+        if (!move.image.image) {
+            DestroySaved(move.saved);
+            if (change.to == NoHandle) {
+                std::scoped_lock lock{g_mutex};
+                g_free.push(move.to);
+            }
+            continue;
+        }
+        barriers.push_back({
+            .srcAccessMask = vk::AccessFlagBits::eShaderRead,
+            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+            .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+            .image = old.image,
+            .subresourceRange = all,
+        });
+        barriers.push_back({
+            .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eTransferDstOptimal,
+            .image = move.image.image,
+            .subresourceRange = all,
+        });
+        moves.push_back(std::move(move));
+    }
+    if (moves.empty()) {
+        return;
+    }
+    constexpr vk::PipelineStageFlags Shaders =
+        vk::PipelineStageFlagBits::eVertexShader | vk::PipelineStageFlagBits::eFragmentShader;
+    // The levels in system memory were copied there by this frame or one before.
+    const vk::MemoryBarrier saved{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+    };
+    cmd.pipelineBarrier(Shaders | vk::PipelineStageFlagBits::eTransfer,
+                        vk::PipelineStageFlagBits::eTransfer, {}, saved, {}, barriers, dl);
+    std::vector<vk::ImageCopy> copies;
+    for (const Move& move : moves) {
+        const Change& change = changes[move.change];
+        const Residency& r = g_residency[change.handle];
+        const vk::Image old = g_images[change.handle].image;
+        copies.clear();
+        for (u32 level = std::max(r.first, change.first); level < r.levels; level++) {
+            const vk::Extent2D extent = ExtentFrom(r, level);
+            copies.push_back({
+                .srcSubresource = {vk::ImageAspectFlagBits::eColor, level - r.first, 0, 1},
+                .dstSubresource = {vk::ImageAspectFlagBits::eColor, level - change.first, 0, 1},
+                .extent = {extent.width, extent.height, 1},
+            });
+        }
+        cmd.copyImage(old, vk::ImageLayout::eTransferSrcOptimal, move.image.image,
+                      vk::ImageLayout::eTransferDstOptimal, copies, dl);
+        for (u32 level = r.first; level < change.first; level++) {
+            const vk::Extent2D extent = ExtentFrom(r, level);
+            const vk::BufferImageCopy copy{
+                .imageSubresource = {vk::ImageAspectFlagBits::eColor, level - r.first, 0, 1},
+                .imageExtent = {extent.width, extent.height, 1},
+            };
+            cmd.copyImageToBuffer(old, vk::ImageLayout::eTransferSrcOptimal,
+                                  move.saved[level - r.first].buffer.buffer, copy, dl);
+        }
+        for (u32 level = change.first; level < r.first; level++) {
+            const vk::Extent2D extent = ExtentFrom(r, level);
+            const SavedLevel& from = r.saved[level];
+            const vk::BufferImageCopy copy{
+                .bufferRowLength = from.pitch,
+                .bufferImageHeight = from.height,
+                .imageSubresource = {vk::ImageAspectFlagBits::eColor, level - change.first, 0, 1},
+                .imageExtent = {extent.width, extent.height, 1},
+            };
+            cmd.copyBufferToImage(from.buffer.buffer, move.image.image,
+                                  vk::ImageLayout::eTransferDstOptimal, copy, dl);
+        }
+    }
+    for (u32 i = 0; i < barriers.size(); i++) {
+        vk::ImageMemoryBarrier& barrier = barriers[i];
+        barrier.srcAccessMask = barrier.dstAccessMask;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        barrier.oldLayout = barrier.newLayout;
+        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+    }
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, Shaders, {}, {}, {}, barriers, dl);
+
+    for (Move& move : moves) {
+        const Change& change = changes[move.change];
+        done[move.change] = true;
+        g_images[move.to] = move.image;
+        g_resident_count++;
+        g_image_bytes += move.image.size;
+        WriteDescriptor(move.to + 1, move.image.view);
+        g_opaque[move.to].store(g_opaque[change.handle].load(std::memory_order_relaxed),
+                                std::memory_order_relaxed);
+        g_used[move.to].store(g_used[change.handle].load(std::memory_order_relaxed),
+                              std::memory_order_relaxed);
+        g_reduced[move.to].store(change.first != 0, std::memory_order_relaxed);
+        g_whole[move.to].store(g_whole[change.handle].load(std::memory_order_relaxed),
+                               std::memory_order_relaxed);
+        Residency& old = g_residency[change.handle];
+        Residency& r = g_residency[move.to];
+        std::scoped_lock lock{g_mutex};
+        const u64 value = Entry(old.serial, move.to);
+        const u64 found =
+            change.to == NoHandle ? Entry(old.serial, change.handle) | ReadyBit : value;
+        if (!g_table.Exchange(found, value | ReadyBit) && change.to == NoHandle) {
+            // The game freed the texture meanwhile, or a draw asked for all of it: the new image
+            // goes, the old one is theirs.
+            r = {.saved = std::move(move.saved)};
+            g_retiring.push_back({move.to, frame + SceneRing::Slots - 1});
+            continue;
+        }
+        // This frame's copies read the levels that came back: they go with the replaced image.
+        const u32 stay = std::min(change.first, old.first);
+        std::vector<SavedLevel> read(old.saved.begin() + stay, old.saved.end());
+        old.saved.resize(stay);
+        r = std::move(old);
+        r.saved.insert(r.saved.end(), move.saved.begin(), move.saved.end());
+        r.first = change.first;
+        old = {.saved = std::move(read)};
+        g_retiring.push_back({change.handle, frame + SceneRing::Slots - 1});
+    }
+}
+
+// Moves each texture toward the levels the quality gives it, a few a frame: the largest levels of
+// those drawn longest ago to system memory, and back those of the ones drawn last.
+void Converge(vk::CommandBuffer cmd, u64 frame) {
+    static std::vector<Change> changes;
+    static std::vector<bool> done;
+    static std::vector<Restore> restores;
+    changes.clear();
+    restores.clear();
+    {
+        std::scoped_lock lock{g_mutex};
+        restores.swap(g_restores);
+    }
+    // A texture freed since keeps no image.
+    std::erase_if(restores, [frame](const Restore& r) {
+        const bool freed = g_table.Load(r.serial) != Entry(r.serial, r.whole);
+        if (freed) {
+            g_retiring.push_back({r.handle, frame + SceneRing::Slots - 1});
+        }
+        return freed;
+    });
+    for (const Restore& r : restores) {
+        changes.push_back({.handle = r.handle, .first = 0, .to = r.whole});
+    }
+    RecordChanges(cmd, frame, changes, done);
+    for (u32 i = 0; i < restores.size(); i++) {
+        if (!done[i]) {
+            g_short = true;
+            g_left_behind = true;
+            std::scoped_lock lock{g_mutex};
+            g_restores.push_back(restores[i]);
+        }
+    }
+    // With every level of every texture, nothing changes.
+    if (g_quality == 0 && g_reduced_count == 0) {
+        return;
+    }
+
+    static std::vector<Change> grows;
+    changes.clear();
+    grows.clear();
+    const u32 tick = g_tick.load(std::memory_order_relaxed);
+    for (u32 handle = 0; handle < g_images.size(); handle++) {
+        const Residency& r = g_residency[handle];
+        if (!r.current || !r.streams ||
+            g_table.Load(r.serial) != (Entry(r.serial, handle) | ReadyBit)) {
+            continue;
+        }
+        const u32 age = tick - g_used[handle].load(std::memory_order_relaxed);
+        const u32 first =
+            FirstAt(r, g_whole[handle].load(std::memory_order_relaxed), g_quality, age);
+        if (first > r.first) {
+            changes.push_back({handle, first, age});
+        } else if (first < r.first && (age <= ShownTicks || g_quality == 0)) {
+            grows.push_back({handle, first, age});
+        }
+    }
+    std::ranges::sort(changes, std::ranges::greater{}, &Change::age);
+    std::ranges::sort(grows, {}, &Change::age);
+    // What moves of a change, and how many of them the frame takes.
+    const auto take = [](std::vector<Change>& list, u64 room) {
+        u64 moved = 0;
+        u32 count = 0;
+        for (; count < list.size() && count < MovedTextures; count++) {
+            const Residency& r = g_residency[list[count].handle];
+            const u64 bytes = r.bytes_from[std::min(list[count].first, r.first)];
+            if ((count != 0 && moved + bytes > MovedBytes) || moved + bytes > room) {
+                break;
+            }
+            moved += bytes;
+        }
+        list.resize(count);
+    };
+    take(changes, ~u64{0});
+    take(grows, g_limit > g_image_bytes ? g_limit - g_image_bytes : 0);
+    changes.insert(changes.end(), grows.begin(), grows.end());
+    RecordChanges(cmd, frame, changes, done);
+}
+
+} // namespace
+
+void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed,
+            std::span<const u32> needed) {
+    UploadJobs(cmd, slot, frame, completed, needed);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - g_tick_time >= TickPeriod) {
+        g_tick_time = now;
+        g_tick.fetch_add(1, std::memory_order_relaxed);
+        Plan(frame);
+    }
+    Converge(cmd, frame);
+}
+
+void MakeRoom() {
+    g_short = true;
 }
 
 bool Uploaded(u32 descriptor) {
@@ -1519,6 +2191,10 @@ Stats TakeStats() {
     stats.waiting_bytes = g_job_bytes;
     stats.image_bytes = g_image_bytes;
     stats.descriptors = g_descriptors;
+    stats.quality = g_quality;
+    stats.reduced = g_reduced_count;
+    stats.saved_bytes = g_saved_bytes;
+    stats.limit_bytes = g_limit;
     g_counts.uploaded = 0;
     g_counts.uploaded_bytes = 0;
     g_counts.runtime_copies = 0;

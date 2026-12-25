@@ -411,7 +411,7 @@ u32 FindTexture(u64 object) {
     if (object == 0) {
         return 0;
     }
-    const u32 descriptor = Textures::Find(object);
+    const u32 descriptor = Textures::Find(object, Textures::Use::Whole);
     return descriptor != 0 ? descriptor : Textures::FindRuntime(object, g_passes);
 }
 
