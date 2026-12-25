@@ -300,8 +300,6 @@
     "Shows how much gravity energy is left.": "Показує залишок енергії гравітації.",
     "Shows Kat's health.": "Показує здоров’я Кет.",
     "Shows the mark that gravity shifts aim at.": "Показує, куди націлено зміну гравітації.",
-    "Goes back to the title screen. What is not saved is lost.": "Повернення на титульний екран. Незбережене буде втрачено.",
-    "Closes the game. What is not saved is lost.": "Закриває гру. Незбережене буде втрачено.",
     "Exit to Title": "Вийти на титульний екран"
   }
 }

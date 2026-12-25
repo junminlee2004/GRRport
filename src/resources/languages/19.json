@@ -300,8 +300,6 @@
     "Shows how much gravity energy is left.": "Kalan yerçekimi enerjisini gösterir.",
     "Shows Kat's health.": "Kat'in canını gösterir.",
     "Shows the mark that gravity shifts aim at.": "Yerçekimi değiştirirken nişan alınan yeri gösterir.",
-    "Goes back to the title screen. What is not saved is lost.": "Başlık ekranına döner. Kaydedilmeyenler kaybolur.",
-    "Closes the game. What is not saved is lost.": "Oyunu kapatır. Kaydedilmeyenler kaybolur.",
     "Exit to Title": "Başlık Ekranına Çık"
   }
 }

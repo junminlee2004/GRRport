@@ -300,8 +300,6 @@
     "Shows how much gravity energy is left.": "A megmaradt gravitációs energiát mutatja.",
     "Shows Kat's health.": "Kat életerejét mutatja.",
     "Shows the mark that gravity shifts aim at.": "Azt mutatja, hová céloz a gravitációváltás.",
-    "Goes back to the title screen. What is not saved is lost.": "Visszatér a címképernyőre. Ami nincs mentve, elvész.",
-    "Closes the game. What is not saved is lost.": "Bezárja a játékot. Ami nincs mentve, elvész.",
     "Exit to Title": "Kilépés a címképernyőre"
   }
 }

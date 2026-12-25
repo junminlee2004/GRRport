@@ -300,8 +300,6 @@
     "Shows how much gravity energy is left.": "แสดงพลังงานแรงโน้มถ่วงที่เหลือ",
     "Shows Kat's health.": "แสดงพลังชีวิตของแคท",
     "Shows the mark that gravity shifts aim at.": "แสดงจุดที่เล็งเมื่อเปลี่ยนแรงโน้มถ่วง",
-    "Goes back to the title screen. What is not saved is lost.": "กลับไปหน้าจอไตเติล สิ่งที่ไม่ได้บันทึกจะหายไป",
-    "Closes the game. What is not saved is lost.": "ปิดเกม สิ่งที่ไม่ได้บันทึกจะหายไป",
     "Exit to Title": "ออกสู่หน้าจอไตเติล"
   }
 }

@@ -300,8 +300,6 @@
     "Shows how much gravity energy is left.": "Näyttää jäljellä olevan painovoimaenergian.",
     "Shows Kat's health.": "Näyttää Katin terveyden.",
     "Shows the mark that gravity shifts aim at.": "Näyttää, mihin painovoiman vaihto tähtää.",
-    "Goes back to the title screen. What is not saved is lost.": "Palaa aloitusnäyttöön. Tallentamaton menetetään.",
-    "Closes the game. What is not saved is lost.": "Sulkee pelin. Tallentamaton menetetään.",
     "Exit to Title": "Poistu aloitusnäyttöön"
   }
 }

@@ -333,8 +333,6 @@
     "Shows how much gravity energy is left.": "顯示剩餘的重力能量。",
     "Shows Kat's health.": "顯示角色的體力。",
     "Shows the mark that gravity shifts aim at.": "顯示重力操控瞄準的位置。",
-    "Goes back to the title screen. What is not saved is lost.": "返回標題畫面。未儲存的內容將會遺失。",
-    "Closes the game. What is not saved is lost.": "關閉遊戲。未儲存的內容將會遺失。",
     "Exit to Title": "返回標題畫面"
   }
 }

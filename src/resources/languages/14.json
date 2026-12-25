@@ -300,8 +300,6 @@
     "Shows how much gravity energy is left.": "Viser, hvor meget tyngdekraftsenergi der er tilbage.",
     "Shows Kat's health.": "Viser Kats helbred.",
     "Shows the mark that gravity shifts aim at.": "Viser, hvor tyngdekraftskiftet sigter hen.",
-    "Goes back to the title screen. What is not saved is lost.": "Går tilbage til titelskærmen. Det, der ikke er gemt, går tabt.",
-    "Closes the game. What is not saved is lost.": "Lukker spillet. Det, der ikke er gemt, går tabt.",
     "Exit to Title": "Afslut til titelskærmen"
   }
 }

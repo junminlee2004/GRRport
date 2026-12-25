@@ -333,8 +333,6 @@
     "Shows how much gravity energy is left.": "Affiche l'énergie de gravité restante.",
     "Shows Kat's health.": "Affiche la santé de Kat.",
     "Shows the mark that gravity shifts aim at.": "Affiche le point visé par les changements de gravité.",
-    "Goes back to the title screen. What is not saved is lost.": "Revient à l'écran titre. Ce qui n'est pas sauvegardé est perdu.",
-    "Closes the game. What is not saved is lost.": "Ferme le jeu. Ce qui n'est pas sauvegardé est perdu.",
     "Exit to Title": "Quitter vers l'écran titre"
   }
 }

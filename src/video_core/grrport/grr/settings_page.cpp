@@ -81,6 +81,7 @@ constexpr u32 ButtonUp = 0x10;
 constexpr u32 ButtonRight = 0x20;
 constexpr u32 ButtonDown = 0x40;
 constexpr u32 ButtonLeft = 0x80;
+constexpr u32 ButtonR2 = 0x200;
 constexpr u32 Directions = ButtonUp | ButtonRight | ButtonDown | ButtonLeft;
 // The bit of the button that confirms, which here sets the selected row to its default.
 constexpr u64 ConfirmButton = 0x19e83b8;
@@ -134,8 +135,7 @@ s32& RowField(u32 row, u64 field) {
 }
 
 // A row of the port's: its name, its choices from the left end of the slider, and the one that is
-// the game's own. A switch has two, off and on. A row without choices does something when it is
-// confirmed, and one without a name does not show.
+// the game's own. A switch has two, off and on.
 struct Row {
     std::string_view name;
     u32 count = 0;
@@ -198,10 +198,7 @@ constexpr std::array<std::string_view, 4> ShadowNames{"Off", "Low", "Medium", "P
 // In MB; 0 for the memory the driver gives.
 constexpr std::array<u32, 9> StreamingSizes{0, 1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384};
 
-constexpr std::string_view ExitToTitle = "Exit to Title";
-constexpr std::string_view ExitToDesktop = "Exit to Desktop";
-
-// The rows below the game's own, and at last the ways out.
+// The rows below the game's own.
 const std::vector<Row>& OwnRows() {
     static const std::vector<Row> rows{
         Row{"Preset", PresetCount + 1, PresetCount - 1,
@@ -358,9 +355,6 @@ const std::vector<Row>& OwnRows() {
         HudSwitch<Hud::Part::GravityMeter>("Shows how much gravity energy is left."),
         HudSwitch<Hud::Part::HealthBar>("Shows Kat's health."),
         HudSwitch<Hud::Part::Crosshair>("Shows the mark that gravity shifts aim at."),
-        Row{.name = ExitToTitle,
-            .tip = "Goes back to the title screen. What is not saved is lost."},
-        Row{.name = ExitToDesktop, .tip = "Closes the game. What is not saved is lost."},
     };
     return rows;
 }
@@ -384,30 +378,6 @@ u32 g_direction = 0;
 Clock::time_point g_repeats;
 // The question asks whether to leave for the desktop.
 std::atomic<bool> g_desktop{false};
-// The selected row if it is one of the ways out, or null.
-std::atomic<const Row*> g_action{nullptr};
-
-// The caption of the game's own that names the way to the title, without its button.
-std::string TitleLabel(u32 language) {
-    constexpr size_t TitleRun = 3;
-    const u8* const caption = Texts::Own("map_screen_options_controls_cross", language);
-    if (caption == nullptr) {
-        return std::string(ExitToTitle);
-    }
-    const Texts::Record record = Texts::Decode(caption);
-    if (record.runs.size() <= TitleRun) {
-        return std::string(ExitToTitle);
-    }
-    const Texts::Run run = record.runs[TitleRun];
-    const std::string_view label =
-        Texts::Part(record.text, run.first - 1u, run.last - run.first + 1u);
-    const size_t first = label.find_first_not_of(' ');
-    return std::string(label.substr(first, label.find_last_not_of(' ') + 1 - first));
-}
-
-std::string NameOf(const Row& row, u32 language) {
-    return row.name == ExitToTitle ? TitleLabel(language) : Say(row.name, language);
-}
 
 void Select(u32 row) {
     u32& selected = *reinterpret_cast<u32*>(Data(Selected));
@@ -421,6 +391,13 @@ void Select(u32 row) {
 
 bool ReturningToTitle() {
     return Call<u8>(GetFlag, ReturnToTitle) != 0;
+}
+
+void AskDesktop() {
+    if (!ReturningToTitle() && Call<s32>(Place) != PlaceWithoutTitle) {
+        g_desktop.store(true, std::memory_order_relaxed);
+        Call<void>(SetFlag, ReturnToTitle, u32{1});
+    }
 }
 
 Pad& ReadPad() {
@@ -554,10 +531,7 @@ void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool se
     if (selected) {
         boxes.push_back({{Left + Border, top, Right - Border, top + RowHeight}, Band});
     }
-    DrawText(60.0f, middle - 9.0f, NameSize, White, LeftText, NameOf(row, language));
-    if (row.count == 0) {
-        return;
-    }
+    DrawText(60.0f, middle - 9.0f, NameSize, White, LeftText, Say(row.name, language));
     const u32 choice = row.get(values);
     if (row.choice == nullptr) {
         constexpr std::array<float, 3> Sides{360.0f, 461.0f, 562.0f};
@@ -617,7 +591,7 @@ void DrawPage(float scroll, bool bar) {
                 y += LineHeight;
             }
         };
-        write(NameOf(row, language), TitleSize);
+        write(Say(row.name, language), TitleSize);
         boxes.push_back({{TipLeft + 16.0f, y + 4.0f, TipRight - 16.0f, y + 6.0f}, Ink});
         y += 16.0f;
         write(Say(row.tip, language), TipSize);
@@ -657,13 +631,6 @@ void MoveRow(const Pad& pad, bool confirmed, Clock::time_point now) {
             }
         } else {
             *g_row += down ? 1 : -1;
-        }
-        return;
-    }
-    if (row.count == 0) {
-        if (confirmed && Call<s32>(Place) != PlaceWithoutTitle) {
-            g_desktop.store(row.name == ExitToDesktop, std::memory_order_relaxed);
-            Call<void>(SetFlag, ReturnToTitle, u32{1});
         }
         return;
     }
@@ -723,8 +690,9 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
             Direction(ReadPad(), now);
         }
     }
-    const Row* const row = g_row ? &OwnRows()[*g_row] : nullptr;
-    g_action.store(row != nullptr && row->count == 0 ? row : nullptr, std::memory_order_relaxed);
+    if (takes_pad && (ReadPad().pressed & ButtonR2) != 0) {
+        AskDesktop();
+    }
     g_scroll_to = 0.0f;
     if (g_row) {
         const float middle = Margin + (static_cast<float>(*g_row) + 0.5f) * RowHeight;
@@ -739,15 +707,65 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
     DrawPage(g_scroll, active);
 }
 
-// The caption with what its last button, the confirming one, does on a row without choices.
-Texts::Record WithAction(Texts::Record caption, const std::string& action) {
-    if (caption.runs.empty()) {
-        return caption;
+// The caption with the way to the desktop behind the one to the title.
+Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
+    struct Prompt {
+        std::string icon;
+        std::string label;
+    };
+    constexpr std::string_view TitleIcon = "f";
+    constexpr std::string_view DesktopIcon = "B";
+    // The caption ends at the page's right side, and past this width it leaves the left one: in the
+    // height of its text, by Width, which is up to an eighth more than the font's own.
+    constexpr float MostWidth = 51.0f;
+    constexpr float IconWidth = 1.1f;
+    // The icons and what they do take turns.
+    std::vector<Prompt> prompts;
+    for (size_t i = 0; i + 1 < own.runs.size(); i += 2) {
+        const auto part = [&](const Texts::Run& run) {
+            const std::string_view text =
+                Texts::Part(own.text, run.first - 1u, run.last - run.first + 1u);
+            const size_t first = std::min(text.find_first_not_of(' '), text.size());
+            return std::string(text.substr(first, text.find_last_not_of(' ') + 1 - first));
+        };
+        prompts.push_back({part(own.runs[i]), part(own.runs[i + 1])});
     }
-    Texts::Run& last = caption.runs.back();
-    const std::string_view kept = Texts::Part(caption.text, 0, last.first - 1u);
-    caption.text = std::string(kept) + " " + action;
-    last.last = static_cast<u16>(Texts::Characters(caption.text));
+    const auto title = std::ranges::find(prompts, TitleIcon, &Prompt::icon);
+    if (title == prompts.end()) {
+        return own;
+    }
+    const size_t at = title - prompts.begin();
+    prompts.insert(title + 1, {std::string(DesktopIcon), Say("Exit to Desktop", language)});
+    const auto wide = [&] {
+        float width = 0.0f;
+        for (const Prompt& prompt : prompts) {
+            width += IconWidth + 3 * Width(' ');
+            for (const char c : prompt.label) {
+                const u8 lead = static_cast<u8>(c);
+                width += (lead & 0xc0) == 0x80 ? 0.0f : Width(lead < 0xe0 ? lead : 0x3000u);
+            }
+        }
+        return width > MostWidth;
+    };
+    if (wide()) {
+        prompts[at + 1].label = Say("Quit Game", language);
+    }
+    if (wide()) {
+        prompts[at].label = Say("Exit to Title", language);
+    }
+    Texts::Record caption = own;
+    caption.text.clear();
+    caption.runs.clear();
+    const auto add = [&](const std::string& text, const Texts::Run& like) {
+        const size_t first = Texts::Characters(caption.text) + 1;
+        caption.text += text;
+        caption.runs.push_back({static_cast<u16>(first),
+                                static_cast<u16>(Texts::Characters(caption.text)), like.look});
+    };
+    for (const Prompt& prompt : prompts) {
+        add(prompt.icon, own.runs[0]);
+        add(" " + prompt.label + (&prompt != &prompts.back() ? "  " : ""), own.runs[1]);
+    }
     return caption;
 }
 
@@ -775,10 +793,7 @@ const u8* FindText(std::string_view key, u32 language) {
                              (line != std::string::npos ? record.text.substr(line) : ""),
                          record));
     }
-    if (const Row* const action = g_action.load(std::memory_order_relaxed)) {
-        return Texts::Keep(WithAction(record, NameOf(*action, language)));
-    }
-    return own;
+    return Texts::Keep(WithDesktop(record, language));
 }
 
 s32 PS4_SYSV_ABI OnAskQuestion(u64 view, const char* key) {

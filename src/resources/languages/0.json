@@ -333,8 +333,6 @@
     "Shows how much gravity energy is left.": "重力エネルギーの残量を表示します。",
     "Shows Kat's health.": "キトゥンの体力を表示します。",
     "Shows the mark that gravity shifts aim at.": "重力操作で狙う位置の印を表示します。",
-    "Goes back to the title screen. What is not saved is lost.": "タイトル画面に戻ります。セーブしていない内容は失われます。",
-    "Closes the game. What is not saved is lost.": "ゲームを終了します。セーブしていない内容は失われます。",
     "Exit to Title": "タイトルへ"
   }
 }
