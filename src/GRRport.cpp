@@ -45,6 +45,7 @@
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/user_settings.h"
+#include "video_core/grrport/start_error.h"
 
 #ifdef _WIN32
 #include <WinSock2.h>
@@ -469,7 +470,6 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
                  cpu.numLogicalCores());
     }
     LOG_INFO(Config, "Total RAM: {} GB", std::round(ram.total_Bytes() / pow(1024, 3)));
-    GrrPort::GameCheck::LogGpus();
     LOG_INFO(Config, "Operating System: {}", os.name());
 
     if (param_sfo_exists) {
@@ -514,6 +514,16 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     // Initialize components
     memory = Core::Memory::Instance();
+    // The GPUs are listed once the guest's address space is reserved: a GPU driver reserves its
+    // own address space as it loads, and would take the game's. A driver's throw is named to the
+    // player, as one in the renderer's start is.
+    static constexpr const char* ListingGpus = "listing the GPUs";
+    GrrPort::StartError::Run(
+        [] {
+            GrrPort::GameCheck::LogGpus();
+            return true;
+        },
+        ListingGpus);
     controllers = Common::Singleton<Input::GameControllers>::Instance();
     linker = Common::Singleton<Core::Linker>::Instance();
 
