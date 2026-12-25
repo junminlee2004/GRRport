@@ -922,6 +922,20 @@ void ParseInputConfig(const std::string game_id = "") {
                           std::ranges::equal(other.binding.keys, c.binding.keys);
                });
     });
+    // One binding takes its input from the next, so an input on both L2 and R2 holds them as the
+    // Gravity Slide does.
+    for (BindingConnection& left : connections) {
+        for (BindingConnection& right : connections) {
+            if (left.output->axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER &&
+                right.output->axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER &&
+                left.output->gamepad_id == right.output->gamepad_id &&
+                std::ranges::equal(left.binding.keys, right.binding.keys)) {
+                right.output = &*std::ranges::find(output_arrays[left.output->gamepad_id].data,
+                                                   ControllerOutput(GR2_GRAVITY_SLIDE));
+                left.output = right.output;
+            }
+        }
+    }
     std::sort(connections.begin(), connections.end());
     for (auto& c : connections) {
         LOG_DEBUG(Input, "Binding: {} : {}", c.output->ToString(), c.binding.ToString());
