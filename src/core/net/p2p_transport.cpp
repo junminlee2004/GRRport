@@ -256,15 +256,6 @@ void Transport::Reschedule(const Connection& connection) {
 }
 
 Error Transport::SendPacket(std::span<const u8> packet, const Endpoint& to) {
-    if (loss_for_testing_ > 0) {
-        loss_rng_ ^= loss_rng_ << 13;
-        loss_rng_ ^= loss_rng_ >> 7;
-        loss_rng_ ^= loss_rng_ << 17;
-        if (static_cast<double>(loss_rng_ >> 11) / static_cast<double>(1ull << 53) <
-            loss_for_testing_) {
-            return Error::Ok;
-        }
-    }
     const auto r =
         Host::SendTo(socket_, packet.data(), packet.size(), 0, to.Sockaddr(), to.Length());
     return r.error;

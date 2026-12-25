@@ -241,8 +241,6 @@ private:
     u16 next_stream_port_ = 49152;    // 49152-65535
     u16 next_datagram_vport_ = 32768; // 32768-49999
     u64 iss_state_;
-    double loss_for_testing_ = 0.0;
-    u64 loss_rng_ = 0x9e3779b97f4a7c15ull;
 
     std::thread thread_;
     std::atomic<bool> stop_{false};

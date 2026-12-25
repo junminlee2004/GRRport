@@ -12,8 +12,6 @@
 #include <imgui/imgui_std.h>
 #include <queue>
 
-#define MINIMP3_IMPLEMENTATION
-
 #include "common/logging/formatter.h"
 #include "common/path_util.h"
 #include "core/emulator_settings.h"

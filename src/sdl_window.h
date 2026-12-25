@@ -22,8 +22,6 @@ class GameController;
 namespace Frontend {
 
 class WindowSDL {
-    int keyboard_grab = 0;
-
 public:
     explicit WindowSDL(Input::GameControllers* controllers);
     ~WindowSDL();
