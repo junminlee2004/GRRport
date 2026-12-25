@@ -477,7 +477,7 @@ constexpr Colour Paper = Linear(0.95f, 0.93f, 0.88f);
 constexpr Colour Panel = Linear(0.17f, 0.09f, 0.26f);
 constexpr Colour Band = Linear(0.32f, 0.17f, 0.46f);
 // The band over the picture, which shows through it.
-constexpr Colour ClearBand{0.6f, 0.6f, 0.6f, 0.25f};
+constexpr Colour ClearBand{0.1f, 0.1f, 0.1f, 0.3f};
 constexpr Colour Grey = Linear(0.5f, 0.48f, 0.52f);
 // What the page's panels lie on.
 constexpr Colour Sheet = Linear(0.914f, 0.831f, 0.718f);
@@ -1020,9 +1020,9 @@ std::string SelectLabel(u32 language) {
 Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
     constexpr std::string_view TitleIcon = "f";
     const bool keyboard = PromptPacks::HasMenuKeys();
-    // The caption ends at the page's right side, and past this width it leaves the left one: in the
-    // height of its text, by Width, which is up to an eighth more than the font's own.
-    constexpr float MostWidth = 47.0f;
+    // The caption ends at the page's right side, and past this width by Width it leaves the left
+    // one.
+    constexpr float MostWidth = 41.0f;
     constexpr float IconWidth = 1.1f;
     std::vector<Prompt> prompts = PromptsOf(own);
     const auto title = std::ranges::find(prompts, TitleIcon, &Prompt::icon);
