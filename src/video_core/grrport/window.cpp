@@ -119,13 +119,20 @@ void SDLCALL ShowOnMainThread(void*) {
     StoreRefreshRate();
 }
 
+// How many want the cursor free: a prompt may show over the pause menu.
+std::atomic<u32> g_free_cursor{0};
+
 // While the cursor is free, the mouse does not turn the camera.
 void SDLCALL FreeCursorOnMainThread(void*) {
+    g_free_cursor++;
     Input::SetMouseMode(Input::MouseMode::Off);
     SDL_SetWindowRelativeMouseMode(g_window, false);
 }
 
 void SDLCALL HoldCursorOnMainThread(void*) {
+    if (--g_free_cursor != 0) {
+        return;
+    }
     // The hotkeys may have turned touch pad swipes on or off meanwhile.
     const bool swipe = Input::IsTouchpadSwipeEnabled();
     Input::SetMouseMode(swipe ? Input::MouseMode::Off : Input::MouseMode::Joystick);
@@ -236,6 +243,10 @@ void FreeCursor(bool free) {
         LOG_ERROR(Render_Vulkan, "GRRport: the main thread did not take the cursor: {}",
                   SDL_GetError());
     }
+}
+
+bool IsCursorFree() {
+    return g_free_cursor != 0;
 }
 
 void Fail(std::string_view english) {

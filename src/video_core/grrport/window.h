@@ -47,8 +47,10 @@ void ToggleFullscreen();
 bool IsFullscreen();
 
 /// Any thread: if free is true, shows the cursor and lets it move over the window, where a
-/// prompt's buttons take the mouse; otherwise hides and holds it again for the camera.
+/// prompt's buttons take the mouse; otherwise hides and holds it again for the camera, once each
+/// that freed it has done so.
 void FreeCursor(bool free);
+bool IsCursorFree();
 
 /// Any thread: shows an error, in the player's language, and then ends the game.
 void Fail(std::string_view english);

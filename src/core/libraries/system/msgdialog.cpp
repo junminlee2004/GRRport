@@ -10,6 +10,7 @@
 #include "core/libraries/system/msgdialog.h"
 #include "imgui_internal.h"
 #include "msgdialog_ui.h"
+#include "video_core/grrport/window.h"
 
 namespace Libraries::MsgDialog {
 
@@ -75,6 +76,7 @@ Error PS4_SYSV_ABI sceMsgDialogOpen(const OrbisParam* param) {
     g_result = {};
     g_state = MsgDialogState{*param};
     g_status = Status::RUNNING;
+    GrrPort::Window::FreeCursor(true);
     g_msg_dialog_ui = MsgDialogUi(&g_state, &g_status, &g_result);
     return Error::OK;
 }

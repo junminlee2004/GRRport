@@ -8,6 +8,7 @@
 #include "common/assert.h"
 #include "imgui/imgui_std.h"
 #include "msgdialog_ui.h"
+#include "video_core/grrport/window.h"
 
 using namespace ImGui;
 using namespace Libraries::CommonDialog;
@@ -237,6 +238,9 @@ void MsgDialogUi::Finish(ButtonId buttonId, Result r) {
         result->buttonId = buttonId;
     }
     if (status) {
+        if (*status == Status::RUNNING) {
+            GrrPort::Window::FreeCursor(false);
+        }
         *status = Status::FINISHED;
     }
     state = nullptr;

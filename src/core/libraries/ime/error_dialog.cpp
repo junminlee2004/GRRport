@@ -16,6 +16,7 @@
 #include "error_dialog.h"
 #include "imgui/imgui_layer.h"
 #include "imgui/imgui_std.h"
+#include "video_core/grrport/window.h"
 
 static constexpr ImVec2 BUTTON_SIZE{100.0f, 30.0f};
 
@@ -60,6 +61,7 @@ public:
 
     void Finish() {
         if (status) {
+            GrrPort::Window::FreeCursor(false);
             *status = Status::FINISHED;
         }
         status = nullptr;
@@ -168,6 +170,7 @@ Error PS4_SYSV_ABI sceErrorDialogOpen(const Param* param) {
     const std::string err_message =
         fmt::format("An error has occurred. \n{}Code: {:#X}", cause, err);
     g_status = Status::RUNNING;
+    GrrPort::Window::FreeCursor(true);
     g_dialog_ui = ErrorDialogUi{&g_status, err_message};
     return Error::OK;
 }
