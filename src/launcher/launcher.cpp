@@ -17,6 +17,7 @@
 #include "core/language/language.h"
 #include "launcher/art.h"
 #include "launcher/launcher.h"
+#include "launcher/pad_navigation.h"
 #include "launcher/setup_dialog.h"
 
 namespace GrrPort::Launcher {
@@ -426,11 +427,13 @@ bool Run(const std::filesystem::path& game) {
             Layout(window, state);
             ShowWindow(window, SW_SHOW);
             SetForegroundWindow(window);
+            PadNavigation::Start();
             MSG message{};
             while (!state.done && GetMessageW(&message, nullptr, 0, 0) > 0) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            PadNavigation::Stop();
             play = state.play;
         }
         DeleteObject(state.background);

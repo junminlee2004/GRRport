@@ -17,6 +17,7 @@
 #include "input/game_functions.h"
 #include "input/input_handler.h"
 #include "launcher/key_bindings.h"
+#include "launcher/pad_commands.h"
 
 namespace GrrPort::Launcher {
 
@@ -370,6 +371,8 @@ std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& fun
     SetFocus(window);
     SetCapture(window);
     SetTimer(window, 1, 1000, nullptr);
+    // The pads would answer the popup as the keyboard does.
+    const PadCommands::Pause pause;
     MSG message{};
     while (!capture.done) {
         const BOOL got = GetMessageW(&message, nullptr, 0, 0);

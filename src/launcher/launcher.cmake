@@ -11,6 +11,10 @@ if (WIN32)
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.h
         ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
         ${CMAKE_CURRENT_LIST_DIR}/launcher.h
+        ${CMAKE_CURRENT_LIST_DIR}/pad_commands.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/pad_commands.h
+        ${CMAKE_CURRENT_LIST_DIR}/pad_navigation.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/pad_navigation.h
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.cpp
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.h)
 
