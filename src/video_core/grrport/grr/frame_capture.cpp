@@ -1728,6 +1728,10 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, float scale,
         if (Read<u32>(packet + FrameVertexConstants + 12) >= (ShadowOffsetRow + 1) * 16) {
             frame.shadow_offset =
                 Read<std::array<float, 4>>(rows + (ShadowOffsetRow - CharacterShadowRow) * 16ull);
+            // It keeps a surface from shadowing itself, so it grows with the shadow map's texels.
+            for (float& offset : frame.shadow_offset) {
+                offset /= scale;
+            }
         }
     }
     frame.shadow_split = Read<std::array<float, 4>>(packet + ShadowSplit);
