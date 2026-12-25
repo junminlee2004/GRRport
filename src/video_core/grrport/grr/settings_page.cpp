@@ -87,7 +87,7 @@ constexpr u64 PlayerUsers = 0x22ef900;
 constexpr u64 PlayerBytes = 0x260;
 constexpr u64 PadState = 0x40f490;
 constexpr u64 StatePressed = 0x4;
-constexpr u32 ButtonR3 = 0x4;
+constexpr u32 ButtonR2 = 0x200;
 // The bit of the button that sets the selected row to its default.
 constexpr u64 DefaultButton = 0x19e83b8;
 
@@ -111,8 +111,8 @@ constexpr std::string_view Caption = "map_screen_options_controls_";
 constexpr std::string_view RestartNote = "Some changes take effect the next time the game starts.";
 // A key that starts with this is a text of the port's own, which follows.
 constexpr std::string_view OwnText = "grrport:";
-// The letter of R3 in the font of the button icons, and that font's style.
-constexpr std::string_view IconR3 = "D";
+// The letter of R2 in the font of the button icons, and that font's style.
+constexpr std::string_view IconR2 = "B";
 constexpr u8 IconFont = 3;
 
 VAddr g_base = 0;
@@ -555,13 +555,13 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
         return;
     }
     Screen::ShowScrollBar(g_page, PageCount);
-    if ((PressedButtons() & ButtonR3) != 0 && Call<s32>(Place) != PlaceWithoutTitle) {
+    if ((PressedButtons() & ButtonR2) != 0 && Call<s32>(Place) != PlaceWithoutTitle) {
         g_desktop.store(true, std::memory_order_relaxed);
         Call<void>(SetFlag, ReturnToTitle, u32{1});
     }
 }
 
-// The caption with R3 and what it does after triangle's Exit to Title: behind the second of the
+// The caption with R2 and what it does after triangle's Exit to Title: behind the second of the
 // pairs of a button and its text.
 Texts::Record WithDesktop(Texts::Record caption, u32 language) {
     constexpr size_t PlaceRun = 4;
@@ -577,7 +577,7 @@ Texts::Record WithDesktop(Texts::Record caption, u32 language) {
             break;
         }
     }
-    const std::string label = (last ? "  " : "") + std::string(IconR3) + " " +
+    const std::string label = (last ? "  " : "") + std::string(IconR2) + " " +
                               Say("Exit to Desktop", language) + (last ? "" : "  ");
     const u16 count = static_cast<u16>(Texts::Characters(label));
     const u16 icon = static_cast<u16>(character + (last ? 3 : 1));
