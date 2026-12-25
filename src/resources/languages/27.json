@@ -314,6 +314,8 @@
     "Map & Menu": "แผนที่ & เมนู",
     "Switch Tab": "สลับแท็บ",
     "High": "สูง",
-    "Max": "สูงสุด"
+    "Max": "สูงสุด",
+    "Special Attack Camera Sensitivity": "ความไวกล้อง (โจมตีพิเศษ)",
+    "Gravity Slide Camera Sensitivity": "ความไวกล้อง (Gravity Slide)"
   }
 }

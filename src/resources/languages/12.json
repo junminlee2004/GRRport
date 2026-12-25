@@ -314,6 +314,8 @@
     "Map & Menu": "Kartta & valikko",
     "Switch Tab": "Vaihda välilehteä",
     "High": "Korkea",
-    "Max": "Suurin"
+    "Max": "Suurin",
+    "Special Attack Camera Sensitivity": "Erikoishyökkäyksen kameran herkkyys",
+    "Gravity Slide Camera Sensitivity": "Gravity Sliden kameran herkkyys"
   }
 }

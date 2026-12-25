@@ -314,6 +314,8 @@
     "Map & Menu": "Карта й меню",
     "Switch Tab": "Змінити вкладку",
     "High": "Висока",
-    "Max": "Максимум"
+    "Max": "Максимум",
+    "Special Attack Camera Sensitivity": "Чутливість камери (особлива атака)",
+    "Gravity Slide Camera Sensitivity": "Чутливість камери (Gravity Slide)"
   }
 }
