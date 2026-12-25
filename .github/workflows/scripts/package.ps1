@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright 2026 GRRport
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# Gathers what a release holds: the program, the Visual C++ runtime it needs, and the licences.
+# Gathers what a release holds: the program, the Visual C++ runtime it needs, the upscalers' files
+# in the user folder, and the licences.
 param([string]$Build = 'build', [string]$Out = 'dist')
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path "$PSScriptRoot/../../.."
@@ -15,8 +16,19 @@ foreach ($dll in 'msvcp140', 'msvcp140_2', 'msvcp140_atomic_wait', 'vcruntime140
     Copy-Item "$($runtime.FullName)/$dll.dll" $Out
 }
 
-$licences = Get-ChildItem "$root/externals/*/*" -File |
-    Where-Object { $_.Name -match '^(LICENSE|COPYING|copyright)' }
+# CMake's tar reads .xz on every Windows; the system's needs a new one.
+foreach ($files in @('fsr4_lite', 'fsr4_lite'), @('dlss', 'dlss-windows'), @('xess', 'xess')) {
+    $folder = (New-Item -ItemType Directory -Force "$Out/userdata/$($files[0])").FullName
+    cmake -E chdir $folder cmake -E tar xf "$root/third_party/upscaler-files/$($files[1]).tar.xz"
+    if ($LASTEXITCODE -ne 0) {
+        throw "$($files[1]).tar.xz was not unpacked"
+    }
+}
+Copy-Item "$root/third_party/dlss/LICENSE.txt" "$Out/userdata/dlss/LICENSE-DLSS.txt"
+
+$licences = Get-ChildItem "$root/externals/*/*", "$root/third_party/*/*",
+        "$root/third_party/fsr-vulkan/upstream/*/*/*" -File |
+    Where-Object { $_.Name -match '^(LICENSE|COPYING|copyright|MIT)' }
 $text = foreach ($file in @($licences) + @(Get-ChildItem "$root/LICENSES" -File)) {
     "==== $($file.Directory.Name)/$($file.Name) ====`n" + (Get-Content $file -Raw) + "`n"
 }

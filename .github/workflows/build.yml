@@ -164,9 +164,17 @@ jobs:
     - name: Run AppImage packaging script
       run: ./.github/workflows/scripts/linux-appimage-sdl.sh
 
+    - name: Gather the release files
+      run: |
+        mkdir -p dist/userdata/fsr4_lite dist/userdata/dlss
+        mv "Gravity Rush Remastered™.AppImage" dist
+        tar -xJf third_party/upscaler-files/fsr4_lite.tar.xz -C dist/userdata/fsr4_lite
+        tar -xJf third_party/upscaler-files/dlss-linux.tar.xz -C dist/userdata/dlss
+        cp third_party/dlss/LICENSE.txt dist/userdata/dlss/LICENSE-DLSS.txt
+
     - name: Upload Linux SDL artifact
       uses: actions/upload-artifact@v7
       with:
         name: grrport-linux-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
-        path: ${{github.workspace}}/Gravity Rush Remastered™.AppImage
+        path: ${{github.workspace}}/dist
         retention-days: 7
