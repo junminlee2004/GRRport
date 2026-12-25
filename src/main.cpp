@@ -157,6 +157,17 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    // --fullscreen sets the Setup dialog's Fullscreen option, which the launcher then shows.
+    if (fullscreenStr) {
+        if (*fullscreenStr != "true" && *fullscreenStr != "false") {
+            LOG_ERROR(Debug, "Invalid argument for --fullscreen (use true|false)");
+            return 1;
+        }
+        auto values = GrrPort::Settings::Get();
+        values.display.fullscreen = *fullscreenStr == "true";
+        GrrPort::Settings::Set(values);
+    }
+
     // GRRport starts only Gravity Rush Remastered beside the executable, checked at every start.
     const std::optional<GrrPort::GameCheck::Game> game = GrrPort::GameCheck::Find();
     if (!game) {
@@ -175,16 +186,6 @@ int main(int argc, char* argv[]) {
 
     if (ignoreGamePatch)
         Core::FileSys::MntPoints::ignore_game_patches = true;
-
-    if (fullscreenStr) {
-        if (*fullscreenStr != "true" && *fullscreenStr != "false") {
-            LOG_ERROR(Debug, "Invalid argument for --fullscreen (use true|false)");
-            return 1;
-        }
-        auto values = GrrPort::Settings::Get();
-        values.display.fullscreen = *fullscreenStr == "true";
-        GrrPort::Settings::Set(values);
-    }
 
     if (showFps)
         EmulatorSettings.SetShowFpsCounter(true);
