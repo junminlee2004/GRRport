@@ -17,7 +17,7 @@
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
 #include "video_core/grrport/grr/clock.h"
-#include "video_core/grrport/grr/exit_prompt.h"
+#include "video_core/grrport/grr/menu_notes.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/region.h"
@@ -220,7 +220,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Region::Install(module_base, c, StubAreaSize);
     Grr::Tilt::Install(module_base, c, StubAreaSize);
     Grr::Hud::Install(module_base, c, StubAreaSize);
-    Grr::ExitPrompt::Install(module_base, c, StubAreaSize);
+    Grr::MenuNotes::Install(module_base, c, StubAreaSize);
     Grr::MouseCamera::Install(module_base, c, StubAreaSize);
 }
 

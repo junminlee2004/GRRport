@@ -16,6 +16,7 @@
     "HUD Health Bar": "Полоса здоровья (HUD)",
     "HUD Crosshair": "Прицел (HUD)",
     "Exit to Desktop": "Выйти на рабочий стол",
+    "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "СОВЕТ: если картинка размыта, задайте в лаунчере на вкладке «{1}» параметр «{0}» как у вашего монитора",
     "Are you sure you want to quit to desktop?": "Вы уверены, что хотите выйти на рабочий стол?",
     "Show Trophy Pop-ups": "Показывать уведомления о призах",
     "Disable F12 Screenshot Popup": "Отключить уведомление о скриншоте (F12)",

@@ -16,6 +16,7 @@
     "HUD Health Bar": "HUD 体力ゲージ",
     "HUD Crosshair": "HUD 照準",
     "Exit to Desktop": "デスクトップへ",
+    "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "ヒント：画面がぼやけて見える場合は、ランチャーの「{1}」タブの「{0}」をモニターに合わせてください",
     "Are you sure you want to quit to desktop?": "ゲームを終了してデスクトップへ戻りますか？",
     "Show Trophy Pop-ups": "トロフィーのポップアップを表示",
     "Disable F12 Screenshot Popup": "F12スクリーンショットのポップアップを無効にする",

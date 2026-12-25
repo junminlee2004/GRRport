@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstring>
@@ -19,10 +20,10 @@
 #include "imgui/renderer/imgui_core.h"
 #include "input/game_functions.h"
 #include "input/input_handler.h"
-#include "video_core/grrport/grr/exit_prompt.h"
+#include "video_core/grrport/grr/menu_notes.h"
 #include "video_core/grrport/hooks.h"
 
-namespace GrrPort::Grr::ExitPrompt {
+namespace GrrPort::Grr::MenuNotes {
 
 namespace {
 
@@ -34,6 +35,12 @@ constexpr u64 Slots = 0x22d9d18;
 constexpr u64 SlotCount = 6;
 constexpr u64 SlotSize = 0xa0;
 constexpr u64 SlotName = 0x18;
+constexpr u64 SlotState = 0x34;
+// A comic that runs, one that has ended, and then one that stays until its script closes it: the
+// title's script does that when the game it started is loaded.
+constexpr s32 StateRuns = 0;
+constexpr s32 StateEnded = 1;
+constexpr s32 StateHeld = 4;
 // What a slot without a comic points at, or null.
 constexpr u64 NoComic = 0x22da2f4;
 // The last argument of the scripts' ComicDemo:setUserInteract: whether the menu takes buttons.
@@ -56,7 +63,6 @@ VAddr g_base = 0;
 OpenMenusFunction g_open_menus = nullptr;
 // The key bound to the touch pad's button, or empty.
 std::string g_key;
-std::atomic<bool> g_shown{false};
 
 template <typename T>
 T Load(u64 address) {
@@ -74,19 +80,34 @@ constexpr u32 Hash(std::string_view name) {
     return hash;
 }
 
-bool MenuTakesInput() {
+enum class Note : u32 {
+    None,
+    Exit,
+    Tip,
+};
+
+Note DueNote() {
     const VAddr data = g_base - Hooks::CodeBase;
     for (u64 i = 0; i < SlotCount; i++) {
         const u64 slot = data + Slots + i * SlotSize;
         const u32 name = Load<u32>(slot + SlotName);
         const u64 comic = Load<u64>(slot);
-        if ((name == Hash("pause") || name == Hash("title")) && comic != 0 &&
-            comic != data + NoComic && Load<u8>(comic + ComicTakesInput) != 0) {
-            return true;
+        const s32 state = Load<s32>(slot + SlotState);
+        if ((name != Hash("pause") && name != Hash("title")) || comic == 0 ||
+            comic == data + NoComic) {
+            continue;
+        }
+        if (state == StateRuns && Load<u8>(comic + ComicTakesInput) != 0) {
+            return Note::Exit;
+        }
+        if (name == Hash("title") && (state == StateEnded || state == StateHeld)) {
+            return Note::Tip;
         }
     }
-    return false;
+    return Note::None;
 }
+
+std::atomic<Note> g_note{Note::None};
 
 bool TouchPadPressed() {
     const u64 pad = Load<u64>(g_base + Pad - Hooks::CodeBase);
@@ -99,9 +120,9 @@ bool TouchPadPressed() {
 
 void PS4_SYSV_ABI OnOpenMenus() {
     g_open_menus();
-    const bool shown = MenuTakesInput();
-    g_shown.store(shown, std::memory_order_relaxed);
-    if (shown && TouchPadPressed()) {
+    const Note note = DueNote();
+    g_note.store(note, std::memory_order_relaxed);
+    if (note == Note::Exit && TouchPadPressed()) {
         SDL_Event event{.type = SDL_EVENT_QUIT_DIALOG};
         SDL_PushEvent(&event);
     }
@@ -133,6 +154,20 @@ std::string TouchPadKey() {
     return {};
 }
 
+// A small window whose anchor, 0 to 1 of its size, is at the same place of the picture's inside.
+bool BeginNote(ImVec2 anchor) {
+    const ImGuiViewport* const viewport = ImGui::GetMainViewport();
+    const ImVec2 position(
+        viewport->WorkPos.x + Margin + (viewport->WorkSize.x - 2.0f * Margin) * anchor.x,
+        viewport->WorkPos.y + Margin + (viewport->WorkSize.y - 2.0f * Margin) * anchor.y);
+    ImGui::SetNextWindowPos(position, ImGuiCond_Always, anchor);
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    return ImGui::Begin("##MenuNote", nullptr,
+                        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
+                            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking);
+}
+
 } // namespace
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
@@ -149,27 +184,29 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 void Draw() {
-    // A window that holds the pad, such as the one this prompt opens, hides it.
-    if (!g_shown.load(std::memory_order_relaxed) || ImGui::Core::IsGamepadInputCaptured()) {
+    const Note note = g_note.load(std::memory_order_relaxed);
+    // A window that holds the pad, such as the one the exit note opens, hides the notes.
+    if (note == Note::None || ImGui::Core::IsGamepadInputCaptured()) {
         return;
     }
-    const ImGuiViewport* const viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - Margin, viewport->WorkPos.y + Margin),
-        ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    ImGui::SetNextWindowBgAlpha(0.6f);
-    if (ImGui::Begin("##ExitPrompt", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
-                         ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
-                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking)) {
-        ImGui::TextUnformatted(Language::Text("Exit to Desktop").c_str());
-        std::string button = Language::Text("Tap the touch pad");
-        if (!g_key.empty()) {
-            button += " / " + g_key;
+    if (BeginNote(note == Note::Exit ? ImVec2(1.0f, 0.0f) : ImVec2(0.5f, 1.0f))) {
+        if (note == Note::Exit) {
+            ImGui::TextUnformatted(Language::Text("Exit to Desktop").c_str());
+            std::string button = Language::Text("Tap the touch pad");
+            if (!g_key.empty()) {
+                button += " / " + g_key;
+            }
+            ImGui::TextDisabled("%s", button.c_str());
+        } else {
+            const std::array labels{Language::Text("Render Resolution"), Language::Text("Display")};
+            ImGui::TextUnformatted(
+                Language::Text("TIP: if the display looks blurry, set {0} on the launcher's {1} "
+                               "tab to match your monitor",
+                               labels)
+                    .c_str());
         }
-        ImGui::TextDisabled("%s", button.c_str());
     }
     ImGui::End();
 }
 
-} // namespace GrrPort::Grr::ExitPrompt
+} // namespace GrrPort::Grr::MenuNotes

@@ -12,6 +12,7 @@
     "HUD Health Bar": "Barra de vida (HUD)",
     "HUD Crosshair": "Mira (HUD)",
     "Exit to Desktop": "Sair para o ambiente de trabalho",
+    "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "DICA: se a imagem estiver desfocada, define “{0}” no separador {1} do launcher para a do teu monitor",
     "Are you sure you want to quit to desktop?": "Tens a certeza de que queres sair para o ambiente de trabalho?",
     "Disable F12 Screenshot Popup": "Desativar o aviso de captura de ecrã (F12)",
     "Enable Motion Controls": "Ativar controlos de movimento",

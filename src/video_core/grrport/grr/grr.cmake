@@ -11,8 +11,6 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/device.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.cpp
     ${CMAKE_CURRENT_LIST_DIR}/dof.h
-    ${CMAKE_CURRENT_LIST_DIR}/exit_prompt.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/exit_prompt.h
     ${CMAKE_CURRENT_LIST_DIR}/exposure.cpp
     ${CMAKE_CURRENT_LIST_DIR}/exposure.h
     ${CMAKE_CURRENT_LIST_DIR}/device.h
@@ -22,6 +20,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/game_work.h
     ${CMAKE_CURRENT_LIST_DIR}/hud.cpp
     ${CMAKE_CURRENT_LIST_DIR}/hud.h
+    ${CMAKE_CURRENT_LIST_DIR}/menu_notes.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/menu_notes.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
     ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.cpp

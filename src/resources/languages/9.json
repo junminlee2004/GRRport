@@ -16,6 +16,7 @@
     "HUD Health Bar": "HUD 체력 바",
     "HUD Crosshair": "HUD 조준선",
     "Exit to Desktop": "바탕 화면으로 나가기",
+    "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "팁: 화면이 흐릿하게 보이면 런처 {1} 탭의 [{0}]를 사용 중인 모니터의 해상도에 맞춰 주세요",
     "Are you sure you want to quit to desktop?": "게임을 종료하고 바탕 화면으로 나가시겠습니까?",
     "Show Trophy Pop-ups": "트로피 팝업 표시",
     "Disable F12 Screenshot Popup": "F12 스크린샷 팝업 끄기",

@@ -16,6 +16,7 @@
     "HUD Health Bar": "HUD 体力条",
     "HUD Crosshair": "HUD 准星",
     "Exit to Desktop": "退出到桌面",
+    "TIP: if the display looks blurry, set {0} on the launcher's {1} tab to match your monitor": "提示：如果画面看起来模糊，请将启动器“{1}”选项卡中的“{0}”调整为与您的显示器相同",
     "Are you sure you want to quit to desktop?": "确定要退出到桌面吗？",
     "Show Trophy Pop-ups": "显示奖杯通知",
     "Disable F12 Screenshot Popup": "禁用 F12 截图弹窗",
