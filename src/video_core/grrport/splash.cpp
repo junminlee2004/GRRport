@@ -75,6 +75,11 @@ Splash::Splash(const Device& device, Memory& memory_, Swapchain& swapchain_)
     : d{device}, memory{memory_}, swapchain{swapchain_} {
     const auto& dl = d.dispatch;
     g_steps = 0;
+    // The picture's and the bar's bytes are colours of the 8-bit sRGB formats alone.
+    if (swapchain.Format() != vk::Format::eB8G8R8A8Unorm &&
+        swapchain.Format() != vk::Format::eR8G8B8A8Unorm) {
+        return;
+    }
     Load();
     const vk::Extent2D size = BarSize(swapchain.Extent());
     const u64 bytes = u64{size.width} * size.height * BytesPerPixel;
@@ -186,28 +191,24 @@ bool Splash::Draw(bool first) {
                       vk::Filter::eLinear, dl);
         Barrier(d, cmd, image, Target, Target, Write, Write);
     }
-    // The bar's bytes are white and grey in the 8-bit formats alone.
-    if (swapchain.Format() == vk::Format::eB8G8R8A8Unorm ||
-        swapchain.Format() == vk::Format::eR8G8B8A8Unorm) {
-        const vk::Extent2D size = BarSize(window);
-        const u32 made = size.width * std::min(g_steps.load(), StartPipelines) / StartPipelines;
-        const s32 left = static_cast<s32>((window.width - size.width) / 2);
-        const s32 top = static_cast<s32>(window.height - window.height / 12 - size.height);
-        const auto part = [&](u64 offset, u32 from, u32 to) {
-            if (from == to) {
-                return;
-            }
-            const vk::BufferImageCopy copy{
-                .bufferOffset = offset,
-                .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
-                .imageOffset = {left + static_cast<s32>(from), top, 0},
-                .imageExtent = {to - from, size.height, 1},
-            };
-            cmd.copyBufferToImage(bar.buffer, image, Target, copy, dl);
+    const vk::Extent2D size = BarSize(window);
+    const u32 made = size.width * std::min(g_steps.load(), StartPipelines) / StartPipelines;
+    const s32 left = static_cast<s32>((window.width - size.width) / 2);
+    const s32 top = static_cast<s32>(window.height - window.height / 12 - size.height);
+    const auto part = [&](u64 offset, u32 from, u32 to) {
+        if (from == to) {
+            return;
+        }
+        const vk::BufferImageCopy copy{
+            .bufferOffset = offset,
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageOffset = {left + static_cast<s32>(from), top, 0},
+            .imageExtent = {to - from, size.height, 1},
         };
-        part(0, 0, made);
-        part(u64{size.width} * size.height * BytesPerPixel, made, size.width);
-    }
+        cmd.copyBufferToImage(bar.buffer, image, Target, copy, dl);
+    };
+    part(0, 0, made);
+    part(u64{size.width} * size.height * BytesPerPixel, made, size.width);
     Barrier(d, cmd, image, Target, vk::ImageLayout::ePresentSrcKHR, Write, {});
     (void)cmd.end(dl);
 
