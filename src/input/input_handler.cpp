@@ -961,7 +961,9 @@ InputEvent InputBinding::GetInputEventFromSDLEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        return InputEvent(InputType::KeyboardMouse, e.key.key, e.key.down, 0);
+        // Linux calls the right Alt key of layouts with AltGr by another name.
+        return InputEvent(InputType::KeyboardMouse, e.key.key == SDLK_MODE ? SDLK_RALT : e.key.key,
+                          e.key.down, 0);
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         return InputEvent(InputType::KeyboardMouse, static_cast<u32>(e.button.button),
