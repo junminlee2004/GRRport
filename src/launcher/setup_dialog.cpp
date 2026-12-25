@@ -1731,6 +1731,15 @@ void ShowLanguage(const Dialog& dialog, int language) {
     }
 }
 
+// The wheel over a slider or a list scrolls the page instead of changing the setting.
+LRESULT CALLBACK WheelToPage(HWND control, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR,
+                             DWORD_PTR) {
+    if (message == WM_MOUSEWHEEL) {
+        return SendMessageW(GetParent(control), message, wparam, lparam);
+    }
+    return DefSubclassProc(control, message, wparam, lparam);
+}
+
 void Build(HWND window, Dialog& dialog) {
     g_texts.clear();
     g_items.clear();
@@ -1951,6 +1960,9 @@ void Build(HWND window, Dialog& dialog) {
     }
     controller_order.push_back(add(WC_BUTTONW, L"Test Controller Input...",
                                    BS_PUSHBUTTON | WS_TABSTOP, IdPadTest, PadTestButton));
+    for (const HWND control : controller_order) {
+        SetWindowSubclass(control, &WheelToPage, 0, 0);
+    }
     KeepTabOrder(controller_order);
     set_scroll(controller_page, ControllerPageBottom);
 
