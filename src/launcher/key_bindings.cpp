@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <fstream>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <string_view>
 #include <windows.h>
@@ -52,6 +53,8 @@ enum Control : int {
 
 struct Editor {
     KeyBindings keys;
+    // In rows after the functions.
+    HotkeyInputs hotkeys;
     UINT dpi = USER_DEFAULT_SCREEN_DPI;
     HFONT font = nullptr;
     HWND list = nullptr;
@@ -151,6 +154,26 @@ std::wstring KeyText(std::string_view name) {
         text[0] = std::towupper(text[0]);
     }
     return text;
+}
+
+// The keys of "lctrl,lshift,end".
+std::vector<std::string> KeysOf(std::string_view inputs) {
+    std::vector<std::string> keys;
+    for (const auto key : std::views::split(inputs, ',')) {
+        if (!key.empty()) {
+            keys.emplace_back(key.begin(), key.end());
+        }
+    }
+    return keys;
+}
+
+// The keys of a hotkey as "Left Ctrl + Left Shift + End".
+std::wstring CombinationText(std::string_view inputs) {
+    std::wstring text;
+    for (const std::string& key : KeysOf(inputs)) {
+        text += (text.empty() ? L"" : L" + ") + KeyText(key);
+    }
+    return text.empty() ? KeyText({}) : text;
 }
 
 // The config name of a key a WM_KEYDOWN reports, or empty for one the config cannot name.
@@ -258,10 +281,17 @@ std::string KeyName(WPARAM key, LPARAM flags) {
 struct Capture {
     std::wstring function;
     HFONT font = nullptr;
+    // Takes up to three keys held together, once they are all released.
+    bool combination = false;
     int seconds_left = CaptureSeconds;
     bool done = false;
     std::string key;
+    // A combination's keys in the order pressed, and the keys held now.
+    std::vector<std::string> inputs;
+    std::set<std::string> down;
 };
+
+constexpr size_t CombinationInputs = 3;
 
 void Finish(Capture& capture, std::string key) {
     if (!capture.done && (key.empty() || Input::string_to_keyboard_key_map.contains(key))) {
@@ -270,11 +300,57 @@ void Finish(Capture& capture, std::string key) {
     }
 }
 
+// Adds a key to the combination; one the input handler does not know is passed over.
+void Press(Capture& capture, std::string key) {
+    if (!Input::string_to_keyboard_key_map.contains(key)) {
+        return;
+    }
+    if (capture.inputs.size() < CombinationInputs &&
+        std::ranges::find(capture.inputs, key) == capture.inputs.end()) {
+        capture.inputs.push_back(key);
+    }
+    capture.down.insert(std::move(key));
+}
+
+// Takes the combination once nothing is held.
+void Release(Capture& capture, const std::string& key) {
+    capture.down.erase(key);
+    if (capture.done || !capture.down.empty() || capture.inputs.empty()) {
+        return;
+    }
+    for (const std::string& input : capture.inputs) {
+        capture.key += (capture.key.empty() ? "" : ",") + input;
+    }
+    capture.done = true;
+}
+
 // A popup that takes the next key or mouse button, or nothing when the countdown ends.
 LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* const capture = reinterpret_cast<Capture*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (capture == nullptr) {
         return DefWindowProcW(window, message, wparam, lparam);
+    }
+    if (capture->combination) {
+        // Keys only: the mouse does nothing.
+        switch (message) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+            Press(*capture, KeyName(wparam, lparam));
+            return 0;
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            // Print Screen reports only its release.
+            if (wparam == VK_SNAPSHOT) {
+                Press(*capture, "printscreen");
+            }
+            Release(*capture, KeyName(wparam, lparam));
+            return 0;
+        default:
+            if (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) {
+                return 0;
+            }
+            break;
+        }
     }
     switch (message) {
     case WM_KEYDOWN:
@@ -327,7 +403,9 @@ LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         const HGDIOBJ old_font = SelectObject(dc, capture->font);
         SetBkMode(dc, TRANSPARENT);
         const std::wstring text =
-            Tr(L"Press a key or mouse button for\n{0}\n\nNothing changes in {1} s.",
+            Tr(capture->combination
+                   ? L"Hold up to three keys together for\n{0}\n\nNothing changes in {1} s."
+                   : L"Press a key or mouse button for\n{0}\n\nNothing changes in {1} s.",
                {capture->function, std::to_wstring(capture->seconds_left)});
         InflateRect(&area, 0, -MulDiv(area.bottom, 1, 10));
         DrawTextW(dc, text.c_str(), -1, &area, DT_CENTER | DT_WORDBREAK);
@@ -340,8 +418,10 @@ LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     }
 }
 
-// Waits for a key or mouse button over owner. Empty when the countdown ends first.
-std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& function) {
+// Waits for a key or mouse button over owner, or for a combination of keys when combination is
+// set. Empty when the countdown ends first.
+std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& function,
+                       bool combination = false) {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
     WNDCLASSEXW capture_class{};
     capture_class.cbSize = sizeof(capture_class);
@@ -363,7 +443,7 @@ std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& fun
     if (window == nullptr) {
         return {};
     }
-    Capture capture{function, editor.font};
+    Capture capture{function, editor.font, combination};
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&capture));
     EnableWindow(owner, FALSE);
     ShowWindow(window, SW_SHOW);
@@ -419,6 +499,10 @@ void ShowRows(const Editor& editor) {
         SetCell(editor.list, static_cast<int>(i), 1, Tr(Wide(functions[i].pad)));
         SetCell(editor.list, static_cast<int>(i), 2, KeyText(editor.keys[i]));
     }
+    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
+        SetCell(editor.list, static_cast<int>(functions.size() + i), 2,
+                CombinationText(editor.hotkeys[i]));
+    }
 }
 
 void ShowStatus(HWND window, const std::wstring& text) {
@@ -430,11 +514,56 @@ int SelectedRow(const Editor& editor) {
         SendMessageW(editor.list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
 }
 
+// The English label of the row other than skip that has the same keys in any order, a hotkey or,
+// for a hotkey, a function; empty when none has them. A key moves between functions, but never to
+// or from a hotkey.
+std::string_view InputOwner(const Editor& editor, std::string_view inputs, size_t skip) {
+    const auto functions = Game::Functions();
+    std::vector<std::string> wanted = KeysOf(inputs);
+    std::ranges::sort(wanted);
+    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
+        std::vector<std::string> keys = KeysOf(editor.hotkeys[i]);
+        std::ranges::sort(keys);
+        if (functions.size() + i != skip && keys == wanted) {
+            return Input::KeyboardHotkeys[i].label;
+        }
+    }
+    for (size_t i = 0; skip >= functions.size() && i < functions.size(); ++i) {
+        if (editor.keys[i] == inputs) {
+            return functions[i].label;
+        }
+    }
+    return {};
+}
+
+// Takes up to three keys held together for a hotkey, unless something else has them.
+void ChangeHotkey(HWND window, Editor& editor, size_t index) {
+    const std::wstring label = Tr(Wide(Input::KeyboardHotkeys[index].label));
+    const std::string inputs = CaptureKey(window, editor, label, true);
+    if (inputs.empty()) {
+        ShowStatus(window, Tr(L"No key was pressed; {0} keeps its key.", {label}));
+        return;
+    }
+    if (const std::string_view owner = InputOwner(editor, inputs, Game::Functions().size() + index);
+        !owner.empty()) {
+        ShowStatus(window, Tr(L"{0} is already used by {1}; {2} keeps its key.",
+                              {CombinationText(inputs), Tr(Wide(owner)), label}));
+        return;
+    }
+    editor.hotkeys[index] = inputs;
+    ShowRows(editor);
+    ShowStatus(window, Tr(L"{0} now does {1}.", {CombinationText(inputs), label}));
+}
+
 // Takes a key for the selected function. A key that another function had moves to this one.
 void ChangeKey(HWND window, Editor& editor) {
     const int row = SelectedRow(editor);
     const auto functions = Game::Functions();
-    if (row < 0 || row >= static_cast<int>(functions.size())) {
+    if (row >= static_cast<int>(functions.size())) {
+        ChangeHotkey(window, editor, row - functions.size());
+        return;
+    }
+    if (row < 0) {
         ShowStatus(window, Tr(L"Pick a game function first."));
         return;
     }
@@ -442,6 +571,11 @@ void ChangeKey(HWND window, Editor& editor) {
     const std::string key = CaptureKey(window, editor, label);
     if (key.empty()) {
         ShowStatus(window, Tr(L"No key was pressed; {0} keeps its key.", {label}));
+        return;
+    }
+    if (const std::string_view owner = InputOwner(editor, key, row); !owner.empty()) {
+        ShowStatus(window, Tr(L"{0} is already used by {1}; {2} keeps its key.",
+                              {KeyText(key), Tr(Wide(owner)), label}));
         return;
     }
     std::wstring status = Tr(L"{0} now does {1}.", {KeyText(key), label});
@@ -498,6 +632,14 @@ void Build(HWND window, Editor& editor) {
         item.pszText = const_cast<wchar_t*>(label.c_str());
         SendMessageW(editor.list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
     }
+    for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
+        const std::wstring label = Tr(Wide(Input::KeyboardHotkeys[i].label));
+        LVITEMW item{};
+        item.mask = LVIF_TEXT;
+        item.iItem = static_cast<int>(functions.size() + i);
+        item.pszText = const_cast<wchar_t*>(label.c_str());
+        SendMessageW(editor.list, LVM_INSERTITEMW, 0, reinterpret_cast<LPARAM>(&item));
+    }
     ShowRows(editor);
 
     MakeControl(editor, window, WC_STATICW,
@@ -540,12 +682,16 @@ INT_PTR CALLBACK EditorProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
             return TRUE;
         case IdClear:
             if (const int row = SelectedRow(*editor); row >= 0) {
-                editor->keys[row].clear();
+                const size_t functions = Game::Functions().size();
+                (row < static_cast<int>(functions) ? editor->keys[row]
+                                                   : editor->hotkeys[row - functions])
+                    .clear();
                 ShowRows(*editor);
             }
             return TRUE;
         case IdDefaults:
             editor->keys = DefaultKeyBindings();
+            editor->hotkeys = DefaultHotkeys();
             ShowRows(*editor);
             ShowStatus(window, Tr(L"Every function has its default key again."));
             return TRUE;
@@ -601,6 +747,30 @@ KeyBindings ReadKeyBindings(const std::filesystem::path& file) {
         }
     }
     return keys;
+}
+
+HotkeyInputs DefaultHotkeys() {
+    HotkeyInputs inputs;
+    for (const Input::KeyboardHotkey& hotkey : Input::KeyboardHotkeys) {
+        inputs.push_back(Compact(hotkey.input));
+    }
+    return inputs;
+}
+
+HotkeyInputs ReadHotkeys(const std::filesystem::path& file) {
+    HotkeyInputs inputs = DefaultHotkeys();
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);) {
+        const std::string compact = Compact(line);
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            const std::string prefix = std::string(Input::KeyboardHotkeys[i].name) + "=";
+            if (compact.starts_with(prefix)) {
+                const std::string input = compact.substr(prefix.size());
+                inputs[i] = input == "unmapped" ? std::string{} : input;
+            }
+        }
+    }
+    return inputs;
 }
 
 bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys) {
@@ -667,7 +837,8 @@ bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys)
     return !out.fail();
 }
 
-std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys) {
+std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys,
+                                           HotkeyInputs& hotkeys) {
     struct alignas(4) Template {
         DLGTEMPLATE header;
         WORD menu;
@@ -681,6 +852,7 @@ std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys) 
     Editor editor;
     editor.keys = keys;
     editor.keys.resize(Game::Functions().size());
+    editor.hotkeys = hotkeys;
     const INT_PTR result =
         DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &dialog_template.header, owner,
                                 &EditorProc, reinterpret_cast<LPARAM>(&editor));
@@ -688,6 +860,7 @@ std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys) 
     if (result != IDOK) {
         return std::nullopt;
     }
+    hotkeys = editor.hotkeys;
     return editor.keys;
 }
 

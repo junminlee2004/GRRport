@@ -638,6 +638,10 @@ struct Dialog {
     bool touch_swipe = false;
     // The keys of the game's functions as the Key Bindings dialog left them, to save on Ok.
     std::optional<KeyBindings> key_bindings;
+    // The input config the hotkeys are in, and the hotkeys it holds and as edited.
+    std::filesystem::path global_config;
+    HotkeyInputs hotkeys_saved;
+    HotkeyInputs hotkeys;
     // Ok saved a change of the Paths tab, which the executable takes when it starts.
     bool restart = false;
 };
@@ -1255,6 +1259,9 @@ void ShowController(Dialog& dialog) {
     ShowGyroDeadzone(dialog, std::clamp(EmulatorSettings.GetGyroDeadzone(), 0, MaxGyroDeadzone));
     dialog.input_config = Input::GetInputConfigFile(
         EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
+    dialog.global_config = Input::GetInputConfigFile("global");
+    dialog.hotkeys_saved = ReadHotkeys(dialog.global_config);
+    dialog.hotkeys = dialog.hotkeys_saved;
     dialog.deadzones = ReadDeadzones(dialog.input_config);
     ShowDeadzones(dialog, dialog.deadzones);
     dialog.paddles = ReadPaddles(dialog.input_config);
@@ -1317,6 +1324,16 @@ void ShowAudioBackend(Dialog& dialog, u32 backend, const AudioDevices::Chosen& c
     };
     Select(Item(dialog, IdAudioDevice), index(chosen.main));
     Select(Item(dialog, IdPadSpeakerDevice), index(chosen.pad_speaker));
+}
+
+bool SaveHotkeys(const Dialog& dialog) {
+    std::vector<ConfigLine> lines;
+    for (size_t i = 0; i < dialog.hotkeys.size(); ++i) {
+        const std::string name(Input::KeyboardHotkeys[i].name);
+        const std::string& inputs = dialog.hotkeys[i];
+        lines.push_back({name + "=", name + " = " + (inputs.empty() ? "unmapped" : inputs)});
+    }
+    return dialog.hotkeys == dialog.hotkeys_saved || SaveConfigLines(dialog.global_config, lines);
 }
 
 // Lists Automatic, with the monitor's current size, then the monitor's sizes.
@@ -2158,6 +2175,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             ShowPaddles(dialog, {});
             Check(dialog, IdTouchSwipe, false);
             dialog.key_bindings = DefaultKeyBindings();
+            dialog.hotkeys = DefaultHotkeys();
             ShowLanguage(dialog, GeneralSettings{}.console_language.value);
             ShowPaths(dialog, {}, false);
         }
@@ -2217,7 +2235,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         if (code == BN_CLICKED) {
             const KeyBindings keys =
                 dialog.key_bindings ? *dialog.key_bindings : ReadKeyBindings(dialog.input_config);
-            if (auto edited = EditKeyBindings(window, keys)) {
+            if (auto edited = EditKeyBindings(window, keys, dialog.hotkeys)) {
                 dialog.key_bindings = std::move(edited);
             }
         }
@@ -2241,6 +2259,10 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         SaveController(window, dialog);
         if (dialog.key_bindings && !SaveKeyBindings(dialog.input_config, *dialog.key_bindings)) {
             Tell(window, L"The key bindings could not be saved.", L"Key Bindings",
+                 MB_OK | MB_ICONWARNING);
+        }
+        if (!SaveHotkeys(dialog)) {
+            Tell(window, L"The input config could not be saved.", L"Key Bindings",
                  MB_OK | MB_ICONWARNING);
         }
         EndDialog(window, IDOK);
