@@ -29,6 +29,8 @@ constexpr u32 Levels = 4;
 // pixels of the game's 1080 lines.
 constexpr float KeyScale = -0.002f;
 constexpr float RadiusCap = 64.0f;
+// More than the key's two 8-bit halves lose of it.
+constexpr float KeySlack = 1.0f / 128.0f;
 
 // ssao.glsl's push constants.
 struct Constants {
@@ -441,12 +443,26 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer 
         pass(g_depth_pass, g_level_framebuffers[level], LevelExtent(level), g_minify,
              static_cast<SetIndex>(SetLevel0 + level - 1));
     }
+    // A pass leaves out what lies past the fog's end by more than the later blurs' taps can tell.
+    const auto limit = [&](u32 later) {
+        return header.fog_covers * -KeyScale + KeySlack +
+               static_cast<float>(later) * (1.0f / header.ssao_edge + KeySlack);
+    };
+    const u32 blurs = 2 * header.ssao_blurs;
     // GenCSZ into the first occlusion target (FUN_006530b0).
+    for (u32 level = 0; level < Levels; level++) {
+        const vk::Extent2D size = LevelExtent(level);
+        const float texel = 1.0f / static_cast<float>(1u << level);
+        constants.z_column[level] = texel / static_cast<float>(size.width);
+        constants.w_column[level] = texel / static_cast<float>(size.height);
+    }
+    constants.scale[3] = limit(blurs);
     pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_generate, SetLevels);
     // The blurs, across and down by turns, each from one target into the other (FUN_00653340), but
     // the last. The game sets one of each.
-    for (u32 i = 0; i + 1 < 2 * header.ssao_blurs; i++) {
+    for (u32 i = 0; i + 1 < blurs; i++) {
         const u32 from = i & 1;
+        constants.scale[3] = limit(blurs - 1 - i);
         constants.pass_terms = {from == 0 ? 1.0f : 0.0f, from == 0 ? 0.0f : 1.0f, header.ssao_edge,
                                 0.0f};
         pass(g_occlusion_pass, g_occlusion_framebuffers[from ^ 1], g_extent, g_blur,
@@ -455,6 +471,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer 
     // The last and Apply, multiplied into the scene's colour (FUN_006534c0).
     constants.pass_terms = {header.ssao_strength, header.ssao_offset,
                             1.0f / (header.ssao_offset + 1.0f), header.ssao_edge};
+    constants.scale[3] = limit(0);
     pass(g_scene_pass, scene_framebuffer, g_extent, g_blur_apply, SetOcclusion1);
 }
 

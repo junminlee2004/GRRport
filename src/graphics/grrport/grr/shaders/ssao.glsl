@@ -3,8 +3,10 @@
 
 // SSAO's passes (FUN_00652800): the texture each reads at set 0, binding 0, by texel, and their
 // constants (Ssao::Constants): the third and fourth columns of the matrix from pixels and depth to
-// view space; SAO's projInfo; the radius, its square, 1 / radius^5 and the bias; the scale from
-// view space to pixels (projScale), the depth's key scale and the samples' radius cap in pixels;
+// view space, or for GenCSZ each level's x and y scales from pixels to its texture coordinates;
+// SAO's projInfo; the radius, its square, 1 / radius^5 and the bias; the scale from view space to
+// pixels (projScale), the depth's key scale, the samples' radius cap in pixels and the key past
+// which the fog leaves nothing of the pass's work;
 // a pass's own: the blur's axis and edge factor, or Apply's strength, offset and 1 / (offset + 1)
 // and its blur's edge factor; and the targets' size, which costs less than asking the texture at
 // every tap, and 1 / that size as floats' bits.

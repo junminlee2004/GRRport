@@ -24,21 +24,16 @@ const float TurnAngle = 43.9600029; // 7 turns, as the game's literal 0x422fd70b
 const int MaxLevel = 3;
 const int LevelOffset = 3;
 
-float Z(ivec2 at, int level) {
-    const ivec2 size = max(pc.extent.xy >> level, 1);
-    const ivec2 inside = clamp(at, ivec2(0), size - 1);
-    const float z = texelFetch(source, inside, level).r;
-    return inside == at ? z : 0.0;
-}
-
-vec3 Position(ivec2 at, float z) {
-    return vec3(((vec2(at) + 0.5) * pc.proj_info.xy + pc.proj_info.zw) * z, z);
+// at: a pixel's centre.
+vec3 Position(vec2 at, float z) {
+    return vec3((at * pc.proj_info.xy + pc.proj_info.zw) * z, z);
 }
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
-    const float z = Z(pixel, 0);
-    const vec3 c = Position(pixel, z);
+    const float z = texelFetch(source, pixel, 0).r;
+    const float depth_key = clamp(z * pc.scale.y, 0.0, 1.0);
+    const vec3 c = Position(gl_FragCoord.xy, z);
     const vec3 face = cross(dFdyCoarse(c), dFdxCoarse(c));
     const vec3 n = face * inversesqrt(max(dot(face, face), 1e-30));
     const ivec2 grid = (pixel & 31) + 32;
@@ -47,15 +42,21 @@ void main() {
     const float shrink = max(1.0, disk / pc.scale.z);
     disk /= shrink;
     float sum = 0.0;
+    // Only whole quads are left out: the filter below lends each pixel the others' occlusion.
+    float past = float(depth_key > pc.scale.w);
+    past *= 1.0 - abs(dFdxFine(past));
+    past *= 1.0 - abs(dFdyFine(past));
     // Under a pixel every sample is the pixel itself, which adds nothing.
-    if (disk >= 1.0) {
+    if (disk >= 1.0 && past == 0.0) {
         for (int i = 0; i < Samples; i++) {
             const float alpha = (float(i) + 0.5) / float(Samples);
             const float angle = alpha * TurnAngle + spin;
             const float r = alpha * disk;
             const int level = clamp(int(floor(log2(r))) - LevelOffset, 0, MaxLevel);
-            const ivec2 at = pixel + ivec2(r * vec2(cos(angle), sin(angle)));
-            float sample_z = Z(at >> level, level);
+            const vec2 at = gl_FragCoord.xy + trunc(r * vec2(cos(angle), sin(angle)));
+            // The game's load past the image reads 0, as the sampler's border.
+            const vec2 uv = at * vec2(pc.z_column[level], pc.w_column[level]);
+            float sample_z = textureLod(source, uv, float(level)).r;
             if (sample_z == 0.0) {
                 sample_z = -1000000.0;
             }
@@ -77,6 +78,6 @@ void main() {
     if (abs(dFdyCoarse(z)) < 0.02) {
         occlusion -= down * (float(pixel.y & 1) - 0.5);
     }
-    const float key = clamp(z * pc.scale.y, 0.0, 1.0) * 256.0;
+    const float key = depth_key * 256.0;
     target = vec4(occlusion, floor(key) / 256.0, key - floor(key), 1.0);
 }

@@ -55,8 +55,15 @@ void main() {
 #else
     const vec4 centre = texelFetch(source, pixel, 0);
 #if PASS == 2
+    if (Key(centre) > pc.scale.w) {
+        target = centre;
+        return;
+    }
     target = vec4(Blur(pixel, centre, pc.pass_terms.xy, pc.pass_terms.z), centre.gba);
 #else
+    if (Key(centre) > pc.scale.w) {
+        discard;
+    }
     // As the blur's 8-bit target would hold it.
     float occlusion = clamp(Blur(pixel, centre, vec2(0.0, 1.0), pc.pass_terms.w), 0.0, 1.0);
     occlusion = round(occlusion * 255.0) / 255.0;

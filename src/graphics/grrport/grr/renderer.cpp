@@ -493,13 +493,15 @@ private:
     // geometry stage where the device has one, which leaves out and splits their triangles as the
     // game's does.
     vk::Pipeline split_meshes;
+    vk::Pipeline split_contours;
     // The clouds, blended over after the sky (Scene::Header).
     vk::Pipeline clouds;
     // The solid draws (Scene::Header::solids): the depth of those culled and of the others, among
-    // them the occluders (Scene::Header::occluders), then their colours, tested against it.
+    // them the occluders (Scene::Header::occluders), then their colours, tested against it, of
+    // those not culled and of the culled.
     std::array<vk::Pipeline, 2> solid_depths{};
-    vk::Pipeline solids;
-    vk::Pipeline main_solids;
+    std::array<vk::Pipeline, 2> solids{};
+    std::array<vk::Pipeline, 2> main_solids{};
     // The enemies' bodies (Scene::Header::enemies): with a geometry stage where the device has
     // one, which splits their triangles as the game's does. Their contour shells
     // (Scene::Header::enemy_contours) with the same programs, the front faces culled.
@@ -1320,11 +1322,26 @@ bool Thread::CreatePipelines() {
     };
     meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList);
-    split_meshes = d.geometry_shaders
-                       ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
-                                        vk::PrimitiveTopology::eTriangleList, Pass::Scene, nullptr,
-                                        GRR_CONTOUR_GEOM)
-                       : meshes;
+    // The faces that mesh.frag leaves out of all of a pipeline's draws are culled before it.
+    PipelineStates scene_states{
+        .blend = {.colorWriteMask =
+                      vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                      vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA},
+        .cull = vk::CullModeFlagBits::eBack,
+        .depth_test = true,
+        .depth_write = true,
+    };
+    const auto split = [&] {
+        return d.geometry_shaders ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+                                                   vk::PrimitiveTopology::eTriangleList,
+                                                   Pass::Scene, &scene_states, GRR_CONTOUR_GEOM)
+                                  : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                                                   vk::PrimitiveTopology::eTriangleList,
+                                                   Pass::Scene, &scene_states);
+    };
+    split_meshes = split();
+    scene_states.cull = vk::CullModeFlagBits::eFront;
+    split_contours = split();
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
@@ -1336,19 +1353,16 @@ bool Thread::CreatePipelines() {
     solid_depths[0] =
         CreatePipeline(GRR_SOLID_VERT, {}, solid_input, vk::PrimitiveTopology::eTriangleList,
                        Pass::Depth, &solid_states);
-    const PipelineStates solid_colour_states{
-        .blend = {.colorWriteMask =
-                      vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                      vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA},
-        .depth_test = true,
-        .depth_write = false,
-    };
-    solids =
-        CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                       vk::PrimitiveTopology::eTriangleList, Pass::Scene, &solid_colour_states);
-    main_solids =
-        CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_FRAG, mesh_input,
-                       vk::PrimitiveTopology::eTriangleList, Pass::Scene, &solid_colour_states);
+    scene_states.depth_write = false;
+    for (u32 culled = 0; culled < solids.size(); culled++) {
+        scene_states.cull = culled != 0 ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone;
+        solids[culled] =
+            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                           vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
+        main_solids[culled] =
+            CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_FRAG, mesh_input,
+                           vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
+    }
     // The casters read World where the meshes read World * ViewProj. The shadow pass culls their
     // back faces (FUN_00674b30: cull value 2 with the game's HiRes shadows, 0x19e82c1, on unless
     // it starts with -lowresshadows), as the scene pass's cull value 2 does.
@@ -1367,9 +1381,9 @@ bool Thread::CreatePipelines() {
     solid_shadows =
         CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, caster_input,
                        vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
-    if (!lines || !meshes || !split_meshes || !clouds || !solid_depths[0] || !solid_depths[1] ||
-        !solids || !main_solids || !shadows || !solid_shadows || !CreateBloom() ||
-        !CreateComposite() || !CreateSky()) {
+    if (!lines || !meshes || !split_meshes || !split_contours || !clouds || !solid_depths[0] ||
+        !solid_depths[1] || !solids[0] || !solids[1] || !main_solids[0] || !main_solids[1] ||
+        !shadows || !solid_shadows || !CreateBloom() || !CreateComposite() || !CreateSky()) {
         return false;
     }
     sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -3467,7 +3481,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemy_veins), {}},
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
-            {Within(header, header.contours), split_meshes},
+            {Within(header, header.contours), split_contours},
             {Within(header, header.cores), split_meshes},
             {Within(header, header.characters[0]), split_meshes},
             {Within(header, header.characters[1]), split_meshes},
@@ -3481,7 +3495,8 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         }
         for (u32 i = 0; i < header.solid_runs; i++) {
             const Scene::SolidRun& run = header.solids[i];
-            apart[next_apart++] = {Within(header, run.range), run.main ? main_solids : solids};
+            apart[next_apart++] = {Within(header, run.range),
+                                   (run.main ? main_solids : solids)[run.culled]};
         }
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
         u32 next = 0;

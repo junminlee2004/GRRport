@@ -1190,18 +1190,20 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
     if (range.skinned || !IsSolid(category, flags)) {
         return;
     }
-    const u32 at = (flags & Scene::DrawCull) != 0 ? header.culled_solids++
-                                                  : out.room.draws - ++header.other_solids;
+    const bool culled = (flags & Scene::DrawCull) != 0;
+    const u32 at = culled ? header.culled_solids++ : out.room.draws - ++header.other_solids;
     std::memcpy(&out.solid_commands[at], &command, sizeof(command));
     const bool main =
         ((category == 0x13 && rows >= MainRows) || (category == 0x14 && rows >= PointLitRows)) &&
         (flags >> Scene::DrawVariantShift & MainNormal) == 0;
-    if (header.solid_runs != 0 && header.solids[header.solid_runs - 1].main == main &&
-        Extend(header.solids[header.solid_runs - 1].range, header.commands - 1)) {
-        return;
+    if (header.solid_runs != 0) {
+        Scene::SolidRun& last = header.solids[header.solid_runs - 1];
+        if (last.main == main && last.culled == culled && Extend(last.range, header.commands - 1)) {
+            return;
+        }
     }
     if (header.solid_runs != Scene::MaxSolidRuns) {
-        header.solids[header.solid_runs++] = {{header.commands - 1, 1}, main};
+        header.solids[header.solid_runs++] = {{header.commands - 1, 1}, main, culled};
     }
 }
 
@@ -1978,6 +1980,10 @@ void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header)
     c[2] = {fog[0], fog[1], fog[2], 0.0f};
     c[3] = {Read<float>(packet + SkyBrightness), Read<float>(packet + CharacterTone), curve[0],
             curve[1]};
+    // Every curve ends at 1.
+    if (header.sky_pass == (Scene::SkyPass | Scene::SkyFog) && c[1][0] > 0.0f) {
+        header.fog_covers = Read<float>(packet + FogEnd);
+    }
     g_sky = c;
 }
 

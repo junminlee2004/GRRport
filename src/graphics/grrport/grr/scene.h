@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <limits>
 #include "common/types.h"
 
 // One frame's scene, as the capture writes it for the renderer: the markers, the draws and their
@@ -471,10 +472,11 @@ struct CommandRange {
 };
 
 /// A run of solid commands; main when all are of G_BG_Main's plain or PL programs without a normal
-/// map (mesh.frag's MAIN).
+/// map (mesh.frag's MAIN), culled when the back faces of all are.
 struct SolidRun {
     CommandRange range;
     bool main;
+    bool culled;
 };
 
 /// Runs of solid commands the scene's pass draws without writing depth; more draw as the rest do.
@@ -648,6 +650,8 @@ struct Header {
     float ssao_edge = 0.0f;
     float ssao_strength = 0.0f;
     float ssao_offset = 0.0f;
+    /// How far along the view the fog leaves nothing of the scene, nor of its occlusion.
+    float fog_covers = std::numeric_limits<float>::infinity();
     /// The 2D pass's draws (ScreenDraw, ScreenCall) and the words of 2D data they hold; its draws
     /// left out (01-spectrum-methodology.md section 9); the frame has no 3D scene, only the 2D
     /// pass.
