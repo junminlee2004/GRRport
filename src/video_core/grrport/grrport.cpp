@@ -21,6 +21,7 @@
 #include "video_core/grrport/grr/region.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
+#include "video_core/grrport/grr/tilt.h"
 #include "video_core/grrport/grrport.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/window.h"
@@ -214,6 +215,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Steps::Install(module_base, c, StubAreaSize);
     Grr::Clock::Install(module_base, c, StubAreaSize);
     Grr::Region::Install(module_base, c, StubAreaSize);
+    Grr::Tilt::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort
