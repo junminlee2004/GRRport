@@ -52,7 +52,7 @@ inline constexpr std::array<u32, 8> HdrPaperWhiteLevels{80, 100, 120, 150, 200, 
 struct Game {
     /// Frames per second: 60 is the game's own rate, the others apply the frame rate patch.
     u32 frame_rate{60};
-    /// "16:9", the game's own shape, or the aspect of the patch that widens the picture.
+    /// "16:9", the game's own shape, or the aspect of the patch that reshapes the picture.
     std::string aspect{"16:9"};
     /// The size the game renders at, a GamePatches::RenderSizes name; "1080p" is the game's own.
     std::string render_size{"1080p"};
