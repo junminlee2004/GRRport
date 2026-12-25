@@ -38,7 +38,7 @@ body:
       description: |
         Give a reason why you want this feature
         - How will it make things easier for you?
-        - How does this feature help your enjoyment of the emulator?
+        - How does this feature help your enjoyment of the game?
         - What does it provide that isn't being provided currently?
     validations:
       required: true

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Docs - https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-githubs-form-schema
-name: Game Emulation Bug Report
+name: Game Bug Report
 description: Problem in a game (ie. graphical artifacts, crashes, etc.)
 title: "[GAME BUG]: "
 body:
@@ -94,6 +94,6 @@ body:
     id: logs
     attributes:
       label: "Log File"
-      description: Drag and drop the log file here. It can be found by right clicking on a game name -> Open Folder... -> Open Log Folder. Make sure that the log `sync` option is ticked.
+      description: Drag and drop the log file here. It is userdata/log/log.txt beside the game's .exe. Copy it before you start the game again.
     validations:
       required: true

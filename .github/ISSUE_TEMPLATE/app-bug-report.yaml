@@ -78,6 +78,6 @@ body:
     id: logs
     attributes:
       label: "Log File"
-      description: Drag and drop the log file here. It can be found by right clicking on a game name -> Open Folder... -> Open Log Folder. Make sure that the log `sync` option is ticked.
+      description: Drag and drop the log file here. It is userdata/log/log.txt beside the game's .exe. Copy it before you start the game again.
     validations:
       required: false
