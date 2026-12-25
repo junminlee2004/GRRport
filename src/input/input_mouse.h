@@ -47,6 +47,9 @@ void SetTouchpadSwipeButtonDelay(int delay_ms);
 // direction's edge after the delay, release after the hold. Ignored while a swipe is in flight.
 void TriggerButtonSwipe(GameController* controller, int direction);
 
+// A mouse event: its movement goes to the camera, when the mouse stands for the right stick.
+void OnMouseMotion(float dx, float dy);
+
 void EmulateJoystick(GameController* controller, u32 interval);
 void EmulateGyro(GameController* controller, u32 interval);
 

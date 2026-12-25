@@ -24,6 +24,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/hud.h
     ${CMAKE_CURRENT_LIST_DIR}/meshes.cpp
     ${CMAKE_CURRENT_LIST_DIR}/meshes.h
+    ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/mouse_camera.h
     ${CMAKE_CURRENT_LIST_DIR}/particles.cpp
     ${CMAKE_CURRENT_LIST_DIR}/particles.h
     ${CMAKE_CURRENT_LIST_DIR}/region.cpp

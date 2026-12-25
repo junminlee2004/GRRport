@@ -696,6 +696,8 @@ set(INPUT src/input/controller.cpp
           src/input/pad_speaker.h
           src/input/sbc_encoder.cpp
           src/input/sbc_encoder.h
+          src/input/mouse_look.cpp
+          src/input/mouse_look.h
 )
 
 set(EMULATOR src/GRRport.cpp

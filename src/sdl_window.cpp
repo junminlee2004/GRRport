@@ -171,6 +171,9 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_KEY_UP:
         OnKeyboardMouseInput(&event);
         break;
+    case SDL_EVENT_MOUSE_MOTION:
+        Input::OnMouseMotion(event.motion.xrel, event.motion.yrel);
+        break;
     case SDL_EVENT_GAMEPAD_ADDED:
     case SDL_EVENT_GAMEPAD_REMOVED:
         controllers.TryOpenSDLControllers();

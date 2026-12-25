@@ -13,6 +13,7 @@
 #include "core/emulator_settings.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
+#include "input/mouse_look.h"
 #include "input_mouse.h"
 
 #include <GRRport.h>
@@ -179,12 +180,28 @@ bool IsTouchpadSwipeEnabled() {
     return touchpad_swipe_enabled;
 }
 
-// The mouse's movement since the last call, scaled by the Mouse DPI setting.
+// The Mouse DPI setting.
+static float MouseDpi() {
+    return std::clamp(EmulatorSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi) / 100.0f;
+}
+
+// The mouse's movement since the last call.
 static void GetMouseMovement(float& d_x, float& d_y) {
     SDL_GetRelativeMouseState(&d_x, &d_y);
-    const float dpi = std::clamp(EmulatorSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi) / 100.0f;
-    d_x *= dpi;
-    d_y *= dpi;
+    d_x *= MouseDpi();
+    d_y *= MouseDpi();
+}
+
+// Whether the mouse stands for the right stick, which turns the cameras.
+static bool IsMouseRightStick() {
+    return mouse_joystick_binding == 2;
+}
+
+void OnMouseMotion(float dx, float dy) {
+    if (mouse_mode == MouseMode::Joystick && !mouse_gyro_hold && IsMouseRightStick()) {
+        const float scale = MouseDpi() * mouse_sensitivity;
+        MouseLook::Add(dx * scale * mouse_sensitivity_x, dy * scale * mouse_sensitivity_y);
+    }
 }
 
 static bool GetMouseJoystickAxes(Axis& axis_x, Axis& axis_y) {
@@ -230,7 +247,12 @@ void EmulateJoystick(GameController* controller, u32 interval) {
     float a_x = cos(angle) * output_speed, a_y = sin(angle) * output_speed;
 
     // GRRport: a still mouse centres the stick once, so a pad's stick keeps working beside it.
+    // While a camera takes the mouse directly, the mouse does not move the stick.
     static bool moved = false;
+    if (IsMouseRightStick() && MouseLook::Taken()) {
+        d_x = 0;
+        d_y = 0;
+    }
     if (d_x != 0 || d_y != 0) {
         controller->Axis(axis_x, GetAxis(-0x80, 0x7f, a_x), false);
         controller->Axis(axis_y, GetAxis(-0x80, 0x7f, a_y), false);

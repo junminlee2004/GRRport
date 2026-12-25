@@ -21,6 +21,7 @@
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/region.h"
+#include "video_core/grrport/grr/mouse_camera.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/grr/tilt.h"
@@ -32,7 +33,7 @@ namespace GrrPort {
 
 namespace {
 
-constexpr u64 StubAreaSize = 16_KB;
+constexpr u64 StubAreaSize = 32_KB;
 // Past the module's 8 MB trampoline area and within reach of a rel32 jump from the executable.
 constexpr u64 StubAreaOffset = 32_MB;
 
@@ -220,6 +221,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Tilt::Install(module_base, c, StubAreaSize);
     Grr::Hud::Install(module_base, c, StubAreaSize);
     Grr::ExitPrompt::Install(module_base, c, StubAreaSize);
+    Grr::MouseCamera::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort
