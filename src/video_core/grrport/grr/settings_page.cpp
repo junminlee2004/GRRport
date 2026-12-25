@@ -1587,6 +1587,11 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
 }
 
+void AskForDesktop(bool asks) {
+    g_question = asks ? Question::Desktop : Question::Title;
+    g_answered = !asks;
+}
+
 bool Notices(u32 buttons) {
     if (ReturningToTitle() || Call<s32>(Place) == PlaceWithoutTitle || !NeedsNotice()) {
         return false;

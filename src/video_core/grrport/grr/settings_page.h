@@ -26,6 +26,9 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 bool ShowsOwnRows();
 void EnterOwnRows();
 
+/// The game's thread: whether the next question about the title asks for the desktop instead.
+void AskForDesktop(bool asks);
+
 /// On the game's thread, before a frame of the menu whose pressed buttons leave the tab: true when
 /// the notice that changed settings need a restart opens instead. The buttons come back from
 /// Resumed once it is read.

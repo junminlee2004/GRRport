@@ -18,6 +18,7 @@
 #include "common/singleton.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "input/controller.h"
+#include "video_core/grrport/grr/clock.h"
 #include "video_core/grrport/grr/comics.h"
 #include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/pause_menu.h"
@@ -239,10 +240,10 @@ using Clock = std::chrono::steady_clock;
 // The last frame with one of the menus. Without one for so long it is gone.
 constexpr std::chrono::seconds Gone{1};
 std::atomic<Clock::rep> g_last_frame{0};
-// The game's thread: for how many frames more the touch pad is pressed to open the select menu.
-// The first one after the pause menu is gone does it, unless something else is in its way.
-constexpr u32 OpenTries = 120;
-u32 g_open_select = 0;
+// The game's thread: until when the touch pad is pressed to open the select menu. The first frame
+// after the pause menu is gone does it, unless something else is in its way.
+constexpr std::chrono::seconds OpenTime{2};
+Clock::time_point g_open_until{};
 // Whether the menus take input, and no question over them.
 bool g_free = false;
 
@@ -510,6 +511,9 @@ void MoveLock(bool allowed, bool pause) {
         g_lock = {.target = {.left = mouse.x, .top = mouse.y, .right = mouse.x, .bottom = mouse.y}};
         leaves = false;
     }
+    if (direction != 0 && direction != ButtonDown) {
+        leaves = false;
+    }
     if (leaves && direction == 0 && (Read<u32>(pad) & Directions) == 0 &&
         std::max(std::abs(x), std::abs(y)) <= 0.5f) {
         leaves = false;
@@ -600,18 +604,37 @@ void FollowMap(bool select, bool pause) {
             Set(pressed, ButtonTouchPad);
         }
         if (select) {
-            g_open_select = 0;
+            g_open_until = {};
         } else if ((Read<u32>(pressed) & ButtonTouchPad) != 0) {
             Set(pressed, ButtonR1);
         }
-    } else if (g_open_select != 0) {
-        g_open_select = Load<u8>(NoSelect) != 0 ? 0 : g_open_select - 1;
+    } else if (Clock::now() < g_open_until) {
+        if (Load<u8>(NoSelect) != 0) {
+            g_open_until = {};
+        }
         Set(Pressed(), ButtonTouchPad);
     }
 }
 
+// Delete asks whether to leave for the desktop in place of the question of the bubble that returns
+// to the title, unless that does not open.
+void FollowDesktop(bool allowed) {
+    static std::optional<Clock::time_point> until;
+    const Clock::time_point now = Clock::now();
+    if (PauseMenu::Take(PauseMenu::Request::Desktop) && allowed) {
+        SettingsPage::AskForDesktop(true);
+        Set(Pressed(), ButtonTriangle);
+        until = now + std::chrono::seconds{1};
+    } else if (until && Load<s32>(Questions) > 0) {
+        until.reset();
+    } else if (until && now > *until) {
+        until.reset();
+        SettingsPage::AskForDesktop(false);
+    }
+}
+
 s32 PS4_SYSV_ABI OpenMap(void*) {
-    g_open_select = OpenTries;
+    g_open_until = Clock::now() + OpenTime;
     return 0;
 }
 
@@ -648,6 +671,8 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
         g_lock = {};
     }
     MoveLock(free && !SettingsPage::ShowsOwnRows(), pause && !select);
+    // The options page takes the same button for its reset.
+    FollowDesktop(free && pause && !select && !g_sliders);
     g_sliders.reset();
     PlaceFinger(free && !SettingsPage::ShowsOwnRows());
     FollowMap(select, pause);
@@ -844,6 +869,12 @@ void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
+// The frame's time in 60 Hz ticks. The frame rate patch makes the menus' speeds fall by it.
+float FrameTicks() {
+    const float ticks = Load<float>(Grr::Clock::FrameTicks);
+    return ticks > 0.0f ? ticks : 1.0f;
+}
+
 // The wheel makes the map larger or smaller by some 14% a notch, R2 and L2 fourfold in a second.
 void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
     static Clock::time_point last;
@@ -864,15 +895,18 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
         const float push = 0.05f * MenuMouse::Now().wheel +
                            0.5f * seconds * ((held & ButtonR2) != 0 ? 1.0f : 0.0f) -
                            0.5f * seconds * ((held & ButtonL2) != 0 ? 1.0f : 0.0f);
+        // The speed keeps 0.65 of itself a tick, so a shorter frame's push would go further.
+        const float even = (1.0f - std::pow(0.65f, FrameTicks())) / 0.35f;
         Write(map + MapZoomSpeed,
-              Read<float>(map + MapZoomSpeed) + push * Read<float>(map + MapZoom));
+              Read<float>(map + MapZoomSpeed) + even * push * Read<float>(map + MapZoom));
     }
 }
 
-// The speed that moves a list by so far: it falls by a tenth a frame, and the list stands once it
-// is below the least one.
-float ListSpeed(float distance, float least) {
-    return distance == 0.0f ? 0.0f : distance / 9.0f + std::copysign(least, distance);
+// The speed that moves a list by so far: each frame keeps that share of it, and the list stands
+// once it is below the least one.
+float ListSpeed(float distance, float least, float keep) {
+    return distance == 0.0f ? 0.0f
+                            : distance * (1.0f - keep) / keep + std::copysign(least, distance);
 }
 
 // The wheel moves the column under the mouse by a card a notch.
@@ -895,7 +929,7 @@ void PS4_SYSV_ABI BeforeMissions(u32, const Hooks::Registers* registers, u64) {
         nearest = away(column) < away(nearest) ? column : nearest;
     }
     const u64 speed = page + MissionsSpeeds + nearest * sizeof(float);
-    Write(speed, Read<float>(speed) + ListSpeed(-mouse.wheel, 0.02f));
+    Write(speed, Read<float>(speed) + ListSpeed(-mouse.wheel, 0.02f, std::pow(0.9f, FrameTicks())));
 }
 
 void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
@@ -905,7 +939,8 @@ void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
         return;
     }
     const float distance = -MenuMouse::Now().wheel * Read<float>(page + CustomizeRowHeight);
-    Write(page + CustomizeSpeed, Read<float>(page + CustomizeSpeed) + ListSpeed(distance, 0.01f));
+    Write(page + CustomizeSpeed,
+          Read<float>(page + CustomizeSpeed) + ListSpeed(distance, 0.01f, 0.9f));
     // The row the lock is on comes whole into view. The tabs are left of the rows.
     const Target& row = g_lock.target;
     const float over = std::max(row.bottom - 540.0f, 0.0f) + std::min(row.top, 0.0f);
