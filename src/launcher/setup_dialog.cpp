@@ -181,6 +181,8 @@ enum Control : int {
     IdAnisotropy,
     IdTextureStreamingLabel,
     IdTextureStreaming,
+    IdFieldOfViewLabel,
+    IdFieldOfView,
     IdScreenShakeLabel,
     IdScreenShake,
     IdGraphicsNote,
@@ -443,6 +445,10 @@ constexpr std::array<const wchar_t*, 4> QualityChoices{L"PS4 Original", L"Medium
 constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x", L"16x"};
+// In the order of Settings::FieldOfViewLevels.
+constexpr std::array<const wchar_t*, 15> FieldOfViewChoices{
+    L"80%",  L"85%",  L"90%",  L"95%",  L"PS4 Original", L"105%", L"110%", L"115%",
+    L"120%", L"125%", L"130%", L"135%", L"140%",         L"145%", L"150%"};
 // In the order of Settings::ScreenShakeLevels.
 constexpr std::array<const wchar_t*, 11> ScreenShakeChoices{L"Off", L"10%", L"20%",         L"30%",
                                                             L"40%", L"50%", L"60%",         L"70%",
@@ -518,7 +524,15 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.texture_streaming_mb = TextureStreamingSizes[choice];
                 }},
-    GraphicsRow{IdScreenShakeLabel, IdScreenShake, L"Screen Shake", RightColumn, 2,
+    GraphicsRow{IdFieldOfViewLabel, IdFieldOfView, L"Field of View", RightColumn, 2,
+                FieldOfViewChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::FieldOfViewLevels, values.graphics.field_of_view);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.field_of_view = Settings::FieldOfViewLevels[choice];
+                }},
+    GraphicsRow{IdScreenShakeLabel, IdScreenShake, L"Screen Shake", RightColumn, 3,
                 ScreenShakeChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::ScreenShakeLevels, values.graphics.screen_shake);

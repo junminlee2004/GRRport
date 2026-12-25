@@ -70,6 +70,9 @@ enum class Quality : u32 {
 
 /// The choices of Graphics::anisotropic_filtering.
 inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
+/// The choices of Graphics::field_of_view, from the narrowest.
+inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 105, 110, 115,
+                                                       120, 125, 130, 135, 140, 145, 150};
 /// The choices of Graphics::screen_shake.
 inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 
@@ -84,6 +87,9 @@ struct Graphics {
     /// The scene's textures' anisotropic filtering, an AnisotropyLevels entry: 0 off, else the
     /// most samples.
     u32 anisotropic_filtering{16};
+    /// The field of view of the player's cameras, in percent of the game's own, a
+    /// FieldOfViewLevels entry. Presets leave it.
+    u32 field_of_view{100};
     /// How far the camera shakes, in percent of the game's own shake, a ScreenShakeLevels entry.
     /// The pad's rumble stays. Presets leave it.
     u32 screen_shake{100};

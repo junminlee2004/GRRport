@@ -18,6 +18,7 @@
 #include "core/memory.h"
 #include "video_core/grrport/grr/clock.h"
 #include "video_core/grrport/grr/menu_notes.h"
+#include "video_core/grrport/grr/field_of_view.h"
 #include "video_core/grrport/grr/frame_capture.h"
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/region.h"
@@ -224,6 +225,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::MenuNotes::Install(module_base, c, StubAreaSize);
     Grr::MouseCamera::Install(module_base, c, StubAreaSize);
     Grr::Shake::Install(module_base, c, StubAreaSize);
+    Grr::FieldOfView::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort

@@ -189,6 +189,7 @@
     "Auto": "Auto",
     "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "A Steam Deck a Kijelző lapon a Képarány értékét 16:10-re, a Renderelési felbontás értékét 720p-re (1280 x 800), a VSync értékét Ki állásba is állítja, a Kontroller lapon pedig bekapcsolja a Giroszkóp legyezés/orsózás cseréje és a Giroszkóp legyezés megfordítása beállítást. Egy beállítás módosítása után az előbeállítás Egyéni lesz. Ha a Textúra-streamelés a GPU memóriája alatt van, a textúrák kevesebb mip-szintet tartanak meg: előbb a régóta nem rajzoltak, aztán a legnagyobbak.",
     "Anisotropic Filtering": "Anizotróp szűrés",
-    "Screen Shake": "Képernyőrázkódás"
+    "Screen Shake": "Képernyőrázkódás",
+    "Field of View": "Látómező"
   }
 }
