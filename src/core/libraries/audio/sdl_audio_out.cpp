@@ -133,10 +133,6 @@ public:
     }
 
     void SetVolume(const std::array<int, 8>& ch_volumes) override {
-        if (!stream) [[unlikely]] {
-            return;
-        }
-
         float max_channel_gain = 0.0f;
         const u32 channels_to_check = std::min(num_channels, 8u);
 
@@ -145,6 +141,11 @@ public:
             max_channel_gain = std::max(max_channel_gain, channel_gain);
         }
         game_gain.store(max_channel_gain, std::memory_order_release);
+
+        // GRRport: an output that appears later takes the game's volume.
+        if (!stream) [[unlikely]] {
+            return;
+        }
 
         const float slider_gain = EmulatorSettings.GetVolumeSlider() * 0.01f; // Faster than /100.0f
         const float total_gain = max_channel_gain * slider_gain;
