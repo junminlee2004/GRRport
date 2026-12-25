@@ -37,6 +37,13 @@
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Disable F12 Screenshot Popup" Category="Essentials" Note="Saves a screenshot without a notice." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
         <PatchList/>
     </Metadata>
+    <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Infinite Precious Gems" Category="Cheats and unlocks" Note="Upgrades and generators take no gems. You still need enough of them to buy. Gems you find count as usual, and no made-up number is saved." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
+        <PatchList>
+            <Line Type="bytes" Address="0x00504711" Value="85d27e05011301530c"/>
+            <Line Type="bytes" Address="0x00504777" Value="6690"/>
+            <Line Type="bytes" Address="0x005cbfa6" Value="418b87880000004189878c000000"/>
+        </PatchList>
+    </Metadata>
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="High frame rate fixes (READ NOTES)" Category="Essentials" Note="Keeps the game at its 60 fps speed at other frame rates: script and event waits, the polygon cutscene clock, the loading icon delay, the animation clock (no lost fraction of a tick each frame), the comic cutscenes&apos; first-cut wait and stable-frame counts, the gravity kick camera leveling, the gravity shift&apos;s body tint, the nevi&apos;s effects, the pause map&apos;s fades and zoom, menu text scrolling, the boss gauge&apos;s effects, a player effect&apos;s grow-in, the spin of people Kat lifts or holds as they fly, how fast a wall stops a flying Kat, and an enemy&apos;s chase speed. GRRport sets the vblank to the chosen rate, steps hair and cloth sway at 60 Hz, scales the other steps the game takes once a frame (menus, glides, fades, camera, player and enemy moves), and adds the Lua half to the game&apos;s own scripts." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
         <PatchList>
             <Line Type="bytes" Address="0x00494308" Value="e9e32500009090909090909090909090"/>
