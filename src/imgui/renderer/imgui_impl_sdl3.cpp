@@ -8,13 +8,13 @@
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/memory.h"
+#include "graphics/grrport/grr/pause_menu.h"
+#include "graphics/grrport/imgui_relay.h"
+#include "graphics/grrport/window.h"
 #include "imgui_impl_sdl3.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
 #include "sdl_window.h"
-#include "video_core/grrport/grr/pause_menu.h"
-#include "video_core/grrport/imgui_relay.h"
-#include "video_core/grrport/window.h"
 
 // SDL
 #include <SDL3/SDL.h>

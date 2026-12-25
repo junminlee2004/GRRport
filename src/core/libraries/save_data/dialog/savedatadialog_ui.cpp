@@ -13,9 +13,9 @@
 #include "core/file_sys/fs.h"
 #include "core/language/language.h"
 #include "core/libraries/save_data/save_instance.h"
+#include "graphics/grrport/window.h"
 #include "imgui/imgui_std.h"
 #include "savedatadialog_ui.h"
-#include "video_core/grrport/window.h"
 
 using namespace ImGui;
 using namespace Libraries::CommonDialog;

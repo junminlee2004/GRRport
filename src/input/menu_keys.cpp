@@ -9,9 +9,9 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keycode.h>
 
+#include "graphics/grrport/grr/pause_menu.h"
+#include "graphics/grrport/grr/vita_menus.h"
 #include "input/menu_keys.h"
-#include "video_core/grrport/grr/pause_menu.h"
-#include "video_core/grrport/grr/vita_menus.h"
 
 namespace Input::MenuKeys {
 

@@ -8,9 +8,9 @@
 #include "common/logging/log.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/system/msgdialog.h"
+#include "graphics/grrport/window.h"
 #include "imgui_internal.h"
 #include "msgdialog_ui.h"
-#include "video_core/grrport/window.h"
 
 namespace Libraries::MsgDialog {
 

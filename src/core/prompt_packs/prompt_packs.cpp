@@ -41,10 +41,10 @@
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "core/prompt_packs/pad_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "graphics/grrport/settings.h"
 #include "input/input_handler.h"
 #include "input/pad_bindings.h"
 #include "input/selected_pad.h"
-#include "video_core/grrport/settings.h"
 
 CMRC_DECLARE(grrport_prompt_mods);
 

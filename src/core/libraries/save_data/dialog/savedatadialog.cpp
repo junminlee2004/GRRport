@@ -7,9 +7,9 @@
 #include "common/logging/log.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/system/commondialog.h"
+#include "graphics/grrport/window.h"
 #include "savedatadialog.h"
 #include "savedatadialog_ui.h"
-#include "video_core/grrport/window.h"
 
 namespace Libraries::SaveData::Dialog {
 

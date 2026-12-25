@@ -22,7 +22,7 @@
 #include "sdl_window.h"
 #include "texture_manager.h"
 
-#include "video_core/grrport/imgui_relay.h"
+#include "graphics/grrport/imgui_relay.h"
 
 // The font atlas grows to this size at most, which every GPU the renderer runs on can make.
 constexpr int AtlasMaxSize = 8192;

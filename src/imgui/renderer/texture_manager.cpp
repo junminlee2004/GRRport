@@ -13,7 +13,7 @@
 #include "common/thread.h"
 #include "texture_manager.h"
 
-#include "video_core/grrport/imgui_relay.h"
+#include "graphics/grrport/imgui_relay.h"
 
 namespace ImGui {
 

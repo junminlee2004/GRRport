@@ -27,7 +27,7 @@
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/tls.h"
-#include "video_core/grrport/grr/renderer.h"
+#include "graphics/grrport/grr/renderer.h"
 
 #ifndef _WIN32
 #include <signal.h>

@@ -11,10 +11,10 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
+#include "graphics/grrport/grr/scene_ring.h"
+#include "graphics/grrport/vblank.h"
 #include "imgui/imgui_layer.h"
 #include "imgui/renderer/imgui_core.h"
-#include "video_core/grrport/grr/scene_ring.h"
-#include "video_core/grrport/vblank.h"
 
 extern Frontend::WindowSDL* g_window;
 

@@ -13,7 +13,7 @@
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/kernel/threads/pthread.h"
 #include "core/signals.h"
-#include "video_core/grrport/fault_report.h"
+#include "graphics/grrport/fault_report.h"
 
 #ifdef _WIN32
 #include <csignal>

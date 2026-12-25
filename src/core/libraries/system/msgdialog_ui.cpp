@@ -6,9 +6,9 @@
 
 #include <imgui.h>
 #include "common/assert.h"
+#include "graphics/grrport/window.h"
 #include "imgui/imgui_std.h"
 #include "msgdialog_ui.h"
-#include "video_core/grrport/window.h"
 
 using namespace ImGui;
 using namespace Libraries::CommonDialog;

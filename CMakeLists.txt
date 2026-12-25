@@ -646,15 +646,15 @@ if (ARCHITECTURE STREQUAL "x86_64")
              ${FIBER_LIB})
 endif()
 
-set(VIDEO_CORE src/video_core/amdgpu/pixel_format.cpp
-               src/video_core/amdgpu/pixel_format.h
-               src/video_core/amdgpu/resource.h
-               src/video_core/amdgpu/tiling.cpp
-               src/video_core/amdgpu/tiling.h
-               src/video_core/renderer_vulkan/liverpool_to_vk.cpp
-               src/video_core/renderer_vulkan/liverpool_to_vk.h
-               src/video_core/renderer_vulkan/vk_common.cpp
-               src/video_core/renderer_vulkan/vk_common.h
+set(GRAPHICS src/graphics/amdgpu/pixel_format.cpp
+               src/graphics/amdgpu/pixel_format.h
+               src/graphics/amdgpu/resource.h
+               src/graphics/amdgpu/tiling.cpp
+               src/graphics/amdgpu/tiling.h
+               src/graphics/renderer_vulkan/liverpool_to_vk.cpp
+               src/graphics/renderer_vulkan/liverpool_to_vk.h
+               src/graphics/renderer_vulkan/vk_common.cpp
+               src/graphics/renderer_vulkan/vk_common.h
 )
 
 set(IMGUI src/imgui/imgui_config.h
@@ -746,7 +746,7 @@ add_executable(grrport
     ${INPUT}
     ${COMMON}
     ${CORE}
-    ${VIDEO_CORE}
+    ${GRAPHICS}
     ${EMULATOR}
     ${SHADNET}
     src/main.cpp
@@ -888,7 +888,7 @@ add_compile_definitions(BOOST_ASIO_STANDALONE)
 
 target_include_directories(grrport PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/src/video_core/grrport/grrport.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/src/graphics/grrport/grrport.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/core/prompt_packs/prompt_packs.cmake")
 
 # embed resources

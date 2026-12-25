@@ -25,15 +25,15 @@
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/system/userservice.h"
+#include "graphics/grrport/grr/menu_mouse.h"
+#include "graphics/grrport/screenshot.h"
+#include "graphics/grrport/window.h"
 #include "imgui/renderer/imgui_core.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
 #include "input/input_mouse.h"
 #include "input/steam_overlay.h"
 #include "sdl_window.h"
-#include "video_core/grrport/grr/menu_mouse.h"
-#include "video_core/grrport/screenshot.h"
-#include "video_core/grrport/window.h"
 
 #include <core/emulator_settings.h>
 

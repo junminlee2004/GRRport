@@ -45,7 +45,7 @@
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/user_settings.h"
-#include "video_core/grrport/start_error.h"
+#include "graphics/grrport/start_error.h"
 
 #ifdef _WIN32
 #include <WinSock2.h>

@@ -112,7 +112,7 @@ struct AudioFormatInfo {
 };
 
 /// GRRport: how long the whole PC stood still so far, which the sound leaves out, and the game's
-/// clock too (video_core/grrport/grr/clock.cpp). Any thread.
+/// clock too (graphics/grrport/grr/clock.cpp). Any thread.
 std::chrono::nanoseconds StalledTime();
 /// GRRport: the clock that the sound's turns go by, without that time and without the pauses of the
 /// game's threads. Any thread.

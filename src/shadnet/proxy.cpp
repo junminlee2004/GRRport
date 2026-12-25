@@ -6,8 +6,8 @@
 #include <string_view>
 #include <vector>
 #include "common/logging/log.h"
+#include "graphics/grrport/settings.h"
 #include "shadnet/proxy.h"
-#include "video_core/grrport/settings.h"
 
 #ifdef _WIN32
 #include <ws2tcpip.h>

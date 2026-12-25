@@ -23,7 +23,7 @@
 #include "imgui/renderer/imgui_core.h"
 #include "imgui_internal.h"
 
-#include "video_core/grrport/frame_stats.h"
+#include "graphics/grrport/frame_stats.h"
 
 #include "widget/frame_graph.h"
 #include "widget/gpu_memory.h"

@@ -36,6 +36,7 @@
 #include "core/language/language.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
+#include "graphics/grrport/settings.h"
 #include "input/input_handler.h"
 #include "input/pad_bindings.h"
 #include "input/selected_pad.h"
@@ -47,7 +48,6 @@
 #include "launcher/save_import.h"
 #include "launcher/setup_dialog.h"
 #include "launcher/trophy_viewer.h"
-#include "video_core/grrport/settings.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")

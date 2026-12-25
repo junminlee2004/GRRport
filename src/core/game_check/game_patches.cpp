@@ -10,8 +10,8 @@
 #include "core/emulator_settings.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
-#include "video_core/grrport/settings.h"
-#include "video_core/grrport/window.h"
+#include "graphics/grrport/settings.h"
+#include "graphics/grrport/window.h"
 
 namespace GrrPort::GamePatches {
 

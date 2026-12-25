@@ -14,9 +14,9 @@
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/system/commondialog.h"
 #include "error_dialog.h"
+#include "graphics/grrport/window.h"
 #include "imgui/imgui_layer.h"
 #include "imgui/imgui_std.h"
-#include "video_core/grrport/window.h"
 
 static constexpr ImVec2 BUTTON_SIZE{100.0f, 30.0f};
 

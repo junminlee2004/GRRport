@@ -14,8 +14,8 @@
 #include "common/string_util.h"
 #include "core/emulator_settings.h"
 #include "core/game_check/start_report.h"
-#include "video_core/grrport/settings.h"
-#include "video_core/renderer_vulkan/vk_common.h"
+#include "graphics/grrport/settings.h"
+#include "graphics/renderer_vulkan/vk_common.h"
 #ifdef _WIN32
 #include <windows.h>
 
