@@ -48,6 +48,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/serial_table.h
     ${CMAKE_CURRENT_LIST_DIR}/settings_page.cpp
     ${CMAKE_CURRENT_LIST_DIR}/settings_page.h
+    ${CMAKE_CURRENT_LIST_DIR}/settings_picture.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/settings_picture.h
     ${CMAKE_CURRENT_LIST_DIR}/screen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/screen.h
     ${CMAKE_CURRENT_LIST_DIR}/shake.cpp

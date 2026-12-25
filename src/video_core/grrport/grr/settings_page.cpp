@@ -22,6 +22,7 @@
 #include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/settings_page.h"
+#include "video_core/grrport/grr/settings_picture.h"
 #include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/settings.h"
@@ -458,6 +459,8 @@ constexpr Colour White{1.0f, 1.0f, 1.0f, 1.0f};
 constexpr Colour Paper = Linear(0.95f, 0.93f, 0.88f);
 constexpr Colour Panel = Linear(0.17f, 0.09f, 0.26f);
 constexpr Colour Band = Linear(0.32f, 0.17f, 0.46f);
+// The band over the picture, which shows through it.
+constexpr Colour ClearBand{0.18f, 0.08f, 0.33f, 0.5f};
 constexpr Colour Grey = Linear(0.5f, 0.48f, 0.52f);
 // What the page's panels lie on.
 constexpr Colour Sheet = Linear(0.914f, 0.831f, 0.718f);
@@ -506,6 +509,16 @@ void AddFramed(std::vector<Screen::Box>& boxes, std::array<float, 4> area, const
     boxes.push_back({area, Ink});
     boxes.push_back(
         {{area[0] + Border, area[1] + Border, area[2] - Border, area[3] - Border}, colour});
+}
+
+// Fills the box with the middle of the picture, which keeps its shape.
+void ShowPicture(Screen::Box& box, const SettingsPicture::Picture& picture) {
+    const auto& [left, top, right, bottom] = box.area;
+    const float shape = (right - left) / (bottom - top) / picture.aspect;
+    const float across = std::min(shape, 1.0f) / 2;
+    const float down = std::min(1.0f / shape, 1.0f) / 2;
+    box.texture = picture.descriptor;
+    box.part = {0.5f - across, 0.5f - down, 0.5f + across, 0.5f + down};
 }
 
 // About how wide a character is, in its height.
@@ -558,12 +571,12 @@ std::vector<std::string> Lines(const std::string& text, float width) {
 }
 
 void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool selected,
-             const Values& values, u32 language) {
+             const Colour& band, const Values& values, u32 language) {
     constexpr float NameSize = 0.62f;
     constexpr float ChoiceSize = 0.52f;
     const float middle = top + RowHeight / 2;
     if (selected) {
-        boxes.push_back({{PanelLeft + Border, top, PanelRight - Border, top + RowHeight}, Band});
+        boxes.push_back({{PanelLeft + Border, top, PanelRight - Border, top + RowHeight}, band});
     }
     DrawText(60.0f, middle - 9.0f, NameSize, White, LeftText, Say(row.name, language));
     const u32 choice = row.get(values);
@@ -595,12 +608,17 @@ void DrawPage(float scroll, bool bar) {
         const float list = PageTop + PageHeight - scroll;
         boxes.push_back({{42.0f, list - Margin, 918.0f, PageBottom + Margin}, Sheet});
         AddFramed(boxes, {PanelLeft, list, PanelRight, list + ListHeight()}, Panel);
+        const SettingsPicture::Picture picture = SettingsPicture::Find();
+        if (picture.descriptor != 0) {
+            ShowPicture(boxes.back(), picture);
+        }
+        const Colour& band = picture.descriptor != 0 ? ClearBand : Band;
         const Values values = Settings::Get();
         const std::vector<Row>& rows = OwnRows();
         for (u32 i = 0; i < rows.size(); i++) {
             const float top = list + Margin + static_cast<float>(i) * RowHeight;
             if (top < PageBottom && top + RowHeight > PageTop) {
-                DrawRow(boxes, rows[i], top, g_row == i, values, language);
+                DrawRow(boxes, rows[i], top, g_row == i, band, values, language);
             }
         }
         // The tip slides in with the list and stays beside it.
@@ -1057,6 +1075,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     if (Replace(module_base, c, capacity, AskQuestion, &OnAskQuestion, g_ask_question) &&
         Replace(module_base, c, capacity, PageFrame, &OnPageFrame, g_page_frame)) {
         Texts::Add(&FindText);
+        SettingsPicture::Load();
     }
 }
 

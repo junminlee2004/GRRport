@@ -1288,6 +1288,29 @@ void FixArchiveStat(std::string_view guest_path, FileStat& stat) {
     }
 }
 
+std::vector<u8> ReadGameFile(std::string_view archive_path, std::string_view path) {
+    auto* const mounts = Common::Singleton<Core::FileSys::MntPoints>::Instance();
+    if (const auto loose = mounts->Open("/app0/" + std::string(path), false)) {
+        std::vector<u8> bytes(loose->Size());
+        return ReadAt(*loose, 0, bytes) ? bytes : std::vector<u8>{};
+    }
+    g_opening_archives = true;
+    const auto file = mounts->Open(archive_path, false);
+    g_opening_archives = false;
+    if (!file) {
+        return {};
+    }
+    Archive archive{.name = std::string(archive_path), .file = file.get()};
+    const std::string member = NormalizeMemberPath(path);
+    archive.entries.emplace(member, 0);
+    if (!IndexArchive(archive) || archive.entries.at(member) == 0) {
+        return {};
+    }
+    return ReadMember(*file, archive.toc, archive.toc_bytes,
+                      ReadEntry(archive.toc_bytes, archive.entries.at(member)))
+        .value_or(std::vector<u8>{});
+}
+
 std::filesystem::path InputOverrideFile() {
     const Pack* pack = LayoutPack();
     return pack != nullptr && pack->has_input_override ? pack->dir / "input.ini"

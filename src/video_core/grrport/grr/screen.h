@@ -27,10 +27,14 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 void Begin(u8* slot, Scene::Header& header);
 void End();
 
-/// A plain rectangle on the game's screen of 960 x 540: left, top, right, bottom, and its colour.
+/// A rectangle on the game's screen of 960 x 540: left, top, right, bottom, and its colour, times
+/// its alpha where that is below 1. With a texture's descriptor it shows that instead, from the
+/// texture coordinates left, top to right, bottom.
 struct Box {
     std::array<float, 4> area;
     std::array<float, 4> colour;
+    u32 texture = 0;
+    std::array<float, 4> part{};
 };
 
 /// Game's thread, each frame: moves the pause menu's page up by scroll of its 540 rows, below its

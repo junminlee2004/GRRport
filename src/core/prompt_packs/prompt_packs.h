@@ -7,7 +7,9 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "common/types.h"
 #include "core/file_sys/ifile.h"
 
 // Button prompt packs for Gravity Rush Remastered. A pack replaces members of the game's PSARC
@@ -30,6 +32,10 @@ std::unique_ptr<Core::FileSys::IFile> WrapArchive(std::string_view guest_path,
 
 /// Sets the size a path stat reports for an archive the active packs replace members of.
 void FixArchiveStat(std::string_view guest_path, Core::FileSys::FileStat& stat);
+
+/// Reads a file of the game's as it is on the disk, loose under /app0 or else from the archive at
+/// archive_path. Empty when neither has it.
+std::vector<u8> ReadGameFile(std::string_view archive_path, std::string_view path);
 
 /// The input config lines the button prompt pack applies on top of the player's own config, or an
 /// empty path when no button prompt pack is active.

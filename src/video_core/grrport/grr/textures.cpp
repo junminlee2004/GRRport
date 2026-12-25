@@ -1361,6 +1361,25 @@ MoviePlanes FindMovie(u64 texture) {
     return {};
 }
 
+u32 AddPicture(u32 width, u32 height, std::span<const u8> texels) {
+    const u32 size = static_cast<u32>(texels.size());
+    Layout layout{
+        .format = vk::Format::eR8G8B8A8Srgb,
+        .extent = {width, height},
+        .data_levels = 1,
+        .levels = 1,
+        .bits = 32,
+        .tile_mode = AmdGpu::TileMode::DisplayLinearAligned,
+        .size = size,
+    };
+    layout.mips[0] = {size, static_cast<u16>(width), static_cast<u16>(height), 0};
+    return Copy(layout, reinterpret_cast<u64>(texels.data()));
+}
+
+u32 FindPicture(u32 serial) {
+    return Resident(serial);
+}
+
 void SetAnisotropy(u32 samples) {
     if (!MakeSamplers(*g_device, samples)) {
         LOG_WARNING(Render_Vulkan, "GRRport: no samplers of {} anisotropic samples", samples);

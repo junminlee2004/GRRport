@@ -86,6 +86,11 @@ struct MoviePlanes {
 };
 MoviePlanes FindMovie(u64 texture);
 
+/// Any thread: queues a picture of the port's own, sRGB R8G8B8A8 texels in rows, whose image is
+/// never freed. Its serial, 0 without room; FindPicture finds its descriptor, 0 until its upload.
+u32 AddPicture(u32 width, u32 height, std::span<const u8> texels);
+u32 FindPicture(u32 serial);
+
 /// Render thread: creates the texture array, its sampler, the detile pipelines, and the staging
 /// and detile buffers for each of slots frame slots.
 bool Create(const Device& device, Memory& memory, u32 slots);

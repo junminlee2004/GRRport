@@ -611,12 +611,13 @@ void AddDraw(const Scene::ScreenDraw& draw, const Scene::ScreenCall& call) {
     std::memcpy(g_slot + header.layout.screen_calls + n * sizeof(call), &call, sizeof(call));
 }
 
-// Draws a plain rectangle, given on the game's screen of 960 x 540.
-void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
+// Draws a box of the page's.
+void DrawRectangle(const Box& shown) {
+    const auto& [box, colour, texture, part] = shown;
     Scene::Header& header = *g_header;
     constexpr u32 Corners = 4;
-    // A position and a colour each, as ComicDemo2DColor_vso reads them.
-    std::array<std::array<float, 7>, Corners> vertices;
+    // A position and a colour each, as ComicDemo2DColor_vso reads them, and texture coordinates.
+    std::array<std::array<float, 9>, Corners> vertices;
     if (header.screen_draws == header.layout.size.screen_draws ||
         header.screen_words + sizeof(vertices) / 4 > header.layout.size.screen_words) {
         return;
@@ -630,20 +631,27 @@ void DrawRectangle(std::array<float, 4> box, std::array<float, 4> colour) {
                        colour[0],
                        colour[1],
                        colour[2],
-                       colour[3]};
+                       colour[3],
+                       part[(i & 1) * 2],
+                       part[(i >> 1) * 2 + 1]};
     }
     constexpr u32 ColourAt = 3;
+    constexpr u32 PartAt = 7;
+    // BlendControls' One, 1 - SrcAlpha that keeps the target's alpha.
+    constexpr u8 BlendOver = 1;
+    const u32 pixel = texture != 0 ? Scene::ScreenPixelTexture : Scene::ScreenPixelColour;
     const Scene::ScreenDraw draw{
-        .programs =
-            Scene::ScreenVertex2DColor | (Scene::ScreenPixelColour << 8) | Scene::ScreenStrip,
+        .programs = Scene::ScreenVertex2DColor | (pixel << 8) | Scene::ScreenStrip,
         .vertices = Append(reinterpret_cast<u64>(vertices.data()), sizeof(vertices)),
         .stride = sizeof(vertices[0]) / 4,
-        .attributes = (NoAttribute << 8) | (ColourAt << 16),
+        .attributes = (PartAt << 8) | (ColourAt << 16),
+        .texture = texture,
+        .sampler = Scene::ScreenSamplerClamp,
     };
     const Scene::ScreenCall call{
         .count = 3 * (Corners - 2),
         .target = Scene::ScreenTargetBack,
-        .blend = Scene::ScreenBlendNone,
+        .blend = colour[3] < 1.0f ? BlendOver : u8{Scene::ScreenBlendNone},
         .scrolled = true,
     };
     AddDraw(draw, call);
@@ -685,7 +693,7 @@ void DrawTriangles(const std::vector<Point>& points) {
 void DrawPage() {
     g_page_drawn = true;
     for (const Box& box : g_page.boxes) {
-        DrawRectangle(box.area, box.colour);
+        DrawRectangle(box);
     }
     for (const auto& [draw, call] : g_page_texts) {
         AddDraw(draw, call);
