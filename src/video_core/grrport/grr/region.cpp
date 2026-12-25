@@ -19,8 +19,8 @@ namespace {
 // FUN_0046e740 sets the text language from its code, "JP" or "EN". Its one caller is the command
 // line's parser FUN_00401c10, which has just picked the code and the buttons by the region.
 constexpr Hooks::Entry SetLanguage{0x46e740, 6, Hooks::FramePrologue};
-// FUN_00402ca0 gives the region's title ID to the network library, and nothing reads the region
-// between the two.
+// FUN_00402ca0 gives the region's title ID to the network library. Between the two only the
+// picture laid over a Japanese copy's screenshots depends on the region, and it stays.
 constexpr Hooks::Entry SetTitleId{0x402ca0, 6, Hooks::FramePrologue};
 constexpr u64 GameRegion = 0x2178c9c;
 
