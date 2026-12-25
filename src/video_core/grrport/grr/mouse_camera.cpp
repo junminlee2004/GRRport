@@ -75,10 +75,14 @@ constexpr float Touched = 1e-6f;
 constexpr float DegreesPerCount = 0.023f;
 // The game checks its limits before it turns: a flick must not go far past them in one frame.
 constexpr float MaxDegreesUp = 5.0f;
+// The most of a flick that waits for the next frames.
+constexpr float MaxRestUp = 90.0f;
 
 VAddr g_base = 0;
 // The first-person view's own speed up, while the mouse's is added to it.
 std::optional<float> g_view_speed;
+// The turn up or down, in degrees, that MaxDegreesUp left for the next frames.
+float g_rest_up = 0.0f;
 
 struct Degrees {
     float up;
@@ -103,9 +107,13 @@ float FrameDegrees() {
 // while the game holds its cameras still: the mouse then moves the stick for whatever else reads
 // it.
 std::optional<Degrees> TakeTurn(const Degrees& speeds) {
+    if (!Input::MouseLook::Taken()) {
+        g_rest_up = 0.0f;
+    }
     const auto [dx, dy] = Input::MouseLook::Take();
     if (!(FrameDegrees() > 0.0f) || ((At<u8>(StickLocks) | At<u8>(StickLocks + 4)) & 0x1f) != 0) {
         Input::MouseLook::LeaveToStick();
+        g_rest_up = 0.0f;
         return std::nullopt;
     }
     const float scale = DegreesPerCount * At<float>(Sensitivity);
@@ -113,17 +121,29 @@ std::optional<Degrees> TakeTurn(const Degrees& speeds) {
                    dx * scale * speeds.side * (At<u8>(InvertSide) != 0 ? -1.0f : 1.0f)};
 }
 
+// This frame's part of the turn up or down. What waits ends as the mouse goes the other way, or
+// the view would stick to the game's limit after a push against it.
 float LimitUp(float degrees) {
-    return std::clamp(degrees, -MaxDegreesUp, MaxDegreesUp);
+    if (degrees * g_rest_up < 0.0f) {
+        g_rest_up = 0.0f;
+    }
+    degrees += g_rest_up;
+    const float now = std::clamp(degrees, -MaxDegreesUp, MaxDegreesUp);
+    g_rest_up = std::clamp(degrees - now, -MaxRestUp, MaxRestUp);
+    return now;
 }
 
 void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
     const std::optional<Degrees> turn = TakeTurn(g_foot);
-    if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
+    if (!turn) {
+        return;
+    }
+    const float turn_up = LimitUp(turn->up);
+    if (turn_up == 0.0f && turn->side == 0.0f) {
         return;
     }
     *side += turn->side / FrameDegrees();
-    *up += LimitUp(turn->up) / FrameDegrees();
+    *up += turn_up / FrameDegrees();
     // The game's own turns of the camera wait while the stick's speed is not 0.
     float& stick = *reinterpret_cast<float*>(camera + SideSpeed);
     if (stick == 0.0f) {
@@ -135,6 +155,7 @@ void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
 // the mouse moved.
 bool TurnOrientation(u64 address, const Degrees& speeds) {
     const std::optional<Degrees> turn = TakeTurn(speeds);
+    g_rest_up = 0.0f;
     if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
         return false;
     }
