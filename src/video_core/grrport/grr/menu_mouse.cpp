@@ -53,6 +53,45 @@ constexpr u64 MenuTab = 0x90;
 constexpr u64 MenuNextTab = 0x94;
 constexpr s32 IconTabs = 4;
 constexpr s32 FirstIcon = 3;
+constexpr s32 TabMap = 0;
+constexpr s32 TabMissions = 1;
+constexpr s32 TabSkills = 2;
+constexpr s32 TabTutorials = 5;
+constexpr s32 TabMapAlone = 6;
+// bool FUN_00605a10(menu, tab): whether the tab takes the pad. FUN_005974d0(name) plays a sound.
+constexpr u64 TakesPad = 0x605a10;
+constexpr u64 PlaySound = 0x5974d0;
+// The menu's pages.
+constexpr u64 MissionsPage = 0xa0;
+constexpr u64 SkillsPage = 0xa8;
+constexpr u64 MapPage = 0xb0;
+// The lists of the missions and of the skills, one of 0x28 bytes for each category: the selected
+// row, the first that shows, and from +0x10 the rows' begin and end. Clearing the flags has the
+// page show another selection, and other rows.
+constexpr u64 MissionsCategory = 0xb8;
+constexpr u64 Missions = 0x22e2720;
+constexpr u64 MissionBytes = 0x68;
+constexpr u64 MissionsSelection = 0x22e3619;
+constexpr u64 MissionsRows = 0x22e3618;
+constexpr u64 SkillsCategory = 0xa8;
+constexpr u64 Skills = 0x22defa0;
+constexpr u64 SkillBytes = 0x100;
+constexpr u64 SkillsSelection = 0x22e01b1;
+constexpr u64 ListBytes = 0x28;
+constexpr u64 ListFirst = 0x4;
+constexpr u64 ListBegin = 0x10;
+constexpr u64 ListEnd = 0x18;
+// The same of the tutorials, of which there is one list, and what is not 0 in both bytes while one
+// of them shows.
+constexpr u64 TutorialsFirst = 0x22ed5e8;
+constexpr u64 TutorialsCount = 0x22ed5ec;
+constexpr u64 TutorialsSelected = 0x22ed5f0;
+constexpr u64 TutorialsSelection = 0x22ed694;
+constexpr u64 TutorialsRows = 0x22ed695;
+constexpr u64 TutorialShows = 0x22ed5f4;
+// The map's zoom, 1 to 3, which Triangle takes on to 3 and then back.
+constexpr u64 MapZoom = 0xfc;
+constexpr s32 MapNearest = 3;
 // The menu's state: active, or on its way there.
 constexpr u64 MenuState = 0x50;
 constexpr s32 StateActive = 1;
@@ -68,6 +107,13 @@ struct Buttons {
     u32 held;
     u32 pressed;
 };
+constexpr u64 PadStick = 0x6c;
+using Stick = std::array<float, 2>;
+constexpr u32 ButtonUp = 0x10;
+constexpr u32 ButtonRight = 0x20;
+constexpr u32 ButtonDown = 0x40;
+constexpr u32 ButtonLeft = 0x80;
+constexpr u32 ButtonTriangle = 0x1000;
 constexpr u32 ButtonL1 = 0x400;
 constexpr u32 ButtonR1 = 0x800;
 // The numbers of the bits of the buttons that confirm and go back.
@@ -156,24 +202,38 @@ void SDLCALL Hold(void*) {
 class Pad {
 public:
     void Press(u32 buttons, u32 held = 0) {
-        const u32 player = Load<u32>(Data(ActivePlayer));
-        const u32 user = Load<u32>(Data(PlayerUsers) + player * PlayerBytes);
-        pad = Call<Buttons*>(PadState, user);
-        kept = *pad;
+        if (pad == nullptr) {
+            const u32 player = Load<u32>(Data(ActivePlayer));
+            const u32 user = Load<u32>(Data(PlayerUsers) + player * PlayerBytes);
+            pad = Call<Buttons*>(PadState, user);
+            kept = *pad;
+            std::memcpy(&stick, StickOf(), sizeof(stick));
+        }
         pad->held |= buttons | held;
         pad->pressed |= buttons;
+    }
+
+    void Tilt(const Stick& to) {
+        Press(0);
+        std::memcpy(StickOf(), &to, sizeof(to));
     }
 
     void GiveBack() {
         if (pad != nullptr) {
             *pad = kept;
+            std::memcpy(StickOf(), &stick, sizeof(stick));
             pad = nullptr;
         }
     }
 
 private:
+    u8* StickOf() const {
+        return reinterpret_cast<u8*>(pad) + PadStick;
+    }
+
     Buttons* pad = nullptr;
     Buttons kept{};
+    Stick stick{};
 };
 
 Pad g_menu_pad;
@@ -365,6 +425,183 @@ u32 CaptionButton() {
 // The button of the prompt the mouse holds.
 u32 g_prompt = 0;
 
+template <typename T>
+void Store(u64 address, T value) {
+    std::memcpy(reinterpret_cast<void*>(address), &value, sizeof(value));
+}
+
+// A list of the menu's, whose rows lie one below the other from the top on.
+struct List {
+    u64 selected;
+    u64 first;
+    s32 count;
+    s32 shown;
+    float top;
+    float height;
+    // Clearing them shows what has changed: the selection and the rows.
+    u64 selection;
+    u64 rows;
+};
+
+// The notches the wheel has gone and no list or map has taken.
+float g_notches = 0.0f;
+
+s32 TakeNotches() {
+    g_notches += g_now.wheel;
+    const s32 whole = static_cast<s32>(g_notches);
+    g_notches -= static_cast<float>(whole);
+    return whole;
+}
+
+// The wheel moves the list, and the row under the mouse is the selected one. A click confirms it.
+u32 ListButtons(const List& list) {
+    // Between the marks of what is new and the scroll bar.
+    constexpr float Left = 495.0f;
+    constexpr float Right = 895.0f;
+    if (list.count <= 0) {
+        return 0;
+    }
+    const s32 notches = TakeNotches();
+    const s32 before = Load<s32>(list.first);
+    const s32 first = std::clamp(before - notches, 0, std::max(list.count - list.shown, 0));
+    const s32 selected = Load<s32>(list.selected);
+    s32 row = selected;
+    bool on_row = false;
+    if (g_now.x >= Left && g_now.x < Right && g_now.y >= list.top) {
+        const s32 under = first + static_cast<s32>((g_now.y - list.top) / list.height);
+        on_row = under < std::min(first + list.shown, list.count);
+        if (on_row && (g_now.moved || g_now.pressed || first != before)) {
+            row = under;
+        }
+    }
+    if (first != before) {
+        row = std::clamp(row, first, first + list.shown - 1);
+        Store(list.first, first);
+        Store(list.rows, u8{0});
+        Store(list.selection, u8{0});
+    }
+    if (row != selected) {
+        Store(list.selected, row);
+        Store(list.selection, u8{0});
+        Call<void>(PlaySound, static_cast<const char*>("sys_select"));
+    }
+    return on_row && g_now.pressed ? Bit(ConfirmButton) : 0;
+}
+
+// The pictures of the categories beside the current one's lead to them.
+u32 CategoryButtons() {
+    constexpr float Top = 70.0f;
+    constexpr float Bottom = 150.0f;
+    if (!g_now.pressed || g_now.y < Top || g_now.y >= Bottom) {
+        return 0;
+    }
+    return g_now.x >= 410.0f && g_now.x < 570.0f   ? ButtonLeft
+           : g_now.x >= 760.0f && g_now.x < 915.0f ? ButtonRight
+                                                   : 0;
+}
+
+// Where the button went down on the map, until it comes up, and whether it has been dragged since.
+std::optional<std::array<float, 2>> g_map_from;
+bool g_map_dragged = false;
+
+// The wheel zooms, dragging is the stick, which goes from place to place, and a click confirms the
+// selected one.
+// shortcut: a click does not select the place under it, until the map's projection is known.
+u32 MapButtons(u64 page) {
+    const s32 notches = TakeNotches();
+    const s32 zoom = Load<s32>(page + MapZoom);
+    u32 buttons = (notches > 0 && zoom < MapNearest) || (notches < 0 && zoom == MapNearest)
+                      ? ButtonTriangle
+                      : 0;
+    if (g_now.pressed && g_now.x >= 45.0f && g_now.x < 611.0f && g_now.y >= 83.0f &&
+        g_now.y < 490.0f) {
+        g_map_from = {g_now.x, g_now.y};
+        g_map_dragged = false;
+    } else if (g_now.pressed && g_now.x >= 695.0f && g_now.x < 895.0f && g_now.y >= 383.0f &&
+               g_now.y < 462.0f) {
+        // The destination, the player's place and the nearest manhole, on the pad's directions.
+        constexpr std::array<u32, 3> Places{ButtonUp, ButtonLeft, ButtonDown};
+        buttons |= Places[std::min(static_cast<size_t>((g_now.y - 383.0f) / 26.5f), size_t{2})];
+    }
+    if (g_map_from) {
+        constexpr float Reach = 24.0f;
+        const float x = g_now.x - (*g_map_from)[0];
+        const float y = g_now.y - (*g_map_from)[1];
+        const float length = std::hypot(x, y);
+        if (!g_now.held) {
+            buttons |= g_map_dragged ? 0 : Bit(ConfirmButton);
+            g_map_from.reset();
+        } else if (length >= Reach) {
+            g_map_dragged = true;
+            g_menu_pad.Tilt({x / length, -y / length});
+        }
+    }
+    return buttons;
+}
+
+// What the mouse does on the page of the tab that takes the pad.
+u32 PageButtons(u64 menu) {
+    const s32 tab = Load<s32>(menu + MenuTab);
+    if (Call<u8>(TakesPad, menu, tab) == 0) {
+        g_map_from.reset();
+        return 0;
+    }
+    if (tab == TabMap || tab == TabMapAlone) {
+        return MapButtons(Load<u64>(menu + MapPage));
+    }
+    g_map_from.reset();
+    const auto list_of = [](u64 lists, u32 category, u64 row_bytes) {
+        const u64 list = Data(lists) + category * ListBytes;
+        return List{.selected = list,
+                    .first = list + ListFirst,
+                    .count = static_cast<s32>(
+                        (Load<u64>(list + ListEnd) - Load<u64>(list + ListBegin)) / row_bytes)};
+    };
+    // The rows' places are those of the marks of the selected ones (p_textHL1 and on) in the
+    // pages' scenes.
+    if (tab == TabMissions) {
+        List list = list_of(Missions, Load<u32>(Load<u64>(menu + MissionsPage) + MissionsCategory),
+                            MissionBytes);
+        list.shown = 7;
+        list.top = 307.0f;
+        list.height = 23.8f;
+        list.selection = Data(MissionsSelection);
+        list.rows = Data(MissionsRows);
+        return ListButtons(list) | CategoryButtons();
+    }
+    if (tab == TabSkills) {
+        List list =
+            list_of(Skills, Load<u32>(Load<u64>(menu + SkillsPage) + SkillsCategory), SkillBytes);
+        // All of them show.
+        static s32 first = 0;
+        list.first = reinterpret_cast<u64>(&first);
+        list.shown = 4;
+        list.top = 300.0f;
+        list.height = 39.7f;
+        list.selection = Data(SkillsSelection);
+        list.rows = list.selection;
+        const u32 buttons = ListButtons(list);
+        // The game wants the button held until the skill is bought.
+        g_prompt |= buttons;
+        return buttons | CategoryButtons();
+    }
+    if (tab == TabTutorials) {
+        const u16 shows = Load<u16>(Data(TutorialShows));
+        if ((shows & 0xff) != 0 && shows >= 0x100) {
+            return 0;
+        }
+        return ListButtons({.selected = Data(TutorialsSelected),
+                            .first = Data(TutorialsFirst),
+                            .count = Load<s32>(Data(TutorialsCount)),
+                            .shown = 16,
+                            .top = 92.0f,
+                            .height = 23.8f,
+                            .selection = Data(TutorialsSelection),
+                            .rows = Data(TutorialsRows)});
+    }
+    return 0;
+}
+
 // When a question last waited for its answer. What is under it gets nothing of the mouse.
 s64 g_asked = 0;
 Pad g_question_pad;
@@ -430,6 +667,7 @@ void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
     } else if (!g_now.held) {
         g_prompt = 0;
     }
+    buttons |= PageButtons(menu);
     if ((buttons | g_prompt) != 0) {
         g_menu_pad.Press(buttons, g_prompt);
     }
