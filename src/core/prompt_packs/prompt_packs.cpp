@@ -33,6 +33,7 @@
 #include "common/string_util.h"
 #include "common/types.h"
 #include "core/file_sys/fs.h"
+#include "core/prompt_packs/keyboard_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "input/selected_pad.h"
 #include "video_core/grrport/settings.h"
@@ -102,6 +103,8 @@ struct Pack {
     bool motion_controls{true};
     bool has_input_override{};
     std::vector<Member> members;
+    // The keyboard pack: its members are blank, and these say where the bound keys go.
+    nlohmann::json slots;
     std::vector<CodePatch> code;
     CodeState code_state{CodeState::None};
 };
@@ -470,6 +473,9 @@ std::optional<Pack> LoadPack(const std::string& game, const std::string& folder,
             return std::nullopt;
         }
         pack.members.push_back(std::move(*member));
+    }
+    if (const auto slots = root.find("slots"); slots != root.end()) {
+        pack.slots = *slots;
     }
     if (const auto code = root.find("code"); code != root.end()) {
         if (!code->is_array()) {
@@ -909,6 +915,10 @@ bool ApplyPack(const Pack& pack, std::map<std::string, Archive>& archives,
     return true;
 }
 
+// The font the keyboard prompts name keys in: the game's own DIN Round.
+constexpr const char* KeyFontArchive = "arc_0_ep_0_0.psarc";
+constexpr const char* KeyFontPath = "font/dinroundoffcpro.ttf";
+
 // Applies every pack at the first open of an archive one of them replaces members of. The
 // archives sit in one folder. A pack that fails to verify is left out and the others still apply.
 std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
@@ -930,6 +940,9 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
             for (const Source& source : member.sources) {
                 want(source.archive, source.archive_name, source.path);
             }
+        }
+        if (!pack.slots.empty()) {
+            want(KeyFontArchive, KeyFontArchive, KeyFontPath);
         }
     }
     for (auto& [name, archive] : archives) {
@@ -965,6 +978,14 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
                 RevertCodePatches(pack);
             }
             continue;
+        }
+        if (!pack.slots.empty()) {
+            const auto font = ReadOriginal(archives, KeyFontArchive, KeyFontPath);
+            if (!font || !Keyboard::Compose(pack.slots, *font, Keyboard::BoundLabels(), members)) {
+                LOG_ERROR(Loader, "Prompt packs: the {} pack is not applied", pack.name);
+                // The layout's pack is the first, so every member so far is one of its own.
+                members.clear();
+            }
         }
     }
 

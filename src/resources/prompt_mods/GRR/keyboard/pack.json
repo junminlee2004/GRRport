@@ -1,0 +1,1131 @@
+{
+  "format": 1,
+  "game": "GRR",
+  "layout": "keyboard",
+  "version": "2026.12.25",
+  "motion_controls": true,
+  "members": [
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "font/gravity_gaiji.ttf",
+      "orig_size": 15340,
+      "orig_crc32": "1bbcec38",
+      "new_size": 9404,
+      "new_crc32": "60950c1a",
+      "orig_sha256": "aae64aacd4a018424e5576d9e1035fe20f8b9302729e8e10c86bbd8d5e7c39c6",
+      "new_sha256": "b73f43bcb3400df24165a0f6617b6473ec5b8e7aad434eb105f502e2f08c08a5",
+      "delta": "deltas/0001.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "gcd/ctrl/frick.gcd",
+      "orig_size": 170320,
+      "orig_crc32": "361cce1f",
+      "new_size": 170320,
+      "new_crc32": "c8915336",
+      "orig_sha256": "9bb05f7ada288c1ecdcbaf1149d62356d5493dd41535e2a42f5654f4d0122bd7",
+      "new_sha256": "6733660a4db2c046ec3bbcb8f13135e8ef40a698a0e83896bd6857e71ec396be",
+      "delta": "deltas/0002.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "gcd/ctrl/screengrabscene.gcd",
+      "orig_size": 4241744,
+      "orig_crc32": "366cbe5c",
+      "new_size": 4241744,
+      "new_crc32": "ca3df48e",
+      "orig_sha256": "53297aedf2652f3f009e19f3d8e9d87eddd83513a73ed0bd93563332ffd9c47d",
+      "new_sha256": "757c1a46e1142bba3cdffe3a64fc3313eca4003d0fb75c01ffccb1fdf3061140",
+      "delta": "deltas/0003.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "gcd/ctrl/tabscene.gcd",
+      "orig_size": 1954224,
+      "orig_crc32": "1d6738a9",
+      "new_size": 1954224,
+      "new_crc32": "eb296c01",
+      "orig_sha256": "55410c759de6bacb3661a5fb8212f39dc31cfae32f16ccc2d12626b9bc411fd5",
+      "new_sha256": "97395129441be2c6a39add1b6277fe489b1258b52c8dd71b07a7ae637611ba4f",
+      "delta": "deltas/0004.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_br.txb",
+      "orig_size": 11264,
+      "orig_crc32": "c2256814",
+      "new_size": 11264,
+      "new_crc32": "36cb6e67",
+      "orig_sha256": "4e998a1ceca6f39daae1635b577812650c18a99e2449182d5056b2f853cecc93",
+      "new_sha256": "994db01766527f36afdd60bfd9914f821b75ef8b656387089242497eb1a54d06",
+      "delta": "deltas/0005.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_cs.txb",
+      "orig_size": 11024,
+      "orig_crc32": "434f92f6",
+      "new_size": 11024,
+      "new_crc32": "65b764c1",
+      "orig_sha256": "a4fdc2fe5cc5975514570c2e6e52026e33047eb04eb4c83880beedd08cebc113",
+      "new_sha256": "f64841ca972d316071ac2fb7785666ef3e26887744ec25fd3d7e7d8bca948285",
+      "delta": "deltas/0006.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_ct.txb",
+      "orig_size": 11392,
+      "orig_crc32": "13c9456c",
+      "new_size": 11392,
+      "new_crc32": "88a9efcb",
+      "orig_sha256": "ada951aeb72f9c6570f3c8c4c57cbc34a0363f247dce0a61c73680902e4820af",
+      "new_sha256": "35356179e65f5b1498542a10f802a301cf2aece69428da3d51c348fb4de66116",
+      "delta": "deltas/0007.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_de.txb",
+      "orig_size": 11572,
+      "orig_crc32": "6e639054",
+      "new_size": 11572,
+      "new_crc32": "6f5dc2ea",
+      "orig_sha256": "c0e5729fceff85e05f5b31d72103f569d41af6faae1fb5bf1fd9622820a63ce2",
+      "new_sha256": "924e4c66e23ddfad3d56e546ed4f20e0f549afda96e228a281c7ca1cde8a49ab",
+      "delta": "deltas/0008.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_en.txb",
+      "orig_size": 10464,
+      "orig_crc32": "6405a0e5",
+      "new_size": 10464,
+      "new_crc32": "d8364b61",
+      "orig_sha256": "0da8c69a45dd9af97a74f15f719e5d67916d27e21eeca85003591e8652016c8d",
+      "new_sha256": "e79fa3a1f2f7aec2cbe09bf1938304e602d9dd212ca9d557ca5ad147a2020fcc",
+      "delta": "deltas/0009.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_es.txb",
+      "orig_size": 11488,
+      "orig_crc32": "56a74217",
+      "new_size": 11488,
+      "new_crc32": "f885365d",
+      "orig_sha256": "96ec72f5c81091e0947193e1a4895cb5457ffc56147d8533aa765ac27f129df6",
+      "new_sha256": "a279d4a8b116cd9db1131ea593b0ab88d780e0f3982d98749a2f18349d465fa3",
+      "delta": "deltas/0010.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_fr.txb",
+      "orig_size": 11948,
+      "orig_crc32": "c91ef342",
+      "new_size": 11948,
+      "new_crc32": "c27467d8",
+      "orig_sha256": "0640a9c944fe0a2b7919fc4cc814fcdcf049650102c9715090a5c0024b83a5ef",
+      "new_sha256": "8439030e67226543e6e0ea413cc2fbdc074a7aa2f15970579c6c8e247fd21571",
+      "delta": "deltas/0011.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_gb.txb",
+      "orig_size": 10444,
+      "orig_crc32": "eba244bb",
+      "new_size": 10444,
+      "new_crc32": "212797e3",
+      "orig_sha256": "caafc30fa53ac0c286a35066b1c47259da246b9218bc3290c50863b0b23f9ac7",
+      "new_sha256": "65b2bdc0e2ec5f83205fa4489c19c0e7670c5f1b0244fdbce1b5c52ee54c24bd",
+      "delta": "deltas/0012.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_it.txb",
+      "orig_size": 10920,
+      "orig_crc32": "cb7f031f",
+      "new_size": 10920,
+      "new_crc32": "798967b6",
+      "orig_sha256": "e52821115319c3537521cd96401f6ac8add0f7b8d06428e2c4f60e235b047425",
+      "new_sha256": "49f2917e208d08180eeedc60485ee822ce250a2ff4100fb0dd65bcd485145977",
+      "delta": "deltas/0013.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_jp.txb",
+      "orig_size": 13796,
+      "orig_crc32": "f4d50ad8",
+      "new_size": 13796,
+      "new_crc32": "922dda5b",
+      "orig_sha256": "97c16520400daaad78a02a0dc5ea556e3bbe73a4d22c80a5bf69b9021d86e921",
+      "new_sha256": "2999bcccbde6b4c61946f09d41c9ee962c194303b7934f56a22cd44517eb58b4",
+      "delta": "deltas/0014.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_kr.txb",
+      "orig_size": 13092,
+      "orig_crc32": "0c3dce9f",
+      "new_size": 13092,
+      "new_crc32": "80c2e6f3",
+      "orig_sha256": "67ba2d582b2bbf37266bfced0010dd66de35b143d55413adc5476b54c756ec51",
+      "new_sha256": "73325b804fd25416ffbb58760973f7e6a4872fee8a86e586f59693a8bdf595b9",
+      "delta": "deltas/0015.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_la.txb",
+      "orig_size": 11384,
+      "orig_crc32": "b937e1b1",
+      "new_size": 11384,
+      "new_crc32": "40ed36b1",
+      "orig_sha256": "2177e3d8ea981f798b9937187a6db6376daf8a70d4f28fade83761ba151d6e65",
+      "new_sha256": "affc2b2a2d90795f59dbe0f4eb13b0997bb9174fb5683903e27e977a3f50c551",
+      "delta": "deltas/0016.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_nl.txb",
+      "orig_size": 10876,
+      "orig_crc32": "ac866621",
+      "new_size": 10876,
+      "new_crc32": "4f3c8e01",
+      "orig_sha256": "4e1e123ab4bc772c2472e17c27356fe981c2e6119e7dd0a380a60cb387b952bd",
+      "new_sha256": "54f1bc1804c391d3eafc216049a85dc603281a87b1e7392813bbc8ae7f71766f",
+      "delta": "deltas/0017.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_pl.txb",
+      "orig_size": 11196,
+      "orig_crc32": "7ab2375d",
+      "new_size": 11196,
+      "new_crc32": "0636221e",
+      "orig_sha256": "8fe86375c33bb8a59ab7b76b56bed1f697a21ba22522fd3c7dc60e099e778a9f",
+      "new_sha256": "2fc08f510de5df74590c91483c410964bf618c3cc7b82f8c8822eccf52aeaa0a",
+      "delta": "deltas/0018.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_pt.txb",
+      "orig_size": 11296,
+      "orig_crc32": "99b078eb",
+      "new_size": 11296,
+      "new_crc32": "d1c60fcb",
+      "orig_sha256": "84f1b4755f20634db8efcf8397a6e59b1c63f1b66cbf35da8a7f2188a25c1827",
+      "new_sha256": "e8eb454589cded95b6a063bc9e3098098916432baf29912a4d2923c21e2dac95",
+      "delta": "deltas/0019.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_cm_datafile1_ru.txb",
+      "orig_size": 16056,
+      "orig_crc32": "775cfec6",
+      "new_size": 16056,
+      "new_crc32": "7c801eee",
+      "orig_sha256": "7daf2f26042788bd66bff3effa5d9e1ce81000020436fe46cd3517926d2ddc5c",
+      "new_sha256": "dd040c2d3e6bec5b6e1ea3af2efc979e4b4d42c9adc15043dd78b77b2f8c9e06",
+      "delta": "deltas/0020.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_br.txb",
+      "orig_size": 96180,
+      "orig_crc32": "cf9c461f",
+      "new_size": 95532,
+      "new_crc32": "ea97f825",
+      "orig_sha256": "a017e851e81cf8421b8aa4811b647e829a427b4fa55f5e38333ea69f8e1364a4",
+      "new_sha256": "57afb9185c743237c988d8528e528d9f3e852cf6e0672976da1a23c7059da1f0",
+      "delta": "deltas/0021.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_cs.txb",
+      "orig_size": 99972,
+      "orig_crc32": "87208829",
+      "new_size": 99504,
+      "new_crc32": "65fc632d",
+      "orig_sha256": "8c7f18afe4e2e0920a56430bf99543862d153ebc559b96641f115c413de51b8f",
+      "new_sha256": "410f00efb1633724a6a4fb5ed956a6e1849f8e3ff811efc4c840eff24429b450",
+      "delta": "deltas/0022.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_ct.txb",
+      "orig_size": 102248,
+      "orig_crc32": "231a43b5",
+      "new_size": 101480,
+      "new_crc32": "30513544",
+      "orig_sha256": "88217ba17a1ba28026d79355d40f344aed8331eb786f24bb72c1f51f71633202",
+      "new_sha256": "450ec73ea0cbd66d8aca1a081524885eb7ac57dcfe3fef61858da64d0e17dbef",
+      "delta": "deltas/0023.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_de.txb",
+      "orig_size": 100212,
+      "orig_crc32": "695767e9",
+      "new_size": 99684,
+      "new_crc32": "e7b6b678",
+      "orig_sha256": "8eaff79a62251e691e39c7dc556f11b2ac74ad8e8d5019cd550537671764d180",
+      "new_sha256": "575483e719dd1a8507633274011effeef14e98fb4af7c63c41afc906ea73a886",
+      "delta": "deltas/0024.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_en.txb",
+      "orig_size": 93136,
+      "orig_crc32": "fecc5eb5",
+      "new_size": 92676,
+      "new_crc32": "96db6e1c",
+      "orig_sha256": "eb16c61e94be21f8a268efd7b088c6cc7a22d4e3ba395e92cf687d4e882cb4fa",
+      "new_sha256": "c6a7a7b8536a8055719e544c1da807f5b089dba6610e1b5cff8d81b3d8223ee7",
+      "delta": "deltas/0025.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_es.txb",
+      "orig_size": 98144,
+      "orig_crc32": "07c4cf4b",
+      "new_size": 97448,
+      "new_crc32": "d86193b2",
+      "orig_sha256": "dca5b9750e05749944a06730a4036a6e7f6fc9b6de21dda76798b9cf117a36fe",
+      "new_sha256": "1c9055af2da6897dae4e1d662e8fc0e20d5a3ad37cf87fb52ced4d7ec7279d20",
+      "delta": "deltas/0026.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_fr.txb",
+      "orig_size": 107692,
+      "orig_crc32": "cc4278f7",
+      "new_size": 107128,
+      "new_crc32": "73a8dbd6",
+      "orig_sha256": "73acec9068b0884c6bb19a3d184e50d63272fb40b33e6f49755c2344a8b20934",
+      "new_sha256": "09d2f6ee0917fd8d3f5ebfa59bc11e35d80bace5f92e8aab31c26cd1373c462b",
+      "delta": "deltas/0027.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_gb.txb",
+      "orig_size": 93144,
+      "orig_crc32": "ac4696b7",
+      "new_size": 92688,
+      "new_crc32": "c2446cc0",
+      "orig_sha256": "72e55a83c0f7ffc471ca15caede6bbf98b57670a7902648e6c0b784efe127f15",
+      "new_sha256": "86ea41443e156bc2ac67f19d411656de8c0ca8dc79729485aca2b7b085425e09",
+      "delta": "deltas/0028.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_it.txb",
+      "orig_size": 95376,
+      "orig_crc32": "79f986ed",
+      "new_size": 94768,
+      "new_crc32": "4e69dacd",
+      "orig_sha256": "6ac6ccaa8073a4eea66a5fcf8a8dbcc688738182844aad461eb8aa9426847f0e",
+      "new_sha256": "f48b9a91088f1597fce76a8bd56d2a292f2163d7c51b9495b7928a414bd6046a",
+      "delta": "deltas/0029.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_jp.txb",
+      "orig_size": 121132,
+      "orig_crc32": "0b65ad31",
+      "new_size": 120048,
+      "new_crc32": "d65c566b",
+      "orig_sha256": "ee0d28906ce1306db4aee5e157bf80d27c78ba761bd866855b0a75973e2d541e",
+      "new_sha256": "8e6b614b6b481b43bc8fc3414ace26a01b64811f56d289f0ccb1102fe610fc15",
+      "delta": "deltas/0030.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_kr.txb",
+      "orig_size": 109320,
+      "orig_crc32": "696a1770",
+      "new_size": 109144,
+      "new_crc32": "bedf0aab",
+      "orig_sha256": "465ca3575466b3833ad456986e8646054cf989379b48c0280e0596b29cfddcb6",
+      "new_sha256": "7a0c08944119d8b4eecfcdad2095d6d40204b13d17b98a6d8177e71e6645cb65",
+      "delta": "deltas/0031.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_la.txb",
+      "orig_size": 98536,
+      "orig_crc32": "23cc5d35",
+      "new_size": 97920,
+      "new_crc32": "0ba17659",
+      "orig_sha256": "6386a3a8cb994288cc2d0c0282439bae4fe4987fe418d7aadac1f82694f9a7bc",
+      "new_sha256": "1249b7879d4f1304dc707dd0997cbc6d820444eb2a4e4b08c07ba93b7884e353",
+      "delta": "deltas/0032.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_nl.txb",
+      "orig_size": 95780,
+      "orig_crc32": "522079d6",
+      "new_size": 95184,
+      "new_crc32": "261e53d7",
+      "orig_sha256": "b2023d752258ef28dfcc41c20b5150f1189f86211389c3caac6b2f443c019b7e",
+      "new_sha256": "1bae7cba41978b5ee435025a06ea09d5f9dcd54ffc7ac2cc1aea7f26e241a75c",
+      "delta": "deltas/0033.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_pl.txb",
+      "orig_size": 96196,
+      "orig_crc32": "3fb0ac41",
+      "new_size": 95612,
+      "new_crc32": "cc05fc21",
+      "orig_sha256": "af4fe098d28ec70a1588489a10b9fde43091ab516ad973d4479f55f34ca9fe60",
+      "new_sha256": "85a5129004ff30e0d944749cdab9a4834bd76142947f23fc4c7df6d518187d7b",
+      "delta": "deltas/0034.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_pt.txb",
+      "orig_size": 98660,
+      "orig_crc32": "9ea26993",
+      "new_size": 98044,
+      "new_crc32": "5bdb3a4f",
+      "orig_sha256": "9890b579d1da897ef544504ee82782ca8813586d04cc13e5997668e1db9ebc6f",
+      "new_sha256": "d003af3c69cdebf5be982c4ee3b9d8bb801601dc9ee7066df8420ed84ac57aa3",
+      "delta": "deltas/0035.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ingame_ep_datafile1_ru.txb",
+      "orig_size": 134276,
+      "orig_crc32": "fdef877c",
+      "new_size": 133168,
+      "new_crc32": "dd5837b3",
+      "orig_sha256": "21ec1d8ae556ebb98b23aacf4bb5f41f3310828b6816ebe7551a69eea9051a29",
+      "new_sha256": "b6d4d5e965552499672ae62ce2dc56cfa0a51ea921359f55944996e81b54485d",
+      "delta": "deltas/0036.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_br.txb",
+      "orig_size": 59616,
+      "orig_crc32": "ddcadf7a",
+      "new_size": 59616,
+      "new_crc32": "027ed40c",
+      "orig_sha256": "195dcaff84e65ba17de0bcad8e12279264fe712c3210827cb03c39f5d44a2c01",
+      "new_sha256": "99693abf0cc1ea2151033331d2ebcd6c8e07edd32a860d1fb910611bc85a12b1",
+      "delta": "deltas/0037.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_cs.txb",
+      "orig_size": 57864,
+      "orig_crc32": "4bffdfe0",
+      "new_size": 57864,
+      "new_crc32": "ae21edc9",
+      "orig_sha256": "9512a77b7128c9f3bf2d1612ec9922b6f6b0a9aae730fc21517a660a90e8ee6a",
+      "new_sha256": "e13eabd1406728653f841cb699b7521336181088b0f52e83b764469157408246",
+      "delta": "deltas/0038.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_ct.txb",
+      "orig_size": 58160,
+      "orig_crc32": "0675fd80",
+      "new_size": 58160,
+      "new_crc32": "59a87da0",
+      "orig_sha256": "6e704562027be2540bdc9a405d38e06939494f161e493d771b7f4a25df9e4b97",
+      "new_sha256": "c002fdd5a5e9205598a6941ff7e5fdca6104b134a3f9757b6aaedb49cc5e9a6e",
+      "delta": "deltas/0039.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_de.txb",
+      "orig_size": 63492,
+      "orig_crc32": "5d51dc22",
+      "new_size": 63492,
+      "new_crc32": "e4229ab7",
+      "orig_sha256": "7c09bd9ac4ceb45d31c81b7e0d7729620e29ec7d33c49e5bbbbdbeac5df5cbe9",
+      "new_sha256": "6650f7fd989b9659f081f507409ee2b116a2a991497b9dc148ad5a12743b8aa4",
+      "delta": "deltas/0040.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_en.txb",
+      "orig_size": 57768,
+      "orig_crc32": "df4cd02b",
+      "new_size": 57768,
+      "new_crc32": "2dc3da2c",
+      "orig_sha256": "592b66f29eabc8ffe0c4a2bcd11a72e8731cd28af869cc404cbde2027a2ad7d7",
+      "new_sha256": "df39fe862f22f6e92eb7519e081db246adfdfe47a9255fd31c37fe32251a2c9c",
+      "delta": "deltas/0041.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_es.txb",
+      "orig_size": 59428,
+      "orig_crc32": "1b2c08be",
+      "new_size": 59428,
+      "new_crc32": "b326d3ca",
+      "orig_sha256": "ef21a092f3e27732d2788cd6e24e9a5cdf30af02a201568b38ca81bd12594758",
+      "new_sha256": "63bfbe2997ce3d91d5d3e05625e11add4425b2a42507dcc2f497439865a71896",
+      "delta": "deltas/0042.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_fr.txb",
+      "orig_size": 67468,
+      "orig_crc32": "bee4dfff",
+      "new_size": 67468,
+      "new_crc32": "2125d419",
+      "orig_sha256": "c248e35d2cef8054c64f18ab14b939073b2f0a02adfbd7021bc7ff7e191d070f",
+      "new_sha256": "6395a8f8e14dff11fad8fa6e3d9c9cbb011a6017158bfaa93bbfda95b6fc7597",
+      "delta": "deltas/0043.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_gb.txb",
+      "orig_size": 57752,
+      "orig_crc32": "7da6bf45",
+      "new_size": 57752,
+      "new_crc32": "5b1c01b0",
+      "orig_sha256": "73f7a9f063ba7ce12459039912ef2291249cde0831817ac0a94e92d4ad8c4e7b",
+      "new_sha256": "3029d0baaa828b1fba9306522b9efd035b17511162755a1aaf27f8c52e33a940",
+      "delta": "deltas/0044.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_it.txb",
+      "orig_size": 60640,
+      "orig_crc32": "548340d0",
+      "new_size": 60640,
+      "new_crc32": "3870a719",
+      "orig_sha256": "a92b0cf8ed28f3bea4b09b55f53e732259ada1abd0c6d85ec99812a4bbf5f8b0",
+      "new_sha256": "e96d7ee19fe4d480ae04ca5a9fce44da308d1a9a1ac14808d7bfdd155fafb0db",
+      "delta": "deltas/0045.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_jp.txb",
+      "orig_size": 73180,
+      "orig_crc32": "6e3055cb",
+      "new_size": 73180,
+      "new_crc32": "f1430e13",
+      "orig_sha256": "e5c6bec148352d2ac7bb9c5741c9a06e4a660feed2811f2ca8e1be497dd7741d",
+      "new_sha256": "7f3112cd429bb6ff46af5e0ab8da9ec006d7d4bbf0604a341b60d92dbcedb646",
+      "delta": "deltas/0046.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_kr.txb",
+      "orig_size": 65656,
+      "orig_crc32": "e5394cf5",
+      "new_size": 65656,
+      "new_crc32": "56b5b034",
+      "orig_sha256": "63a36f2c69c1f2a57a75271ecb674180d387622c0d0ec134f26dd137b4bed49b",
+      "new_sha256": "48eefc97684bb0ed51dfa5dcbfafd279dc8784e8ee7dc49637386519c4f577d2",
+      "delta": "deltas/0047.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_la.txb",
+      "orig_size": 59204,
+      "orig_crc32": "f1713b0c",
+      "new_size": 59204,
+      "new_crc32": "2eba6b82",
+      "orig_sha256": "0c3062a82af61bd87850310e1be7358ea32d8f9dcb86f406acce9385bdba5f42",
+      "new_sha256": "e7bb29ddaf7168c33997463055fbc437431609df5493cbdeb15a4cd07d609ade",
+      "delta": "deltas/0048.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_nl.txb",
+      "orig_size": 57960,
+      "orig_crc32": "2db218fe",
+      "new_size": 57960,
+      "new_crc32": "3bbf0f5a",
+      "orig_sha256": "f5af33dfa8c623c5a5094372361d0e2f93e9b03b45846f5f31a73c2cefd94b06",
+      "new_sha256": "a2e527f5df51613dde9d4d7e40d3bb69d0a2e15064aeb43934a440f3c6d84a97",
+      "delta": "deltas/0049.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_pl.txb",
+      "orig_size": 60060,
+      "orig_crc32": "73d28b03",
+      "new_size": 60060,
+      "new_crc32": "01272ce0",
+      "orig_sha256": "ecc53c786d0e70d7970f45ef747e6477e2877e1aa94395fa15f16d0035d96abe",
+      "new_sha256": "48541a72591adbb377aeb47328d88ff77e63f16d0642f14c65ef7ed2fca6d6c2",
+      "delta": "deltas/0050.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_pt.txb",
+      "orig_size": 59728,
+      "orig_crc32": "4ff7a710",
+      "new_size": 59728,
+      "new_crc32": "6f695f7d",
+      "orig_sha256": "69d48d5edf069e744e013671c9962c72933b44982c67889c1c5232b78c80bd3e",
+      "new_sha256": "5bc06b2af7e6a82601dfa6d7fcedf8d3b4cc84b242d193a6cef05b4a8925f241",
+      "delta": "deltas/0051.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/missionlog_datafile1_ru.txb",
+      "orig_size": 84816,
+      "orig_crc32": "eb60ddb1",
+      "new_size": 84816,
+      "new_crc32": "9f0978f4",
+      "orig_sha256": "15f2fd7a3b189d697832e04483b6a30910c2ccbd66500aa8c5f14fbaffb1e6e0",
+      "new_sha256": "fdd22cd01ddcaa997020a14fc7f33f161ee2f1893854d5632c7c8e6b5f1b7844",
+      "delta": "deltas/0052.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_br.txb",
+      "orig_size": 104592,
+      "orig_crc32": "48f0a80b",
+      "new_size": 104484,
+      "new_crc32": "8cfb7ed6",
+      "orig_sha256": "cfed12805ebf6c929353f4bd3ea459282aa9c41dcbe38543c21149af75f7e193",
+      "new_sha256": "8c9138bd64cd155149eaab522e71763f396fd96199df52d3ff0a49be254e21d0",
+      "delta": "deltas/0053.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_cs.txb",
+      "orig_size": 99604,
+      "orig_crc32": "971f9c86",
+      "new_size": 99532,
+      "new_crc32": "e64939fd",
+      "orig_sha256": "6941a330254509a0577bd2fafd6fc69a6d37053fed548335ee22ec8529e3efd5",
+      "new_sha256": "b6b7ca88e70a9a3a7e09cde8b024292e3bc60a6462de75a7484bf9553a744bac",
+      "delta": "deltas/0054.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_ct.txb",
+      "orig_size": 100124,
+      "orig_crc32": "159f0508",
+      "new_size": 100008,
+      "new_crc32": "b0ec226b",
+      "orig_sha256": "18fd900b8cf9514aba14545b7a269a715ceb3ed285265fef4c65fc9edfc1df2d",
+      "new_sha256": "136e74b5ba3394fc0e2f813d104402789f32a13456a047c385211e4ebf14c3fe",
+      "delta": "deltas/0055.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_de.txb",
+      "orig_size": 102144,
+      "orig_crc32": "88d66c9a",
+      "new_size": 102104,
+      "new_crc32": "739ad30c",
+      "orig_sha256": "6eede0714af6128850324c16ca228fb93728f21f64b2d84ee9c0e32f3068009b",
+      "new_sha256": "e3da59716490ded57ee877788f5319408852c973551c8ebc22ca31e2254e2150",
+      "delta": "deltas/0056.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_en.txb",
+      "orig_size": 97348,
+      "orig_crc32": "8a053244",
+      "new_size": 97284,
+      "new_crc32": "6c1670ea",
+      "orig_sha256": "d1ee7aaca74327c6888387074abd2b815d202126a86284ef207a4e172e65c0b8",
+      "new_sha256": "d9a9f4af4c1936eba937d82907568b5599d1c4521558c48381842926c4095dfd",
+      "delta": "deltas/0057.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_es.txb",
+      "orig_size": 105728,
+      "orig_crc32": "bab6c661",
+      "new_size": 105612,
+      "new_crc32": "0e184e67",
+      "orig_sha256": "a54b24928717605554b86b5e8ffbad98acd35f1adf5ff93f56efbce758664e9b",
+      "new_sha256": "21e0f87a12959a6e29eea1c7e8bbcb33718ae4f385f97573117d7f36f0bf2ca7",
+      "delta": "deltas/0058.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_fr.txb",
+      "orig_size": 106508,
+      "orig_crc32": "a3916991",
+      "new_size": 106412,
+      "new_crc32": "1a71fc13",
+      "orig_sha256": "a68a75a33a5a98d98d9fd39ec6b17e8ae0251c224e5758df92bca4a34a4c0cfc",
+      "new_sha256": "c2b236bd670a340ed978da0de9ffa4141158b43c3efbf446d4ad2c87b2d92de1",
+      "delta": "deltas/0059.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_gb.txb",
+      "orig_size": 97316,
+      "orig_crc32": "df5d6314",
+      "new_size": 97252,
+      "new_crc32": "284cc402",
+      "orig_sha256": "f557df5bc1ef1677919dfc8bc80f62f832ed6b819b7c6ea3d38e376d29c3a19c",
+      "new_sha256": "000c4498f1fcfc3cc284bc5de46aec9f3b6f5fed2484a61a948631ede4bea639",
+      "delta": "deltas/0060.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_it.txb",
+      "orig_size": 103596,
+      "orig_crc32": "539c1997",
+      "new_size": 103492,
+      "new_crc32": "f4a41646",
+      "orig_sha256": "7fa3cc1dbbdea501ccedfcea156c8aee25202310505dcfac0c1f3b242a639c28",
+      "new_sha256": "e2b5abe63a43d1856577e77c7ead3e3663ce56c56d114d1004120d1cf07cae29",
+      "delta": "deltas/0061.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_jp.txb",
+      "orig_size": 127316,
+      "orig_crc32": "b59f72aa",
+      "new_size": 127132,
+      "new_crc32": "cea3cb74",
+      "orig_sha256": "3f0c2dcb0e9d6d8d42c4fa125a4344d732ae0c475ee2af61a4551a38c4fa2f5e",
+      "new_sha256": "2bcc281e4b4e11ff6ce1cf4dbab5f310b713a7917ac4ccb5e06193464051661d",
+      "delta": "deltas/0062.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_kr.txb",
+      "orig_size": 111880,
+      "orig_crc32": "7fbd6d90",
+      "new_size": 111880,
+      "new_crc32": "3634fad8",
+      "orig_sha256": "8f2f402fba303c970bf419ca70ecc97859c83fd535ec885a739035637a6886c8",
+      "new_sha256": "cd22cff96078177b09fde7d9f376e8fa5b8eeedca1874be5e4dff5ddecaf7b4e",
+      "delta": "deltas/0063.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_la.txb",
+      "orig_size": 106384,
+      "orig_crc32": "889368ef",
+      "new_size": 106280,
+      "new_crc32": "e00f0e82",
+      "orig_sha256": "0336f336d393914e042dd3b518518365a8a43cc25e280631f6f2e176a5b2c60d",
+      "new_sha256": "78b8d0b6cf8419d77c8b42d7504e26edaf479c6990a68cf41d0757ce640e52b2",
+      "delta": "deltas/0064.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_nl.txb",
+      "orig_size": 102852,
+      "orig_crc32": "aa0f639e",
+      "new_size": 102756,
+      "new_crc32": "f35c8fe8",
+      "orig_sha256": "0d148be90c3f0bf129e723af3bf9f5daefaa59fd4a28eec2d3f8e84a0bf8aed3",
+      "new_sha256": "8ea7eff4190a5d02cd0e56f6b2ec7d5646018e1d8aeec24bdadff95b03b278c7",
+      "delta": "deltas/0065.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_pl.txb",
+      "orig_size": 101576,
+      "orig_crc32": "c90494da",
+      "new_size": 101492,
+      "new_crc32": "3eab784f",
+      "orig_sha256": "cc479c0caadcda438586b4920b0e4462ad2d737885cb9adc952d22c3fc0179b6",
+      "new_sha256": "23be0c66c66ad68fbee57a67c165e6c7cbd83471170885772c4bb738e67f9954",
+      "delta": "deltas/0066.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_pt.txb",
+      "orig_size": 108000,
+      "orig_crc32": "91087a47",
+      "new_size": 107880,
+      "new_crc32": "d4f4f6b7",
+      "orig_sha256": "8c6926782997726447c6b830c26104fd7d0a998c1fbed419b98cd4c50dc75261",
+      "new_sha256": "135fe8ae347a212f4e7bc5495c8dc270a38366091820334cfdd4706f6833d089",
+      "delta": "deltas/0067.gpd"
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "path": "txb/ui_datafile1_ru.txb",
+      "orig_size": 134256,
+      "orig_crc32": "380c1024",
+      "new_size": 134088,
+      "new_crc32": "0a792863",
+      "orig_sha256": "56ce6a0ba36413460b431c1516156fbea529789282fb7d2ea938759fb63709b3",
+      "new_sha256": "508c82961979e15916ed801c3bba28e1f96d60c4d2c06e8cfef49a5ca15eb2ce",
+      "delta": "deltas/0068.gpd"
+    },
+    {
+      "archive": "arc_1_ep_8_11.psarc",
+      "path": "gcd/ctrl/special_btn.gcd",
+      "orig_size": 152368,
+      "orig_crc32": "9213dcb5",
+      "new_size": 152368,
+      "new_crc32": "e22f090b",
+      "orig_sha256": "2db130a4d51ed707dd72167bd705b3c27ba3a9b3c7b2b4c23ca6f3df45ec7456",
+      "new_sha256": "4e7b02a63d7a925814ede70270643eddd9a3c81e63833d337a9196ce6d1e4a13",
+      "delta": "deltas/0069.gpd"
+    },
+    {
+      "archive": "arc_1_ep_8_11.psarc",
+      "path": "gcd/ep08a_tutorial_fatal_img1.gnf",
+      "orig_size": 1188352,
+      "orig_crc32": "91b6f70a",
+      "new_size": 1188352,
+      "new_crc32": "79105f6b",
+      "orig_sha256": "bcc71fd3885a30a471611a44e5c0e097f4e36dbbe7bac2f4d92918622c76c00e",
+      "new_sha256": "e6289240079589ac6d2d5d45b523d92bb7d6e2f6c3df557799983b8a167b9abe",
+      "delta": "deltas/0070.gpd"
+    },
+    {
+      "archive": "arc_1_ep_8_11.psarc",
+      "path": "gcd/slider_tutrial.gnf",
+      "orig_size": 1188352,
+      "orig_crc32": "887ee96f",
+      "new_size": 1188352,
+      "new_crc32": "be4b8e5c",
+      "orig_sha256": "303d709e54228ac9b54c72124f64b9bffd1681a2bcb244a0adf3525a9c08e694",
+      "new_sha256": "eaaa3f78d1e0297d55c81700d75fcc1ed02777e15ca7e40ff1856cc245752784",
+      "delta": "deltas/0071.gpd"
+    }
+  ],
+  "slots": [
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "gcd/ctrl/frick.gcd",
+      "offset": 2256,
+      "button": "cross",
+      "center": [
+        73.72,
+        73.8
+      ],
+      "cap": 38.0,
+      "max_width": 66.0,
+      "rgb": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "gcd/ctrl/frick.gcd",
+      "offset": 85456,
+      "button": "circle",
+      "center": [
+        73.5,
+        73.82
+      ],
+      "cap": 38.0,
+      "max_width": 66.0,
+      "rgb": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "archive": "arc_1_ep_8_11.psarc",
+      "member": "gcd/ctrl/special_btn.gcd",
+      "offset": 116720,
+      "button": "triangle",
+      "center": [
+        36.2,
+        35.99
+      ],
+      "cap": 28.0,
+      "max_width": 44.0,
+      "rgb": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "gcd/ctrl/tabscene.gcd",
+      "offset": 13360,
+      "button": "L1",
+      "center": [
+        62.0,
+        30.0
+      ],
+      "cap": 30.0,
+      "max_width": 62.0,
+      "rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "gcd/ctrl/tabscene.gcd",
+      "offset": 1546544,
+      "button": "R1",
+      "center": [
+        62.0,
+        29.5
+      ],
+      "cap": 30.0,
+      "max_width": 62.0,
+      "rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "gcd/ctrl/screengrabscene.gcd",
+      "offset": 17168,
+      "button": "pad_up",
+      "center": [
+        140.0,
+        45.0
+      ],
+      "cap": 15.0,
+      "max_width": 23.0,
+      "rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "gcd/ctrl/screengrabscene.gcd",
+      "offset": 17168,
+      "button": "pad_left",
+      "center": [
+        111.5,
+        77.0
+      ],
+      "cap": 15.0,
+      "max_width": 23.0,
+      "rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "gcd/ctrl/screengrabscene.gcd",
+      "offset": 17168,
+      "button": "pad_down",
+      "center": [
+        140.0,
+        109.0
+      ],
+      "cap": 15.0,
+      "max_width": 23.0,
+      "rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "archive": "arc_1_ep_8_11.psarc",
+      "member": "gcd/ep08a_tutorial_fatal_img1.gnf",
+      "offset": 0,
+      "button": "triangle",
+      "center": [
+        347.41,
+        230.23
+      ],
+      "cap": 11.1,
+      "max_width": 17.4,
+      "rgb": [
+        30,
+        48,
+        142
+      ]
+    },
+    {
+      "archive": "arc_1_ep_8_11.psarc",
+      "member": "gcd/slider_tutrial.gnf",
+      "offset": 0,
+      "button": "slide",
+      "center": [
+        233.0,
+        152.0
+      ],
+      "cap": 42.0,
+      "max_width": 84.0,
+      "rgb": [
+        255,
+        244,
+        214
+      ]
+    },
+    {
+      "archive": "arc_1_ep_8_11.psarc",
+      "member": "gcd/slider_tutrial.gnf",
+      "offset": 0,
+      "button": "R2",
+      "center": [
+        489.0,
+        155.0
+      ],
+      "cap": 42.0,
+      "max_width": 84.0,
+      "rgb": [
+        255,
+        244,
+        214
+      ]
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "A",
+      "button": "L2",
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "B",
+      "button": "R2",
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "C",
+      "button": "L3",
+      "cap": 520,
+      "max_width": 680
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "D",
+      "button": "R3",
+      "cap": 520,
+      "max_width": 680
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "E",
+      "button": "slide",
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "e",
+      "button": "circle",
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "f",
+      "button": "triangle",
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "g",
+      "button": "square",
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "h",
+      "button": "cross",
+      "cap": 520,
+      "max_width": 704
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "i",
+      "button": "L1",
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "j",
+      "button": "R1",
+      "cap": 520,
+      "max_width": 779
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "k",
+      "button": "Lstick",
+      "cap": 520,
+      "max_width": 980
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "l",
+      "button": "Rstick",
+      "cap": 520,
+      "max_width": 980
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "m",
+      "button": "SHARE",
+      "cap": 520,
+      "max_width": 580
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "n",
+      "button": "OPTIONS",
+      "cap": 520,
+      "max_width": 779
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "o",
+      "button": "pad_up",
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "p",
+      "button": "pad_down",
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "q",
+      "button": "pad_left",
+      "cap": 520,
+      "max_width": 780
+    },
+    {
+      "archive": "arc_0_ep_0_0.psarc",
+      "member": "font/gravity_gaiji.ttf",
+      "glyph": "r",
+      "button": "pad_right",
+      "cap": 520,
+      "max_width": 780
+    }
+  ]
+}
