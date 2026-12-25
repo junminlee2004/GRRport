@@ -69,6 +69,12 @@
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Unlock Military Uniform" Category="Cheats and unlocks" Note="The military uniform can be worn from the wardrobe at Kat's home, before its side missions are done. Wearing it earns its trophy." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
         <PatchList/>
     </Metadata>
+    <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Play as Queen Alua" Category="Cheats and unlocks" Note="Kat looks like Queen Alua when she wears her own clothes. Her moves and voice stay the same. With both characters chosen, Queen Alua applies." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
+        <PatchList/>
+    </Metadata>
+    <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Play as Raven" Category="Cheats and unlocks" Note="Kat looks like Raven when she wears her own clothes. Her moves and voice stay the same. With both characters chosen, Queen Alua applies." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
+        <PatchList/>
+    </Metadata>
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Swap Confirm/Cancel to Western layout (Cross confirms)" Category="Essentials" Note="Cross confirms and Circle cancels in the Japanese, Asian and Chinese releases, as in the American and European ones. The button prompts follow." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
         <PatchList>
             <Line Type="bytes" Address="0x004029a0" Value="eb0c"/>

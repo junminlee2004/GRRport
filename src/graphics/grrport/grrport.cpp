@@ -246,7 +246,7 @@ void Install(VAddr module_base, std::string_view name) {
         if (Grr::Comics::Install(module_base, c, StubAreaSize)) {
             Grr::TitleExit::Install();
         }
-        Grr::Costumes::Install();
+        Grr::Costumes::Install(module_base, c, StubAreaSize);
         Grr::VitaMenus::Install(module_base, c, StubAreaSize);
         Grr::Scripts::Install(module_base, c, StubAreaSize);
     }
