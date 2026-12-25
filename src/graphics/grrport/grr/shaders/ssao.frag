@@ -49,7 +49,13 @@ void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
 #if PASS == 0
     const vec4 at = vec4(gl_FragCoord.xy, texelFetch(source, pixel, 0).r, 1.0);
-    target = dot(at, pc.z_column) / dot(at, pc.w_column);
+    // A driver that rounds this one way now and another way later makes far walls flicker.
+    precise float up = at.x * pc.z_column.x + at.y * pc.z_column.y +
+                       at.z * pc.z_column.z + pc.z_column.w;
+    precise float below = at.x * pc.w_column.x + at.y * pc.w_column.y +
+                          at.z * pc.w_column.z + pc.w_column.w;
+    precise float z = up / below;
+    target = z;
 #elif PASS == 1
     target = texelFetch(source, pixel * 2 + ivec2((pixel.y & 1) ^ 1, (pixel.x & 1) ^ 1), 0).r;
 #else
