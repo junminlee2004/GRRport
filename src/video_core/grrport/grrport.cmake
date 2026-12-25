@@ -17,6 +17,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/memory.h
     ${CMAKE_CURRENT_LIST_DIR}/overlays.cpp
     ${CMAKE_CURRENT_LIST_DIR}/overlays.h
+    ${CMAKE_CURRENT_LIST_DIR}/pipelines.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/pipelines.h
     ${CMAKE_CURRENT_LIST_DIR}/screenshot.cpp
     ${CMAKE_CURRENT_LIST_DIR}/screenshot.h
     ${CMAKE_CURRENT_LIST_DIR}/settings.cpp

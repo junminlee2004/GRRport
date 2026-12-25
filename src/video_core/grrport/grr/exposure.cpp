@@ -114,7 +114,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     }
     const BuildNote note{module};
     g_pipeline = device.device
-                     .createComputePipeline({},
+                     .createComputePipeline(device.pipeline_cache,
                                             {
                                                 .stage =
                                                     {

@@ -67,6 +67,7 @@
 #include "video_core/grrport/imgui_relay.h"
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
+#include "video_core/grrport/pipelines.h"
 #include "video_core/grrport/screenshot.h"
 #include "video_core/grrport/settings.h"
 #include "video_core/grrport/start_error.h"
@@ -1080,7 +1081,8 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                       : target == Pass::Gain      ? gain_pass
                                                   : post_pass,
     };
-    const auto [result, pipeline] = d.device.createGraphicsPipeline({}, info, nullptr, dl);
+    const auto [result, pipeline] =
+        d.device.createGraphicsPipeline(d.pipeline_cache, info, nullptr, dl);
     d.device.destroyShaderModule(vertex, nullptr, dl);
     d.device.destroyShaderModule(fragment, nullptr, dl);
     if (geometry) {
@@ -2607,6 +2609,7 @@ bool Thread::Init() {
     if (!CreateDelay()) {
         return false;
     }
+    Pipelines::SaveCache(d);
     WriteRingDescriptors();
     SceneRing::Offer(ring.mapped, ring_layout);
     const vk::Extent2D extent = swapchain->Extent();

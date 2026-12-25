@@ -45,7 +45,7 @@ vk::Pipeline CreatePipeline(std::span<const u32> code) {
     const vk::ShaderModule module = CreateModule(*g_device, code);
     const BuildNote note{module};
     const auto [result, pipeline] = g_device->device.createComputePipeline(
-        {},
+        g_device->pipeline_cache,
         {
             .stage =
                 {

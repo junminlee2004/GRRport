@@ -17,6 +17,7 @@
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/settings.h"
+#include "video_core/grrport/pipelines.h"
 
 namespace GrrPort::Grr {
 
@@ -319,6 +320,7 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     d.device = device;
     d.dispatch.init(device);
     d.queue = device.getQueue(d.queue_family, 0, d.dispatch);
+    Pipelines::LoadCache(d, info);
 
     const auto properties = d.gpu.getProperties(d.dispatch);
     const auto families = d.gpu.getQueueFamilyProperties(d.dispatch);

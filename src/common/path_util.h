@@ -18,6 +18,7 @@ enum class PathType {
     GameDataDir, // Where game data is stored.
     TrophyDir,   // Where trophy metadata and the player's trophy progress are stored.
     SaveDataDir, // Where the game's saves are stored.
+    ShaderDir,   // Where the compiled pipelines are stored.
 };
 
 constexpr auto PORTABLE_DIR = "userdata";
@@ -27,6 +28,7 @@ constexpr auto LOG_DIR = "log";
 constexpr auto GAMEDATA_DIR = "data";
 constexpr auto TROPHY_DIR = "trophy";
 constexpr auto SAVEDATA_DIR = "savedata";
+constexpr auto SHADER_DIR = "shader";
 
 // Filenames
 constexpr auto LOG_FILE = "log.txt";
