@@ -727,15 +727,23 @@ constexpr u64 RankingHeld = 0x22e999c;
 constexpr Hooks::Entry CollectScripts{0x528b9f, 5, {0xe8, 0xdc, 0x25, 0xc3, 0x00}};
 constexpr u64 StepCollector = 0x115b180;
 
+// Havok gives back up to three free blocks of its pools a frame, in FUN_005323d0 on Main after the
+// physics step, each after a walk over every free cell of a pool. Here three in 1/60 s.
+constexpr Hooks::Entry CollectBlocks{
+    0x5323f2, 10, {0xbf, 0x03, 0x00, 0x00, 0x00, 0xe8, 0x94, 0x1c, 0xf3, 0xff}};
+constexpr u64 GiveBackBlocks = 0x464090;
+
 constexpr std::array Sites{
-    ViewerUp,     ViewerDown, ViewerStick, ViewerTouch,   ViewerKeep,    ViewerStep,  ChallengeTime,
-    JumpStep,     CartStop,   RobotSpeed,  ArcPull,       ArcMove,       MissileTurn, MissileMove,
-    SpinStraight, SpinHoming, SpinThrown,  ShakeStrength, PersonShake,   ObjectShake, BouncePull,
-    SlideTremble, ListTouch,  RockTurn,    FadeChoice,    FadeQuestion,  FadeThird,   FadeFourth,
-    GemCount,     TrailPoint, AimMix,      KickHoming,    KickTurn,      ClawHoming,  SidePush,
-    CameraPush,   DronePush,  LastBounce,  RunSlide,      SkidPush,      HeldViewMix, ViewPush,
-    LegShare,     FieldTurn,  FlightSpeed, SlideSpeed,    SlideStart,    JointSpeed,  PoseSpeed,
-    MixSpeed,     KatSpeed,   RankingHold, AttackClock,   CollectScripts};
+    ViewerUp,      ViewerDown,   ViewerStick,  ViewerTouch,  ViewerKeep,  ViewerStep,
+    ChallengeTime, JumpStep,     CartStop,     RobotSpeed,   ArcPull,     ArcMove,
+    MissileTurn,   MissileMove,  SpinStraight, SpinHoming,   SpinThrown,  ShakeStrength,
+    PersonShake,   ObjectShake,  BouncePull,   SlideTremble, ListTouch,   RockTurn,
+    FadeChoice,    FadeQuestion, FadeThird,    FadeFourth,   GemCount,    TrailPoint,
+    AimMix,        KickHoming,   KickTurn,     ClawHoming,   SidePush,    CameraPush,
+    DronePush,     LastBounce,   RunSlide,     SkidPush,     HeldViewMix, ViewPush,
+    LegShare,      FieldTurn,    FlightSpeed,  SlideSpeed,   SlideStart,  JointSpeed,
+    PoseSpeed,     MixSpeed,     KatSpeed,     RankingHold,  AttackClock, CollectScripts,
+    CollectBlocks};
 constexpr size_t SiteBytes = 8192;
 
 // FUN_01239d80 reads the pad once a frame (the pad in rdi): its new states from scePadRead, then
@@ -929,6 +937,17 @@ Turn TurnShare(const Turn& q, float t) {
     const float half = std::atan2(length, q[3]) * t;
     const float share = std::sin(half) / length;
     return {q[0] * share, q[1] * share, q[2] * share, std::cos(half)};
+}
+
+void PS4_SYSV_ABI OnCollectBlocks() {
+    static float due = 0.0f;
+    due = std::min(due + 3.0f * ReadAt<float>(FrameTicks), 3.0f);
+    const u32 blocks = static_cast<u32>(due);
+    due -= static_cast<float>(blocks);
+    // The game's function takes none for one.
+    if (blocks != 0) {
+        reinterpret_cast<void PS4_SYSV_ABI (*)(u32)>(At(GiveBackBlocks))(blocks);
+    }
 }
 
 // Each step turns an object by the share of its turn the frame's time is. A record the step gives a
@@ -1658,6 +1677,10 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.je(rest);
         c.call(At(StepCollector));
         c.L(rest);
+    });
+    replace(CollectBlocks, [&] {
+        c.mov(rax, reinterpret_cast<u64>(&OnCollectBlocks));
+        c.call(rax);
     });
     replace(FlightSpeed, view_speed);
     replace(SlideSpeed, view_speed);
