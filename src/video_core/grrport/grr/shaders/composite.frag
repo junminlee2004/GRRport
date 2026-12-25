@@ -128,9 +128,10 @@ void main() {
     }
 #ifdef GAIN
     // The gain fades where the finished scene is darker than this pixel's colour: at the edges the
-    // anti-aliasing softened and under the effects drawn after it.
+    // anti-aliasing softened and under the effects drawn after it. That scene ends at 1, which the
+    // correction can take the colour past.
     const vec3 shown = texelFetch(finished, pixel, 0).rgb;
-    const float kept = Brightest(shown) / max(Brightest(colour), 1e-4);
+    const float kept = Brightest(shown) / clamp(Brightest(colour), 1e-4, 1.0);
     target = vec4(shown, mix(1.0, gain, smoothstep(Knee, 1.0, kept)));
 #elif POST
     // Into the anti-aliasing's sRGB source in linear light, with the luma of the colour as the
