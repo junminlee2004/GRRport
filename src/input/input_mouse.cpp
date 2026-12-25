@@ -13,6 +13,7 @@
 #include "core/emulator_settings.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
+#include "input/menu_keys.h"
 #include "input/mouse_look.h"
 #include "input_mouse.h"
 
@@ -377,6 +378,10 @@ void ApplyMouseInputBlockers() {
 
 Uint32 MousePolling(void* param, Uint32 id, Uint32 interval) {
     auto* controller = (GameController*)param;
+    if (MenuKeys::Poll()) {
+        SDL_Event changed{.type = SDL_EVENT_PAUSE_MENU};
+        SDL_PushEvent(&changed);
+    }
     if (mouse_gyro_hold != mouse_gyro_hold_applied) {
         mouse_gyro_hold_applied = mouse_gyro_hold;
         if (mouse_gyro_hold_applied) {

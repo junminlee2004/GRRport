@@ -20,6 +20,7 @@
 #include "input/input_handler.h"
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/menu_mouse.h"
+#include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/settings_picture.h"
@@ -52,14 +53,15 @@ constexpr u32 LastOwnRow = 6;
 constexpr u64 Rows = 0x230b8c0;
 constexpr u64 RowBytes = 0x68;
 constexpr u64 RowState = 0x4;
+constexpr u64 RowType = 0x8;
 constexpr u64 RowMark = 0x10;
-// A slider's row or one with two choices, whose value is 1 for the left and 0 for the right; and a
-// slider's lowest value, what a push of the pad adds and its highest.
-constexpr u64 RowSlider = 0x8;
+// A slider's lowest value, what a push of the pad adds and its highest.
 constexpr u64 RowValue = 0x14;
 constexpr u64 RowLowest = 0x18;
 constexpr u64 RowStep = 0x1c;
 constexpr u64 RowHighest = 0x20;
+constexpr s32 TypeSwitch = 0;
+constexpr s32 SwitchedLeft = 1;
 constexpr s32 StateSelecting = 1;
 constexpr s32 StateSelected = 2;
 constexpr s32 StateDeselecting = 3;
@@ -100,10 +102,12 @@ constexpr u64 ConfirmButton = 0x19e83b8;
 constexpr u64 Menu = 0x22da858;
 constexpr u64 TakesPad = 0x605a10;
 constexpr s32 SettingsTab = 3;
+constexpr u64 MenuTab = 0x90;
 // While this flag of the menu's is set its script asks whether to leave for the title, and the tab
 // ignores the pad. The tab sets it on triangle, but not where FUN_0040af50 returns 4.
 constexpr char ReturnToTitle[] = "CodeTriggeredReturnToTitle";
 constexpr char TitleQuestion[] = "conf_title";
+constexpr char CancelMission[] = "CodeTriggeredCancelMission";
 constexpr u64 GetFlag = 0x40ae20;
 constexpr u64 SetFlag = 0x40ae60;
 constexpr u64 Place = 0x40af50;
@@ -419,6 +423,16 @@ void AskDesktop() {
         g_desktop.store(true, std::memory_order_relaxed);
         Call<void>(SetFlag, ReturnToTitle, u32{1});
     }
+}
+
+// Whether the open tab takes the pad and the menu's script runs, which asks the question: not in
+// the rankings and on the map without the other tabs, which open without that script.
+bool CanAskInTab() {
+    constexpr std::array<s32, 5> Tabs{0, 1, 2, SettingsTab, 5};
+    const u64 menu = Load<u64>(Data(Menu));
+    const s32 tab = Load<s32>(menu + MenuTab);
+    return std::ranges::find(Tabs, tab) != Tabs.end() && Call<u8>(TakesPad, menu, tab) != 0 &&
+           Call<u8>(GetFlag, CancelMission) == 0;
 }
 
 Pad& ReadPad() {
@@ -748,7 +762,7 @@ void SetWithMouse(u32 row, float x, bool grabs) {
         }
         return;
     }
-    if (RowField(row, RowSlider) == 0) {
+    if (RowField(row, RowType) == TypeSwitch) {
         if (x >= SwitchSides.front() && x < SwitchSides.back()) {
             g_wish = {row, x < SwitchSides[1] ? 1 : 0};
         }
@@ -831,7 +845,7 @@ void FrameWithWish(u64 page) {
         g_page_frame(page, 0);
         return;
     }
-    const bool slider = RowField(row, RowSlider) != 0;
+    const bool slider = RowField(row, RowType) != TypeSwitch;
     const s32 way = g_wish->value - RowField(row, RowValue);
     const s32 step = RowField(row, RowStep);
     Pad& pad = ReadPad();
@@ -849,7 +863,7 @@ void FrameWithWish(u64 page) {
 }
 
 // Takes the pad while one of the port's rows is selected.
-void MoveRow(const Pad& pad, bool confirmed, Clock::time_point now) {
+void MoveRow(const Pad& pad, bool reset, bool switched, Clock::time_point now) {
     const std::vector<Row>& rows = OwnRows();
     const u32 last = static_cast<u32>(rows.size()) - 1;
     const Row& row = rows[*g_row];
@@ -864,9 +878,12 @@ void MoveRow(const Pad& pad, bool confirmed, Clock::time_point now) {
         }
         return;
     }
-    u32 choice = row.get(Settings::Get());
-    if (confirmed) {
+    const u32 before = row.get(Settings::Get());
+    u32 choice = before;
+    if (reset) {
         choice = row.original;
+    } else if (switched) {
+        choice = row.choice == nullptr ? 1 - before : before;
     } else if (direction == ButtonLeft) {
         choice -= choice != 0 ? 1 : 0;
     } else if (direction == ButtonRight) {
@@ -890,6 +907,11 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
         TakeMouse(MenuMouse::Now());
     }
     const u32 with_mouse = SelectedOfAll();
+    const u32 confirm = 1u << (Load<u32>(Data(ConfirmButton)) & 31);
+    // What the keyboard asked for counts now or not at all.
+    const bool switched = PauseMenu::Take(PauseMenu::Request::Switch) && takes_pad;
+    const bool reset = PauseMenu::Take(PauseMenu::Request::Default) && takes_pad;
+    const bool desktop = PauseMenu::Take(PauseMenu::Request::Desktop) && active;
     if (!active) {
         g_row.reset();
         g_stays = false;
@@ -900,28 +922,37 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
         // The game's rows get none of what moves through the port's.
         Pad& pad = ReadPad();
         const Pad read = pad;
-        const u32 confirm = 1u << (Load<u32>(Data(ConfirmButton)) & 31);
         pad.held &= ~Directions;
         pad.pressed &= ~(Directions | confirm);
         pad.x = pad.y = 0.0f;
         g_page_frame(page, closing);
         pad = read;
         if (takes_pad) {
-            MoveRow(read, (read.pressed & confirm) != 0, now);
+            MoveRow(read, reset || (read.pressed & confirm) != 0, switched, now);
         }
     } else {
         const u32 before = Load<u32>(Data(Selected));
+        Pad& pad = ReadPad();
+        const Pad read = pad;
+        if (reset) {
+            pad.pressed |= confirm;
+        } else if (switched && RowField(before, RowType) == TypeSwitch) {
+            const u32 other = RowField(before, RowValue) == SwitchedLeft ? ButtonRight : ButtonLeft;
+            pad.held = pad.pressed = other;
+            pad.x = pad.y = 0.0f;
+        }
         FrameWithWish(page);
+        pad = read;
         const u32 after = Load<u32>(Data(Selected));
         // Past either end of the game's rows the port's come.
         const bool down = before == LastOwnRow && after == 0;
         if (down || (before == 0 && after == LastOwnRow)) {
             Select(before);
             g_row = down ? 0 : static_cast<u32>(OwnRows().size()) - 1;
-            Direction(ReadPad(), now);
+            Direction(read, now);
         }
     }
-    if (takes_pad && (ReadPad().pressed & ButtonR2) != 0) {
+    if ((takes_pad && (ReadPad().pressed & ButtonR2) != 0) || (desktop && CanAskInTab())) {
         AskDesktop();
     }
     const bool with_pad = SelectedOfAll() != with_mouse;

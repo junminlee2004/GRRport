@@ -53,6 +53,8 @@
 #define SDL_EVENT_MOUSE_TO_TOUCHPAD_SWIPE SDL_EVENT_USER + 16
 // Steam's overlay took the input or gave it back (SteamOverlay).
 #define SDL_EVENT_STEAM_OVERLAY SDL_EVENT_USER + 19
+// GRRport: the pause menu shows something else, for which the keys do something else (MenuKeys).
+#define SDL_EVENT_PAUSE_MENU SDL_EVENT_USER + 20
 
 #define LEFTJOYSTICK_HALFMODE 0x00010000
 #define RIGHTJOYSTICK_HALFMODE 0x00020000
@@ -667,6 +669,8 @@ public:
 bool UpdatePressedKeys(InputEvent event);
 
 void ActivateOutputsFromInputs();
+// GRRport: after a change of what the pause menu shows, on the main thread.
+void FollowPauseMenu();
 
 // Lets go of every pad input as if each were released: the buttons and sticks, the touchpads'
 // fingers and the gyro's turn.

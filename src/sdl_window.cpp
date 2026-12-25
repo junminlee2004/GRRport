@@ -199,6 +199,9 @@ void WindowSDL::WaitEvent() {
             Input::ReleasePadInputs();
         }
         break;
+    case SDL_EVENT_PAUSE_MENU:
+        Input::FollowPauseMenu();
+        break;
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
     case SDL_EVENT_QUIT:
         is_open = false;

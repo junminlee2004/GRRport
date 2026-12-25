@@ -34,6 +34,7 @@
 #include "input/controller.h"
 #include "input/game_functions.h"
 #include "input/input_mouse.h"
+#include "input/menu_keys.h"
 
 namespace Input {
 /*
@@ -1256,6 +1257,7 @@ void ControllerOutput::FinalizeUpdate(u8 gamepad_index) {
 // Updates the list of pressed keys with the given input.
 // Returns whether the list was updated or not.
 bool UpdatePressedKeys(InputEvent event) {
+    MenuKeys::Follow(pressed_keys);
     // Skip invalid inputs
     InputID input = event.input;
     if (input.sdl_id == SDL_UNMAPPED) {
@@ -1456,11 +1458,12 @@ void ActivateOutputsFromInputs() {
         // Check for input blockers
         ApplyMouseInputBlockers();
         ProcessTouchpadSwipeCombo();
+        MenuKeys::Press(pressed_keys, output_arrays[i], i);
 
         // Iterate over all inputs, and update their respecive outputs accordingly
         for (auto& it : connections) {
             // only update this when it's the correct pass
-            if (it.output->gamepad_id == i) {
+            if (it.output->gamepad_id == i && !MenuKeys::Blocks(it)) {
                 it.output->AddUpdate(it.ProcessBinding());
             }
         }
@@ -1470,6 +1473,11 @@ void ActivateOutputsFromInputs() {
             it.FinalizeUpdate(i);
         }
     }
+}
+
+void FollowPauseMenu() {
+    MenuKeys::Follow(pressed_keys);
+    ActivateOutputsFromInputs();
 }
 
 void ReleasePadInputs() {
