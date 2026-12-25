@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <numeric>
 #include <span>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <immintrin.h>
@@ -125,6 +127,50 @@ constexpr u64 EmitterSignals = 0x4263e2;
 constexpr Hooks::Entry BoxCorners{0x4377e0, 6, {0xc5, 0x7a, 0x7e, 0x44, 0x18, 0x08}};
 constexpr u64 BoxCornersEnd = 0x43797a;
 
+// An item's matrices, in FUN_0066dd30 at a frame pointer: the part's world matrix from its own
+// (rsi) and the one above it (-0x110), which it replaces, then by the packet's view and projection;
+// the last to -0x160, the z and w of its place in the view to -0x120 and the place itself in xmm9.
+constexpr Hooks::Entry PartMatrices{
+    0x66e4c5, 10, {0xc5, 0xf9, 0x6f, 0x06, 0xc5, 0xfa, 0x7e, 0x4c, 0x08, 0x08}};
+constexpr u64 PartMatricesEnd = 0x66ebda;
+constexpr u64 FrameWorld = 0x110;
+constexpr u64 FrameWorldViewProj = 0x160;
+constexpr u64 FramePlace = 0x120;
+constexpr u64 PacketView = 0x30;
+constexpr u64 PacketProj = 0xb0;
+
+// Whether the part's box (r13 + 0x30: centre, half size) is out of the packet's two near regions,
+// each a box and a plane by FUN_0066efa0; the second is not looked at without the first. The two
+// answers go to the bytes at -0x3e.
+constexpr Hooks::Entry NearRegions{0x66ec6d, 8, {0x49, 0x8d, 0x75, 0x30, 0x4d, 0x8d, 0x7d, 0x40}};
+constexpr u64 NearRegionsEnd = 0x66ecc8;
+struct Region {
+    std::array<float, 4> least;
+    std::array<float, 4> most;
+    std::array<float, 4> plane;
+    u8 corner; // which corner of a box is the farthest behind the plane, a bit for each axis
+};
+constexpr std::array<u64, 2> Regions{0x4f60, 0x4fa0};
+
+// Where a box is against planes, FUN_00668550(planes, result, failed, centre, half size, last): 0
+// behind one, whose place goes to failed, which the caller passes as last for it to be the first
+// looked at the next time; 1 across one; 2 before all.
+constexpr Hooks::Entry BoxInPlanes{0x668550, 6, Hooks::FramePrologue};
+struct Planes {
+    u32 count;
+    std::array<u32, 19> corners; // as Region's
+    std::array<std::array<float, 4>, 19> planes;
+};
+static_assert(offsetof(Planes, planes) == 0x50);
+
+// The sine of the frame's time by a swaying material's rate (xmm0), which FUN_00445410 and
+// FUN_00446280 have FUN_013bddf0 work out for each item: nearly always the last one's again.
+constexpr std::array SwaySines{
+    Hooks::Entry{0x4454f7, 5, {0xe8, 0xf4, 0x88, 0xf7, 0x00}},
+    Hooks::Entry{0x44635e, 5, {0xe8, 0x8d, 0x7a, 0xf7, 0x00}},
+};
+constexpr u64 Sine = 0x13bddf0;
+
 // Whether a box is in each of the shadow's cascades, FUN_00440600(shadow, centre, half size,
 // cascades to look at): the shadow's mode (2 with cascades), its light's view-projection, and each
 // cascade's least and greatest corners and its scale.
@@ -211,6 +257,84 @@ thread_local ItemMaker t_maker;
 // Read all the time by every thread, so apart from what they write.
 alignas(64) u64 g_module_base = 0;
 const void* g_make_item = nullptr;
+
+// Code changed in place, in hexadecimal: each cut's places all hold the game's own or none changes.
+struct Patch {
+    u64 address;
+    std::string_view stock;
+    std::string_view bytes;
+};
+// FUN_005f94c0(counter, amount, before) adds without a lock to a counter on its caller's stack, as
+// those of an item's room are.
+constexpr std::array StackCounters{
+    Patch{0x5f94c0, "8b06f00fc1078902c30f1f800000000031c02b06f00fc107",
+          "8b064889f94829e14881f9000200007201f00fc1078902c3"},
+};
+// The locks of the materials' instance records: FUN_005f9510 pauses after a failed try, and a store
+// unlocks.
+constexpr std::string_view Unlock = "8b06890790";
+constexpr std::array RecordLocks{
+    Patch{0x5f9510, "8b028b16f00fb1178901c30f1f4400", "8b028b16f00fb1177402f3908901c3"},
+    Patch{0x461fa8, "e853751900", Unlock},
+    Patch{0x4621df, "e81c731900", Unlock},
+    Patch{0x12449f7, "e8044b3bff", Unlock},
+    Patch{0x1245100, "e8fb433bff", Unlock},
+    Patch{0x1246175, "e886333bff", Unlock},
+    Patch{0x1246325, "e8d6313bff", Unlock},
+    Patch{0x1247e85, "e876163bff", Unlock},
+    Patch{0x1258b7b, "e880093aff", Unlock},
+    Patch{0x1259129, "e8d2033aff", Unlock},
+};
+// Items of category 0x3e, which no pass draws, are not made.
+constexpr std::array UndrawnItems{
+    Patch{0x462010, "48c745a000000000", "e9a9020000909090"},
+};
+// World in the background instances' records, of which only World * ViewProj is read.
+constexpr std::array InstanceWorlds{
+    Patch{0x4473c1, "c5fa110401", "e988000000"},
+    Patch{0x443055, "c5fa110416", "e988000000"},
+};
+// The animation is read where it is, not from the copy that the PS3's SPUs needed.
+constexpr std::array AnimationCopies{
+    Patch{0x11cd551, "4883e77f49037cdd08", "660f1f840000000000"},
+    Patch{0x11cd56a, "e821021f00", "0f1f440000"},
+    Patch{0x11cd73e, "e84d001f00", "4a8974f580"},
+};
+// The particles' vertices are written into their buffer, not into one of 128 KB copied there.
+constexpr std::array ParticleCopy{
+    Patch{0x6a5f78,
+          "488d0de161c501488b3cc14889bbc00000004869c018010000488d0d685ec5014801c148898bc8000000",
+          "4869c018010000488d0d7a5ec5014801c148898bc8000000488b39488b3f4889bbc00000000f1f440000"},
+    Patch{0x6a6329, "e832afd6ff", "0f1f440000"},
+};
+// Main's sort of the keys, which OnSortKeys does over.
+constexpr std::array FirstSort{
+    Patch{0x66b838, "e8b3", "eb2c"},
+};
+// Commands for the PS4's GPU: the exposure's dispatches, the profiler's markers, and those of the
+// start of the device's frame and of the 2D pass.
+constexpr std::array Commands{
+    Patch{0x6734cb, "488d05063e", "e9a6000000"},
+    Patch{0x412520, "55", "c3"},
+    Patch{0x412570, "55", "c3"},
+    Patch{0x4118e3, "4c89", "eb1d"},
+    Patch{0x41190a, "e881154600", "0f1f440000"},
+    Patch{0x411a47, "c744241000", "e989000000"},
+    Patch{0x411d2d, "4c89", "eb58"},
+    Patch{0x412280, "e89b170000", "0f1f440000"},
+    Patch{0x4123f3, "e8b8130000", "0f1f440000"},
+    Patch{0x4123f8, "498d", "eb76"},
+};
+// The first colour of the three back buffers, which are not shown.
+constexpr std::array BackBuffers{
+    Patch{0x414d76, "7417", "eb17"},
+    Patch{0x414e0b, "7422", "eb22"},
+    Patch{0x414eab, "7422", "eb22"},
+};
+constexpr std::array<std::span<const Patch>, 9> Cuts{
+    StackCounters, RecordLocks, UndrawnItems, InstanceWorlds, AnimationCopies,
+    ParticleCopy,  FirstSort,   Commands,     BackBuffers,
+};
 
 template <typename T>
 T& At(u64 address) {
@@ -626,6 +750,100 @@ u32 PS4_SYSV_ABI OnCascadesOfBox(u64 shadow, const float* centre, const float* h
     return found;
 }
 
+// Two rows of a by b, whose rows are in both halves, summed in the game's order.
+__m256 Multiply(__m256 a, const std::array<__m256, 4>& b) {
+    __m256 sum = _mm256_add_ps(_mm256_mul_ps(_mm256_permute_ps(a, 0x00), b[0]),
+                               _mm256_mul_ps(_mm256_permute_ps(a, 0x55), b[1]));
+    sum = _mm256_add_ps(sum, _mm256_mul_ps(_mm256_permute_ps(a, 0xaa), b[2]));
+    return _mm256_add_ps(sum, _mm256_mul_ps(_mm256_permute_ps(a, 0xff), b[3]));
+}
+
+std::array<__m256, 4> Rows(u64 matrix) {
+    std::array<__m256, 4> rows;
+    for (u32 i = 0; i < 4; i++) {
+        rows[i] = _mm256_broadcast_ps(&At<__m128>(matrix + i * 16));
+    }
+    return rows;
+}
+
+__m128 PS4_SYSV_ABI OnPartMatrices(u64 frame, const float* part, u64 packet) {
+    const auto above = Rows(frame - FrameWorld);
+    const auto view = Rows(packet + PacketView);
+    const auto proj = Rows(packet + PacketProj);
+    __m256 in_view;
+    for (u32 half = 0; half < 2; half++) {
+        const __m256 world = Multiply(_mm256_loadu_ps(part + half * 8), above);
+        _mm256_storeu_ps(&At<float>(frame - FrameWorld + half * 32), world);
+        in_view = Multiply(world, view);
+        _mm256_storeu_ps(&At<float>(frame - FrameWorldViewProj + half * 32),
+                         Multiply(in_view, proj));
+    }
+    const __m128 place = _mm256_extractf128_ps(in_view, 1);
+    _mm_storeh_pi(&At<__m64>(frame - FramePlace), place);
+    return place;
+}
+
+// The box's corner that has centre - half size on the axes whose bits are set.
+__m128 Corner(__m128 centre, __m128 half, u32 bits) {
+    const __m128i lanes = _mm_set_epi32(0, 4, 2, 1);
+    const __m128i set = _mm_and_si128(_mm_set1_epi32(static_cast<int>(bits)), lanes);
+    const __m128 less = _mm_castsi128_ps(_mm_cmpeq_epi32(set, lanes));
+    return _mm_blendv_ps(_mm_add_ps(centre, half), _mm_sub_ps(centre, half), less);
+}
+
+// A corner's distance to a plane, summed in the game's order.
+float Distance(__m128 corner, const std::array<float, 4>& plane, float w) {
+    const __m128 products = _mm_mul_ps(corner, _mm_loadu_ps(plane.data()));
+    const __m128 xy = _mm_add_ss(products, _mm_shuffle_ps(products, products, 1));
+    return _mm_cvtss_f32(_mm_add_ss(xy, _mm_shuffle_ps(products, products, 2))) + w * plane[3];
+}
+
+u16 PS4_SYSV_ABI OnNearRegions(u64 packet, const float* box) {
+    const __m128 centre = _mm_loadu_ps(box);
+    const __m128 half = _mm_loadu_ps(box + 4);
+    const __m128 least = _mm_sub_ps(centre, half);
+    const __m128 most = _mm_add_ps(centre, half);
+    u16 out = 0x101;
+    for (u32 i = 0; i < Regions.size(); i++) {
+        const Region& region = At<Region>(packet + Regions[i]);
+        const __m128 over = _mm_and_ps(_mm_cmple_ps(least, _mm_loadu_ps(region.most.data())),
+                                       _mm_cmple_ps(_mm_loadu_ps(region.least.data()), most));
+        if ((_mm_movemask_ps(over) & 7) != 7 ||
+            !(Distance(Corner(centre, half, region.corner), region.plane, 1.0f) <= 0.0f)) {
+            break;
+        }
+        out &= static_cast<u16>(~(1u << (8 * i)));
+    }
+    return out;
+}
+
+void PS4_SYSV_ABI OnBoxInPlanes(const Planes& planes, u32& result, u32& failed, const float* box,
+                                const float* size, u32 last) {
+    const __m128 centre = _mm_loadu_ps(box);
+    const __m128 half = _mm_loadu_ps(size);
+    bool across = false;
+    const auto behind = [&](u32 plane) {
+        const u32 corner = planes.corners[plane];
+        if (Distance(Corner(centre, half, corner), planes.planes[plane], box[3]) > 0.0f) {
+            failed = plane;
+            result = 0;
+            return true;
+        }
+        across |= Distance(Corner(centre, half, ~corner), planes.planes[plane], box[3]) > 0.0f;
+        return false;
+    };
+    if (last < planes.count && behind(last)) {
+        return;
+    }
+    for (u32 plane = 0; plane < planes.count; plane++) {
+        if (plane != last && behind(plane)) {
+            return;
+        }
+    }
+    failed = 0;
+    result = across ? 1 : 2;
+}
+
 // The least and the most of the corners' places (xmm7 and xmm15: x and y, xmm4 and xmm14: z and w)
 // and of what these hold: centre (xmm12, xmm13) +- half size (xmm10, xmm11) by the bone's matrix,
 // whose rows are halved alike from rbp - 0x90 down. Each is the row sum of a product by axis, as
@@ -668,6 +886,58 @@ void WriteBoxCorners(Xbyak::CodeGenerator& c) {
     }
 }
 
+// One pair of an argument and its sine for each place, read and written whole.
+void WriteSine(Xbyak::CodeGenerator& c, u64 end) {
+    using namespace Xbyak::util;
+    Xbyak::Label last;
+    Xbyak::Label other;
+    const void* const back = reinterpret_cast<const void*>(Image(end));
+    c.vmovd(eax, xmm0);
+    c.mov(rcx, ptr[rip + last]);
+    c.cmp(eax, ecx);
+    c.jne(other);
+    c.shr(rcx, 32);
+    c.vmovd(xmm0, ecx);
+    c.jmp(back, Xbyak::CodeGenerator::T_NEAR);
+    c.L(other);
+    c.push(rax);
+    c.push(rax);
+    c.call(reinterpret_cast<const void*>(Image(Sine)));
+    c.pop(rdx);
+    c.pop(rdx);
+    c.vmovd(eax, xmm0);
+    c.shl(rax, 32);
+    c.or_(rax, rdx);
+    c.mov(ptr[rip + last], rax);
+    c.jmp(back, Xbyak::CodeGenerator::T_NEAR);
+    c.align(8);
+    c.L(last);
+    c.dq(0);
+}
+
+void Apply(std::span<const Patch> cut) {
+    const auto byte = [](std::string_view hex, size_t i) {
+        u8 value = 0;
+        std::from_chars(hex.data() + i * 2, hex.data() + i * 2 + 2, value, 16);
+        return value;
+    };
+    for (const Patch& patch : cut) {
+        for (size_t i = 0; i < patch.stock.size() / 2; i++) {
+            if (At<u8>(Image(patch.address) + i) != byte(patch.stock, i)) {
+                LOG_ERROR(Render_Vulkan,
+                          "GRRport: the game's code at {:#x} is not the expected one",
+                          patch.address);
+                return;
+            }
+        }
+    }
+    for (const Patch& patch : cut) {
+        for (size_t i = 0; i < patch.bytes.size() / 2; i++) {
+            At<u8>(Image(patch.address) + i) = byte(patch.bytes, i);
+        }
+    }
+}
+
 } // namespace
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
@@ -693,7 +963,10 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     replace(PrepassItem, &OnPrepassItem);
     replace(SortKeys, &OnSortKeys);
     replace(CascadesOfBox, &OnCascadesOfBox);
-    if (capacity - c.getSize() < 1024) {
+    replace(BoxInPlanes, &OnBoxInPlanes);
+    std::ranges::for_each(Cuts, &Apply);
+    if (capacity - c.getSize() < 2048) {
+        LOG_ERROR(Render_Vulkan, "GRRport: no room for the game's drawing");
         return;
     }
     const u8* const push = c.getCurr();
@@ -715,6 +988,32 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     WriteBoxCorners(c);
     c.jmp(reinterpret_cast<const void*>(Image(BoxCornersEnd)), Xbyak::CodeGenerator::T_NEAR);
     replace(BoxCorners, corners);
+    const u8* const matrices = c.getCurr();
+    c.push(rsi);
+    c.sub(rsp, 8);
+    c.mov(rdi, rbp);
+    c.mov(rdx, ptr[rbp - 0x190]);
+    c.mov(rax, reinterpret_cast<u64>(&OnPartMatrices));
+    c.call(rax);
+    c.vmovaps(xmm9, xmm0);
+    c.add(rsp, 8);
+    c.pop(rsi);
+    c.jmp(reinterpret_cast<const void*>(Image(PartMatricesEnd)), Xbyak::CodeGenerator::T_NEAR);
+    replace(PartMatrices, matrices);
+    const u8* const regions = c.getCurr();
+    c.mov(rdi, ptr[rbp - 0x190]);
+    c.lea(rsi, ptr[r13 + 0x30]);
+    c.mov(rax, reinterpret_cast<u64>(&OnNearRegions));
+    c.call(rax);
+    c.mov(word[rbp - 0x3e], ax);
+    c.mov(rsi, ptr[rbp - 0x198]);
+    c.jmp(reinterpret_cast<const void*>(Image(NearRegionsEnd)), Xbyak::CodeGenerator::T_NEAR);
+    replace(NearRegions, regions);
+    for (const Hooks::Entry& sine : SwaySines) {
+        const u8* const code = c.getCurr();
+        WriteSine(c, sine.address + sine.size);
+        replace(sine, code);
+    }
 }
 
 } // namespace GrrPort::Grr::GameWork

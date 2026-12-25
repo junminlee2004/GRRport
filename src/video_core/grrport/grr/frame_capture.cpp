@@ -1378,6 +1378,13 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     }
 }
 
+// The background's classes whose instances are records of World and World * ViewProj, of which the
+// game writes only the second (GameWork).
+constexpr u32 InstancePair = 2 * sizeof(Matrix);
+bool HoldsInstancePairs(const MeshItemClass& item_class) {
+    return item_class.vtable == 0x1ac6f10 || item_class.vtable == 0x1ac6df0;
+}
+
 // The stride of the instance records from address and the offset in them of World followed by
 // World * ViewProj, checked on the first, second and last instance.
 bool FindInstanceLayout(u64 address, u32 size, u32 instances, const Matrix& view_proj, u32& stride,
@@ -1413,8 +1420,14 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     u32 stride = 0;
     u32 offset = 0;
     const MeshItemClass* const item_class = FindClass(item);
-    if (item_class == nullptr ||
-        !FindInstanceLayout(address, size, instances, header.view_proj, stride, offset)) {
+    bool found = false;
+    if (item_class != nullptr && HoldsInstancePairs(*item_class)) {
+        stride = InstancePair;
+        found = u64{instances} * InstancePair <= size;
+    } else if (item_class != nullptr) {
+        found = FindInstanceLayout(address, size, instances, header.view_proj, stride, offset);
+    }
+    if (!found) {
         header.unknown_instances++;
         return;
     }
@@ -2932,12 +2945,17 @@ void Capture(u64 packet, u64 renderer) {
         const Matrix first = Read<Matrix>(address);
         const bool two = size >= 2 * sizeof(Matrix);
         const Matrix second = two ? Read<Matrix>(address + sizeof(Matrix)) : Matrix{};
+        const MeshItemClass* const item_class = FindClass(item);
         const bool character = size >= CharacterWorldViewProj + sizeof(Matrix);
         const Matrix character_wvp =
             character ? Read<Matrix>(address + CharacterWorldViewProj) : Matrix{};
         Matrix world_view_proj;
         std::array<float, 3> position;
-        if (two && IsProduct(first, header.view_proj, second)) {
+        if (two && item_class != nullptr && HoldsInstancePairs(*item_class)) {
+            header.world_and_wvp++;
+            world_view_proj = second;
+            position = {};
+        } else if (two && IsProduct(first, header.view_proj, second)) {
             header.world_and_wvp++;
             world_view_proj = second;
             position = {first[12], first[13], first[14]};
@@ -2971,7 +2989,7 @@ void Capture(u64 packet, u64 renderer) {
             header.cut = g_turned > std::max(0.1f, std::min(0.5f, 2.0f * last_turned)) ? 1 : 0;
             g_sky_matrix = world_view_proj;
         }
-        if (const MeshItemClass* const item_class = FindClass(item)) {
+        if (item_class != nullptr) {
             header.mesh_items++;
             MeshRange range;
             if (header.draws == out.room.draws) {
