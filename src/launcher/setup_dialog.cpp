@@ -1732,10 +1732,25 @@ void ShowLanguage(const Dialog& dialog, int language) {
 }
 
 // The wheel over a slider or a list scrolls the page instead of changing the setting.
+void ScrollPage(HWND page, int distance);
+
 LRESULT CALLBACK WheelToPage(HWND control, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR,
                              DWORD_PTR) {
     if (message == WM_MOUSEWHEEL) {
         return SendMessageW(GetParent(control), message, wparam, lparam);
+    }
+    if (message == WM_SETFOCUS) {
+        const HWND page = GetParent(control);
+        RECT area{};
+        RECT visible{};
+        GetWindowRect(control, &area);
+        MapWindowPoints(nullptr, page, reinterpret_cast<POINT*>(&area), 2);
+        GetClientRect(page, &visible);
+        if (area.top < 0) {
+            ScrollPage(page, area.top);
+        } else if (area.bottom > visible.bottom) {
+            ScrollPage(page, area.bottom - visible.bottom);
+        }
     }
     return DefSubclassProc(control, message, wparam, lparam);
 }
