@@ -124,7 +124,8 @@ static auto UserPaths = [] {
     std::unordered_map<PathType, fs::path> paths;
 
     const auto create_path = [&](PathType shad_path, const fs::path& new_path) {
-        std::filesystem::create_directory(new_path);
+        std::error_code ec; // main tells the player when the folder cannot be used
+        std::filesystem::create_directory(new_path, ec);
         paths.insert_or_assign(shad_path, new_path);
     };
 
@@ -136,6 +137,14 @@ static auto UserPaths = [] {
 
     return paths;
 }();
+
+bool IsUserDirWritable() {
+    const fs::path probe = GetUserPath(PathType::UserDir) / "write.test";
+    const bool written = (std::ofstream{probe} << "ok").flush().good();
+    std::error_code ec;
+    fs::remove(probe, ec);
+    return written && fs::is_directory(GetUserPath(PathType::LogDir), ec);
+}
 
 std::string PathToUTF8String(const std::filesystem::path& path) {
     const auto u8_string = path.u8string();

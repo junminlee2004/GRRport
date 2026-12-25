@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <clocale>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -36,6 +37,8 @@
 
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
+    // Narrow paths are UTF-8, so GRRport runs from a folder of any name.
+    std::setlocale(LC_CTYPE, ".UTF8");
     GrrPort::Launcher::AttachTerminal();
     SetConsoleOutputCP(CP_UTF8);
 #endif
@@ -128,6 +131,17 @@ int main(int argc, char* argv[]) {
         }
     } catch (const CLI::ParseError& e) {
         return app.exit(e);
+    }
+
+    if (!Common::FS::IsUserDirWritable()) {
+        const std::string text = fmt::format(
+            "GRRport cannot write to\n{}\n\nIt keeps its settings and your saves there. Move "
+            "GRRport "
+            "and the game to a folder of your own, not Program Files, with a shorter path.",
+            Common::FS::PathToUTF8String(Common::FS::GetUserPath(Common::FS::PathType::UserDir)));
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Gravity Rush Remastered", text.c_str(),
+                                 nullptr);
+        return 1;
     }
 
     // Initialize main log with default config

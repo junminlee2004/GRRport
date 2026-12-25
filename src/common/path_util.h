@@ -50,6 +50,9 @@ constexpr auto LOG_FILE = "log.txt";
  */
 [[nodiscard]] std::string PathToUTF8String(const std::filesystem::path& path);
 
+/// Whether the user folder and its folders exist and take files.
+[[nodiscard]] bool IsUserDirWritable();
+
 /**
  * Gets the filesystem path associated with the PathType enum.
  *
