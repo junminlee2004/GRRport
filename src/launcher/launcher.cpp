@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +14,7 @@
 #include <windows.h>
 // windows.h first
 #include <commctrl.h>
+#include <shellapi.h>
 #include <windowsx.h>
 
 #include "common/logging/log.h"
@@ -24,6 +27,7 @@
 #include "launcher/launcher.h"
 #include "launcher/pad_navigation.h"
 #include "launcher/setup_dialog.h"
+#include "launcher/updater.h"
 
 namespace GrrPort::Launcher {
 
@@ -62,11 +66,17 @@ constexpr std::array Entries{
     Entry{Item::Quit, L"Quit", 124},
 };
 
+// The timer the launcher looks at the update check's answer with, and its milliseconds.
+constexpr UINT_PTR UpdateTimer = 1;
+constexpr UINT UpdatePoll = 100;
+
 struct State {
     const Art* art = nullptr;
     bool play = false;
     // The executable starts again, for a change of the Paths tab to take effect.
     bool restart = false;
+    // The update check's answer, asked for as the launcher opens.
+    std::future<std::optional<Updater::Release>> found;
     std::wstring version;
     bool done = false;
     UINT dpi = USER_DEFAULT_SCREEN_DPI;
@@ -285,6 +295,34 @@ void ShowFolderNotice(HWND owner) {
                 MB_OK | MB_ICONWARNING);
 }
 
+// Shows a release's name and notes, and returns whether the player wants the update.
+bool AskUpdate(HWND owner, const Updater::Release& release) {
+    const std::wstring title = Language::Text(L"Update Available");
+    const std::wstring name = Common::UTF8ToUTF16W(release.name);
+    const std::wstring notes = Common::UTF8ToUTF16W(release.notes) + L"\n\n" +
+                               Language::Text(L"Do you want to update now?");
+    const std::wstring update = Language::Text(L"Update");
+    const std::wstring later = Language::Text(L"Not Now");
+    const std::array<TASKDIALOG_BUTTON, 2> buttons{
+        TASKDIALOG_BUTTON{IDYES, update.c_str()},
+        TASKDIALOG_BUTTON{IDNO, later.c_str()},
+    };
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = owner;
+    // Closing the window stands for Not Now.
+    config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
+    config.pszWindowTitle = title.c_str();
+    config.pszMainIcon = TD_INFORMATION_ICON;
+    config.pszMainInstruction = name.c_str();
+    config.pszContent = notes.c_str();
+    config.cButtons = static_cast<UINT>(buttons.size());
+    config.pButtons = buttons.data();
+    config.nDefaultButton = IDYES;
+    int pressed = 0;
+    return SUCCEEDED(TaskDialogIndirect(&config, &pressed, nullptr, nullptr)) && pressed == IDYES;
+}
+
 void Activate(HWND window, State& state, Item item) {
     switch (item) {
     case Item::Play:
@@ -394,6 +432,18 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
         return 1;
     case WM_PAINT:
         Paint(window, *state);
+        return 0;
+    case WM_TIMER:
+        // The offer waits for a dialog over the launcher to close.
+        if (wparam == UpdateTimer && IsWindowEnabled(window) &&
+            state->found.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
+            KillTimer(window, UpdateTimer);
+            const std::optional<Updater::Release> release = state->found.get();
+            if (release && AskUpdate(window, *release)) {
+                ShellExecuteW(window, L"open", Common::UTF8ToUTF16W(release->page).c_str(), nullptr,
+                              nullptr, SW_SHOWNORMAL);
+            }
+        }
         return 0;
     case WM_CLOSE:
         DestroyWindow(window);
@@ -510,6 +560,9 @@ bool Run(const std::filesystem::path& game) {
             SetForegroundWindow(window);
             PadNavigation::Start();
             ShowFolderNotice(window);
+            // The answer comes on a thread of its own; the window looks for it.
+            state.found = Updater::Check();
+            SetTimer(window, UpdateTimer, UpdatePoll, nullptr);
             MSG message{};
             while (!state.done && GetMessageW(&message, nullptr, 0, 0) > 0) {
                 TranslateMessage(&message);

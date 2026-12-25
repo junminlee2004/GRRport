@@ -24,7 +24,9 @@ if (WIN32)
         ${CMAKE_CURRENT_LIST_DIR}/save_import.cpp
         ${CMAKE_CURRENT_LIST_DIR}/save_import.h
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.h)
+        ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.h
+        ${CMAKE_CURRENT_LIST_DIR}/updater.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/updater.h)
 
     target_link_libraries(grrport PRIVATE comctl32 gdiplus shlwapi)
 
