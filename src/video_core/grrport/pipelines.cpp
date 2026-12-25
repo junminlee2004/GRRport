@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -27,7 +26,6 @@ namespace GrrPort::Pipelines {
 namespace {
 
 constexpr u32 MaxThreads = 16;
-constexpr std::chrono::milliseconds TickPeriod{50};
 
 std::filesystem::path g_path;
 // Bytes in the file as last read or written. The driver's cache data grows with each pipeline it
@@ -192,17 +190,9 @@ void Later(std::function<void()> build) {
     g_wake.notify_one();
 }
 
-void Wait(const std::function<void(u32 made, u32 all)>& tick) {
+void Wait() {
     std::unique_lock lock{g_mutex};
-    while (!g_done.wait_for(lock, TickPeriod, [] { return g_made == g_all; })) {
-        if (tick) {
-            const u32 made = g_made;
-            const u32 all = g_all;
-            lock.unlock();
-            tick(made, all);
-            lock.lock();
-        }
-    }
+    g_done.wait(lock, [] { return g_made == g_all; });
     g_closed = true;
     g_wake.notify_all();
     lock.unlock();

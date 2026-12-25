@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <span>
 #include <thread>
 #include <vector>
@@ -70,6 +71,7 @@
 #include "video_core/grrport/pipelines.h"
 #include "video_core/grrport/screenshot.h"
 #include "video_core/grrport/settings.h"
+#include "video_core/grrport/splash.h"
 #include "video_core/grrport/start_error.h"
 #include "video_core/grrport/swapchain.h"
 #include "video_core/grrport/window.h"
@@ -2577,6 +2579,7 @@ bool Thread::Init() {
     }
     // Every pipeline is built before the first frame.
     start_step = "building the shaders";
+    std::optional<Splash> splash{std::in_place, d, *memory, *swapchain};
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
         !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
         !Particles::Create(d, overlay_pass) ||
@@ -2584,6 +2587,7 @@ bool Thread::Init() {
         !CreatePipelines() || !CreateTargets()) {
         return false;
     }
+    splash.reset();
     pool = d.device
                .createCommandPool({.flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
                                    .queueFamilyIndex = d.queue_family},

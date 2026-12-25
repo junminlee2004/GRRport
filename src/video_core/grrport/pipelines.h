@@ -22,8 +22,7 @@ void SaveCache(const Device& d);
 /// must last until Wait returns.
 void Later(std::function<void()> build);
 
-/// Render thread: returns once every build has run, and throws what one threw. Calls tick, if
-/// any, several times a second with the builds that have run and all of them.
-void Wait(const std::function<void(u32 made, u32 all)>& tick = {});
+/// Render thread: returns once every build has run, and throws what one threw.
+void Wait();
 
 } // namespace GrrPort::Pipelines

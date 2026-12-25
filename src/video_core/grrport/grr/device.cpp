@@ -18,6 +18,7 @@
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/settings.h"
 #include "video_core/grrport/pipelines.h"
+#include "video_core/grrport/splash.h"
 
 namespace GrrPort::Grr {
 
@@ -378,6 +379,7 @@ BuildNote::BuildNote(std::initializer_list<vk::ShaderModule> modules) {
 }
 
 BuildNote::~BuildNote() {
+    Splash::Step();
     t_building.clear();
 }
 
