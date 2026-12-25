@@ -153,6 +153,9 @@ enum Control : int {
     IdRightTriggerMaxLabel,
     IdRightTriggerMax,
     IdRightTriggerMaxValue,
+    IdGyroDeadzoneGroup,
+    IdGyroDeadzoneValue,
+    IdGyroDeadzone,
     IdTouchSwipe,
     IdTouchSwipeNote,
     IdKeyBindings,
@@ -284,8 +287,11 @@ constexpr std::array Sticks{
                   L"Max Deadzone (def:127 max:127)", 127, 462}}},
 };
 
+constexpr RECT GyroDeadzoneGroup{18, 516, 290, 582};
+constexpr int GyroDeadzoneTop = 534;
+
 // The page scrolls down to it.
-constexpr int ControllerPageBottom = 518;
+constexpr int ControllerPageBottom = 590;
 
 // The minimum and maximum deadzone of each stick and trigger.
 using Deadzones = std::array<std::array<int, 2>, Sticks.size()>;
@@ -753,12 +759,24 @@ void ShowVolume(const Dialog& dialog, int value) {
     ShowVolumeValue(dialog, value);
 }
 
+std::wstring DegreesPerSecond(LRESULT value) {
+    return std::to_wstring(value) + L"\xb0/s";
+}
+
+void ShowGyroDeadzone(const Dialog& dialog, int value) {
+    SendMessageW(Item(dialog, IdGyroDeadzone), TBM_SETPOS, TRUE, value);
+    SetWindowTextW(Item(dialog, IdGyroDeadzoneValue), DegreesPerSecond(value).c_str());
+}
+
 // The number beside a slider follows it.
 void ShowSliderValue(const Dialog& dialog, HWND bar) {
     const LRESULT value = SendMessageW(bar, TBM_GETPOS, 0, 0);
     if (GetDlgCtrlID(bar) == IdVolume) {
         ShowVolumeValue(dialog, value);
         return;
+    }
+    if (GetDlgCtrlID(bar) == IdGyroDeadzone) {
+        SetWindowTextW(Item(dialog, IdGyroDeadzoneValue), DegreesPerSecond(value).c_str());
     }
     for (const Stick& stick : Sticks) {
         for (const Slider& slider : stick.sliders) {
@@ -839,6 +857,7 @@ void ShowController(Dialog& dialog) {
     for (const Toggle& toggle : Toggles) {
         Check(dialog, toggle.id, (EmulatorSettings.*toggle.get)());
     }
+    ShowGyroDeadzone(dialog, std::clamp(EmulatorSettings.GetGyroDeadzone(), 0, MaxGyroDeadzone));
     dialog.input_config = Input::GetInputConfigFile(
         EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
     dialog.deadzones = ReadDeadzones(dialog.input_config);
@@ -848,12 +867,15 @@ void ShowController(Dialog& dialog) {
     dialog.default_pad = EmulatorSettings.GetDefaultControllerId();
 }
 
-// Saves the check boxes and the default gamepad to config.json and the deadzones and the touch pad
-// swipe switch to the input config. The gamepad picked plays as player 1 in this run.
+// Saves the check boxes, the gyro deadzone and the default gamepad to config.json and the stick and
+// trigger deadzones and the touch pad swipe switch to the input config. The gamepad picked plays as
+// player 1 in this run.
 void SaveController(HWND window, const Dialog& dialog) {
     for (const Toggle& toggle : Toggles) {
         (EmulatorSettings.*toggle.set)(Checked(dialog, toggle.id), false);
     }
+    EmulatorSettings.SetGyroDeadzone(
+        static_cast<int>(SendMessageW(Item(dialog, IdGyroDeadzone), TBM_GETPOS, 0, 0)), false);
     EmulatorSettings.SetDefaultControllerId(dialog.default_pad);
     EmulatorSettings.Save();
     const int pad = Selected(Item(dialog, IdActivePad));
@@ -1311,6 +1333,18 @@ void Build(HWND window, Dialog& dialog) {
             controller_order.push_back(bar);
         }
     }
+    controller_order.push_back(
+        add(WC_BUTTONW, L"Gyro Deadzone", BS_GROUPBOX, IdGyroDeadzoneGroup, GyroDeadzoneGroup));
+    const int gyro_right = GyroDeadzoneGroup.right - GroupInset;
+    controller_order.push_back(add(WC_STATICW, L"", SS_RIGHT, IdGyroDeadzoneValue,
+                                   {gyro_right - SliderValueWidth, GyroDeadzoneTop, gyro_right,
+                                    GyroDeadzoneTop + InfoHeight}));
+    const HWND gyro_bar =
+        add(TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, IdGyroDeadzone,
+            {GyroDeadzoneGroup.left + GroupInset - SliderOverhang, GyroDeadzoneTop + SliderTop,
+             gyro_right + SliderOverhang, GyroDeadzoneTop + SliderTop + SliderHeight});
+    SendMessageW(gyro_bar, TBM_SETRANGE, FALSE, MAKELPARAM(0, MaxGyroDeadzone));
+    controller_order.push_back(gyro_bar);
     KeepTabOrder(controller_order);
     set_scroll(controller_page, ControllerPageBottom);
 
@@ -1503,6 +1537,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             for (const Toggle& toggle : Toggles) {
                 Check(dialog, toggle.id, toggle.fallback);
             }
+            ShowGyroDeadzone(dialog, InputSettings{}.gyro_deadzone.value);
             ShowDeadzones(dialog, DefaultDeadzones());
             Check(dialog, IdTouchSwipe, false);
             dialog.key_bindings = DefaultKeyBindings();

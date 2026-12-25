@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "右操作桿死區",
     "Left Trigger Deadzone": "左扳機死區",
     "Right Trigger Deadzone": "右扳機死區",
+    "Gyro Deadzone": "陀螺儀死區",
     "Min Deadzone (def:1 max:126)": "最小死區（預設：1 最大：126）",
     "Monitor": "螢幕",
     "Monitor Resolution": "螢幕解析度",

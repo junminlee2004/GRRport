@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "右スティックのデッドゾーン",
     "Left Trigger Deadzone": "左トリガーのデッドゾーン",
     "Right Trigger Deadzone": "右トリガーのデッドゾーン",
+    "Gyro Deadzone": "ジャイロのデッドゾーン",
     "Min Deadzone (def:1 max:126)": "最小デッドゾーン(既定:1 最大:126)",
     "Monitor": "モニター",
     "Monitor Resolution": "モニターの解像度",

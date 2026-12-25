@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Jobb kar holtzónája",
     "Left Trigger Deadzone": "Bal ravasz holtzónája",
     "Right Trigger Deadzone": "Jobb ravasz holtzónája",
+    "Gyro Deadzone": "Giroszkóp holtzónája",
     "Min Deadzone (def:1 max:126)": "Min. holtzóna (alap:1 max:126)",
     "Monitor": "Monitor",
     "Monitor Resolution": "Monitor felbontása",

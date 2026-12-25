@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Vùng chết cần phải",
     "Left Trigger Deadzone": "Vùng chết cò trái",
     "Right Trigger Deadzone": "Vùng chết cò phải",
+    "Gyro Deadzone": "Vùng chết con quay",
     "Min Deadzone (def:1 max:126)": "Tối thiểu (mặc định:1 tối đa:126)",
     "Monitor": "Màn hình",
     "Monitor Resolution": "Độ phân giải màn hình",

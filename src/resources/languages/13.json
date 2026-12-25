@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Dödzon för höger spak",
     "Left Trigger Deadzone": "Dödzon för vänster avtryckare",
     "Right Trigger Deadzone": "Dödzon för höger avtryckare",
+    "Gyro Deadzone": "Gyrots dödzon",
     "Min Deadzone (def:1 max:126)": "Minsta dödzon (standard: 1, max: 126)",
     "Monitor": "Bildskärm",
     "Monitor Resolution": "Skärmupplösning",

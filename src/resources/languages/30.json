@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Мертва зона правого джойстика",
     "Left Trigger Deadzone": "Мертва зона лівого тригера",
     "Right Trigger Deadzone": "Мертва зона правого тригера",
+    "Gyro Deadzone": "Мертва зона гіроскопа",
     "Min Deadzone (def:1 max:126)": "Мінімум (типово 1, макс. 126)",
     "Monitor": "Монітор",
     "Monitor Resolution": "Роздільна здатність монітора",

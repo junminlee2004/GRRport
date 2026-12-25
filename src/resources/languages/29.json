@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Zona Mati Stik Kanan",
     "Left Trigger Deadzone": "Zona Mati Pemicu Kiri",
     "Right Trigger Deadzone": "Zona Mati Pemicu Kanan",
+    "Gyro Deadzone": "Zona Mati Giro",
     "Min Deadzone (def:1 max:126)": "Zona Mati Min (bawaan:1 maks:126)",
     "Monitor": "Monitor",
     "Monitor Resolution": "Resolusi Monitor",

@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Dødzone for højre pind",
     "Left Trigger Deadzone": "Dødzone for venstre aftrækker",
     "Right Trigger Deadzone": "Dødzone for højre aftrækker",
+    "Gyro Deadzone": "Gyroens dødzone",
     "Min Deadzone (def:1 max:126)": "Min. dødzone (standard 1, maks. 126)",
     "Monitor": "Skærm",
     "Monitor Resolution": "Skærmopløsning",

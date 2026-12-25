@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Zona morta do direcional direito",
     "Left Trigger Deadzone": "Zona morta do gatilho esquerdo",
     "Right Trigger Deadzone": "Zona morta do gatilho direito",
+    "Gyro Deadzone": "Zona morta do giroscópio",
     "Min Deadzone (def:1 max:126)": "Zona morta mín. (padrão:1 máx.:126)",
     "Monitor": "Monitor",
     "Monitor Resolution": "Resolução do monitor",

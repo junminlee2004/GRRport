@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Νεκρή ζώνη δεξιού μοχλού",
     "Left Trigger Deadzone": "Νεκρή ζώνη αριστερής σκανδάλης",
     "Right Trigger Deadzone": "Νεκρή ζώνη δεξιάς σκανδάλης",
+    "Gyro Deadzone": "Νεκρή ζώνη γυροσκοπίου",
     "Min Deadzone (def:1 max:126)": "Ελάχ. νεκρή ζώνη (προεπ.:1 μέγ.:126)",
     "Monitor": "Οθόνη",
     "Monitor Resolution": "Ανάλυση οθόνης",

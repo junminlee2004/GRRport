@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Mrtvá zóna pravé páčky",
     "Left Trigger Deadzone": "Mrtvá zóna levé spouště",
     "Right Trigger Deadzone": "Mrtvá zóna pravé spouště",
+    "Gyro Deadzone": "Mrtvá zóna gyroskopu",
     "Min Deadzone (def:1 max:126)": "Min. mrtvá zóna (výchozí 1, max. 126)",
     "Monitor": "Monitor",
     "Monitor Resolution": "Rozlišení monitoru",

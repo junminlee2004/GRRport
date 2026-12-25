@@ -33,6 +33,7 @@
     "Right Stick Deadzone": "Totzone des rechten Sticks",
     "Left Trigger Deadzone": "Totzone des linken Triggers",
     "Right Trigger Deadzone": "Totzone des rechten Triggers",
+    "Gyro Deadzone": "Gyro: Totzone",
     "Min Deadzone (def:1 max:126)": "Min. Totzone (Standard: 1, Max.: 126)",
     "Monitor": "Monitor",
     "Monitor Resolution": "Monitorauflösung",
