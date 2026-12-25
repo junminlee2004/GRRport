@@ -45,6 +45,17 @@ namespace {
 // at +0x28, whose data the memory holds. FUN_0041c040(texture, owner) frees the memory and clears
 // the serial.
 constexpr Hooks::Entry Build{0x415e60, 6, Hooks::FramePrologueR14};
+// Its copy of the pixels into the memory, which only a GPU read: here they come from the file.
+constexpr Hooks::Entry CopyPixels{0x41bdde, 5, {0xe8, 0x7d, 0x54, 0xff, 0xff}};
+// GNF data: "GNF ", the bytes after the first 8 up to the pixels, the count of textures and their
+// T#s, each with the offset of its pixels first and their size last. A build from other data makes
+// a stand-in of 4 x 4 texels, which it writes to the memory.
+constexpr u32 GnfMagic = 0x20464e47;
+constexpr u64 GnfContents = 0x4;
+constexpr u64 GnfCount = 0x9;
+constexpr u64 GnfSharps = 0x10;
+constexpr u64 SharpBytes = 0x20;
+constexpr u64 SharpSize = 0x1c;
 // FUN_0041ba60(texture, owner, serial, format, width, height, ...) builds a texture whose data the
 // game writes afterwards (the fonts' glyphs through sceFont, the movies' planes, solid colours, a
 // failed GNF build's stand-in); FUN_0041bb70(texture, owner, serial, header, ?) one from an image
@@ -370,7 +381,7 @@ bool ReadsOpaque(const Layout& layout, std::span<const u8> data) {
 }
 
 // Copies the data of the texture the game just built into a job.
-void Register(u64 texture) {
+void Register(u64 texture, u64 gnf, u32 index) {
     const u32 serial = Read<u32>(texture + TextureSerial);
     const u64 record = Read<u64>(texture + TextureMemory);
     if (serial == 0 || record == 0) {
@@ -401,7 +412,15 @@ void Register(u64 texture) {
         .layout = layout,
         .data = std::vector<u8>(layout.size),
     };
-    std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
+    u64 pixels = data;
+    u64 bytes = layout.size;
+    if (Read<u32>(gnf) == GnfMagic && index < Read<u8>(gnf + GnfCount)) {
+        const u64 entry = gnf + GnfSharps + index * SharpBytes;
+        const u64 skipped = data - memory;
+        pixels = gnf + 8 + Read<s32>(gnf + GnfContents) + Read<s32>(entry) + skipped;
+        bytes = std::min(bytes, std::max<u64>(Read<u32>(entry + SharpSize), skipped) - skipped);
+    }
+    std::memcpy(job.data.data(), reinterpret_cast<const void*>(pixels), bytes);
     const bool opaque = ReadsOpaque(layout, job.data);
     std::scoped_lock lock{g_mutex};
     if (g_free.empty() && g_unused + 1 >= g_max_descriptors) {
@@ -598,7 +617,7 @@ void PS4_SYSV_ABI OnRuntimeBuild(u32, const Hooks::Registers* registers, u64) {
 
 void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
     if (arguments->rsi != 0) {
-        Register(arguments->rsi);
+        Register(arguments->rsi, arguments->rdx, static_cast<u32>(arguments->rcx));
     }
 }
 
@@ -1000,7 +1019,9 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const auto ok = [](Hooks::Result r) {
         return r == Hooks::Result::Hooked || r == Hooks::Result::Chained;
     };
-    if (!ok(Hooks::ObserveReturn(module_base, Build, c, capacity, &OnBuilt, 0)) ||
+    u8* const copy = reinterpret_cast<u8*>(module_base + CopyPixels.address - Hooks::CodeBase);
+    if (!std::equal(copy, copy + CopyPixels.size, CopyPixels.bytes.begin()) ||
+        !ok(Hooks::ObserveReturn(module_base, Build, c, capacity, &OnBuilt, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, Free, c, capacity, &OnFree, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, RuntimeBuild, c, capacity, &OnRuntimeBuild, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, HeaderBuild, c, capacity, &OnRuntimeBuild, 1)) ||
@@ -1008,6 +1029,8 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         LOG_ERROR(Render_Vulkan, "GRRport: the texture build or free is not the expected code");
         return false;
     }
+    constexpr std::array<u8, 5> Nop{0x0f, 0x1f, 0x44, 0x00, 0x00};
+    std::ranges::copy(Nop, copy);
     return true;
 }
 
