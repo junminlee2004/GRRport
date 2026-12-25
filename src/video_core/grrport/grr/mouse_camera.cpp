@@ -62,7 +62,7 @@ constexpr u64 AttackTurnScale = 0x142c3cc;
 // slower while the view is narrow. Here it stores half the frame's turn to the side, in radians;
 // it reads the speed up (camera + 0x140) only later, for the turn and for its limits. Half of that
 // speed goes on into the next frame, so the mouse's part must be gone when the function returns.
-// Only xmm0 is still needed, and the next call drops it.
+// Only xmm0 is still needed, the angle the next call takes.
 constexpr Hooks::Entry ViewCamera{0x48dff0, 6, Hooks::FramePrologue};
 constexpr Hooks::Entry ViewTurn{0x48eaa1, 8, {0xc5, 0xfa, 0x11, 0x85, 0xb0, 0xfe, 0xff, 0xff}};
 constexpr u64 ViewSpeedUp = 0x140;
@@ -305,10 +305,11 @@ void PS4_SYSV_ABI OnSlideCamera(u32, const Hooks::Registers*, u64) {
 }
 
 // rate is the game's TurnRate with its direction, narrow the share of it for a narrow view.
-void PS4_SYSV_ABI OnViewTurn(float* half_side, u64 camera, float rate, float narrow) {
+// Returns the turn to the side, which the game goes on with.
+float PS4_SYSV_ABI OnViewTurn(float* half_side, u64 camera, float rate, float narrow) {
     const std::optional<Degrees> turn = TakeTurn(g_foot);
     if (!turn) {
-        return;
+        return *half_side;
     }
     float& up = *reinterpret_cast<float*>(camera + ViewSpeedUp);
     g_view_speed = up;
@@ -317,6 +318,7 @@ void PS4_SYSV_ABI OnViewTurn(float* half_side, u64 camera, float rate, float nar
     const float radians = Radians * rate / At<float>(TurnRate) * narrow;
     *half_side += turn->side * radians / 2.0f;
     TurnBlendStart(GroundUp(), turn->side * radians, turn_up * radians);
+    return *half_side;
 }
 
 void PS4_SYSV_ABI OnViewEnd(u32, const Hooks::Arguments* arguments, u64) {
