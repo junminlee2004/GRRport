@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <string>
 #include <pugixml.hpp>
 
@@ -10,6 +11,7 @@
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
 #include "video_core/grrport/settings.h"
+#include "video_core/grrport/window.h"
 
 namespace GrrPort::GamePatches {
 
@@ -29,21 +31,41 @@ std::string_view FrameRatePatch(u32 fps) {
     return rate != FrameRates.end() ? rate->patch : std::string_view{};
 }
 
-const Aspect& ChosenAspect(const std::string& name) {
-    const auto aspect = std::ranges::find(Aspects, std::string_view{name}, &Aspect::name);
+const Aspect& ChosenAspect(std::string_view name) {
+    const auto aspect = std::ranges::find(Aspects, name, &Aspect::name);
     return aspect != Aspects.end() ? *aspect : Aspects.front();
+}
+
+// The picture's height at a render size, whose 16:9 width the narrower aspects keep.
+u32 HeightOf(const Aspect& aspect, u32 lines) {
+    return aspect.ratio < 16.0f / 9.0f
+               ? static_cast<u32>(std::lround(lines * (16.0f / 9.0f) / aspect.ratio))
+               : lines;
+}
+
+// The chosen render size's lines: of the monitor's nearest size on Automatic, else of the size's
+// name, and the game's own 1080 for a name the list does not hold.
+u32 ChosenLines(const Aspect& aspect, std::string_view size) {
+    if (size == AutomaticSize) {
+        // The first call is the emulator's start on the main thread, before the window opens.
+        static const Window::Size monitor = Window::DesktopSize(Settings::Get().display);
+        return monitor.width != 0 ? NearestSize(aspect.name, monitor.width, monitor.height).lines
+                                  : 1080;
+    }
+    const auto chosen = std::ranges::find(RenderSizes, size, &RenderSize::name);
+    return chosen != RenderSizes.end() ? chosen->lines : 1080;
 }
 
 // Whether a resolution patch's name holds the chosen size: "<width>x" for the aspects narrower
 // than 16:9, which keep the 16:9 width, else "x<height>".
 bool IsChosenSize(std::string_view name, const Aspect& aspect, const std::string& size) {
-    auto chosen = std::ranges::find(RenderSizes, std::string_view{size}, &RenderSize::name);
-    if (chosen == RenderSizes.end()) {
-        chosen = std::ranges::find(RenderSizes, std::string_view{"1080p"}, &RenderSize::name);
-    }
+    const u32 lines = ChosenLines(aspect, size);
     const bool narrow = aspect.ratio < 16.0f / 9.0f;
     const std::string tag =
-        narrow ? std::to_string(chosen->columns) + "x" : "x" + std::to_string(chosen->lines);
+        narrow
+            ? std::to_string(std::ranges::find(RenderSizes, lines, &RenderSize::lines)->columns) +
+                  "x"
+            : "x" + std::to_string(lines);
     for (size_t at = name.find(tag); at != std::string_view::npos; at = name.find(tag, at + 1)) {
         const size_t next = narrow ? at - 1 : at + tag.size();
         if ((narrow ? at == 0 : next == name.size()) || name[next] < '0' || name[next] > '9') {
@@ -95,6 +117,15 @@ bool HasPatch(std::string_view name) {
 }
 
 } // namespace
+
+const RenderSize& NearestSize(std::string_view aspect, u32 width, u32 height) {
+    const Aspect& shape = ChosenAspect(aspect);
+    const float filling =
+        std::min(static_cast<float>(height), static_cast<float>(width) / shape.ratio);
+    return *std::ranges::min_element(RenderSizes, {}, [&](const RenderSize& size) {
+        return std::abs(static_cast<float>(HeightOf(shape, size.lines)) - filling);
+    });
+}
 
 std::vector<Extra> Extras() {
     std::vector<Extra> extras;

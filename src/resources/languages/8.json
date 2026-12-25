@@ -62,6 +62,7 @@
     "FPS Cap": "Ограничение FPS",
     "Aspect Ratio": "Соотношение сторон",
     "Render Resolution": "Разрешение рендеринга",
+    "Automatic ({0})": "Автоматически ({0})",
     "GPU Crash Catcher": "Отлов сбоев GPU",
     "Language": "Язык",
     "HDR Peak Brightness": "Пиковая яркость HDR",

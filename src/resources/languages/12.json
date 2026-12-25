@@ -61,6 +61,7 @@
     "FPS Cap": "FPS-raja",
     "Aspect Ratio": "Kuvasuhde",
     "Render Resolution": "Renderöintitarkkuus",
+    "Automatic ({0})": "Automaattinen ({0})",
     "GPU Crash Catcher": "GPU-kaatumisten sieppaus",
     "Language": "Kieli",
     "HDR Peak Brightness": "HDR-huippukirkkaus",

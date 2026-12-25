@@ -62,6 +62,7 @@
     "FPS Cap": "FPS 上限",
     "Aspect Ratio": "長寬比",
     "Render Resolution": "渲染解析度",
+    "Automatic ({0})": "自動（{0}）",
     "GPU Crash Catcher": "GPU 當機偵測",
     "Language": "語言",
     "HDR Peak Brightness": "HDR 峰值亮度",

@@ -61,6 +61,7 @@
     "FPS Cap": "FPS-grænse",
     "Aspect Ratio": "Billedformat",
     "Render Resolution": "Gengivelsesopløsning",
+    "Automatic ({0})": "Automatisk ({0})",
     "GPU Crash Catcher": "GPU-nedbrudsfanger",
     "Language": "Sprog",
     "HDR Peak Brightness": "HDR-spidslysstyrke",

@@ -62,6 +62,7 @@
     "FPS Cap": "FPS-limiet",
     "Aspect Ratio": "Beeldverhouding",
     "Render Resolution": "Renderresolutie",
+    "Automatic ({0})": "Automatisch ({0})",
     "GPU Crash Catcher": "GPU-crashdetector",
     "Language": "Taal",
     "HDR Peak Brightness": "HDR-piekhelderheid",

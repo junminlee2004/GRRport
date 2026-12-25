@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
+#include <cmath>
 
 #ifdef __APPLE__
 #include <climits>
@@ -54,14 +55,21 @@ SDL_DisplayID ChosenDisplay(const Settings::Display& display) {
     return SDL_GetPrimaryDisplay();
 }
 
+// The size the settings ask for: the monitor's desktop mode on Automatic, else width x height.
+Size WantedSize(const Settings::Display& display) {
+    const Size desktop = display.automatic_size ? DesktopSize(display) : Size{};
+    return desktop.width != 0 ? desktop : Size{display.width, display.height};
+}
+
 // Exclusive fullscreen switches the monitor to the closest mode; otherwise the window covers the
 // monitor at its desktop mode.
 void EnterFullscreen(SDL_DisplayID screen, const Settings::Display& display) {
     SDL_DisplayMode mode{};
     const SDL_DisplayMode* wanted = nullptr;
+    const Size size = WantedSize(display);
     if (display.exclusive &&
         SDL_GetClosestFullscreenDisplayMode(
-            screen, static_cast<int>(display.width), static_cast<int>(display.height),
+            screen, static_cast<int>(size.width), static_cast<int>(size.height),
             static_cast<float>(display.refresh_rate), false, &mode)) {
         wanted = &mode;
     }
@@ -106,6 +114,19 @@ void SDLCALL HoldCursorOnMainThread(void*) {
 
 } // namespace
 
+Size DesktopSize(const Settings::Display& display) {
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        return {};
+    }
+    Size size{};
+    if (const SDL_DisplayMode* const mode = SDL_GetDesktopDisplayMode(ChosenDisplay(display))) {
+        size = {static_cast<u32>(std::lround(static_cast<float>(mode->w) * mode->pixel_density)),
+                static_cast<u32>(std::lround(static_cast<float>(mode->h) * mode->pixel_density))};
+    }
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    return size;
+}
+
 SDL_Window* Open() {
 #ifdef __APPLE__
     // The Vulkan driver that comes with GRRport, for the loader SDL opens with the window.
@@ -116,8 +137,9 @@ SDL_Window* Open() {
 #endif
     const Settings::Display display = Settings::Get().display;
     const SDL_DisplayID screen = ChosenDisplay(display);
-    const int initial_width = static_cast<int>(display.width);
-    const int initial_height = static_cast<int>(display.height);
+    const Size initial = WantedSize(display);
+    const int initial_width = static_cast<int>(initial.width);
+    const int initial_height = static_cast<int>(initial.height);
     const SDL_PropertiesID props = SDL_CreateProperties();
     // "Gravity Rush Remastered(TM)" in UTF-8.
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING,

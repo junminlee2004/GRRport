@@ -125,6 +125,7 @@ Values FromJson(const json& root) {
         (*monitor)[0].is_number_integer() && (*monitor)[1].is_number_integer()) {
         display.monitor = Point{(*monitor)[0].get<s32>(), (*monitor)[1].get<s32>()};
     }
+    display.automatic_size = ReadBool(section, "automatic_size", display.automatic_size);
     display.width = ReadU32(section, "width", display.width);
     display.height = ReadU32(section, "height", display.height);
     display.refresh_rate = ReadU32(section, "refresh_rate", display.refresh_rate);
@@ -168,6 +169,7 @@ json ToJson(const Values& values) {
         {"exclusive_fullscreen", display.exclusive},
         {"monitor",
          display.monitor ? json::array({display.monitor->x, display.monitor->y}) : json(nullptr)},
+        {"automatic_size", display.automatic_size},
         {"width", display.width},
         {"height", display.height},
         {"refresh_rate", display.refresh_rate},

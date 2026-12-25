@@ -1319,30 +1319,45 @@ void ShowAudioBackend(Dialog& dialog, u32 backend, const AudioDevices::Chosen& c
     Select(Item(dialog, IdPadSpeakerDevice), index(chosen.pad_speaker));
 }
 
-void FillResolutions(Dialog& dialog, u32 width, u32 height) {
+// Lists Automatic, with the monitor's current size, then the monitor's sizes.
+void FillResolutions(Dialog& dialog, const Settings::Display& display) {
     const HWND combo = Item(dialog, IdResolution);
     ClearItems(combo);
-    int chosen = -1;
-    int current = -1;
+    AddText(combo, Phrase{L"Automatic ({0})",
+                          {std::to_wstring(dialog.modes.current_width) + L" x " +
+                           std::to_wstring(dialog.modes.current_height)}});
+    int chosen = 0;
     for (size_t i = 0; i < dialog.modes.sizes.size(); ++i) {
         const Size& size = dialog.modes.sizes[i];
         AddText(combo, std::to_wstring(size.width) + L" x " + std::to_wstring(size.height));
-        if (size.width == width && size.height == height) {
-            chosen = static_cast<int>(i);
-        }
-        if (size.width == dialog.modes.current_width &&
-            size.height == dialog.modes.current_height) {
-            current = static_cast<int>(i);
+        if (!display.automatic_size && size.width == display.width &&
+            size.height == display.height) {
+            chosen = 1 + static_cast<int>(i);
         }
     }
-    Select(combo, chosen >= 0 ? chosen : current);
+    Select(combo, chosen);
+}
+
+// The index in the monitor's sizes of the size Monitor Resolution shows, or -1 for none.
+int ShownMode(const Dialog& dialog) {
+    const int shown = Selected(Item(dialog, IdResolution));
+    if (shown > 0) {
+        return shown - 1;
+    }
+    const auto current = std::ranges::find_if(dialog.modes.sizes, [&dialog](const Size& size) {
+        return size.width == dialog.modes.current_width &&
+               size.height == dialog.modes.current_height;
+    });
+    return shown == 0 && current != dialog.modes.sizes.end()
+               ? static_cast<int>(current - dialog.modes.sizes.begin())
+               : -1;
 }
 
 // A rate of 0 picks the monitor's current rate, or the highest when the size is not current.
 void FillRates(Dialog& dialog, u32 rate) {
     const HWND combo = Item(dialog, IdRefresh);
     ClearItems(combo);
-    const int size = Selected(Item(dialog, IdResolution));
+    const int size = ShownMode(dialog);
     if (size < 0) {
         return;
     }
@@ -1391,6 +1406,22 @@ void UpdateEnabled(const Dialog& dialog) {
     }
 }
 
+// Lists Automatic, with the size it takes on the monitor and at the aspect ratio shown, then the
+// render sizes.
+void FillRenderSizes(const Dialog& dialog, int chosen) {
+    const HWND combo = Item(dialog, IdRenderSize);
+    const int aspect = Selected(Item(dialog, IdAspect));
+    const GamePatches::RenderSize& nearest = GamePatches::NearestSize(
+        aspect >= 0 ? GamePatches::Aspects[aspect].name : std::string_view{},
+        dialog.modes.current_width, dialog.modes.current_height);
+    ClearItems(combo);
+    AddText(combo, Phrase{L"Automatic ({0})", {Wide(nearest.name)}});
+    for (const GamePatches::RenderSize& size : GamePatches::RenderSizes) {
+        AddText(combo, Wide(size.name));
+    }
+    Select(combo, chosen);
+}
+
 // A frame rate the list does not hold shows as the game's own, which it runs at.
 void ShowGame(const Dialog& dialog, const Settings::Game& game) {
     auto rate =
@@ -1410,9 +1441,12 @@ void ShowGame(const Dialog& dialog, const Settings::Game& game) {
                           &GamePatches::RenderSize::name);
     const auto own_size = std::ranges::find(GamePatches::RenderSizes, std::string_view{"1080p"},
                                             &GamePatches::RenderSize::name);
-    Select(Item(dialog, IdRenderSize),
-           static_cast<int>((size != GamePatches::RenderSizes.end() ? size : own_size) -
-                            GamePatches::RenderSizes.begin()));
+    FillRenderSizes(
+        dialog,
+        game.render_size == GamePatches::AutomaticSize
+            ? 0
+            : 1 + static_cast<int>((size != GamePatches::RenderSizes.end() ? size : own_size) -
+                                   GamePatches::RenderSizes.begin()));
     const HWND list = Item(dialog, IdExtras);
     for (size_t i = 0; i < dialog.extras.size(); ++i) {
         const auto chosen = game.extras.find(dialog.extras[i].name);
@@ -1433,8 +1467,10 @@ Settings::Game ReadGame(const Dialog& dialog) {
         game.aspect = std::string(GamePatches::Aspects[aspect].name);
     }
     const int size = Selected(Item(dialog, IdRenderSize));
-    if (size >= 0 && size < static_cast<int>(GamePatches::RenderSizes.size())) {
-        game.render_size = std::string(GamePatches::RenderSizes[size].name);
+    if (size == 0) {
+        game.render_size = std::string(GamePatches::AutomaticSize);
+    } else if (size > 0 && size <= static_cast<int>(GamePatches::RenderSizes.size())) {
+        game.render_size = std::string(GamePatches::RenderSizes[size - 1].name);
     }
     game.extras.clear();
     const HWND list = Item(dialog, IdExtras);
@@ -1502,7 +1538,7 @@ void Show(Dialog& dialog, const Settings::Display& display) {
     }
     Select(Item(dialog, IdMonitor), monitor);
     dialog.modes = dialog.monitors.empty() ? Modes{} : ListModes(dialog.monitors[monitor].device);
-    FillResolutions(dialog, display.width, display.height);
+    FillResolutions(dialog, display);
     FillRates(dialog, display.refresh_rate);
     Select(Item(dialog, IdVSync), static_cast<int>(display.vsync));
     Check(dialog, IdHdr, display.hdr);
@@ -1528,7 +1564,8 @@ Settings::Display Read(const Dialog& dialog) {
                                               (chosen.area.top + chosen.area.bottom) / 2};
         }
     }
-    const int size = Selected(Item(dialog, IdResolution));
+    display.automatic_size = Selected(Item(dialog, IdResolution)) == 0;
+    const int size = ShownMode(dialog);
     if (size >= 0 && size < static_cast<int>(dialog.modes.sizes.size())) {
         display.width = dialog.modes.sizes[size].width;
         display.height = dialog.modes.sizes[size].height;
@@ -2029,9 +2066,6 @@ void Build(HWND window, Dialog& dialog) {
     for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
         AddText(Item(dialog, IdAspect), Wide(aspect.name));
     }
-    for (const GamePatches::RenderSize& size : GamePatches::RenderSizes) {
-        AddText(Item(dialog, IdRenderSize), Wide(size.name));
-    }
     for (const std::string_view name : AudioDevices::Backends) {
         AddText(Item(dialog, IdAudioBackend), Wide(name));
     }
@@ -2073,8 +2107,9 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             if (monitor >= 0 && monitor < static_cast<int>(dialog.monitors.size())) {
                 dialog.modes = ListModes(dialog.monitors[monitor].device);
             }
-            FillResolutions(dialog, shown.width, shown.height);
+            FillResolutions(dialog, shown);
             FillRates(dialog, shown.refresh_rate);
+            FillRenderSizes(dialog, Selected(Item(dialog, IdRenderSize)));
         }
         break;
     case IdResolution:
@@ -2086,6 +2121,11 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         if (code == CBN_SELCHANGE) {
             const u32 backend = static_cast<u32>(Selected(Item(dialog, IdAudioBackend)));
             ShowAudioBackend(dialog, backend, AudioDevices::Get(backend));
+        }
+        break;
+    case IdAspect:
+        if (code == CBN_SELCHANGE) {
+            FillRenderSizes(dialog, Selected(Item(dialog, IdRenderSize)));
         }
         break;
     case IdLanguage:

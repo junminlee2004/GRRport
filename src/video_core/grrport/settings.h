@@ -32,7 +32,9 @@ struct Display {
     bool exclusive{false};
     /// A point on the chosen monitor in desktop pixels, or none for the primary monitor.
     std::optional<Point> monitor;
-    /// The window's size, or the display mode in exclusive fullscreen.
+    /// If automatic_size is true, the window's size, or the display mode in exclusive fullscreen,
+    /// is the monitor's desktop mode at each start (Window::DesktopSize); otherwise width x height.
+    bool automatic_size{false};
     u32 width{1280};
     u32 height{720};
     /// In Hz, 0 for the monitor's current rate.
@@ -57,6 +59,7 @@ struct Game {
     /// "16:9", the game's own shape, or the aspect of the patch that reshapes the picture.
     std::string aspect{"16:9"};
     /// The size the game renders at, a GamePatches::RenderSizes name; "1080p" is the game's own.
+    /// GamePatches::AutomaticSize takes the one nearest to the monitor at each start.
     std::string render_size{"1080p"};
     /// Extras the player turned on or off, by patch name; the others keep the patch file's flag.
     std::map<std::string, bool> extras;

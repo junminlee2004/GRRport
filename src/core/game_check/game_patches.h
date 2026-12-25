@@ -78,6 +78,13 @@ inline constexpr std::array RenderSizes{
     RenderSize{"5K", 2880, 5120},    RenderSize{"8K", 4320, 7680},
 };
 
+/// The render size setting that takes NearestSize to the monitor at each start.
+inline constexpr std::string_view AutomaticSize = "auto";
+
+/// The render size whose picture of the aspect is nearest in height to the one that fills a
+/// monitor of width x height pixels.
+const RenderSize& NearestSize(std::string_view aspect, u32 width, u32 height);
+
 /// Online play is always on, with these servers, whatever the config files say.
 inline constexpr std::string_view ShadNetServer = "srv.shadps4.net:31313";
 inline constexpr std::string_view ShadNetWebApiServer = "http://srv.shadps4.net:31315";
@@ -92,8 +99,7 @@ struct Extra {
 };
 
 /// The patches the Cheats & extras tab lists, in the patch file's order: all but the frame rate
-/// and resolution patches. One without bytes is a switch that GRRport's own code asks IsEnabled
-/// for.
+/// and resolution patches.
 std::vector<Extra> Extras();
 
 /// Whether the built-in patch named name, of category category, applies. listed_on is its flag in

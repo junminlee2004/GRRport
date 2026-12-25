@@ -62,6 +62,7 @@
     "FPS Cap": "FPS 제한",
     "Aspect Ratio": "화면 비율",
     "Render Resolution": "렌더링 해상도",
+    "Automatic ({0})": "자동({0})",
     "GPU Crash Catcher": "GPU 충돌 감지",
     "Language": "언어",
     "HDR Peak Brightness": "HDR 최대 밝기",

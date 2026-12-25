@@ -61,6 +61,7 @@
     "FPS Cap": "FPS-korlát",
     "Aspect Ratio": "Képarány",
     "Render Resolution": "Renderelési felbontás",
+    "Automatic ({0})": "Automatikus ({0})",
     "GPU Crash Catcher": "GPU-összeomlás-figyelő",
     "Language": "Nyelv",
     "HDR Peak Brightness": "HDR csúcsfényerő",
