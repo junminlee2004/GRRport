@@ -1940,7 +1940,7 @@ bool Thread::SizeShadows(u32 sides) {
             break;
         }
     }
-    shadow_sides = sides;
+    shadow_sides = shadow_map.image ? sides : 0;
     if (!shadow_map.image) {
         return false;
     }
@@ -3892,8 +3892,10 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         anisotropy = wanted;
         Textures::SetAnisotropy(anisotropy);
     }
-    // A frame without shadows leaves their maps as they are.
-    if (const u32 sides = again || packet.header->cascades == 0
+    // A frame without shadows leaves their maps as they are, unless the player turned shadows off.
+    const bool keeps = again || (packet.header->cascades == 0 &&
+                                 Settings::LiveGraphics().shadows != Settings::Quality::Off);
+    if (const u32 sides = keeps && shadow_map.image
                               ? shadow_sides
                               : Scene::ShadowSides(packet.header->shadow_size);
         sides != shadow_sides && d.device.waitIdle(dl) == vk::Result::eSuccess &&
