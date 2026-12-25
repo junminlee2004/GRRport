@@ -196,11 +196,11 @@ struct GeneralSettings {
 };
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GeneralSettings, font_dir, game_directory, volume_slider,
-                                   neo_mode, dev_kit_mode,
-                                   extra_dmem_in_mbytes, extra_fmem_in_mbytes,
-                                   trophy_popup_disabled, trophy_notification_duration,
-                                   trophy_notification_side, show_fps_counter, console_language,
-                                   redzone_patches, legacy_cpu_patches)
+                                   neo_mode, dev_kit_mode, extra_dmem_in_mbytes,
+                                   extra_fmem_in_mbytes, trophy_popup_disabled,
+                                   trophy_notification_duration, trophy_notification_side,
+                                   show_fps_counter, console_language, redzone_patches,
+                                   legacy_cpu_patches)
 
 // -------------------------------
 // Network settings
@@ -370,17 +370,14 @@ struct InputSettings {
             make_override<InputSettings>("vibration_enabled", &InputSettings::vibration_enabled)};
     }
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(InputSettings, cursor_state, cursor_hide_timeout,
-                                   use_special_pad, special_pad_class, motion_controls_enabled,
-                                   gyro_swap_yaw_roll, gyro_invert_yaw, gyro_invert_x,
-                                   gyro_invert_roll, gyro_deadzone, mouse_dpi,
-                                   mouse_foot_horizontal, mouse_foot_vertical,
-                                   mouse_shift_horizontal, mouse_shift_vertical,
-                                   special_attack_camera_sensitivity, slide_camera_sensitivity,
-                                   use_unified_input_config, default_controller_id,
-                                   background_controller_input,
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(
+    InputSettings, cursor_state, cursor_hide_timeout, use_special_pad, special_pad_class,
+    motion_controls_enabled, gyro_swap_yaw_roll, gyro_invert_yaw, gyro_invert_x, gyro_invert_roll,
+    gyro_deadzone, mouse_dpi, mouse_foot_horizontal, mouse_foot_vertical, mouse_shift_horizontal,
+    mouse_shift_vertical, special_attack_camera_sensitivity, slide_camera_sensitivity,
+    use_unified_input_config, default_controller_id, background_controller_input,
 
-                                   is_circle_enter, vibration_enabled)
+    is_circle_enter, vibration_enabled)
 // -------------------------------
 // Audio settings
 // -------------------------------
