@@ -41,6 +41,7 @@
     "Test Controller Input...": "Probar control...",
     "Test Controller Input": "Probar entradas del control",
     "Hold {0} to close.": "Mantén presionado {0} para cerrar.",
-    "Hold up to three keys together for\n{0}\n\nNothing changes in {1} s.": "Mantén presionadas hasta tres teclas a la vez para\n{0}\n\nSe cancelará sin cambios en {1} s."
+    "Hold up to three keys together for\n{0}\n\nNothing changes in {1} s.": "Mantén presionadas hasta tres teclas a la vez para\n{0}\n\nSe cancelará sin cambios en {1} s.",
+    "Online play connects through this proxy. Leave Host empty to connect directly.": "El juego en línea se conecta a través de este proxy. Deja Host vacío para conectarte directamente."
   }
 }

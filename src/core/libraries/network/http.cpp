@@ -36,6 +36,7 @@
 
 #if __has_include(<httplib.h>)
 #include <httplib.h>
+#include "shadnet/proxy_client.h"
 #define ORBIS_HTTP_WITH_HTTPLIB 1
 #endif
 
@@ -797,7 +798,22 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
             (plan.scheme == "http" && plan.port != 80)) {
             base_url += ":" + std::to_string(plan.port);
         }
-        httplib::Client cli(base_url);
+        // GRRport: a proxy for online play carries plain HTTP only, which is all the game's web
+        // requests use, and no request goes around it.
+        std::unique_ptr<httplib::ClientImpl> client;
+        if (plan.scheme != "https") {
+            client = std::make_unique<ShadNet::Proxy::HttpClient>(plan.host, plan.port);
+        } else if (!ShadNet::Proxy::On()) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+            client = std::make_unique<httplib::SSLClient>(plan.host, plan.port);
+#endif
+        }
+        if (!client) {
+            LOG_ERROR(Lib_Http, "HTTPS request to {} not sent around the proxy", plan.host);
+            SynthesizeTransportFailureResponse(out_res);
+            return ORBIS_HTTP_ERROR_SSL;
+        }
+        httplib::ClientImpl& cli = *client;
         cli.set_connection_timeout(pick_timeout_seconds(plan.settings.connect_timeout_us, 30));
         cli.set_read_timeout(pick_timeout_seconds(plan.settings.recv_timeout_us, 120));
         cli.set_write_timeout(pick_timeout_seconds(plan.settings.send_timeout_us, 120));

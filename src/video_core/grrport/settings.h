@@ -169,6 +169,21 @@ inline constexpr std::array Presets{
            .anisotropic_filtering = 16},
 };
 
+inline constexpr u32 ProxyPortDefault = 1080;
+/// The most characters the launcher's fields take: SOCKS5 carries each in at most 255 bytes.
+inline constexpr size_t ProxyTextLongest = 255;
+
+/// The SOCKS5 proxy online play connects through: the shadNet session and the game's web
+/// requests. Without a host both connect directly.
+struct Proxy {
+    std::string host;
+    /// 1 to 65535.
+    u32 port{ProxyPortDefault};
+    /// The account for a proxy that asks for one. Without a username none is offered.
+    std::string username;
+    std::string password;
+};
+
 /// An integrated GPU's share of installed RAM when texture streaming takes the budget itself: the
 /// RAM beyond what the game's process (a working set of about 4.2 GB) and the system keep, and
 /// at least LeastRamShare.
@@ -186,6 +201,7 @@ struct Values {
     /// gives the process, or on an integrated GPU its share of RAM. With less, textures keep
     /// fewer mip levels.
     u32 texture_streaming_mb{0};
+    Proxy proxy;
 };
 
 /// The settings with the preset's own in place of theirs.

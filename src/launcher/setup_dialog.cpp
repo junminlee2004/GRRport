@@ -114,6 +114,16 @@ enum Control : int {
     IdOnlineId,
     IdPasswordLabel,
     IdPassword,
+    IdProxyGroup,
+    IdProxyHostLabel,
+    IdProxyHost,
+    IdProxyPortLabel,
+    IdProxyPort,
+    IdProxyUsernameLabel,
+    IdProxyUsername,
+    IdProxyPasswordLabel,
+    IdProxyPassword,
+    IdProxyNote,
     IdTrophies,
     IdControllerGroup,
     IdMotion,
@@ -230,6 +240,14 @@ constexpr std::array<const wchar_t*, PageCount> PageNames{
 constexpr RECT ExtrasList{18, 88, 577, 424};
 constexpr int OnlineIdTop = 121;
 constexpr int PasswordTop = 150;
+constexpr RECT ProxyGroup{18, 192, 577, 369};
+constexpr int ProxyHostTop = 214;
+constexpr int ProxyPortTop = 243;
+constexpr int ProxyUsernameTop = 272;
+constexpr int ProxyPasswordTop = 301;
+constexpr int ProxyPortWidth = 70;
+constexpr int ProxyNoteTop = 331;
+constexpr int ProxyNoteHeight = 32;
 
 // The Paths tab: the game's folder, and the user folder's two modes with the folder of each.
 constexpr RECT GameFolderGroup{18, 88, 577, 146};
@@ -805,6 +823,30 @@ void ShowOnline(Dialog& dialog) {
     }
     SetWindowTextW(Item(dialog, IdOnlineId), Wide(dialog.player->shadnet_npid).c_str());
     SetWindowTextW(Item(dialog, IdPassword), Wide(dialog.player->shadnet_password).c_str());
+}
+
+// The proxy online play connects through.
+void ShowProxy(const Dialog& dialog, const Settings::Proxy& proxy) {
+    SetWindowTextW(Item(dialog, IdProxyHost), Wide(proxy.host).c_str());
+    SetWindowTextW(Item(dialog, IdProxyPort), std::to_wstring(proxy.port).c_str());
+    SetWindowTextW(Item(dialog, IdProxyUsername), Wide(proxy.username).c_str());
+    SetWindowTextW(Item(dialog, IdProxyPassword), Wide(proxy.password).c_str());
+}
+
+// A port that is none reads as the default one.
+Settings::Proxy ReadProxy(const Dialog& dialog) {
+    const auto read = [&dialog](int id) { return Utf8(Text(Item(dialog, id))); };
+    Settings::Proxy proxy;
+    proxy.host = read(IdProxyHost);
+    proxy.host.erase(0, proxy.host.find_first_not_of(' '));
+    proxy.host.erase(proxy.host.find_last_not_of(' ') + 1);
+    if (const long port = std::wcstol(Text(Item(dialog, IdProxyPort)).c_str(), nullptr, 10);
+        port >= 1 && port <= 65535) {
+        proxy.port = static_cast<u32>(port);
+    }
+    proxy.username = read(IdProxyUsername);
+    proxy.password = read(IdProxyPassword);
+    return proxy;
 }
 
 // Writes player 1's account to users.json.
@@ -1982,6 +2024,44 @@ void Build(HWND window, Dialog& dialog) {
                     PasswordTop, ComboWidth, ComboHeight),
     });
 
+    struct ProxyRow {
+        const wchar_t* label;
+        int id;
+        int top;
+        int width;
+        DWORD style;
+        size_t longest;
+    };
+    // Each row's edit box takes the id after its label's.
+    const int proxy_left = ProxyGroup.left + GroupInset;
+    std::vector<HWND> proxy_order{
+        MakeControl(dialog, online_page, page_origin, WC_BUTTONW, L"SOCKS5 Proxy", BS_GROUPBOX,
+                    IdProxyGroup, ProxyGroup.left, ProxyGroup.top,
+                    ProxyGroup.right - ProxyGroup.left, ProxyGroup.bottom - ProxyGroup.top)};
+    for (const ProxyRow& row :
+         {ProxyRow{L"Host", IdProxyHostLabel, ProxyHostTop, ComboWidth, 0,
+                   Settings::ProxyTextLongest},
+          ProxyRow{L"Port", IdProxyPortLabel, ProxyPortTop, ProxyPortWidth, ES_NUMBER, 5},
+          ProxyRow{L"Username", IdProxyUsernameLabel, ProxyUsernameTop, ComboWidth, 0,
+                   Settings::ProxyTextLongest},
+          ProxyRow{L"Password", IdProxyPasswordLabel, ProxyPasswordTop, ComboWidth, ES_PASSWORD,
+                   Settings::ProxyTextLongest}}) {
+        proxy_order.push_back(MakeControl(dialog, online_page, page_origin, WC_STATICW, row.label,
+                                          SS_LEFT | SS_CENTERIMAGE, row.id, proxy_left, row.top,
+                                          ComboLeft - proxy_left, ComboHeight));
+        const HWND edit = MakeControl(dialog, online_page, page_origin, WC_EDITW, L"",
+                                      WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | row.style,
+                                      row.id + 1, ComboLeft, row.top, row.width, ComboHeight);
+        SendMessageW(edit, EM_SETLIMITTEXT, row.longest, 0);
+        proxy_order.push_back(edit);
+    }
+    proxy_order.push_back(MakeControl(
+        dialog, online_page, page_origin, WC_STATICW,
+        L"Online play connects through this proxy. Leave Host empty to connect directly.", SS_LEFT,
+        IdProxyNote, proxy_left, ProxyNoteTop, ProxyGroup.right - GroupInset - proxy_left,
+        ProxyNoteHeight));
+    KeepTabOrder(proxy_order);
+
     const Phrase trophies{L"Sign in to <a href=\"{0}\">shadNet Trophies</a> to view your trophies.",
                           {Wide(GamePatches::ShadNetTrophies)}};
     MakeControl(dialog, dialog.pages[TrophiesPage], page_origin, WC_LINK, trophies, WS_TABSTOP,
@@ -2099,6 +2179,7 @@ void Build(HWND window, Dialog& dialog) {
     ShowGraphics(dialog, dialog.values);
     ShowController(dialog);
     ShowOnline(dialog);
+    ShowProxy(dialog, dialog.values.proxy);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
     SetFocus(GetDlgItem(window, IDOK));
 }
@@ -2243,6 +2324,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
     case IDOK: {
         dialog.values = ReadGraphics(dialog);
         dialog.values.display = Read(dialog);
+        dialog.values.proxy = ReadProxy(dialog);
         Settings::Set(dialog.values);
         // The game starts in the language the launcher shows; SaveController saves it, the
         // audio backend and devices and the volume.

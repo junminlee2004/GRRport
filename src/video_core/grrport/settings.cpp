@@ -49,6 +49,12 @@ u32 ReadU32(const json& section, const char* key, u32 fallback) {
     return it != section.end() && it->is_number_unsigned() ? it->get<u32>() : fallback;
 }
 
+// A text; none reads as empty.
+std::string ReadText(const json& section, const char* key) {
+    const auto it = section.find(key);
+    return it != section.end() && it->is_string() ? it->get<std::string>() : std::string{};
+}
+
 constexpr std::pair<VSync, std::string_view> VSyncNames[] = {
     {VSync::Off, "off"},
     {VSync::DoubleBuffered, "double"},
@@ -141,6 +147,14 @@ Values FromJson(const json& root) {
     display.hdr_peak_nits = ReadU32(section, "hdr_peak_nits", display.hdr_peak_nits);
     display.hdr_paper_white_nits =
         ReadU32(section, "hdr_paper_white_nits", display.hdr_paper_white_nits);
+    Proxy& proxy = values.proxy;
+    proxy.host = ReadText(section, "proxy_host");
+    // A number that is no port counts as not set.
+    if (const u32 port = ReadU32(section, "proxy_port", proxy.port); port >= 1 && port <= 65535) {
+        proxy.port = port;
+    }
+    proxy.username = ReadText(section, "proxy_username");
+    proxy.password = ReadText(section, "proxy_password");
     return values;
 }
 
@@ -192,6 +206,10 @@ json ToJson(const Values& values) {
         {"detail_distance", graphics.detail_distance},
         {"field_of_view", graphics.field_of_view},
         {"screen_shake", graphics.screen_shake},
+        {"proxy_host", values.proxy.host},
+        {"proxy_port", values.proxy.port},
+        {"proxy_username", values.proxy.username},
+        {"proxy_password", values.proxy.password},
     };
 }
 

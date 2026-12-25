@@ -45,6 +45,8 @@
     "Turns off mouse camera control. Touches and left-button drags become touch pad swipes, and the cursor stays free.": "Desativa o controlo da câmara pelo rato. Toques e arrastos com o botão esquerdo tornam-se deslizes no painel tátil, e o cursor fica livre.",
     "Sign up for shadNet: <a href=\"{0}\">{0}</a>": "Registe-se no shadNet: <a href=\"{0}\">{0}</a>",
     "Password": "Palavra-passe",
+    "Username": "Nome de utilizador",
+    "Online play connects through this proxy. Leave Host empty to connect directly.": "O jogo online liga-se através deste proxy. Deixe Host vazio para ligar diretamente.",
     "Sign in to <a href=\"{0}\">shadNet Trophies</a> to view your trophies.": "Inicie sessão no <a href=\"{0}\">shadNet Trophies</a> para ver os seus troféus.",
     "Set To Default": "Repor predefinições",
     "Import Save from shadPS4 or GR2fork": "Importar dados guardados do shadPS4 ou GR2fork",
