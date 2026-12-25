@@ -7,6 +7,7 @@
 #include "common/polyfill_thread.h"
 #include "core/libraries/videoout/video_out.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <queue>
@@ -101,7 +102,7 @@ private:
         bool eop;
 
         operator bool() const noexcept {
-            return frame != nullptr;
+            return port != nullptr;
         }
     };
 
@@ -115,6 +116,7 @@ private:
     VideoOutPort main_port{};
     std::jthread present_thread;
     std::queue<Request> requests;
+    std::chrono::steady_clock::time_point last_blank_frame{};
 };
 
 } // namespace Libraries::VideoOut

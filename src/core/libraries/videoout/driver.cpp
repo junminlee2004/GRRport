@@ -12,6 +12,7 @@
 #include "core/libraries/videoout/videoout_error.h"
 #include "imgui/renderer/imgui_core.h"
 #include "video_core/amdgpu/liverpool.h"
+#include "video_core/grrport/emulated_gpu.h"
 #include "video_core/grrport/grr/scene_ring.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
 
@@ -19,6 +20,10 @@ extern std::unique_ptr<Vulkan::Presenter> presenter;
 extern std::unique_ptr<AmdGpu::Liverpool> liverpool;
 
 namespace Libraries::VideoOut {
+
+// How often the flips draw the emulator's own frame, which holds only its prompts, while GR2fork's
+// renderer is off.
+constexpr std::chrono::milliseconds BlankFramePeriod{8};
 
 constexpr static bool Is32BppPixelFormat(PixelFormat format) {
     switch (format) {
@@ -236,11 +241,20 @@ int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex
 }
 
 void VideoOutDriver::Flip(const Request& req) {
-    // Update HDR status before presenting.
-    presenter->SetHDR(req.port->is_hdr);
+    if (req.frame != nullptr) {
+        // Update HDR status before presenting.
+        presenter->SetHDR(req.port->is_hdr);
 
-    // Present the frame.
-    presenter->Present(req.frame);
+        // Present the frame.
+        presenter->Present(req.frame);
+    } else {
+        if (const auto now = std::chrono::steady_clock::now();
+            now - last_blank_frame >= BlankFramePeriod) {
+            last_blank_frame = now;
+            DrawBlankFrame();
+        }
+        DebugState.IncFlipFrameNum();
+    }
 
     // Update flip status.
     auto* port = req.port;
@@ -307,7 +321,7 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
         port->flip_status.submit_tsc = Libraries::Kernel::sceKernelReadTsc();
     }
 
-    if (!is_eop) {
+    if (GrrPort::EmulatedGpu::Wanted() && !is_eop) {
         // Non EOP flips can arrive from any thread so ask GPU thread to perform them
         liverpool->SendCommand([=, this]() { SubmitFlipInternal(port, index, flip_arg, is_eop); });
     } else {
@@ -319,7 +333,9 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg,
 
 void VideoOutDriver::SubmitFlipInternal(VideoOutPort* port, s32 index, s64 flip_arg, bool is_eop) {
     Vulkan::Frame* frame;
-    if (index == -1) {
+    if (!GrrPort::EmulatedGpu::Wanted()) {
+        frame = nullptr;
+    } else if (index == -1) {
         frame = presenter->PrepareBlankFrame(false);
     } else {
         const auto& buffer = port->buffer_slots[index];
