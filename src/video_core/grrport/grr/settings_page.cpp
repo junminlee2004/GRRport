@@ -19,6 +19,7 @@
 #include "core/game_check/game_patches.h"
 #include "input/input_handler.h"
 #include "video_core/grrport/grr/hud.h"
+#include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/texts.h"
@@ -51,7 +52,15 @@ constexpr u64 Rows = 0x230b8c0;
 constexpr u64 RowBytes = 0x68;
 constexpr u64 RowState = 0x4;
 constexpr u64 RowMark = 0x10;
+// A slider's row or one with two choices, whose value is 1 for the left and 0 for the right; and a
+// slider's lowest value, what a push of the pad adds and its highest.
+constexpr u64 RowSlider = 0x8;
+constexpr u64 RowValue = 0x14;
+constexpr u64 RowLowest = 0x18;
+constexpr u64 RowStep = 0x1c;
+constexpr u64 RowHighest = 0x20;
 constexpr s32 StateSelecting = 1;
+constexpr s32 StateSelected = 2;
 constexpr s32 StateDeselecting = 3;
 
 // void FUN_0046b7f0(float x, float y, style, key): draws a text on a screen of 960 x 544, about x
@@ -376,6 +385,17 @@ Clock::time_point g_last_frame;
 // The direction held, and when it counts again.
 u32 g_direction = 0;
 Clock::time_point g_repeats;
+// The mouse has moved the page or the selection: the page stays where it is until the pad selects a
+// row that does not show.
+bool g_stays = false;
+// The row the mouse holds, and the value it gives one of the game's rows. Rows count from the
+// game's first here, on through the port's.
+std::optional<u32> g_grabbed;
+struct Wish {
+    u32 row;
+    s32 value;
+};
+std::optional<Wish> g_wish;
 // The question asks whether to leave for the desktop.
 std::atomic<bool> g_desktop{false};
 
@@ -449,6 +469,22 @@ constexpr float PageHeight = PageBottom - PageTop;
 constexpr float RowHeight = 40.0f;
 constexpr float Margin = 5.0f;
 constexpr float Border = 2.5f;
+// The panels' sides, a switch's and a slider's of the port's rows, and the slider's knob.
+constexpr float PanelLeft = 45.0f;
+constexpr float PanelRight = 611.0f;
+constexpr std::array<float, 3> SwitchSides{360.0f, 461.0f, 562.0f};
+constexpr float SliderLeft = 340.0f;
+constexpr float SliderRight = 470.0f;
+constexpr float KnobWidth = 14.0f;
+// The middles of the game's rows, and of a slider's knob at the lowest and the highest value, read
+// off the picture; past the ends of its track are a minus and a plus.
+constexpr std::array<float, LastOwnRow + 1> OwnMiddles{122.5f, 162.0f, 202.0f, 286.0f,
+                                                       325.5f, 415.0f, 454.5f};
+constexpr float OwnKnobLowest = 385.0f;
+constexpr float OwnKnobHighest = 535.0f;
+constexpr float OwnTrackLeft = 376.0f;
+constexpr float OwnTrackRight = 543.0f;
+constexpr float OwnSignWidth = 24.0f;
 
 float ListHeight() {
     return static_cast<float>(OwnRows().size()) * RowHeight + 2 * Margin;
@@ -525,31 +561,26 @@ void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool se
              const Values& values, u32 language) {
     constexpr float NameSize = 0.62f;
     constexpr float ChoiceSize = 0.52f;
-    constexpr float Left = 45.0f;
-    constexpr float Right = 611.0f;
     const float middle = top + RowHeight / 2;
     if (selected) {
-        boxes.push_back({{Left + Border, top, Right - Border, top + RowHeight}, Band});
+        boxes.push_back({{PanelLeft + Border, top, PanelRight - Border, top + RowHeight}, Band});
     }
     DrawText(60.0f, middle - 9.0f, NameSize, White, LeftText, Say(row.name, language));
     const u32 choice = row.get(values);
     if (row.choice == nullptr) {
-        constexpr std::array<float, 3> Sides{360.0f, 461.0f, 562.0f};
         for (u32 i = 0; i < 2; i++) {
             const bool chosen = i == choice;
-            AddFramed(boxes, {Sides[i], middle - 12.0f, Sides[i + 1], middle + 12.0f},
+            AddFramed(boxes, {SwitchSides[i], middle - 12.0f, SwitchSides[i + 1], middle + 12.0f},
                       chosen ? White : Grey);
-            DrawText((Sides[i] + Sides[i + 1]) / 2, middle - 0.5f, ChoiceSize, Ink, MiddleText,
-                     Say(i == 0 ? "Off" : "On", language));
+            DrawText((SwitchSides[i] + SwitchSides[i + 1]) / 2, middle - 0.5f, ChoiceSize, Ink,
+                     MiddleText, Say(i == 0 ? "Off" : "On", language));
         }
         return;
     }
-    constexpr float From = 340.0f;
-    constexpr float To = 470.0f;
-    constexpr float KnobWidth = 14.0f;
-    boxes.push_back({{From, middle - 3.0f, To, middle + 3.0f}, Ink});
-    const float at = From + (To - From - KnobWidth) * static_cast<float>(choice) /
-                                static_cast<float>(row.count - 1);
+    boxes.push_back({{SliderLeft, middle - 3.0f, SliderRight, middle + 3.0f}, Ink});
+    const float at = SliderLeft + (SliderRight - SliderLeft - KnobWidth) *
+                                      static_cast<float>(choice) /
+                                      static_cast<float>(row.count - 1);
     AddFramed(boxes, {at, middle - 10.0f, at + KnobWidth, middle + 10.0f},
               selected ? White : Paper);
     DrawText(540.0f, middle - 0.5f, ChoiceSize, White, MiddleText, row.choice(choice));
@@ -563,7 +594,7 @@ void DrawPage(float scroll, bool bar) {
     if (scroll > 0.0f) {
         const float list = PageTop + PageHeight - scroll;
         boxes.push_back({{42.0f, list - Margin, 918.0f, PageBottom + Margin}, Sheet});
-        AddFramed(boxes, {45.0f, list, 611.0f, list + ListHeight()}, Panel);
+        AddFramed(boxes, {PanelLeft, list, PanelRight, list + ListHeight()}, Panel);
         const Values values = Settings::Get();
         const std::vector<Row>& rows = OwnRows();
         for (u32 i = 0; i < rows.size(); i++) {
@@ -614,29 +645,208 @@ void DrawPage(float scroll, bool bar) {
     }
 }
 
+void PlaySelect() {
+    Call<void>(PlaySound, static_cast<const char*>("sys_select"));
+}
+
+void Choose(const Row& row, u32 choice) {
+    Values values = Settings::Get();
+    if (choice != row.get(values)) {
+        PlaySelect();
+        row.set(values, choice);
+        Settings::Set(values);
+    }
+}
+
+// The game keeps its row lit when the pad goes on to the port's.
+bool OwnRowLit() {
+    const s32 state = RowField(Load<u32>(Data(Selected)), RowState);
+    return state == StateSelecting || state == StateSelected;
+}
+
+void SelectOwn(u32 row) {
+    g_row.reset();
+    if (Load<u32>(Data(Selected)) != row || !OwnRowLit()) {
+        Select(row);
+    }
+}
+
+constexpr u32 OwnRowCount = LastOwnRow + 1;
+
+u32 AllRows() {
+    return OwnRowCount + static_cast<u32>(OwnRows().size());
+}
+
+u32 SelectedOfAll() {
+    return g_row ? OwnRowCount + *g_row : Load<u32>(Data(Selected));
+}
+
+// How far below the page's top a row starts and ends, however far the page is scrolled.
+std::array<float, 2> Span(u32 row) {
+    const float middle =
+        row < OwnRowCount
+            ? OwnMiddles[row] - PageTop
+            : PageHeight + Margin + (static_cast<float>(row - OwnRowCount) + 0.5f) * RowHeight;
+    return {middle - RowHeight / 2, middle + RowHeight / 2};
+}
+
+// The mouse's selection: only the row under it is lit.
+void SelectOfAll(u32 row) {
+    if (row == SelectedOfAll()) {
+        return;
+    }
+    PlaySelect();
+    g_wish.reset();
+    if (row < OwnRowCount) {
+        SelectOwn(row);
+        return;
+    }
+    if (OwnRowLit()) {
+        const u32 own = Load<u32>(Data(Selected));
+        RowField(own, RowState) = StateDeselecting;
+        *reinterpret_cast<u8*>(&RowField(own, RowMark)) = 1;
+    }
+    g_row = row - OwnRowCount;
+}
+
+// The mouse at x on the row it holds: sets a choice where it went down on one, and a slider as long
+// as it is down. grabs is true as it goes down, and the row is let go when nothing there moves.
+void SetWithMouse(u32 row, float x, bool grabs) {
+    if (row >= OwnRowCount) {
+        const Row& own = OwnRows()[row - OwnRowCount];
+        if (own.count != 0 && own.choice == nullptr) {
+            if (x >= SwitchSides.front() && x < SwitchSides.back()) {
+                Choose(own, x < SwitchSides[1] ? 0 : 1);
+            }
+            g_grabbed.reset();
+        } else if (own.count != 0 && (!grabs || (x >= SliderLeft - KnobWidth / 2 &&
+                                                 x <= SliderRight + KnobWidth / 2))) {
+            const float share =
+                (x - SliderLeft - KnobWidth / 2) / (SliderRight - SliderLeft - KnobWidth);
+            Choose(own, static_cast<u32>(std::lround(std::clamp(share, 0.0f, 1.0f) *
+                                                     static_cast<float>(own.count - 1))));
+        } else {
+            g_grabbed.reset();
+        }
+        return;
+    }
+    if (RowField(row, RowSlider) == 0) {
+        if (x >= SwitchSides.front() && x < SwitchSides.back()) {
+            g_wish = {row, x < SwitchSides[1] ? 1 : 0};
+        }
+        g_grabbed.reset();
+        return;
+    }
+    const s32 lowest = RowField(row, RowLowest);
+    const s32 highest = RowField(row, RowHighest);
+    const s32 step = std::max(RowField(row, RowStep), 1);
+    if (grabs && (x < OwnTrackLeft || x > OwnTrackRight)) {
+        if (x >= OwnTrackLeft - OwnSignWidth && x <= OwnTrackRight + OwnSignWidth) {
+            g_wish = {row, RowField(row, RowValue) + (x < OwnTrackLeft ? -step : step)};
+            g_wish->value = std::clamp(g_wish->value, lowest, highest);
+        }
+        g_grabbed.reset();
+        return;
+    }
+    const float share =
+        std::clamp((x - OwnKnobLowest) / (OwnKnobHighest - OwnKnobLowest), 0.0f, 1.0f);
+    const s32 steps = static_cast<s32>(
+        std::lround(share * static_cast<float>(highest - lowest) / static_cast<float>(step)));
+    g_wish = {row, std::min(lowest + steps * step, highest)};
+}
+
+// Takes the mouse: the wheel moves the page, the row under the mouse is selected, and the button
+// sets what is under it.
+void TakeMouse(const MenuMouse::State& mouse) {
+    if (!mouse.held && !mouse.pressed) {
+        g_grabbed.reset();
+    }
+    if (mouse.wheel != 0.0f) {
+        constexpr float Notch = 2 * RowHeight;
+        g_scroll_to = std::clamp(g_scroll_to - mouse.wheel * Notch, 0.0f, ListHeight());
+        g_stays = true;
+    }
+    const bool scrolls = g_stays && g_scroll != g_scroll_to;
+    if (!g_grabbed && (mouse.moved || mouse.pressed || mouse.wheel != 0.0f || scrolls)) {
+        const float y = mouse.y - PageTop + g_scroll;
+        std::optional<u32> under;
+        if (mouse.x >= PanelLeft && mouse.x <= PanelRight && mouse.y >= PageTop &&
+            mouse.y < PageBottom) {
+            for (u32 row = 0; row < AllRows() && !under; row++) {
+                const auto [top, bottom] = Span(row);
+                if (y >= top && y < bottom) {
+                    under = row;
+                }
+            }
+        }
+        if (under) {
+            SelectOfAll(*under);
+            g_stays = true;
+            if (mouse.pressed) {
+                g_grabbed = under;
+                SetWithMouse(*under, mouse.x, true);
+            }
+        } else if (scrolls) {
+            // The nearest row that will show whole.
+            u32 row = SelectedOfAll();
+            while (row > 0 && Span(row)[1] > g_scroll_to + PageHeight) {
+                row--;
+            }
+            while (row + 1 < AllRows() && Span(row)[0] < g_scroll_to) {
+                row++;
+            }
+            SelectOfAll(row);
+        }
+    } else if (g_grabbed) {
+        SetWithMouse(*g_grabbed, mouse.x, false);
+    }
+}
+
+// Runs the game's frame. A value the mouse gives the selected row goes in as a push of the pad to
+// its side, with the slider's step as long as the way there.
+void FrameWithWish(u64 page) {
+    const u32 row = Load<u32>(Data(Selected));
+    if (g_wish && (g_wish->row != row || RowField(row, RowValue) == g_wish->value)) {
+        g_wish.reset();
+    }
+    if (!g_wish || RowField(row, RowState) != StateSelected) {
+        g_page_frame(page, 0);
+        return;
+    }
+    const bool slider = RowField(row, RowSlider) != 0;
+    const s32 way = g_wish->value - RowField(row, RowValue);
+    const s32 step = RowField(row, RowStep);
+    Pad& pad = ReadPad();
+    const Pad read = pad;
+    const u32 push = (way > 0) == slider ? ButtonRight : ButtonLeft;
+    pad.held = (pad.held & ~Directions) | push;
+    pad.pressed = (pad.pressed & ~Directions) | push;
+    pad.x = pad.y = 0.0f;
+    if (slider) {
+        RowField(row, RowStep) = std::abs(way);
+    }
+    g_page_frame(page, 0);
+    RowField(row, RowStep) = step;
+    pad = read;
+}
+
 // Takes the pad while one of the port's rows is selected.
 void MoveRow(const Pad& pad, bool confirmed, Clock::time_point now) {
     const std::vector<Row>& rows = OwnRows();
     const u32 last = static_cast<u32>(rows.size()) - 1;
     const Row& row = rows[*g_row];
     const u32 direction = Direction(pad, now);
-    const auto play = [] { Call<void>(PlaySound, static_cast<const char*>("sys_select")); };
     if (direction == ButtonUp || direction == ButtonDown) {
         const bool down = direction == ButtonDown;
-        play();
+        PlaySelect();
         if (*g_row == (down ? last : 0)) {
-            g_row.reset();
-            if (const u32 own = down ? 0 : LastOwnRow; Load<u32>(Data(Selected)) != own) {
-                Select(own);
-            }
+            SelectOwn(down ? 0 : LastOwnRow);
         } else {
             *g_row += down ? 1 : -1;
         }
         return;
     }
-    Values values = Settings::Get();
-    const u32 before = row.get(values);
-    u32 choice = before;
+    u32 choice = row.get(Settings::Get());
     if (confirmed) {
         choice = row.original;
     } else if (direction == ButtonLeft) {
@@ -644,11 +854,7 @@ void MoveRow(const Pad& pad, bool confirmed, Clock::time_point now) {
     } else if (direction == ButtonRight) {
         choice += choice + 1 < row.count ? 1 : 0;
     }
-    if (choice != before) {
-        play();
-        row.set(values, choice);
-        Settings::Set(values);
-    }
+    Choose(row, choice);
 }
 
 void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
@@ -662,8 +868,15 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
     }
     const bool takes_pad =
         active && !asking && Call<u8>(TakesPad, Load<u64>(Data(Menu)), SettingsTab) != 0;
+    if (takes_pad) {
+        TakeMouse(MenuMouse::Now());
+    }
+    const u32 with_mouse = SelectedOfAll();
     if (!active) {
         g_row.reset();
+        g_stays = false;
+        g_grabbed.reset();
+        g_wish.reset();
         g_page_frame(page, closing);
     } else if (g_row) {
         // The game's rows get none of what moves through the port's.
@@ -680,7 +893,7 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
         }
     } else {
         const u32 before = Load<u32>(Data(Selected));
-        g_page_frame(page, closing);
+        FrameWithWish(page);
         const u32 after = Load<u32>(Data(Selected));
         // Past either end of the game's rows the port's come.
         const bool down = before == LastOwnRow && after == 0;
@@ -693,8 +906,14 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
     if (takes_pad && (ReadPad().pressed & ButtonR2) != 0) {
         AskDesktop();
     }
-    g_scroll_to = 0.0f;
-    if (g_row) {
+    const bool with_pad = SelectedOfAll() != with_mouse;
+    if (!g_row && (!g_stays || with_pad)) {
+        g_scroll_to = 0.0f;
+    } else if (g_stays && with_pad) {
+        const auto [top, bottom] = Span(SelectedOfAll());
+        g_scroll_to = std::clamp(g_scroll_to, std::max(bottom + Margin - PageHeight, 0.0f),
+                                 std::min(top - Margin, ListHeight()));
+    } else if (!g_stays) {
         const float middle = Margin + (static_cast<float>(*g_row) + 0.5f) * RowHeight;
         g_scroll_to =
             PageHeight + std::clamp(middle - PageHeight / 2, 0.0f, ListHeight() - PageHeight);
