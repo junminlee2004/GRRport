@@ -1709,6 +1709,12 @@ void Retranslate(const Dialog& dialog) {
         tab_item.pszText = name.data();
         SendMessageW(dialog.tab, TCM_SETITEMW, i, reinterpret_cast<LPARAM>(&tab_item));
     }
+    for (size_t i = 0; i < dialog.extras.size(); ++i) {
+        std::wstring name = Language::Text(Wide(dialog.extras[i].name));
+        LVITEMW item{};
+        item.pszText = name.data();
+        SendMessageW(Item(dialog, IdExtras), LVM_SETITEMTEXTW, i, reinterpret_cast<LPARAM>(&item));
+    }
 }
 
 // Picks a console language in the Language list and shows the texts in it.
