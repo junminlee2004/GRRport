@@ -234,8 +234,8 @@ enum Page : size_t {
 
 // Tab controls draw a single ampersand as an underline.
 constexpr std::array<const wchar_t*, PageCount> PageNames{
-    L"Display", L"Graphics", L"Controller", L"Mouse && Keyboard", L"Sound",
-    L"Online",  L"Trophies", L"Cheats && Extras", L"Paths"};
+    L"Display",  L"Graphics",         L"Controller", L"Mouse && Keyboard", L"Sound", L"Online",
+    L"Trophies", L"Cheats && Extras", L"Paths"};
 
 constexpr RECT ExtrasList{18, 88, 577, 424};
 constexpr int OnlineIdTop = 121;
@@ -2280,7 +2280,8 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             dialog.key_bindings = DefaultKeyBindings();
             dialog.hotkeys = DefaultHotkeys();
             ShowLanguage(dialog, GeneralSettings{}.console_language.value);
-            ShowPaths(dialog, {}, false);
+            // Another user folder holds other saves, so its mode is no setting to reset.
+            ShowPaths(dialog, {}, Checked(dialog, IdGlobalFolder));
         }
         break;
     case IdGameFolderBrowse:
