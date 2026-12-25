@@ -9,6 +9,8 @@
 // lower and lower right neighbours; the bloom, screened on, scaled where the mask marks a
 // character; the exposure; the exposure curve on the luminance, or the characters' own factor; the
 // tone curve; the colour correction; then sRGB, as the game's back buffer stores it.
+// GAIN: for an HDR window, the finished scene again, in linear light, with the factor in alpha that
+// takes its light to the HDR picture's.
 
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D character_mask;
@@ -18,6 +20,15 @@ layout(set = 0, binding = 3) uniform sampler2D bloom;
 #define FRAME_SET 0
 #define FRAME_BINDING 2
 #include "frame.glsl"
+
+#ifdef GAIN
+layout(set = 1, binding = 0) uniform sampler2D finished;
+
+layout(push_constant) uniform Constants {
+    // The display's peak in paper whites, at least 1.
+    float peak;
+} pc;
+#endif
 
 layout(location = 0) out vec4 target;
 
@@ -42,6 +53,39 @@ vec3 ToSrgb(vec3 linear) {
     return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
                step(vec3(0.0031308), linear));
 }
+
+#ifdef GAIN
+// Below the knee the HDR picture is the SDR one.
+const float Knee = 0.8;
+
+float Brightest(vec3 c) {
+    return max(max(c.r, c.g), c.b);
+}
+
+// The gain of a scene colour before the exposure curve, which scales it by factor. From the knee
+// on, its brightest channel goes on towards the peak at the curve's slope there, where the game's
+// flattens and ends at 1.
+float Gain(vec3 colour, float factor, bool curved) {
+    const float toned = Brightest(colour) * factor;
+    if (toned <= Knee) {
+        return 1.0;
+    }
+    float rise = toned - Knee;
+    if (curved) {
+        // The curve (l + w l^2) / (1 + l) of the luminance l, solved for the knee.
+        const float w = frame.composite_constants[3].w;
+        const float luminance = dot(colour, vec3(0.299, 0.587, 0.114));
+        const float ratio = Brightest(colour) / luminance;
+        const float k = Knee / ratio;
+        const float knee = 2.0 * k / (1.0 - k + sqrt((1.0 - k) * (1.0 - k) + 4.0 * w * k));
+        const float slope =
+            ratio * (1.0 + w * knee * (2.0 + knee)) / ((1.0 + knee) * (1.0 + knee));
+        rise = slope * (luminance - knee);
+    }
+    const float room = pc.peak - Knee;
+    return max((Knee + room * (1.0 - exp(-rise / room))) / min(toned, 1.0), 1.0);
+}
+#endif
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -69,6 +113,10 @@ void main() {
         const float luminance = dot(colour, vec3(0.299, 0.587, 0.114));
         factor = (1.0 + luminance * tone.w) / (1.0 + luminance);
     }
+#ifdef GAIN
+    const float gain =
+        Gain(colour, factor, (variant & CompositeExposure) != 0u && !character);
+#endif
     colour = min(colour * factor, 1.0);
     if ((variant & CompositeTone) != 0u) {
         colour = tone.y * colour / (colour + tone.x);
@@ -78,7 +126,13 @@ void main() {
                  frame.composite_constants[5].rgb * colour.g +
                  frame.composite_constants[6].rgb * colour.b;
     }
-#if POST
+#ifdef GAIN
+    // The gain fades where the finished scene is darker than this pixel's colour: at the edges the
+    // anti-aliasing softened and under the effects drawn after it.
+    const vec3 shown = texelFetch(finished, pixel, 0).rgb;
+    const float kept = Brightest(shown) / max(Brightest(colour), 1e-4);
+    target = vec4(shown, mix(1.0, gain, smoothstep(Knee, 1.0, kept)));
+#elif POST
     // Into the anti-aliasing's sRGB source in linear light, with the luma of the colour as the
     // game's 8-bit sRGB back buffer holds it (GfxRenderPassPostAA_FXAA_CopyLuma_fso).
     colour = clamp(colour, 0.0, 1.0);

@@ -16,6 +16,7 @@
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/textures.h"
+#include "video_core/grrport/settings.h"
 
 namespace GrrPort::Grr {
 
@@ -158,10 +159,22 @@ bool CreateInstance(Device& d) {
     }
     d.dispatch.init(get_proc);
     Uint32 count = 0;
-    const char* const* extensions = SDL_Vulkan_GetInstanceExtensions(&count);
-    if (extensions == nullptr) {
+    const char* const* surface_extensions = SDL_Vulkan_GetInstanceExtensions(&count);
+    if (surface_extensions == nullptr) {
         LOG_ERROR(Render_Vulkan, "GRRport: no surface extensions: {}", SDL_GetError());
         return false;
+    }
+    std::vector<const char*> extensions{surface_extensions, surface_extensions + count};
+    // Surfaces offer HDR colour spaces with it.
+    if (Settings::Get().display.hdr) {
+        const auto [listed, available] =
+            vk::enumerateInstanceExtensionProperties(nullptr, d.dispatch);
+        if (std::ranges::any_of(available, [](const vk::ExtensionProperties& extension) {
+                return std::string_view{extension.extensionName.data()} ==
+                       VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME;
+            })) {
+            extensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+        }
     }
     const vk::ApplicationInfo application{
         .pApplicationName = "GRRport",
@@ -172,8 +185,8 @@ bool CreateInstance(Device& d) {
         .pApplicationInfo = &application,
         .enabledLayerCount = validation ? 1u : 0u,
         .ppEnabledLayerNames = &ValidationLayer,
-        .enabledExtensionCount = count,
-        .ppEnabledExtensionNames = extensions,
+        .enabledExtensionCount = static_cast<u32>(extensions.size()),
+        .ppEnabledExtensionNames = extensions.data(),
     };
     const auto [result, instance] = vk::createInstance(info, nullptr, d.dispatch);
     if (result != vk::Result::eSuccess) {
@@ -282,6 +295,14 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     });
     if (d.memory_budget) {
         extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
+    d.hdr_metadata = Settings::Get().display.hdr &&
+                     std::ranges::any_of(available, [](const vk::ExtensionProperties& extension) {
+                         return std::string_view{extension.extensionName.data()} ==
+                                VK_EXT_HDR_METADATA_EXTENSION_NAME;
+                     });
+    if (d.hdr_metadata) {
+        extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     }
     const vk::DeviceCreateInfo info{
         .pNext = &features,

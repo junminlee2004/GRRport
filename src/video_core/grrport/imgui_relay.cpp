@@ -24,6 +24,7 @@
 #include "imgui/imgui_texture.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/shaders/grr_imgui_frag.h"
+#include "video_core/grrport/grr/shaders/grr_imgui_hdr_frag.h"
 #include "video_core/grrport/grr/shaders/grr_imgui_vert.h"
 #include "video_core/grrport/imgui_relay.h"
 #include "video_core/grrport/memory.h"
@@ -466,7 +467,7 @@ bool WarpBack() {
     return true;
 }
 
-bool Start(const Device& device, Memory& memory, vk::RenderPass window_pass) {
+bool Start(const Device& device, Memory& memory, vk::RenderPass window_pass, float hdr_white) {
     g_device = &device;
     g_memory = &memory;
     const auto& dl = device.dispatch;
@@ -524,8 +525,21 @@ bool Start(const Device& device, Memory& memory, vk::RenderPass window_pass) {
                                           .pPushConstantRanges = &range},
                                          nullptr, dl)
                    .value;
+    return Resize(window_pass, hdr_white);
+}
+
+bool Resize(vk::RenderPass window_pass, float hdr_white) {
+    const Device& device = *g_device;
+    const auto& dl = device.dispatch;
+    device.device.destroyPipeline(g_pipeline, nullptr, dl);
+    g_pipeline = nullptr;
+    const bool hdr = hdr_white > 0.0f;
+    const vk::SpecializationMapEntry white_entry{0, 0, sizeof(hdr_white)};
+    const vk::SpecializationInfo white{1, &white_entry, sizeof(hdr_white), &hdr_white};
     const vk::ShaderModule vertex = Grr::CreateModule(*g_device, GRR_IMGUI_VERT);
-    const vk::ShaderModule fragment = Grr::CreateModule(*g_device, GRR_IMGUI_FRAG);
+    const vk::ShaderModule fragment =
+        Grr::CreateModule(*g_device, hdr ? std::span<const u32>{GRR_IMGUI_HDR_FRAG}
+                                         : std::span<const u32>{GRR_IMGUI_FRAG});
     const Grr::BuildNote note{vertex, fragment};
     if (!g_layout || !vertex || !fragment) {
         return false;
@@ -533,8 +547,10 @@ bool Start(const Device& device, Memory& memory, vk::RenderPass window_pass) {
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eVertex, .module = vertex, .pName = "main"},
-        vk::PipelineShaderStageCreateInfo{
-            .stage = vk::ShaderStageFlagBits::eFragment, .module = fragment, .pName = "main"},
+        vk::PipelineShaderStageCreateInfo{.stage = vk::ShaderStageFlagBits::eFragment,
+                                          .module = fragment,
+                                          .pName = "main",
+                                          .pSpecializationInfo = hdr ? &white : nullptr},
     };
     const vk::VertexInputBindingDescription vertices{0, sizeof(ImDrawVert),
                                                      vk::VertexInputRate::eVertex};

@@ -27,7 +27,8 @@ void Begin(u8* slot, Scene::Header& header);
 void End();
 
 /// Render thread: creates the passes, the set and the pipelines; ring holds the scene ring's slots.
-bool Create(const Device& device, Memory& memory);
+/// Only with hdr can Record draw over_scene.
+bool Create(const Device& device, Memory& memory, bool hdr);
 
 /// Render thread: points the pass's set at ring's 2D draws and data, which layout places.
 void Rebind(vk::Buffer ring, const Scene::Layout& layout);
@@ -49,9 +50,10 @@ std::vector<u32> Queued(const Scene::Header& header, const u8* slot);
 
 /// Render thread, outside a render pass, after the screen's target holds the frame: draws the
 /// packet's 2D draws over it (framebuffer, LoadPass's, of extent) and into the mask. slot is the
-/// packet's slot as the CPU sees it, at offset in the ring.
+/// packet's slot as the CPU sees it, at offset in the ring. With over_scene the target's alpha
+/// keeps the share of the scene that the draws leave, for the HDR window's present.
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
-            vk::Framebuffer framebuffer, vk::Extent2D extent);
+            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene);
 
 /// Draw thread, as a draw of the device wrapper is called: its CB_BLEND0_CONTROL, with the bit for
 /// a separate alpha blend, which the wrapper only sets as it writes the draw's commands

@@ -13,7 +13,8 @@ namespace GrrPort {
 /// FIFO. Each image has its own semaphore for the end of the frame drawn into it.
 class Swapchain {
 public:
-    explicit Swapchain(const Device& device) : d{device} {}
+    /// With hdr, Create makes an HDR10 swapchain where the surface offers one.
+    Swapchain(const Device& device, bool hdr) : d{device}, hdr_wanted{hdr} {}
 
     /// Creates the swapchain at the window's size, replacing the current one. The device must
     /// be idle.
@@ -28,6 +29,10 @@ public:
 
     vk::Format Format() const {
         return format;
+    }
+    /// The images take HDR10: ST 2084 of BT.2020 light.
+    bool Hdr() const {
+        return hdr;
     }
     vk::Extent2D Extent() const {
         return extent;
@@ -46,6 +51,8 @@ private:
     void Destroy();
 
     const Device& d;
+    const bool hdr_wanted;
+    bool hdr = false;
     vk::SwapchainKHR swapchain;
     vk::Format format = vk::Format::eUndefined;
     vk::Extent2D extent;

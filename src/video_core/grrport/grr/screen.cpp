@@ -905,6 +905,8 @@ vk::DescriptorPool g_pool;
 vk::DescriptorSet g_set;
 vk::PipelineLayout g_layout;
 std::array<vk::Pipeline, Scene::ScreenBlends> g_back_pipelines{};
+// The same over a scene in an HDR window.
+std::array<vk::Pipeline, Scene::ScreenBlends> g_scene_pipelines{};
 vk::Pipeline g_mask_pipeline;
 
 // screen.frag's push constants: 1 / the target's size, and the game's pixels per target pixel.
@@ -1083,7 +1085,25 @@ vk::PipelineColorBlendAttachmentState BlendState(u32 blend) {
     };
 }
 
-vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, u32 blend,
+// A draw's blend over a scene in an HDR window. The target's alpha, which none of the game's blends
+// reads, holds the share of the scene the draws leave: none under an opaque draw. A draw that
+// multiplies the scene keeps the share, as the colour it leaves caps what the present brightens.
+vk::PipelineColorBlendAttachmentState SceneBlendState(u32 blend) {
+    vk::PipelineColorBlendAttachmentState state = BlendState(blend);
+    if (!state.blendEnable) {
+        state.blendEnable = true;
+        state.srcColorBlendFactor = vk::BlendFactor::eOne;
+        state.dstColorBlendFactor = vk::BlendFactor::eZero;
+    }
+    state.srcAlphaBlendFactor = vk::BlendFactor::eZero;
+    state.dstAlphaBlendFactor = state.dstColorBlendFactor == vk::BlendFactor::eSrcColor
+                                    ? vk::BlendFactor::eOne
+                                    : state.dstColorBlendFactor;
+    return state;
+}
+
+vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
+                            const vk::PipelineColorBlendAttachmentState& attachment,
                             vk::RenderPass pass) {
     const auto& dl = g_device->dispatch;
     const std::array stages{
@@ -1104,7 +1124,6 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment, 
     const vk::PipelineMultisampleStateCreateInfo multisample{.rasterizationSamples =
                                                                  vk::SampleCountFlagBits::e1};
     const vk::PipelineDepthStencilStateCreateInfo depth{};
-    const vk::PipelineColorBlendAttachmentState attachment = BlendState(blend);
     const vk::PipelineColorBlendStateCreateInfo blend_state{.attachmentCount = 1,
                                                             .pAttachments = &attachment};
     const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
@@ -1281,7 +1300,7 @@ void Rebind(vk::Buffer ring, const Scene::Layout& layout) {
     g_device->device.updateDescriptorSets(writes, {}, g_device->dispatch);
 }
 
-bool Create(const Device& device, Memory& memory) {
+bool Create(const Device& device, Memory& memory, bool hdr) {
     g_device = &device;
     g_memory = &memory;
     const auto& dl = device.dispatch;
@@ -1318,11 +1337,17 @@ bool Create(const Device& device, Memory& memory) {
     const vk::ShaderModule mask = CreateModule(*g_device, GRR_SCREEN_MASK_FRAG);
     bool built = vertex && fragment && mask;
     for (u32 blend = 0; built && blend < Scene::ScreenBlends; blend++) {
-        g_back_pipelines[blend] = CreatePipeline(vertex, fragment, blend, g_load_pass);
+        g_back_pipelines[blend] = CreatePipeline(vertex, fragment, BlendState(blend), g_load_pass);
         built = static_cast<bool>(g_back_pipelines[blend]);
+        if (built && hdr) {
+            g_scene_pipelines[blend] =
+                CreatePipeline(vertex, fragment, SceneBlendState(blend), g_load_pass);
+            built = static_cast<bool>(g_scene_pipelines[blend]);
+        }
     }
     if (built) {
-        g_mask_pipeline = CreatePipeline(vertex, mask, Scene::ScreenBlendNone, g_mask_pass);
+        g_mask_pipeline =
+            CreatePipeline(vertex, mask, BlendState(Scene::ScreenBlendNone), g_mask_pass);
         built = static_cast<bool>(g_mask_pipeline);
     }
     device.device.destroyShaderModule(vertex, nullptr, dl);
@@ -1412,7 +1437,7 @@ std::vector<u32> Queued(const Scene::Header& header, const u8* slot) {
 }
 
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, u64 offset,
-            vk::Framebuffer framebuffer, vk::Extent2D extent) {
+            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene) {
     const auto& dl = g_device->dispatch;
     if (!g_mask_cleared) {
         ClearMask(cmd);
@@ -1430,6 +1455,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
                                    static_cast<float>(header.screen_size[1]) / extent.height}};
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
                       &constants, dl);
+    const auto& back_pipelines = over_scene ? g_scene_pipelines : g_back_pipelines;
     std::vector<Scene::ScreenCall> calls(header.screen_draws);
     std::memcpy(calls.data(), slot + header.layout.screen_calls,
                 header.screen_draws * sizeof(Scene::ScreenCall));
@@ -1471,7 +1497,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* slot, 
                 continue;
             }
             const vk::Pipeline pipeline =
-                back ? g_back_pipelines[std::min<u32>(call.blend, Scene::ScreenBlends - 1)]
+                back ? back_pipelines[std::min<u32>(call.blend, Scene::ScreenBlends - 1)]
                      : g_mask_pipeline;
             if (pipeline != bound) {
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);

@@ -38,7 +38,16 @@ struct Display {
     /// In Hz, 0 for the monitor's current rate.
     u32 refresh_rate{0};
     VSync vsync{VSync::TripleBuffered};
+    /// HDR10 output where the window takes it: the game's white at hdr_paper_white_nits and its
+    /// highlights brighter, up to hdr_peak_nits.
+    bool hdr{false};
+    u32 hdr_peak_nits{1000};
+    u32 hdr_paper_white_nits{200};
 };
+
+/// The choices of Display::hdr_peak_nits and hdr_paper_white_nits.
+inline constexpr std::array<u32, 7> HdrPeakLevels{400, 600, 800, 1000, 1500, 2000, 4000};
+inline constexpr std::array<u32, 8> HdrPaperWhiteLevels{80, 100, 120, 150, 200, 250, 300, 400};
 
 struct Game {
     /// Frames per second: 60 is the game's own rate, the others apply the frame rate patch.

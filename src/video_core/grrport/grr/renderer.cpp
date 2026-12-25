@@ -44,6 +44,7 @@
 #include "video_core/grrport/grr/shaders/grr_enemy_split_vert.h"
 #include "video_core/grrport/grr/shaders/grr_enemy_vert.h"
 #include "video_core/grrport/grr/shaders/grr_fxaa_frag.h"
+#include "video_core/grrport/grr/shaders/grr_gain_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_main_frag.h"
 #include "video_core/grrport/grr/shaders/grr_mesh_main_vert.h"
@@ -51,6 +52,7 @@
 #include "video_core/grrport/grr/shaders/grr_mesh_vert.h"
 #include "video_core/grrport/grr/shaders/grr_picture_vert.h"
 #include "video_core/grrport/grr/shaders/grr_present_frag.h"
+#include "video_core/grrport/grr/shaders/grr_present_hdr_frag.h"
 #include "video_core/grrport/grr/shaders/grr_scale_frag.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_frag.h"
 #include "video_core/grrport/grr/shaders/grr_shadow_vert.h"
@@ -66,6 +68,7 @@
 #include "video_core/grrport/memory.h"
 #include "video_core/grrport/overlays.h"
 #include "video_core/grrport/screenshot.h"
+#include "video_core/grrport/settings.h"
 #include "video_core/grrport/swapchain.h"
 #include "video_core/grrport/window.h"
 
@@ -113,7 +116,7 @@ constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 // written; the finished scene after the anti-aliasing, the scene's depth tested; the
 // anti-aliasing's source or the finished scene (both post_pass's format), from the composite; the
 // finished scene from the anti-aliasing, or the screen's target from the finished scene; the window
-// from the screen's target.
+// from the screen's target; the HDR window's gain image.
 enum class Pass {
     Depth,
     Scene,
@@ -129,6 +132,13 @@ enum class Pass {
     Post,
     AntiAliasing,
     Present,
+    Gain,
+};
+
+// present_hdr.frag's push constants.
+struct PresentConstants {
+    float white;
+    u32 has_world;
 };
 
 // The effect material's blend modes (FUN_006707e0, its tables at 0x13c64c0 and 0x13c6480): the
@@ -231,7 +241,8 @@ public:
 private:
     bool Init();
     bool CreateRenderPass();
-    vk::RenderPass CreateTargetPass(vk::AttachmentLoadOp load);
+    bool CreateWindowPass();
+    vk::RenderPass CreateTargetPass(vk::AttachmentLoadOp load, vk::Format format = BloomFormat);
     vk::Pipeline CreatePipeline(std::span<const u32> vertex_code,
                                 std::span<const u32> fragment_code,
                                 const vk::PipelineVertexInputStateCreateInfo& vertex_input,
@@ -243,6 +254,8 @@ private:
     bool CreatePipelines();
     bool CreateBloom();
     bool CreateComposite();
+    bool CreateGain();
+    vk::Pipeline CreatePresent();
     bool CreateSky();
     bool CreateTargets();
     bool CreateDelay();
@@ -270,6 +283,7 @@ private:
     void CopyScene(vk::CommandBuffer cmd);
     void CopyHeldFrame(vk::CommandBuffer cmd);
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
+    void RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
                         vk::Pipeline pipeline, vk::DescriptorSet source);
     void RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image);
@@ -277,6 +291,7 @@ private:
     void RecordPresent(vk::CommandBuffer cmd, u32 image);
     void DestroyTargets();
     bool CreateHeldFrame();
+    bool RebuildWindow();
     bool Recreate(bool keep_picture);
     void WriteRingDescriptors();
     bool GrowRing(const Scene::Capacities& wanted);
@@ -405,6 +420,27 @@ private:
     vk::Framebuffer screen_load_framebuffer;
     vk::DescriptorSet present_set;
     vk::Pipeline present;
+    // The window's format, and whether it takes HDR10, that composite_pass, the present and ImGui's
+    // windows are made for.
+    vk::Format window_format = vk::Format::eUndefined;
+    bool window_hdr = false;
+    // HDR output as the settings ask for it at the start: the paper white in units of 10000 nits,
+    // and the display's peak in paper whites, at least 1.
+    bool hdr = false;
+    float hdr_white = 0.0f;
+    float hdr_peak = 1.0f;
+    // With an HDR window: the finished scene before the 2D pass, in linear light, with the gain of
+    // its light in alpha; whether it is of the scene the screen's target holds; its pass,
+    // framebuffer and pipeline, the set that reads it, and the layout of the HDR present, which
+    // reads it over the screen's target.
+    Image gain;
+    bool gain_valid = false;
+    vk::RenderPass gain_pass;
+    vk::Framebuffer gain_framebuffer;
+    vk::PipelineLayout gain_layout;
+    vk::Pipeline gain_pipeline;
+    vk::DescriptorSet gain_set;
+    vk::PipelineLayout present_hdr_layout;
     vk::PipelineLayout layout;
     vk::Pipeline lines;
     vk::Pipeline meshes;
@@ -735,18 +771,6 @@ bool Thread::CreateRenderPass() {
     split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
     late_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
 
-    // The present writes every pixel of the swapchain image once the acquire's semaphore, waited
-    // at the colour stage, has signalled, reading the screen's target once it is written.
-    const vk::AttachmentDescription window{
-        .format = swapchain->Format(),
-        .samples = vk::SampleCountFlagBits::e1,
-        .loadOp = vk::AttachmentLoadOp::eDontCare,
-        .storeOp = vk::AttachmentStoreOp::eStore,
-        .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
-        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
-        .initialLayout = vk::ImageLayout::eUndefined,
-        .finalLayout = vk::ImageLayout::ePresentSrcKHR,
-    };
     const vk::AttachmentReference window_reference{
         .attachment = 0,
         .layout = vk::ImageLayout::eColorAttachmentOptimal,
@@ -756,27 +780,6 @@ bool Thread::CreateRenderPass() {
         .colorAttachmentCount = 1,
         .pColorAttachments = &window_reference,
     };
-    const vk::SubpassDependency window_dependency{
-        .srcSubpass = VK_SUBPASS_EXTERNAL,
-        .dstSubpass = 0,
-        .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
-        .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput |
-                        vk::PipelineStageFlagBits::eFragmentShader,
-        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
-        .dstAccessMask =
-            vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eShaderRead,
-    };
-    const auto [window_result, window_pass] = d.device.createRenderPass(
-        {
-            .attachmentCount = 1,
-            .pAttachments = &window,
-            .subpassCount = 1,
-            .pSubpasses = &window_subpass,
-            .dependencyCount = 1,
-            .pDependencies = &window_dependency,
-        },
-        nullptr, d.dispatch);
-    composite_pass = window_pass;
 
     // The anti-aliasing's source: written whole by the composite once the previous frame's
     // anti-aliasing has read it, then read by this frame's.
@@ -820,17 +823,65 @@ bool Thread::CreateRenderPass() {
     post_pass = post_render_pass;
     return result == vk::Result::eSuccess && depth_result == vk::Result::eSuccess &&
            fog_result == vk::Result::eSuccess && overlay_result == vk::Result::eSuccess &&
-           window_result == vk::Result::eSuccess && post_result == vk::Result::eSuccess &&
-           overlay_first_pass && overlay_second_pass && overlay_resume_pass && stone_pass &&
-           late_pass;
+           CreateWindowPass() && post_result == vk::Result::eSuccess && overlay_first_pass &&
+           overlay_second_pass && overlay_resume_pass && stone_pass && late_pass;
 }
 
-// A pass that draws one target of the bloom's format, cleared, kept from the frames before (load,
+// The pass into the window's images, in the format they have now.
+bool Thread::CreateWindowPass() {
+    // The present writes every pixel of the swapchain image once the acquire's semaphore, waited
+    // at the colour stage, has signalled, reading the screen's target once it is written.
+    const vk::AttachmentDescription window{
+        .format = swapchain->Format(),
+        .samples = vk::SampleCountFlagBits::e1,
+        .loadOp = vk::AttachmentLoadOp::eDontCare,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
+        .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
+        .initialLayout = vk::ImageLayout::eUndefined,
+        .finalLayout = vk::ImageLayout::ePresentSrcKHR,
+    };
+    const vk::AttachmentReference window_reference{
+        .attachment = 0,
+        .layout = vk::ImageLayout::eColorAttachmentOptimal,
+    };
+    const vk::SubpassDescription window_subpass{
+        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &window_reference,
+    };
+    const vk::SubpassDependency window_dependency{
+        .srcSubpass = VK_SUBPASS_EXTERNAL,
+        .dstSubpass = 0,
+        .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+        .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                        vk::PipelineStageFlagBits::eFragmentShader,
+        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        .dstAccessMask =
+            vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eShaderRead,
+    };
+    const auto [window_result, window_pass] = d.device.createRenderPass(
+        {
+            .attachmentCount = 1,
+            .pAttachments = &window,
+            .subpassCount = 1,
+            .pSubpasses = &window_subpass,
+            .dependencyCount = 1,
+            .pDependencies = &window_dependency,
+        },
+        nullptr, d.dispatch);
+    composite_pass = window_pass;
+    window_format = swapchain->Format();
+    window_hdr = swapchain->Hdr();
+    return window_result == vk::Result::eSuccess;
+}
+
+// A pass that draws one target of format, cleared, kept from the frames before (load,
 // read by the shaders since) or drawn whole, once its source's writes are done and the previous
 // frame's reads and writes of it; it is read once written.
-vk::RenderPass Thread::CreateTargetPass(vk::AttachmentLoadOp load) {
+vk::RenderPass Thread::CreateTargetPass(vk::AttachmentLoadOp load, vk::Format format) {
     const vk::AttachmentDescription attachment{
-        .format = BloomFormat,
+        .format = format,
         .samples = vk::SampleCountFlagBits::e1,
         .loadOp = load,
         .storeOp = vk::AttachmentStoreOp::eStore,
@@ -1005,6 +1056,8 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .pColorBlendState = &blend_state,
         .pDynamicState = &dynamic_state,
         .layout = target == Pass::Composite || target == Pass::Post ? composite_layout
+                  : target == Pass::Gain                            ? gain_layout
+                  : target == Pass::Present && window_hdr           ? present_hdr_layout
                   : target == Pass::Bloom || target == Pass::AntiAliasing || target == Pass::Present
                       ? post_layout
                   : sky ? sky_layout
@@ -1018,6 +1071,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                       : target == Pass::SkyTarget ? sky_target_pass
                       : target == Pass::Bloom     ? bloom_pass
                       : target == Pass::Present   ? composite_pass
+                      : target == Pass::Gain      ? gain_pass
                                                   : post_pass,
     };
     const auto [result, pipeline] = d.device.createGraphicsPipeline({}, info, nullptr, dl);
@@ -1455,9 +1509,9 @@ bool Thread::CreateBloom() {
         d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
             .value;
     const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler,
-                                      static_cast<u32>(post_sets.size()) + 3};
+                                      static_cast<u32>(post_sets.size()) + 4};
     post_pool = d.device
-                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 3,
+                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 4,
                                            .poolSizeCount = 1,
                                            .pPoolSizes = &size},
                                           nullptr, dl)
@@ -1571,9 +1625,12 @@ bool Thread::CreateComposite() {
                                    vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
     scale = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
-    present = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_FRAG, no_input,
-                             vk::PrimitiveTopology::eTriangleList, Pass::Present);
-    const std::array post_layouts{post_set_layout, post_set_layout, post_set_layout};
+    if (hdr && !CreateGain()) {
+        return false;
+    }
+    present = CreatePresent();
+    const std::array post_layouts{post_set_layout, post_set_layout, post_set_layout,
+                                  post_set_layout};
     const auto [set_result, sets_post] = d.device.allocateDescriptorSets(
         {.descriptorPool = post_pool,
          .descriptorSetCount = static_cast<u32>(post_layouts.size()),
@@ -1585,7 +1642,46 @@ bool Thread::CreateComposite() {
     anti_aliasing_set = sets_post[0];
     present_set = sets_post[1];
     scale_set = sets_post[2];
+    gain_set = sets_post[3];
     return composite && composite_post && anti_aliasing && scale && present;
+}
+
+// The gain image's pass, pipeline and layout, and the layout of the HDR present that reads it: each
+// reads a set more than its SDR kin.
+bool Thread::CreateGain() {
+    const vk::PushConstantRange range{
+        .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        .size = sizeof(PresentConstants),
+    };
+    const auto layout_after = [&](vk::DescriptorSetLayout first) {
+        const std::array sets{first, post_set_layout};
+        return d.device
+            .createPipelineLayout({.setLayoutCount = static_cast<u32>(sets.size()),
+                                   .pSetLayouts = sets.data(),
+                                   .pushConstantRangeCount = 1,
+                                   .pPushConstantRanges = &range},
+                                  nullptr, d.dispatch)
+            .value;
+    };
+    gain_layout = layout_after(composite_set_layout);
+    present_hdr_layout = layout_after(post_set_layout);
+    gain_pass = CreateTargetPass(vk::AttachmentLoadOp::eDontCare, SceneFormat);
+    if (!gain_layout || !present_hdr_layout || !gain_pass) {
+        return false;
+    }
+    const vk::PipelineVertexInputStateCreateInfo no_input{};
+    gain_pipeline = CreatePipeline(GRR_COMPOSITE_VERT, GRR_GAIN_FRAG, no_input,
+                                   vk::PrimitiveTopology::eTriangleList, Pass::Gain);
+    return static_cast<bool>(gain_pipeline);
+}
+
+// The pipeline from the screen's target into the window as it is now.
+vk::Pipeline Thread::CreatePresent() {
+    const vk::PipelineVertexInputStateCreateInfo no_input{};
+    return CreatePipeline(GRR_PICTURE_VERT,
+                          window_hdr ? std::span<const u32>{GRR_PRESENT_HDR_FRAG}
+                                     : std::span<const u32>{GRR_PRESENT_FRAG},
+                          no_input, vk::PrimitiveTopology::eTriangleList, Pass::Present);
 }
 
 // The passes of the sky's target, one that draws over what it holds and one that clears it to
@@ -2207,6 +2303,29 @@ bool Thread::CreateTargets() {
         },
     };
     d.device.updateDescriptorSets(post_writes, {}, d.dispatch);
+    if (swapchain->Hdr()) {
+        gain = memory->CreateImage(SceneFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
+        if (!gain.image) {
+            return false;
+        }
+        gain_framebuffer = framebuffer_for(gain_pass, gain.view, extent);
+        // shortcut: one filtered read, so a scene over twice the window's size loses the smallest
+        // highlights; read it as present.frag's SCALE does if that shows.
+        const vk::DescriptorImageInfo gain_info{
+            .sampler = bloom_sampler,
+            .imageView = gain.view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        d.device.updateDescriptorSets(
+            vk::WriteDescriptorSet{
+                .dstSet = gain_set,
+                .dstBinding = 0,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &gain_info,
+            },
+            {}, d.dispatch);
+    }
     const std::array<const Image*, 3> bloom_targets{&bloom_across, &bloom, &bloom_blurred};
     for (size_t i = 0; i < bloom_targets.size(); i++) {
         bloom_framebuffers[i] = d.device
@@ -2416,12 +2535,17 @@ bool Thread::Init() {
     slot_count = FramesInFlight();
     serial = std::getenv("GRRPORT_SERIAL") != nullptr;
     debug_lines = std::getenv("GRRPORT_DEBUG_LINES") != nullptr;
+    const Settings::Display display = Settings::Get().display;
+    const float paper_white = static_cast<float>(std::max(display.hdr_paper_white_nits, 1u));
+    hdr = display.hdr;
+    hdr_white = paper_white / 10000.0f;
+    hdr_peak = std::max(static_cast<float>(display.hdr_peak_nits) / paper_white, 1.0f);
     if (!Meshes::Create(d, *memory, slot_count) || !Textures::Create(d, *memory, slot_count) ||
-        !Screen::Create(d, *memory) || !Exposure::Create(d, *memory, slot_count) ||
+        !Screen::Create(d, *memory, hdr) || !Exposure::Create(d, *memory, slot_count) ||
         !CreateShadows()) {
         return false;
     }
-    swapchain = std::make_unique<Swapchain>(d);
+    swapchain = std::make_unique<Swapchain>(d, hdr);
     // A minimised window has no size to create a swapchain with.
     while ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
@@ -2434,7 +2558,8 @@ bool Thread::Init() {
     // Every pipeline is built before the first frame.
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
         !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
-        !Particles::Create(d, overlay_pass) || !ImGuiRelay::Start(d, *memory, composite_pass) ||
+        !Particles::Create(d, overlay_pass) ||
+        !ImGuiRelay::Start(d, *memory, composite_pass, window_hdr ? hdr_white : 0.0f) ||
         !CreatePipelines() || !CreateTargets()) {
         return false;
     }
@@ -2611,7 +2736,7 @@ void Thread::DestroyTargets() {
     for (vk::Framebuffer* const framebuffer :
          {&depth_framebuffer, &scene_framebuffer, &fog_framebuffer, &overlay_framebuffer,
           &late_framebuffer, &sky_framebuffer, &post_framebuffer, &finished_framebuffer,
-          &screen_framebuffer, &screen_load_framebuffer, &bloom_framebuffers[0],
+          &screen_framebuffer, &screen_load_framebuffer, &gain_framebuffer, &bloom_framebuffers[0],
           &bloom_framebuffers[1], &bloom_framebuffers[2]}) {
         d.device.destroyFramebuffer(*framebuffer, nullptr, d.dispatch);
         *framebuffer = nullptr;
@@ -2630,7 +2755,22 @@ void Thread::DestroyTargets() {
     memory->Destroy(post_target);
     memory->Destroy(finished_target);
     memory->Destroy(screen_target);
+    memory->Destroy(gain);
+    gain_valid = false;
     screen_drawn = false;
+}
+
+// With the GPU idle, for a swapchain of another format: the pass into the window and what draws in
+// it. Without them the next frame tries again.
+bool Thread::RebuildWindow() {
+    d.device.destroyPipeline(present, nullptr, d.dispatch);
+    present = nullptr;
+    d.device.destroyRenderPass(composite_pass, nullptr, d.dispatch);
+    if (!CreateWindowPass() || !ImGuiRelay::Resize(composite_pass, window_hdr ? hdr_white : 0.0f)) {
+        return false;
+    }
+    present = CreatePresent();
+    return static_cast<bool>(present);
 }
 
 // Makes the swapchain and the targets again for the window's size and the game's, or without the
@@ -2653,6 +2793,11 @@ bool Thread::Recreate(bool keep_picture) {
         DestroyTargets();
     }
     if (!swapchain->Create(size.width, size.height)) {
+        return false;
+    }
+    // The display's HDR was turned on or off, or the window moved to another one.
+    const bool same = swapchain->Format() == window_format && swapchain->Hdr() == window_hdr;
+    if ((!same || !present) && !RebuildWindow()) {
         return false;
     }
     if (keep_picture) {
@@ -3010,7 +3155,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     }
     scene_drawn = header.screen_only == 0 || header.screen_held != 0;
     Screen::Record(cmd, header, ring.mapped + packet.offset, packet.offset, screen_load_framebuffer,
-                   picture.extent);
+                   picture.extent, gain_valid);
     // ImGui's windows (prompts, notices) over the window.
     ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
@@ -3168,6 +3313,10 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     RecordBloom(cmd, slot_index, packet);
     RecordComposite(cmd, packet);
     RecordLate(cmd, packet, constants);
+    gain_valid = window_hdr && gain.image;
+    if (gain_valid) {
+        RecordGain(cmd, packet);
+    }
     if (finished_target.image) {
         RecordFiltered(cmd, screen_framebuffer, picture.extent, scale, scale_set);
     }
@@ -3361,6 +3510,7 @@ void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index, bool keep) {
     if (keep) {
         return;
     }
+    gain_valid = false;
     const vk::Extent2D extent = picture.extent;
     cmd.beginRenderPass(
         {
@@ -3426,7 +3576,7 @@ void Thread::RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index) {
     screenshot_slot = slot_index;
 }
 
-// The screen's target into the window, encoded as sRGB.
+// The screen's target into the window, encoded as sRGB, or as HDR10 with the scene's gain.
 void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
     const auto& dl = d.dispatch;
     const vk::Extent2D extent = swapchain->Extent();
@@ -3450,7 +3600,18 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image) {
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, picture, dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, present, dl);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, present_set, {}, dl);
+    if (window_hdr) {
+        // Without a gain image the second set is the screen's target, which goes unread.
+        const std::array sets{present_set, gain_valid ? gain_set : present_set};
+        const PresentConstants constants{.white = hdr_white, .has_world = gain_valid ? 1u : 0u};
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, present_hdr_layout, 0, sets, {},
+                               dl);
+        cmd.pushConstants(present_hdr_layout, vk::ShaderStageFlagBits::eFragment, 0,
+                          sizeof(constants), &constants, dl);
+    } else {
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, present_set, {},
+                               dl);
+    }
     cmd.draw(3, 1, 0, 0, dl);
     ImGuiRelay::Record(cmd, extent);
     cmd.endRenderPass(dl);
@@ -3531,6 +3692,37 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     if (post) {
         RecordFiltered(cmd, finished_framebuffer, extent, anti_aliasing, anti_aliasing_set);
     }
+}
+
+// For an HDR window: the finished scene and the gain of its light, which the present gives to what
+// the 2D pass leaves of it.
+void Thread::RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
+    const auto& dl = d.dispatch;
+    const vk::Extent2D extent = scene_extent;
+    cmd.beginRenderPass(
+        {
+            .renderPass = gain_pass,
+            .framebuffer = gain_framebuffer,
+            .renderArea = {.extent = extent},
+        },
+        vk::SubpassContents::eInline, dl);
+    const vk::Viewport viewport{
+        .width = static_cast<float>(extent.width),
+        .height = static_cast<float>(extent.height),
+        .maxDepth = 1.0f,
+    };
+    cmd.setViewport(0, viewport, dl);
+    cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, gain_pipeline, dl);
+    // The scale's set reads the finished scene, whether it has a target of its own or not.
+    const std::array sets{composite_set, scale_set};
+    const u32 frame_offset = static_cast<u32>(packet.offset + packet.header->layout.frame);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, gain_layout, 0, sets, frame_offset,
+                           dl);
+    cmd.pushConstants(gain_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(hdr_peak),
+                      &hdr_peak, dl);
+    cmd.draw(3, 1, 0, 0, dl);
+    cmd.endRenderPass(dl);
 }
 
 // The anti-aliasing (FUN_00650cb0) or the scale: source over a framebuffer of extent.
@@ -3616,8 +3808,9 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         game_extent = scene_extent = vk::Extent2D{width, height};
     }
     const bool resized =
-        size.width != extent.width || size.height != extent.height ||
-        (!again && (depth.extent != scene_extent || screen_target.extent != picture.extent));
+        !present || size.width != extent.width || size.height != extent.height ||
+        (!again && (depth.extent != scene_extent || screen_target.extent != picture.extent ||
+                    window_hdr != static_cast<bool>(gain.image)));
     u32 image = 0;
     if (size.width == 0 || size.height == 0 || (resized && !Recreate(again))) {
         return false;

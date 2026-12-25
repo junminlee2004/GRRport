@@ -39,8 +39,12 @@ const SDL_Event* ForImGui(const SDL_Event* event, SDL_Event& copy);
 /// where it is there to show the change, and returns true.
 bool WarpBack();
 
-/// Render thread: the pipeline draws in window_pass's kind.
-bool Start(const Device& device, Memory& memory, vk::RenderPass window_pass);
+/// Render thread: the pipeline draws in window_pass's kind. hdr_white is 0 for an SDR window, else
+/// the HDR window's paper white in units of 10000 nits.
+bool Start(const Device& device, Memory& memory, vk::RenderPass window_pass, float hdr_white);
+
+/// Render thread, with the GPU idle: the pipeline for another window_pass, as Start's.
+bool Resize(vk::RenderPass window_pass, float hdr_white);
 
 /// Render thread, before the frame's last rendering: uploads the textures the latest ImGui frame
 /// samples, and its vertices. Frames up to completed are done on the GPU.
