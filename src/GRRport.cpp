@@ -12,6 +12,7 @@
 #include <fmt/core.h>
 #include <fmt/xchar.h>
 #include <hwinfo/hwinfo.h>
+#include <pugixml.hpp>
 
 #include "GRRport.h"
 #include "common/elf_info.h"
@@ -207,7 +208,7 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
         // Extract the actual trophies if they're not extracted yet.
         const auto& trophy_output_dir =
             Common::FS::GetUserPath(Common::FS::PathType::TrophyDir) / np_comm_id;
-        if (!std::filesystem::exists(trophy_output_dir)) {
+        if (!std::filesystem::exists(trophy_output_dir / "Xml" / "TROPCONF.XML")) {
             const std::string entry_guest = std::string(trophy_dir_guest) + "/" + entry.name;
             std::filesystem::path trp_source;
             std::filesystem::path temp_extract;
@@ -256,8 +257,11 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
         // The player's trophy progress starts as a copy of the trophy list, beside its folder.
         const auto progress_file =
             Common::FS::GetUserPath(Common::FS::PathType::TrophyDir) / (np_comm_id + ".xml");
-        if (!std::filesystem::exists(progress_file)) {
+        pugi::xml_document progress;
+        if (!progress.load_file(progress_file.native().c_str())) {
             std::error_code ec;
+            // A damaged file would take no trophy ever again.
+            std::filesystem::rename(progress_file, trophy_output_dir / "damaged.xml", ec);
             const auto tropconf = trophy_output_dir / "Xml" / "TROPCONF.XML";
             std::filesystem::copy_file(tropconf, progress_file, ec);
             if (ec) {
