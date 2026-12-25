@@ -33,6 +33,7 @@
 #include "core/file_format/psf.h"
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
+#include "core/game_check/dump_check.h"
 #include "core/game_check/game_patches.h"
 #include "core/game_check/start_report.h"
 #include "core/libraries/kernel/kernel.h"
@@ -479,6 +480,8 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         LOG_INFO(Loader, "PSVR Supported: {}", (bool)psf_attributes.support_ps_vr.Value());
         LOG_INFO(Loader, "PSVR Required: {}", (bool)psf_attributes.require_ps_vr.Value());
     }
+    // The dump check ran before this log began.
+    GrrPort::GameCheck::LogDumpAgain();
     GrrPort::GameCheck::LogStart();
     if (!args.empty()) {
         const auto argc = std::min<size_t>(args.size(), 32);

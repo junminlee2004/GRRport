@@ -12,8 +12,10 @@
 #include "common/gravity_rush.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
+#include "core/file_format/npbind.h"
 #include "core/file_format/psf.h"
 #include "core/file_sys/ifile.h"
+#include "core/game_check/dump_check.h"
 #include "core/game_check/game_check.h"
 #include "core/language/language.h"
 #include "core/loader/elf.h"
@@ -29,6 +31,9 @@ using Core::FileSys::IBackend;
 constexpr const char* PatchFile = "src/resources/patches/GravityRushRemastered-Orbis.xml";
 
 constexpr std::array UpdateSuffixes{"-patch", "-UPDATE"};
+
+constexpr std::string_view ParamSfo = "sce_sys/param.sfo";
+constexpr std::string_view NpBind = "sce_sys/npbind.dat";
 
 constexpr std::string_view PkgNote =
     "If your game dump is in .pkg format, please extract it beforehand.";
@@ -53,13 +58,19 @@ void Tell(const std::string& text) {
                              nullptr);
 }
 
+void Warn(const std::string& text) {
+    LOG_WARNING(Loader, "GRRport: {}", text);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Gravity Rush Remastered", text.c_str(),
+                             nullptr);
+}
+
 // The user folder is beside the executable, or beside the app bundle or AppImage that holds it.
 std::filesystem::path ExecutableFolder() {
     return Common::FS::GetUserPath(Common::FS::PathType::UserDir).parent_path();
 }
 
 std::optional<std::string> AppVersion(IBackend& files) {
-    const std::optional<std::vector<u8>> bytes = files.ReadFile("sce_sys/param.sfo");
+    const std::optional<std::vector<u8>> bytes = files.ReadFile(ParamSfo);
     PSF psf;
     if (!bytes || !psf.Open(*bytes)) {
         return std::nullopt;
@@ -90,6 +101,29 @@ std::string NoGame(const std::filesystem::path& folder) {
                Common::FS::PathToUTF8String(folder), Language::Text(PkgNote));
 }
 
+// The game takes its trophy list's ID from npbind.dat, the update's over the game's. A missing or
+// unreadable one fails the game's trophy setup for the whole run, so the player is warned.
+void CheckTrophyIds(IBackend& game, IBackend* update, const std::string& game_name,
+                    const std::string& update_name) {
+    const auto holds = [](IBackend* files) {
+        return files != nullptr && files->Exists(NpBind) && !files->IsDirectory(NpBind);
+    };
+    IBackend* const files = holds(update) ? update : holds(&game) ? &game : nullptr;
+    if (files == nullptr) {
+        Warn(Say("No sce_sys\\npbind.dat found in:\n{}\n\nYou will not be able to earn trophies. "
+                 "Please dump the game and the update again.",
+                 update != nullptr ? update_name + '\n' + game_name : game_name));
+        return;
+    }
+    const std::optional<std::vector<u8>> bytes = files->ReadFile(NpBind);
+    NPBindFile npbind;
+    if (!bytes || !npbind.Load(std::span<const u8>{*bytes}) || npbind.GetNpCommIds().empty()) {
+        Warn(Say("sce_sys\\npbind.dat in {} is corrupted. You will not be able to earn trophies. "
+                 "Please dump the game and the update again.",
+                 files == update ? update_name : game_name));
+    }
+}
+
 std::optional<Game> Check(const std::string& id, const std::optional<std::filesystem::path>& root,
                           const std::optional<std::filesystem::path>& update_root) {
     const std::string update_name = id + "-patch";
@@ -105,6 +139,14 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     if (game == nullptr || (update_root && update == nullptr)) {
         Tell(Say("{} cannot be opened. Your game files may be corrupted.",
                  update_root && update == nullptr ? update_name : id));
+        return std::nullopt;
+    }
+    if (!game->Exists(ParamSfo) || (update != nullptr && !update->Exists(ParamSfo))) {
+        Tell(Say("{} has no sce_sys\\param.sfo directly inside it, so GRRport cannot use it. If "
+                 "its files are one folder deeper, move them up a level.\n\n{}",
+                 Common::FS::PathToUTF8String(
+                     (game->Exists(ParamSfo) ? *update_root : *root).filename()),
+                 Language::Text(PkgNote)));
         return std::nullopt;
     }
     if (!(update != nullptr && update->Exists("eboot.bin")) && !game->Exists("eboot.bin")) {
@@ -139,6 +181,18 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     g_title_id = id;
     LOG_INFO(Loader, "GRRport: Gravity Rush Remastered {} version {} in {}", id,
              version.value_or("unknown"), Common::FS::PathToUTF8String(*root));
+    if (const std::vector<std::string> differing =
+            CompareDump(id, version.value_or(""), *game, update.get());
+        !differing.empty()) {
+        std::string names;
+        for (const std::string& name : differing) {
+            names += '\n' + name;
+        }
+        Warn(Say("These game files differ from a good dump of Gravity Rush Remastered. If the game "
+                 "hangs or crashes, please dump it again.\n{}",
+                 names));
+    }
+    CheckTrophyIds(*game, update.get(), id, update_name);
     return Game{*root};
 }
 

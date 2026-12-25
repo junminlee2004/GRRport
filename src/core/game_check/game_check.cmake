@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 target_sources(grrport PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/dump_check.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/dump_check.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_rate_lua.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_rate_lua.h
     ${CMAKE_CURRENT_LIST_DIR}/game_check.cpp

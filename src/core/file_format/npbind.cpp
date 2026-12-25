@@ -40,6 +40,9 @@ bool NPBindFile::Load(std::span<const u8> data) {
     // offset start of bodies
     size_t offset = sizeof(NpBindHeader);
 
+    // Each body has at least 4 entry headers, so more bodies than that is a damaged file.
+    if (m_header.num_entries > size / 16)
+        return false;
     m_bodies.reserve(static_cast<size_t>(m_header.num_entries));
 
     // For each body: read 4 TLV entries then skip padding (0x98 = 152 bytes)
