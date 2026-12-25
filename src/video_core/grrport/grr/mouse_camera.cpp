@@ -56,8 +56,13 @@ T Read(u64 address) {
 void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
     const auto [dx, dy] = Input::MouseLook::Take();
     const float frame_degrees = Read<float>(TurnRate) * Read<float>(FrameSeconds);
-    if ((dx == 0.0f && dy == 0.0f) || !(frame_degrees > 0.0f) ||
+    // While the game holds this camera still, the mouse moves the stick for whatever else reads it.
+    if (!(frame_degrees > 0.0f) ||
         ((Read<u8>(StickLocks) | Read<u8>(StickLocks + 4)) & 0x1f) != 0) {
+        Input::MouseLook::LeaveToStick();
+        return;
+    }
+    if (dx == 0.0f && dy == 0.0f) {
         return;
     }
     const float scale = DegreesPerCount * Read<float>(Sensitivity);
