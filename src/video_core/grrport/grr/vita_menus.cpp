@@ -64,6 +64,13 @@ constexpr std::string_view Touch =
     "if use_no_touch_implementation == 1 then "
     "ComicDemo:setUserInteract(gcd.name, false, false, false, false) "
     "if gcd.touch_name == \"\" then gcd.touch_name = owner end";
+// The bubbles of the options page want a button's prompt as those of pause.lua have, and show the
+// name of its place without one.
+constexpr std::string_view OpenPause = "ComicDemo:open(gcd.name)";
+constexpr std::string_view PromptsOpenPause =
+    R"(GameDatabase:set("ComicDemo", "cancel", "Button", "prompt_circle") )"
+    R"(GameDatabase:set("ComicDemo", "reset", "Button", "prompt_triangle") )"
+    R"(ComicDemo:open(gcd.name))";
 
 // select.lua has no buttons for its tabs. L1 and R1 go around them as a touch on one does, not
 // while a tutorial wants a certain one.
@@ -197,7 +204,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         LOG_ERROR(Input, "GRRport: the PS Vita menus are not the expected code");
         return;
     }
-    Scripts::Change(PauseScript, {{NoTouch, Touch}});
+    Scripts::Change(PauseScript, {{NoTouch, Touch}, {OpenPause, PromptsOpenPause}});
     Scripts::Change(SelectScript, {{Forward, TabsForward}});
 }
 
