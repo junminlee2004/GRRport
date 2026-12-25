@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Δεν ήταν δυνατή η αναπαραγωγή του ήχου: {0}",
     "Playing on {0}.": "Αναπαραγωγή στη συσκευή {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Αναπαραγωγή στην προεπιλεγμένη συσκευή ήχου, όπως στο παιχνίδι για αυτό το χειριστήριο.",
-    "{0} is not on one button.": "Το {0} δεν είναι σε ένα μόνο κουμπί."
+    "{0} is not on one button.": "Το {0} δεν είναι σε ένα μόνο κουμπί.",
+    "Upscaler": "Αναβάθμιση ανάλυσης",
+    "Upscaler Quality": "Ποιότητα αναβάθμισης",
+    "Upscaler Sharpening": "Ευκρίνεια αναβάθμισης",
+    "Frame Generation": "Δημιουργία καρέ",
+    "Native AA": "Εγγενές AA",
+    "Quality": "Ποιότητα",
+    "Balanced": "Ισορροπημένο",
+    "Performance": "Επιδόσεις",
+    "Ultra Performance": "Μέγιστες επιδόσεις",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Σχεδιάζει τη σκηνή σε χαμηλότερη ανάλυση και ανασυνθέτει καθαρή εικόνα στην ανάλυση απόδοσης. Αντικαθιστά την εξομάλυνση ακμών.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Πόσο μικρότερη από την ανάλυση απόδοσης σχεδιάζεται η σκηνή. Το «Εγγενές AA» τη σχεδιάζει σε πλήρες μέγεθος, οι «Μέγιστες επιδόσεις» στο ένα τρίτο, πιο γρήγορα και πιο θολά.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Οξύνει την αναβαθμισμένη εικόνα. Το «Ανενεργό» την αφήνει όπως είναι.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Φτιάχνει ένα καρέ ανάμεσα σε κάθε δύο που σχεδιάζει το παιχνίδι. Η κίνηση γίνεται πιο ομαλή, με λίγο μεγαλύτερη καθυστέρηση χειρισμού."
   }
 }

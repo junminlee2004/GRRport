@@ -127,6 +127,30 @@ const RenderSize& NearestSize(std::string_view aspect, u32 width, u32 height) {
     });
 }
 
+Picture PictureOf(std::string_view aspect, const std::string& size) {
+    const Aspect& shape = ChosenAspect(aspect);
+    pugi::xml_document doc;
+    const std::string_view xml = GameCheck::PatchXml();
+    if (doc.load_buffer(xml.data(), xml.size())) {
+        for (const pugi::xml_node patch : doc.child("Patch").children("Metadata")) {
+            const std::string_view name = patch.attribute("Name").value();
+            if (shape.category != patch.attribute("Category").value() ||
+                !IsChosenSize(name, shape, size)) {
+                continue;
+            }
+            // The name's one x stands between the sizes, as in "Ultrawide 21:9 (7:3) 1680x720".
+            const size_t x = name.find('x');
+            const size_t first = name.rfind(' ', x) + 1;
+            Picture picture{};
+            std::from_chars(name.data() + first, name.data() + x, picture.width);
+            std::from_chars(name.data() + x + 1, name.data() + name.size(), picture.height);
+            return picture;
+        }
+    }
+    // The game's own size, which has no patch.
+    return {1920, 1080};
+}
+
 std::vector<Extra> Extras() {
     std::vector<Extra> extras;
     pugi::xml_document doc;

@@ -22,6 +22,8 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <shellapi.h>
+#include <uxtheme.h>
+#include <vsstyle.h>
 
 #include "common/gravity_rush.h"
 #include "common/path_util.h"
@@ -33,6 +35,8 @@
 #include "core/language/language.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
+#include "graphics/grrport/gpu_features.h"
+#include "graphics/grrport/held_space.h"
 #include "graphics/grrport/settings.h"
 #include "input/input_handler.h"
 #include "input/pad_bindings.h"
@@ -49,6 +53,7 @@
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "uxtheme.lib")
 
 namespace GrrPort::Launcher {
 
@@ -90,6 +95,15 @@ enum Control : int {
     IdAspect,
     IdRenderSizeLabel,
     IdRenderSize,
+    IdUpscalerLabel,
+    IdUpscaler,
+    IdUpscaleQualityLabel,
+    IdUpscaleQuality,
+    IdUpscaleSharpeningLabel,
+    IdUpscaleSharpening,
+    IdUpscaleSharpeningValue,
+    IdFrameGenerationLabel,
+    IdFrameGeneration,
     IdLanguageLabel,
     IdLanguage,
     IdAudioBackendLabel,
@@ -445,8 +459,9 @@ struct Row {
     int top;
 };
 
-// The Display tab's rows from top to bottom. The volume's slider stands between the first and the
-// second ones, the HDR sliders between those and the last ones.
+// The Display tab's rows from top to bottom. The upscaler's sharpening slider stands between the
+// first and the second ones, the volume's between those and the third ones, and the HDR sliders
+// before the last ones.
 constexpr std::array FirstRows{
     Row{IdMonitorLabel, IdMonitor, L"Monitor", MonitorTop},
     Row{IdResolutionLabel, IdResolution, L"Monitor Resolution", ResolutionTop},
@@ -455,10 +470,15 @@ constexpr std::array FirstRows{
     Row{IdFrameRateLabel, IdFrameRate, L"FPS Cap", FrameRateTop},
     Row{IdAspectLabel, IdAspect, L"Aspect Ratio", AspectTop},
     Row{IdRenderSizeLabel, IdRenderSize, L"Render Resolution", RenderSizeTop},
+    Row{IdUpscalerLabel, IdUpscaler, L"Upscaler", UpscalerTop},
+    Row{IdUpscaleQualityLabel, IdUpscaleQuality, L"Upscaler Quality", UpscaleQualityTop},
+};
+constexpr std::array SecondRows{
+    Row{IdFrameGenerationLabel, IdFrameGeneration, L"Frame Generation", FrameGenerationTop},
     Row{IdMenuStyleLabel, IdMenuStyle, L"Menu Style", MenuStyleTop},
     Row{IdLanguageLabel, IdLanguage, L"Language", LanguageTop},
 };
-constexpr std::array SecondRows{
+constexpr std::array ThirdRows{
     Row{IdAudioBackendLabel, IdAudioBackend, L"Audio Backend", AudioBackendTop},
     Row{IdHdrLabel, IdHdr, L"HDR", HdrTop},
 };
@@ -471,6 +491,13 @@ constexpr int MaxVolume = 500; // The volume hotkeys' limit.
 
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
+
+// In the order of Settings::Upscaler, Settings::UpscaleQuality and Settings::FrameGeneration.
+constexpr std::array<const wchar_t*, 7> UpscalerChoices{L"Off",  L"FSR 3.1", L"FSR 4", L"DLSS",
+                                                        L"XeSS", L"SGSR 2",  L"FSR 1"};
+constexpr std::array<const wchar_t*, 5> UpscaleQualityChoices{L"Native AA", L"Quality", L"Balanced",
+                                                              L"Performance", L"Ultra Performance"};
+constexpr std::array<const wchar_t*, 3> FrameGenerationChoices{L"Off", L"FSR 3.1.4", L"FSR 3.1.6"};
 
 // In the order of Settings::Quality.
 constexpr std::array<const wchar_t*, 6> QualityChoices{L"Max",    L"High", L"PS4 Original",
@@ -1069,6 +1096,10 @@ void ShowSliderValue(const Dialog& dialog, HWND bar) {
     case IdGyroDeadzone:
         show(IdGyroDeadzoneValue, number + L"\xb0/s");
         return;
+    case IdUpscaleSharpening:
+        show(IdUpscaleSharpeningValue,
+             std::to_wstring(Settings::UpscaleSharpeningLevels[value]) + L"%");
+        return;
     case IdHdrPeak:
         show(IdHdrPeakValue, std::to_wstring(Settings::HdrPeakLevels[value]) + L" nits");
         return;
@@ -1414,20 +1445,85 @@ void UpdateEnabled(const Dialog& dialog) {
     }
 }
 
-// Lists Automatic, with the size it takes on the monitor and at the aspect ratio shown, then the
-// render sizes.
+std::string_view ShownAspect(const Dialog& dialog) {
+    const int aspect = Selected(Item(dialog, IdAspect));
+    return aspect >= 0 ? GamePatches::Aspects[aspect].name : std::string_view{};
+}
+
+// The size Automatic takes on the monitor and at the aspect ratio shown.
+const GamePatches::RenderSize& AutomaticRenderSize(const Dialog& dialog) {
+    return GamePatches::NearestSize(ShownAspect(dialog), dialog.modes.current_width,
+                                    dialog.modes.current_height);
+}
+
+// Lists the upscaler's qualities, each with the scene's size at the aspect ratio and the render
+// size shown, and enables what the upscaler shown leaves a use for.
+void ShowUpscaleSizes(const Dialog& dialog) {
+    const int size = Selected(Item(dialog, IdRenderSize));
+    const GamePatches::RenderSize& shown =
+        size > 0 ? GamePatches::RenderSizes[size - 1] : AutomaticRenderSize(dialog);
+    const GamePatches::Picture picture =
+        GamePatches::PictureOf(ShownAspect(dialog), std::string(shown.name));
+    const auto upscaler = static_cast<Settings::Upscaler>(Selected(Item(dialog, IdUpscaler)));
+    const auto scene = [round_up = upscaler == Settings::Upscaler::Xess](u32 output, size_t i) {
+        const float ratio = Settings::UpscaleRatio(static_cast<Settings::UpscaleQuality>(i));
+        return std::to_wstring(Settings::SceneSize(output, ratio, round_up));
+    };
+    const HWND combo = Item(dialog, IdUpscaleQuality);
+    const int selected = Selected(combo);
+    ClearItems(combo);
+    for (size_t i = 0; i < UpscaleQualityChoices.size(); ++i) {
+        Phrase item{UpscaleQualityChoices[i]};
+        item.after = L" (" + scene(picture.width, i) + L" x " + scene(picture.height, i) + L")";
+        AddText(combo, std::move(item));
+    }
+    Select(combo, selected);
+    EnableWindow(Item(dialog, IdUpscaleQualityLabel), upscaler != Settings::Upscaler::Off);
+    EnableWindow(combo, upscaler != Settings::Upscaler::Off);
+    EnableWindow(Item(dialog, IdAntialias), !Settings::ReplacesAntialiasing(upscaler));
+}
+
+// Lists Automatic, with the size it takes, then the render sizes.
 void FillRenderSizes(const Dialog& dialog, int chosen) {
     const HWND combo = Item(dialog, IdRenderSize);
-    const int aspect = Selected(Item(dialog, IdAspect));
-    const GamePatches::RenderSize& nearest = GamePatches::NearestSize(
-        aspect >= 0 ? GamePatches::Aspects[aspect].name : std::string_view{},
-        dialog.modes.current_width, dialog.modes.current_height);
     ClearItems(combo);
-    AddText(combo, Phrase{L"Automatic ({0})", {Wide(nearest.name)}});
+    AddText(combo, Phrase{L"Automatic ({0})", {Wide(AutomaticRenderSize(dialog).name)}});
     for (const GamePatches::RenderSize& size : GamePatches::RenderSizes) {
         AddText(combo, Wide(size.name));
     }
     Select(combo, chosen);
+    ShowUpscaleSizes(dialog);
+}
+
+// Whether the GPU runs an entry of the Upscaler or the Frame Generation list.
+bool GpuRuns(int list, int entry) {
+    return list == IdUpscaler ? DetectedGpu().Runs(static_cast<Settings::Upscaler>(entry))
+                              : DetectedGpu().Runs(static_cast<Settings::FrameGeneration>(entry));
+}
+
+// A saved choice the GPU does not run shows as Off and stays saved until another is picked.
+void ShowGpuChoices(const Dialog& dialog) {
+    const Settings::Graphics& graphics = dialog.values.graphics;
+    const auto show = [&dialog](int list, int entry) {
+        Select(Item(dialog, list), GpuRuns(list, entry) ? entry : 0);
+    };
+    show(IdUpscaler, static_cast<int>(graphics.upscaler));
+    show(IdFrameGeneration, static_cast<int>(graphics.frame_generation));
+    ShowUpscaleSizes(dialog);
+}
+
+// Takes the entry picked in the Upscaler or the Frame Generation list. One the GPU does not run
+// gives way to the last choice.
+void TakeGpuChoice(Dialog& dialog, int list) {
+    const int entry = Selected(Item(dialog, list));
+    if (GpuRuns(list, entry)) {
+        if (list == IdUpscaler) {
+            dialog.values.graphics.upscaler = static_cast<Settings::Upscaler>(entry);
+        } else {
+            dialog.values.graphics.frame_generation = static_cast<Settings::FrameGeneration>(entry);
+        }
+    }
+    ShowGpuChoices(dialog);
 }
 
 // A frame rate the list does not hold shows as the game's own, which it runs at.
@@ -1522,6 +1618,11 @@ Settings::Values ReadGraphics(const Dialog& dialog) {
     for (const GraphicsSwitch& graphics : GraphicsSwitches) {
         values.graphics.*graphics.setting = Checked(dialog, graphics.id);
     }
+    if (const int quality = Selected(Item(dialog, IdUpscaleQuality)); quality >= 0) {
+        values.graphics.upscale_quality = static_cast<Settings::UpscaleQuality>(quality);
+    }
+    values.graphics.upscale_sharpening =
+        Settings::UpscaleSharpeningLevels[SliderAt(dialog, IdUpscaleSharpening)];
     return values;
 }
 
@@ -1537,6 +1638,10 @@ void ShowGraphics(const Dialog& dialog, const Settings::Values& values) {
     for (const GraphicsSwitch& graphics : GraphicsSwitches) {
         Check(dialog, graphics.id, values.graphics.*graphics.setting);
     }
+    Select(Item(dialog, IdUpscaleQuality), static_cast<int>(values.graphics.upscale_quality));
+    SetSlider(dialog, IdUpscaleSharpening,
+              IndexOf(Settings::UpscaleSharpeningLevels, values.graphics.upscale_sharpening));
+    ShowGpuChoices(dialog);
     ShowPreset(dialog);
 }
 
@@ -1641,6 +1746,7 @@ bool Integrated(IDXGIAdapter1* adapter) {
 
 // The GPU GRRport draws with: the first that is not integrated, else the first; empty for none.
 VideoCard FindVideoCard() {
+    const GrrPort::HeldSpace held{1ull << 40};
     IDXGIFactory1* factory = nullptr;
     if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
         return {};
@@ -1829,6 +1935,125 @@ LRESULT CALLBACK WheelToPage(HWND control, UINT message, WPARAM wparam, LPARAM l
     return DefSubclassProc(control, message, wparam, lparam);
 }
 
+// Paints the closed field of an owner-drawn list as Windows paints the other lists': its own would
+// be white, with another arrow.
+void PaintGpuField(HWND combo) {
+    COMBOBOXINFO info{sizeof(info)};
+    GetComboBoxInfo(combo, &info);
+    RECT field{};
+    GetClientRect(combo, &field);
+    POINT pointer{};
+    GetCursorPos(&pointer);
+    const int state = !IsWindowEnabled(combo)                         ? CBRO_DISABLED
+                      : SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0) ? CBRO_PRESSED
+                      : WindowFromPoint(pointer) == combo             ? CBRO_HOT
+                                                                      : CBRO_NORMAL;
+    PAINTSTRUCT paint{};
+    const HDC dc = BeginPaint(combo, &paint);
+    const HGDIOBJ old_font =
+        SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(combo, WM_GETFONT, 0, 0)));
+    const HTHEME theme = OpenThemeData(combo, VSCLASS_COMBOBOX);
+    if (theme != nullptr) {
+        DrawThemeBackground(theme, dc, CP_READONLY, state, &field, nullptr);
+        const RECT arrow{info.rcButton.left - 2, field.top, field.right, field.bottom};
+        DrawThemeBackground(theme, dc, CP_DROPDOWNBUTTONRIGHT,
+                            state == CBRO_DISABLED ? CBXSR_DISABLED : CBXSR_NORMAL, &arrow,
+                            nullptr);
+    } else {
+        // Without visual styles, as in some Wine prefixes.
+        FillRect(dc, &field, GetSysColorBrush(COLOR_WINDOW));
+        DrawEdge(dc, &field, EDGE_SUNKEN, BF_RECT);
+        DrawFrameControl(dc, &info.rcButton, DFC_SCROLL,
+                         DFCS_SCROLLCOMBOBOX | (state == CBRO_DISABLED ? DFCS_INACTIVE : 0u));
+    }
+    if (const int entry = Selected(combo); entry >= 0) {
+        constexpr DWORD Format = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+        const std::wstring text = g_items.at(combo)[entry].Shown();
+        RECT area = info.rcItem;
+        area.left += 1;
+        if (theme != nullptr) {
+            DrawThemeText(theme, dc, CP_READONLY, state, text.c_str(), -1, Format, 0, &area);
+        } else {
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc,
+                         GetSysColor(state == CBRO_DISABLED ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+            DrawTextW(dc, text.c_str(), -1, &area, Format);
+        }
+    }
+    if (GetFocus() == combo && (SendMessageW(combo, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) == 0) {
+        DrawFocusRect(dc, &info.rcItem);
+    }
+    if (theme != nullptr) {
+        CloseThemeData(theme);
+    }
+    SelectObject(dc, old_font);
+    EndPaint(combo, &paint);
+}
+
+// Draws an entry of the open list, grey and never marked when the GPU does not run it.
+void DrawGpuEntry(HWND combo, const DRAWITEMSTRUCT& item) {
+    const int entry = static_cast<int>(item.itemID);
+    const bool runs = GpuRuns(GetDlgCtrlID(combo), entry);
+    const bool marked = runs && (item.itemState & ODS_SELECTED) != 0;
+    FillRect(item.hDC, &item.rcItem, GetSysColorBrush(marked ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    SetBkMode(item.hDC, TRANSPARENT);
+    SetTextColor(item.hDC, GetSysColor(marked ? COLOR_HIGHLIGHTTEXT
+                                       : runs ? COLOR_WINDOWTEXT
+                                              : COLOR_GRAYTEXT));
+    RECT area = item.rcItem;
+    area.left += 2;
+    DrawTextW(item.hDC, g_items.at(combo)[entry].Shown().c_str(), -1, &area,
+              DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    if (marked && (item.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT)) == ODS_FOCUS) {
+        DrawFocusRect(item.hDC, &item.rcItem);
+    }
+}
+
+// The Upscaler and the Frame Generation list, owner-drawn for the entries the GPU does not run.
+// The arrow keys, a controller's directions among them, pass over those.
+LRESULT CALLBACK GpuList(HWND combo, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR,
+                         DWORD_PTR) {
+    switch (message) {
+    case WM_PAINT:
+        PaintGpuField(combo);
+        return 0;
+    case WM_DRAWITEM:
+        // The open list sends its entries here.
+        DrawGpuEntry(combo, *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam));
+        return TRUE;
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_UPDATEUISTATE:
+    case CB_SETCURSEL: {
+        // Windows draws the field itself for these, or not at all for a new choice.
+        const LRESULT result = DefSubclassProc(combo, message, wparam, lparam);
+        RedrawWindow(combo, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+        return result;
+    }
+    case WM_KEYDOWN: {
+        const int step = wparam == VK_UP || wparam == VK_LEFT      ? -1
+                         : wparam == VK_DOWN || wparam == VK_RIGHT ? 1
+                                                                   : 0;
+        if (step == 0) {
+            break;
+        }
+        const int list = GetDlgCtrlID(combo);
+        const int count = static_cast<int>(SendMessageW(combo, CB_GETCOUNT, 0, 0));
+        int entry = Selected(combo) + step;
+        while (entry >= 0 && entry < count && !GpuRuns(list, entry)) {
+            entry += step;
+        }
+        if (entry >= 0 && entry < count) {
+            Select(combo, entry);
+            SendMessageW(GetParent(combo), WM_COMMAND, MAKEWPARAM(list, CBN_SELCHANGE),
+                         reinterpret_cast<LPARAM>(combo));
+        }
+        return 0;
+    }
+    }
+    return DefSubclassProc(combo, message, wparam, lparam);
+}
+
 void BuildDisplay(Dialog& dialog, POINT page_origin) {
     const HWND display_page = dialog.pages[DisplayPage];
     std::vector<HWND> page_order;
@@ -1843,9 +2068,21 @@ void BuildDisplay(Dialog& dialog, POINT page_origin) {
         page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_STATICW, row.text,
                                          SS_LEFT | SS_CENTERIMAGE, row.label, LabelLeft, row.top,
                                          LabelWidth, ComboHeight));
-        page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_COMBOBOXW, L"",
-                                         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, row.combo,
-                                         ComboLeft, row.top, ComboWidth, ComboListHeight));
+        const bool gpu = row.combo == IdUpscaler || row.combo == IdFrameGeneration;
+        const HWND combo = MakeControl(dialog, display_page, page_origin, WC_COMBOBOXW, L"",
+                                       CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP |
+                                           (gpu ? CBS_OWNERDRAWFIXED | CBS_HASSTRINGS : 0),
+                                       row.combo, ComboLeft, row.top, ComboWidth, ComboListHeight);
+        if (gpu) {
+            // The field's height and an entry's, as in the lists that Windows draws.
+            for (const int part : {-1, 0}) {
+                SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(part),
+                             SendMessageW(Item(dialog, IdMonitor), CB_GETITEMHEIGHT,
+                                          static_cast<WPARAM>(part), 0));
+            }
+            SetWindowSubclass(combo, &GpuList, 0, 0);
+        }
+        page_order.push_back(combo);
     };
     const auto add_slider = [&](const wchar_t* text, int label, int slider, int value, int top,
                                 int high, int value_width = SliderValueWidth) {
@@ -1869,8 +2106,12 @@ void BuildDisplay(Dialog& dialog, POINT page_origin) {
         }
     };
     add_rows(FirstRows);
-    add_slider(L"Volume", IdVolumeLabel, IdVolume, IdVolumeValue, VolumeTop, MaxVolume);
+    add_slider(L"Upscaler Sharpening", IdUpscaleSharpeningLabel, IdUpscaleSharpening,
+               IdUpscaleSharpeningValue, UpscaleSharpeningTop,
+               static_cast<int>(Settings::UpscaleSharpeningLevels.size()) - 1);
     add_rows(SecondRows);
+    add_slider(L"Volume", IdVolumeLabel, IdVolume, IdVolumeValue, VolumeTop, MaxVolume);
+    add_rows(ThirdRows);
     add_slider(L"HDR Peak Brightness", IdHdrPeakLabel, IdHdrPeak, IdHdrPeakValue, HdrPeakTop,
                static_cast<int>(Settings::HdrPeakLevels.size()) - 1, NitValueWidth);
     add_slider(L"HDR Paper White", IdHdrWhiteLabel, IdHdrWhite, IdHdrWhiteValue, HdrWhiteTop,
@@ -2305,6 +2546,8 @@ void FillLists(Dialog& dialog) {
     for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
         AddText(Item(dialog, IdAspect), Wide(aspect.name));
     }
+    AddTexts(Item(dialog, IdUpscaler), UpscalerChoices);
+    AddTexts(Item(dialog, IdFrameGeneration), FrameGenerationChoices);
     AddText(Item(dialog, IdMenuStyle), L"Original");
     AddText(Item(dialog, IdMenuStyle), L"Remastered");
     for (const std::string_view name : AudioDevices::Backends) {
@@ -2432,6 +2675,8 @@ void SetDefaults(Dialog& dialog) {
     // The levels' sliders keep a value from the file that they already stand nearest to.
     dialog.values.display.hdr_peak_nits = Settings::Display{}.hdr_peak_nits;
     dialog.values.display.hdr_paper_white_nits = Settings::Display{}.hdr_paper_white_nits;
+    // So do the lists of what the GPU may not run.
+    dialog.values.graphics = {};
     Show(dialog, Settings::Display{});
     ShowGame(dialog, Settings::Game{});
     ShowAudioBackend(dialog, AudioSettings{}.audio_backend.value, {});
@@ -2508,8 +2753,14 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
                                   std::ranges::contains(GraphicsRows, id, &GraphicsRow::combo))) {
         if (id == IdAspect) {
             FillRenderSizes(dialog, Selected(Item(dialog, IdRenderSize)));
+        } else if (id == IdRenderSize) {
+            ShowUpscaleSizes(dialog);
         }
         ShowPreset(dialog);
+        return;
+    }
+    if (code == CBN_SELCHANGE && (id == IdUpscaler || id == IdFrameGeneration)) {
+        TakeGpuChoice(dialog, id);
         return;
     }
     if (code == BN_CLICKED && std::ranges::contains(GraphicsSwitches, id, &GraphicsSwitch::id)) {

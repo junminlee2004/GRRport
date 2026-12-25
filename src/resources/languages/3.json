@@ -361,6 +361,19 @@
     "The sound could not play: {0}": "No se pudo reproducir el sonido: {0}",
     "Playing on {0}.": "Sonando en {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Sonando en el dispositivo de audio predeterminado, como hace el juego con este mando.",
-    "{0} is not on one button.": "{0} no está en un solo botón."
+    "{0} is not on one button.": "{0} no está en un solo botón.",
+    "Upscaler": "Escalado",
+    "Upscaler Quality": "Calidad de escalado",
+    "Upscaler Sharpening": "Nitidez de escalado",
+    "Frame Generation": "Generación de fotogramas",
+    "Native AA": "AA nativo",
+    "Quality": "Calidad",
+    "Balanced": "Equilibrado",
+    "Performance": "Rendimiento",
+    "Ultra Performance": "Ultrarrendimiento",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Dibuja la escena a menor resolución y reconstruye una imagen nítida a la resolución de renderizado. Sustituye al antialiasing.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Cuánto más pequeña que la resolución de renderizado dibuja la escena el escalado. AA nativo la dibuja a tamaño completo; Ultrarrendimiento a un tercio, lo más rápido y menos nítido.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Aumenta la nitidez de la imagen del escalado. Desactivado la deja tal como sale.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Crea un fotograma entre cada dos que dibuja el juego para un movimiento más fluido, a cambio de algo más de retraso de entrada."
   }
 }

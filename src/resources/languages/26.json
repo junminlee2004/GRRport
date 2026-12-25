@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Sunetul nu a putut fi redat: {0}",
     "Playing on {0}.": "Se redă pe {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Se redă pe dispozitivul audio implicit, cum face jocul pentru acest controler.",
-    "{0} is not on one button.": "{0} nu este pe un singur buton."
+    "{0} is not on one button.": "{0} nu este pe un singur buton.",
+    "Upscaler": "Upscaling",
+    "Upscaler Quality": "Calitate upscaling",
+    "Upscaler Sharpening": "Claritate upscaling",
+    "Frame Generation": "Generare de cadre",
+    "Native AA": "AA nativ",
+    "Quality": "Calitate",
+    "Balanced": "Echilibrat",
+    "Performance": "Performanță",
+    "Ultra Performance": "Ultra performanță",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Desenează scena la o rezoluție mai mică și reface o imagine clară la rezoluția de redare. Înlocuiește anti-aliasingul.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Cu cât este scena mai mică decât rezoluția de redare. „AA nativ” o desenează la dimensiune completă, „Ultra performanță” la o treime, cel mai rapid și mai puțin clar.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Mărește claritatea imaginii din upscaling. „Dezactivat” o lasă așa cum este.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Creează un cadru între fiecare două desenate de joc. Mișcarea este mai fluidă, cu o întârziere puțin mai mare a comenzilor."
   }
 }

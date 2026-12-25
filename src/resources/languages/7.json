@@ -211,6 +211,8 @@
     "The sound could not play: {0}": "Não foi possível reproduzir o som: {0}",
     "Playing on {0}.": "A reproduzir em {0}.",
     "Playing on the default audio device, as the game does for this controller.": "A reproduzir no dispositivo de áudio predefinido, como o jogo faz com este comando.",
-    "{0} is not on one button.": "{0} não está num único botão."
+    "{0} is not on one button.": "{0} não está num único botão.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Quão menor que a resolução de renderização o upscaler desenha a cena. AA nativo desenha em tamanho total; Ultradesempenho num terço, o mais rápido e o mais suave.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Aumenta a nitidez da imagem do upscaler. Desativado deixa-a como o upscaler a gerou."
   }
 }

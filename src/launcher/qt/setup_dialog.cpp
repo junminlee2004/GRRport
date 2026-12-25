@@ -35,6 +35,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QStandardItemModel>
 #include <QTabBar>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
@@ -49,6 +50,7 @@
 #include "core/language/language.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
+#include "graphics/grrport/gpu_features.h"
 #include "graphics/grrport/settings.h"
 #include "input/input_handler.h"
 #include "input/pad_bindings.h"
@@ -228,6 +230,13 @@ constexpr int MaxVolume = 500; // The volume hotkeys' limit.
 // In the order of Settings::VSync.
 constexpr std::array<std::string_view, 3> VSyncNames{"Off", "Double Buffered", "Triple Buffered"};
 
+// In the order of Settings::Upscaler, Settings::UpscaleQuality and Settings::FrameGeneration.
+constexpr std::array<std::string_view, 7> UpscalerChoices{"Off",  "FSR 3.1", "FSR 4", "DLSS",
+                                                          "XeSS", "SGSR 2",  "FSR 1"};
+constexpr std::array<std::string_view, 5> UpscaleQualityChoices{"Native AA", "Quality", "Balanced",
+                                                                "Performance", "Ultra Performance"};
+constexpr std::array<std::string_view, 3> FrameGenerationChoices{"Off", "FSR 3.1.4", "FSR 3.1.6"};
+
 // In the order of Settings::Quality.
 constexpr std::array<std::string_view, 6> QualityChoices{"Max",    "High", "PS4 Original",
                                                          "Medium", "Low",  "Off"};
@@ -325,6 +334,8 @@ constexpr std::array GraphicsSwitches{
     GraphicsSwitch{"Bloom", &Settings::Graphics::bloom},
     GraphicsSwitch{"Anti-Aliasing", &Settings::Graphics::antialiasing},
 };
+// The index of Anti-Aliasing, which an upscaler replaces.
+constexpr size_t AntialiasSwitch = 3;
 
 // The extras with a check box of their own, by their names, which are its texts: the HUD's in the
 // Graphics tab's grey box, then the Trophies tab's and the screenshots'. The list of extras
@@ -456,6 +467,11 @@ struct Dialog {
     QComboBox* frame_rate = nullptr;
     QComboBox* aspect = nullptr;
     QComboBox* render_size = nullptr;
+    QComboBox* upscaler = nullptr;
+    QLabel* upscale_quality_label = nullptr;
+    QComboBox* upscale_quality = nullptr;
+    QSlider* upscale_sharpening = nullptr;
+    QComboBox* frame_generation = nullptr;
     QComboBox* language = nullptr;
     QComboBox* hdr = nullptr;
     QSlider* hdr_peak = nullptr;
@@ -1006,19 +1022,54 @@ void UpdateEnabled(const Dialog& dialog) {
     }
 }
 
-// Lists Automatic, with the size it takes on the monitor and at the aspect ratio shown, then the
-// render sizes.
-void FillRenderSizes(Dialog& dialog, int chosen) {
+std::string_view ShownAspect(const Dialog& dialog) {
     const int aspect = dialog.aspect->currentIndex();
-    const GamePatches::RenderSize& nearest = GamePatches::NearestSize(
-        aspect >= 0 ? GamePatches::Aspects[aspect].name : std::string_view{},
-        dialog.modes.current_width, dialog.modes.current_height);
+    return aspect >= 0 ? GamePatches::Aspects[aspect].name : std::string_view{};
+}
+
+// The size Automatic takes on the monitor and at the aspect ratio shown.
+const GamePatches::RenderSize& AutomaticRenderSize(const Dialog& dialog) {
+    return GamePatches::NearestSize(ShownAspect(dialog), dialog.modes.current_width,
+                                    dialog.modes.current_height);
+}
+
+// Lists the upscaler's qualities, each with the scene's size at the aspect ratio and the render
+// size shown, and enables what the upscaler shown leaves a use for.
+void ShowUpscaleSizes(Dialog& dialog) {
+    const int size = dialog.render_size->currentIndex();
+    const GamePatches::RenderSize& shown =
+        size > 0 ? GamePatches::RenderSizes[size - 1] : AutomaticRenderSize(dialog);
+    const GamePatches::Picture picture =
+        GamePatches::PictureOf(ShownAspect(dialog), std::string(shown.name));
+    const auto upscaler = static_cast<Settings::Upscaler>(dialog.upscaler->currentIndex());
+    const auto scene = [round_up = upscaler == Settings::Upscaler::Xess](u32 output, size_t i) {
+        const float ratio = Settings::UpscaleRatio(static_cast<Settings::UpscaleQuality>(i));
+        return std::to_string(Settings::SceneSize(output, ratio, round_up));
+    };
+    const int selected = dialog.upscale_quality->currentIndex();
+    ClearItems(dialog, dialog.upscale_quality);
+    for (size_t i = 0; i < UpscaleQualityChoices.size(); ++i) {
+        Phrase item{UpscaleQualityChoices[i]};
+        item.after = " (" + scene(picture.width, i) + " x " + scene(picture.height, i) + ")";
+        AddText(dialog, dialog.upscale_quality, std::move(item));
+    }
+    dialog.upscale_quality->setCurrentIndex(selected);
+    dialog.upscale_quality_label->setEnabled(upscaler != Settings::Upscaler::Off);
+    dialog.upscale_quality->setEnabled(upscaler != Settings::Upscaler::Off);
+    dialog.graphics_switches[AntialiasSwitch]->setEnabled(
+        !Settings::ReplacesAntialiasing(upscaler));
+}
+
+// Lists Automatic, with the size it takes, then the render sizes.
+void FillRenderSizes(Dialog& dialog, int chosen) {
     ClearItems(dialog, dialog.render_size);
-    AddText(dialog, dialog.render_size, Phrase{"Automatic ({0})", {std::string(nearest.name)}});
+    AddText(dialog, dialog.render_size,
+            Phrase{"Automatic ({0})", {std::string(AutomaticRenderSize(dialog).name)}});
     for (const GamePatches::RenderSize& size : GamePatches::RenderSizes) {
         AddText(dialog, dialog.render_size, size.name);
     }
     dialog.render_size->setCurrentIndex(chosen);
+    ShowUpscaleSizes(dialog);
 }
 
 // A frame rate the list does not hold shows as the game's own, which it runs at.
@@ -1115,6 +1166,11 @@ Settings::Values ReadGraphics(const Dialog& dialog) {
     for (size_t i = 0; i < GraphicsSwitches.size(); ++i) {
         values.graphics.*GraphicsSwitches[i].setting = dialog.graphics_switches[i]->isChecked();
     }
+    if (const int quality = dialog.upscale_quality->currentIndex(); quality >= 0) {
+        values.graphics.upscale_quality = static_cast<Settings::UpscaleQuality>(quality);
+    }
+    values.graphics.upscale_sharpening =
+        Settings::UpscaleSharpeningLevels[dialog.upscale_sharpening->value()];
     return values;
 }
 
@@ -1123,13 +1179,24 @@ void ShowPreset(const Dialog& dialog) {
     dialog.preset->setCurrentIndex(static_cast<int>(Settings::MatchPreset(ReadGraphics(dialog))));
 }
 
-void ShowGraphics(const Dialog& dialog, const Settings::Values& values) {
+// An upscaler or a frame generation the GPU does not run shows as Off and stays saved until another
+// is picked.
+void ShowGraphics(Dialog& dialog, const Settings::Values& values) {
     for (size_t i = 0; i < GraphicsRows.size(); ++i) {
         dialog.graphics[i]->setCurrentIndex(GraphicsRows[i].get(values));
     }
     for (size_t i = 0; i < GraphicsSwitches.size(); ++i) {
         dialog.graphics_switches[i]->setChecked(values.graphics.*GraphicsSwitches[i].setting);
     }
+    const auto shown = [](auto choice) {
+        return DetectedGpu().Runs(choice) ? static_cast<int>(choice) : 0;
+    };
+    dialog.upscaler->setCurrentIndex(shown(values.graphics.upscaler));
+    dialog.frame_generation->setCurrentIndex(shown(values.graphics.frame_generation));
+    dialog.upscale_quality->setCurrentIndex(static_cast<int>(values.graphics.upscale_quality));
+    dialog.upscale_sharpening->setValue(
+        IndexOf(Settings::UpscaleSharpeningLevels, values.graphics.upscale_sharpening));
+    ShowUpscaleSizes(dialog);
     ShowPreset(dialog);
 }
 
@@ -1426,12 +1493,9 @@ void Retranslate(Dialog& dialog) {
         Apply(control, text.Shown());
     }
     for (const auto& [combo, items] : dialog.items) {
-        const int selected = combo->currentIndex();
-        combo->clear();
-        for (const Phrase& item : items) {
-            combo->addItem(item.Shown());
+        for (size_t i = 0; i < items.size(); ++i) {
+            combo->setItemText(static_cast<int>(i), items[i].Shown());
         }
-        combo->setCurrentIndex(selected);
     }
     for (size_t i = 0; i < PageCount; ++i) {
         dialog.tab->setTabText(static_cast<int>(i), Tr(PageNames[i]));
@@ -1472,9 +1536,18 @@ void BuildDisplay(Dialog& dialog, QWidget* page) {
     dialog.frame_rate = MakeRow(dialog, page, "FPS Cap", FrameRateTop);
     dialog.aspect = MakeRow(dialog, page, "Aspect Ratio", AspectTop);
     dialog.render_size = MakeRow(dialog, page, "Render Resolution", RenderSizeTop);
+    dialog.upscaler = MakeRow(dialog, page, "Upscaler", UpscalerTop);
+    dialog.upscale_quality =
+        MakeRow(dialog, page, "Upscaler Quality", UpscaleQualityTop, &dialog.upscale_quality_label);
+    const int right = ComboLeft + ComboWidth;
+    dialog.upscale_sharpening =
+        MakeSlider(dialog, page, "Upscaler Sharpening", LabelLeft, right, UpscaleSharpeningTop, 0,
+                   static_cast<int>(Settings::UpscaleSharpeningLevels.size()) - 1, [](int level) {
+                       return Percent(static_cast<int>(Settings::UpscaleSharpeningLevels[level]));
+                   });
+    dialog.frame_generation = MakeRow(dialog, page, "Frame Generation", FrameGenerationTop);
     dialog.menu_style = MakeRow(dialog, page, "Menu Style", MenuStyleTop);
     dialog.language = MakeRow(dialog, page, "Language", LanguageTop);
-    const int right = ComboLeft + ComboWidth;
     dialog.volume =
         MakeSlider(dialog, page, "Volume", LabelLeft, right, VolumeTop, 0, MaxVolume, Percent);
     dialog.audio_backend = MakeRow(dialog, page, "Audio Backend", AudioBackendTop);
@@ -1855,6 +1928,8 @@ void SetDefaults(Dialog& dialog) {
     // The levels' sliders keep a value from the file that they already stand nearest to.
     dialog.values.display.hdr_peak_nits = Settings::Display{}.hdr_peak_nits;
     dialog.values.display.hdr_paper_white_nits = Settings::Display{}.hdr_paper_white_nits;
+    // So do the lists of what the GPU may not run.
+    dialog.values.graphics = {};
     Show(dialog, Settings::Display{});
     ShowGame(dialog, Settings::Game{});
     ShowAudioBackend(dialog, AudioSettings{}.audio_backend.value, {});
@@ -1895,6 +1970,17 @@ void FillLists(Dialog& dialog) {
     for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
         AddText(dialog, dialog.aspect, aspect.name);
     }
+    AddTexts(dialog, dialog.upscaler, UpscalerChoices);
+    AddTexts(dialog, dialog.frame_generation, FrameGenerationChoices);
+    // The keys and a controller pass over the entries the GPU does not run, which are grey.
+    const auto offer = [](QComboBox* combo, auto last) {
+        const auto* const entries = qobject_cast<QStandardItemModel*>(combo->model());
+        for (int i = 0; i <= static_cast<int>(last); ++i) {
+            entries->item(i)->setEnabled(DetectedGpu().Runs(static_cast<decltype(last)>(i)));
+        }
+    };
+    offer(dialog.upscaler, Settings::Upscaler::Fsr1);
+    offer(dialog.frame_generation, Settings::FrameGeneration::Fsr316);
     AddText(dialog, dialog.menu_style, "Original");
     AddText(dialog, dialog.menu_style, "Remastered");
     for (const auto& [name, prompts] : PromptChoices) {
@@ -1967,8 +2053,17 @@ void ConnectControls(Dialog& dialog) {
         FillRenderSizes(dialog, dialog.render_size->currentIndex());
         ShowPreset(dialog);
     });
-    QObject::connect(dialog.render_size, &QComboBox::activated, window,
-                     [&dialog] { ShowPreset(dialog); });
+    QObject::connect(dialog.render_size, &QComboBox::activated, window, [&dialog] {
+        ShowUpscaleSizes(dialog);
+        ShowPreset(dialog);
+    });
+    QObject::connect(dialog.upscaler, &QComboBox::activated, window, [&dialog](int chosen) {
+        dialog.values.graphics.upscaler = static_cast<Settings::Upscaler>(chosen);
+        ShowUpscaleSizes(dialog);
+    });
+    QObject::connect(dialog.frame_generation, &QComboBox::activated, window, [&dialog](int chosen) {
+        dialog.values.graphics.frame_generation = static_cast<Settings::FrameGeneration>(chosen);
+    });
     for (QComboBox* const combo : dialog.graphics) {
         QObject::connect(combo, &QComboBox::activated, window, [&dialog] { ShowPreset(dialog); });
     }

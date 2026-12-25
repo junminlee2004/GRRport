@@ -361,6 +361,19 @@
     "The sound could not play: {0}": "Het geluid kon niet worden afgespeeld: {0}",
     "Playing on {0}.": "Speelt af via {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Speelt af via het standaardaudioapparaat, zoals de game doet bij deze controller.",
-    "{0} is not on one button.": "‘{0}’ zit niet op één knop."
+    "{0} is not on one button.": "‘{0}’ zit niet op één knop.",
+    "Upscaler": "Upscaler",
+    "Upscaler Quality": "Upscalerkwaliteit",
+    "Upscaler Sharpening": "Upscalerscherpte",
+    "Frame Generation": "Framegeneratie",
+    "Native AA": "Native AA",
+    "Quality": "Kwaliteit",
+    "Balanced": "Gebalanceerd",
+    "Performance": "Prestaties",
+    "Ultra Performance": "Ultraprestaties",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Tekent de scène op een lagere resolutie en bouwt een scherp beeld op de renderresolutie. Vervangt de anti-aliasing.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Hoeveel kleiner dan de renderresolutie de upscaler de scène tekent. Native AA tekent op volle grootte; Ultraprestaties op een derde, het snelst en het zachtst.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Verscherpt het beeld van de upscaler. Uit laat het zoals de upscaler het maakte.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Maakt een frame tussen elke twee die het spel tekent, voor vloeiendere beweging, ten koste van iets meer invoervertraging."
   }
 }

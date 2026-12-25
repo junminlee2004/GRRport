@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Không thể phát âm thanh: {0}",
     "Playing on {0}.": "Đang phát trên {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Đang phát trên thiết bị âm thanh mặc định, giống như trò chơi làm với tay cầm này.",
-    "{0} is not on one button.": "{0} không nằm trên một nút."
+    "{0} is not on one button.": "{0} không nằm trên một nút.",
+    "Upscaler": "Nâng độ phân giải",
+    "Upscaler Quality": "Chất lượng nâng độ phân giải",
+    "Upscaler Sharpening": "Độ sắc nét nâng độ phân giải",
+    "Frame Generation": "Tạo khung hình",
+    "Native AA": "AA gốc",
+    "Quality": "Chất lượng",
+    "Balanced": "Cân bằng",
+    "Performance": "Hiệu năng",
+    "Ultra Performance": "Siêu hiệu năng",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Vẽ cảnh ở độ phân giải thấp hơn rồi dựng lại hình sắc nét ở độ phân giải kết xuất. Thay cho khử răng cưa.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Cảnh được vẽ nhỏ hơn độ phân giải kết xuất bao nhiêu. \"AA gốc\" vẽ ở kích thước đầy đủ, \"Siêu hiệu năng\" ở một phần ba, nhanh nhất và mờ nhất.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Làm sắc nét hình đã nâng độ phân giải. \"Tắt\" giữ nguyên hình.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Tạo một khung hình giữa mỗi hai khung hình trò chơi vẽ. Chuyển động mượt hơn, nhưng độ trễ điều khiển tăng một chút."
   }
 }

@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "ไม่สามารถเล่นเสียงได้: {0}",
     "Playing on {0}.": "กำลังเล่นที่ {0}",
     "Playing on the default audio device, as the game does for this controller.": "กำลังเล่นที่อุปกรณ์เสียงเริ่มต้น เช่นเดียวกับที่เกมทำกับคอนโทรลเลอร์นี้",
-    "{0} is not on one button.": "{0} ไม่ได้อยู่บนปุ่มเดียว"
+    "{0} is not on one button.": "{0} ไม่ได้อยู่บนปุ่มเดียว",
+    "Upscaler": "การอัปสเกล",
+    "Upscaler Quality": "คุณภาพการอัปสเกล",
+    "Upscaler Sharpening": "ความคมชัดการอัปสเกล",
+    "Frame Generation": "การสร้างเฟรม",
+    "Native AA": "AA แบบเนทีฟ",
+    "Quality": "คุณภาพ",
+    "Balanced": "สมดุล",
+    "Performance": "ประสิทธิภาพ",
+    "Ultra Performance": "ประสิทธิภาพสูงสุด",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "วาดฉากที่ความละเอียดต่ำกว่าแล้วสร้างภาพคมชัดที่ความละเอียดการเรนเดอร์ ใช้แทนการลบรอยหยัก",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "ฉากถูกวาดเล็กกว่าความละเอียดการเรนเดอร์เท่าใด \"AA แบบเนทีฟ\" วาดเต็มขนาด \"ประสิทธิภาพสูงสุด\" วาดที่หนึ่งในสาม เร็วที่สุดและนุ่มที่สุด",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "เพิ่มความคมชัดให้ภาพที่อัปสเกล \"ปิด\" จะคงภาพไว้ตามเดิม",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "สร้างเฟรมแทรกระหว่างทุกสองเฟรมที่เกมวาด ภาพเคลื่อนไหวลื่นขึ้น แต่การควบคุมหน่วงขึ้นเล็กน้อย"
   }
 }

@@ -361,6 +361,19 @@
     "The sound could not play: {0}": "Impossibile riprodurre il suono: {0}",
     "Playing on {0}.": "Riproduzione su {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Riproduzione sul dispositivo audio predefinito, come fa il gioco con questo controller.",
-    "{0} is not on one button.": "{0} non è su un solo pulsante."
+    "{0} is not on one button.": "{0} non è su un solo pulsante.",
+    "Upscaler": "Upscaler",
+    "Upscaler Quality": "Qualità upscaler",
+    "Upscaler Sharpening": "Nitidezza upscaler",
+    "Frame Generation": "Generazione di fotogrammi",
+    "Native AA": "AA nativo",
+    "Quality": "Qualità",
+    "Balanced": "Bilanciato",
+    "Performance": "Prestazioni",
+    "Ultra Performance": "Ultra prestazioni",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Disegna la scena a una risoluzione più bassa e ricostruisce un'immagine nitida alla risoluzione di rendering. Sostituisce l'anti-aliasing.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Quanto più piccola della risoluzione di rendering l'upscaler disegna la scena. AA nativo la disegna a dimensione piena; Ultra prestazioni a un terzo, la più veloce e meno nitida.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Rende più nitida l'immagine dell'upscaler. Disattivato la lascia come l'ha creata l'upscaler.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Crea un fotogramma tra ogni coppia disegnata dal gioco per un movimento più fluido, al costo di un po' più di ritardo di input."
   }
 }

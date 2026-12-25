@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Не вдалося відтворити звук: {0}",
     "Playing on {0}.": "Відтворення: {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Відтворення через типовий аудіопристрій, як це робить гра для цього контролера.",
-    "{0} is not on one button.": "«{0}» не призначається однією кнопкою."
+    "{0} is not on one button.": "«{0}» не призначається однією кнопкою.",
+    "Upscaler": "Апскейлер",
+    "Upscaler Quality": "Якість апскейлера",
+    "Upscaler Sharpening": "Різкість апскейлера",
+    "Frame Generation": "Генерація кадрів",
+    "Native AA": "Нативне AA",
+    "Quality": "Якість",
+    "Balanced": "Баланс",
+    "Performance": "Продуктивність",
+    "Ultra Performance": "Ультрапродуктивність",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Малює сцену з меншою роздільною здатністю й відтворює чітке зображення в роздільній здатності рендерингу. Замінює згладжування.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Наскільки сцена менша за роздільну здатність рендерингу. «Нативне AA» малює її в повному розмірі, «Ультрапродуктивність» — у третину, найшвидше й найм'якше.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Підвищує різкість зображення апскейлера. «Вимк.» лишає його як є.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Створює кадр між кожними двома, які малює гра. Рух плавніший, але затримка керування трохи більша."
   }
 }

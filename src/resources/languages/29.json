@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Suara tidak dapat diputar: {0}",
     "Playing on {0}.": "Diputar di {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Diputar di perangkat audio bawaan, seperti yang dilakukan game untuk kontroler ini.",
-    "{0} is not on one button.": "{0} tidak berada pada satu tombol."
+    "{0} is not on one button.": "{0} tidak berada pada satu tombol.",
+    "Upscaler": "Upscaler",
+    "Upscaler Quality": "Kualitas Upscaler",
+    "Upscaler Sharpening": "Ketajaman Upscaler",
+    "Frame Generation": "Pembuatan Frame",
+    "Native AA": "AA Native",
+    "Quality": "Kualitas",
+    "Balanced": "Seimbang",
+    "Performance": "Performa",
+    "Ultra Performance": "Performa Ultra",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Menggambar adegan pada resolusi lebih rendah lalu membangun gambar tajam pada resolusi render. Menggantikan anti-aliasing.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Seberapa lebih kecil adegan digambar dibanding resolusi render. \"AA Native\" menggambarnya dalam ukuran penuh, \"Performa Ultra\" sepertiganya, paling cepat dan paling lembut.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Menajamkan gambar dari upscaler. \"Mati\" membiarkannya apa adanya.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Membuat satu frame di antara setiap dua frame yang digambar game. Gerakan lebih halus, tetapi jeda input sedikit bertambah."
   }
 }

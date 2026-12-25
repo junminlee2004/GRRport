@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Ljudet kunde inte spelas upp: {0}",
     "Playing on {0}.": "Spelas upp på {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Spelas upp på standardljudenheten, som spelet gör för den här handkontrollen.",
-    "{0} is not on one button.": "”{0}” ligger inte på en enda knapp."
+    "{0} is not on one button.": "”{0}” ligger inte på en enda knapp.",
+    "Upscaler": "Uppskalning",
+    "Upscaler Quality": "Uppskalningskvalitet",
+    "Upscaler Sharpening": "Uppskalningsskärpa",
+    "Frame Generation": "Bildrutegenerering",
+    "Native AA": "Native AA",
+    "Quality": "Kvalitet",
+    "Balanced": "Balanserad",
+    "Performance": "Prestanda",
+    "Ultra Performance": "Ultraprestanda",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Ritar scenen i lägre upplösning och bygger upp en skarp bild i renderingsupplösningen. Ersätter kantutjämningen.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Hur mycket mindre än renderingsupplösningen scenen ritas. ”Native AA” ritar den i full storlek, ”Ultraprestanda” i en tredjedel, snabbast och mjukast.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Gör uppskalningens bild skarpare. ”Av” lämnar den som den är.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Skapar en bild mellan varje par av bilder som spelet ritar. Rörelser blir mjukare, men styrningen får lite mer fördröjning."
   }
 }

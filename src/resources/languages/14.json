@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Lyden kunne ikke afspilles: {0}",
     "Playing on {0}.": "Afspilles på {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Afspilles på standardlydenheden, som spillet gør for denne controller.",
-    "{0} is not on one button.": "”{0}” ligger ikke på en enkelt knap."
+    "{0} is not on one button.": "”{0}” ligger ikke på en enkelt knap.",
+    "Upscaler": "Opskalering",
+    "Upscaler Quality": "Opskaleringskvalitet",
+    "Upscaler Sharpening": "Opskaleringsskarphed",
+    "Frame Generation": "Billedgenerering",
+    "Native AA": "Native AA",
+    "Quality": "Kvalitet",
+    "Balanced": "Balanceret",
+    "Performance": "Ydeevne",
+    "Ultra Performance": "Ultra-ydeevne",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Tegner scenen i lavere opløsning og genskaber et skarpt billede i gengivelsesopløsningen. Erstatter anti-aliasing.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Hvor meget mindre end gengivelsesopløsningen scenen tegnes. \"Native AA\" tegner den i fuld størrelse, \"Ultra-ydeevne\" i en tredjedel, hurtigst og blødest.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Gør opskaleringens billede skarpere. \"Fra\" lader det være, som det er.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Laver et billede mellem hvert par billeder, spillet tegner. Bevægelser bliver mere flydende, men styringen får lidt mere forsinkelse."
   }
 }

@@ -330,6 +330,19 @@
     "The sound could not play: {0}": "Zvuk nelze přehrát: {0}",
     "Playing on {0}.": "Přehrává se na zařízení {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Přehrává se na výchozím zvukovém zařízení, stejně jako ve hře u tohoto ovladače.",
-    "{0} is not on one button.": "Funkce „{0}“ není na jednom tlačítku."
+    "{0} is not on one button.": "Funkce „{0}“ není na jednom tlačítku.",
+    "Upscaler": "Upscaling",
+    "Upscaler Quality": "Kvalita upscalingu",
+    "Upscaler Sharpening": "Ostrost upscalingu",
+    "Frame Generation": "Generování snímků",
+    "Native AA": "Nativní AA",
+    "Quality": "Kvalita",
+    "Balanced": "Vyvážený",
+    "Performance": "Výkon",
+    "Ultra Performance": "Ultra výkon",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Kreslí scénu v nižším rozlišení a sestaví z ní ostrý obraz v rozlišení vykreslování. Nahrazuje vyhlazování hran.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "O kolik menší než rozlišení vykreslování se scéna kreslí. „Nativní AA“ ji kreslí v plné velikosti, „Ultra výkon“ ve třetinové, nejrychleji a nejměkčeji.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Zostří obraz z upscalingu. „Vypnuto“ ho nechá, jak je.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Vytvoří snímek mezi každými dvěma, které hra nakreslí. Pohyb je plynulejší, ale odezva ovládání o něco delší."
   }
 }

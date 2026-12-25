@@ -361,6 +361,19 @@
     "The sound could not play: {0}": "Le son n'a pas pu être lu : {0}",
     "Playing on {0}.": "Lecture sur {0}.",
     "Playing on the default audio device, as the game does for this controller.": "Lecture sur le périphérique audio par défaut, comme le jeu pour cette manette.",
-    "{0} is not on one button.": "{0} n'est pas sur un seul bouton."
+    "{0} is not on one button.": "{0} n'est pas sur un seul bouton.",
+    "Upscaler": "Mise à l'échelle",
+    "Upscaler Quality": "Qualité de mise à l'échelle",
+    "Upscaler Sharpening": "Netteté de mise à l'échelle",
+    "Frame Generation": "Génération d'images",
+    "Native AA": "AA natif",
+    "Quality": "Qualité",
+    "Balanced": "Équilibré",
+    "Performance": "Performances",
+    "Ultra Performance": "Ultra performances",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "Dessine la scène à une résolution plus basse et reconstruit une image nette à la résolution de rendu. Remplace l'anticrénelage.",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Dans quelle mesure la mise à l'échelle dessine la scène plus petite que la résolution de rendu. AA natif la dessine en taille réelle. Ultra performances la dessine au tiers, le plus rapide et le plus flou.",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Accentue la netteté de l'image de la mise à l'échelle. Désactivé la laisse telle quelle.",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Crée une image entre chaque paire d'images du jeu pour des mouvements plus fluides, au prix d'un peu plus de latence."
   }
 }

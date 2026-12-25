@@ -85,6 +85,14 @@ inline constexpr std::string_view AutomaticSize = "auto";
 /// monitor of width x height pixels.
 const RenderSize& NearestSize(std::string_view aspect, u32 width, u32 height);
 
+struct Picture {
+    u32 width;
+    u32 height;
+};
+
+/// The picture the game draws at the aspect and render size named.
+Picture PictureOf(std::string_view aspect, const std::string& size);
+
 /// Online play is always on, with these servers, whatever the config files say.
 inline constexpr std::string_view ShadNetServer = "srv.shadps4.net:31313";
 inline constexpr std::string_view ShadNetWebApiServer = "http://srv.shadps4.net:31315";

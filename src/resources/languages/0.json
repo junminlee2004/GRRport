@@ -361,6 +361,19 @@
     "The sound could not play: {0}": "音を再生できませんでした: {0}",
     "Playing on {0}.": "{0} で再生しています。",
     "Playing on the default audio device, as the game does for this controller.": "ゲームと同じく、このコントローラーでは既定の音声出力デバイスで再生しています。",
-    "{0} is not on one button.": "{0}は1つのボタンに割り当てられていません。"
+    "{0} is not on one button.": "{0}は1つのボタンに割り当てられていません。",
+    "Upscaler": "アップスケーラー",
+    "Upscaler Quality": "アップスケーラーの品質",
+    "Upscaler Sharpening": "アップスケーラー鮮明度",
+    "Frame Generation": "フレーム生成",
+    "Native AA": "ネイティブAA",
+    "Quality": "クオリティ",
+    "Balanced": "バランス",
+    "Performance": "パフォーマンス",
+    "Ultra Performance": "ウルトラパフォーマンス",
+    "Draws the scene at a lower resolution and rebuilds a sharp picture at the render resolution. It replaces the anti-aliasing.": "シーンを低い解像度で描画し、レンダリング解像度の鮮明な画像に再構成します。アンチエイリアスの代わりになります。",
+    "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "アップスケーラーがシーンをレンダリング解像度よりどれだけ小さく描画するかです。「ネイティブAA」は等倍、「ウルトラパフォーマンス」は3分の1で、最も速く最もぼやけます。",
+    "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "アップスケーラーの画像を鮮明にします。「オフ」にするとアップスケーラーの出力のままです。",
+    "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "ゲームが描画するフレームの間に1枚ずつフレームを生成し、動きをなめらかにします。そのぶん入力遅延が少し増えます。"
   }
 }
