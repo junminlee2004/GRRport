@@ -33,6 +33,9 @@
 #else
 #include <fcntl.h>
 #include <sys/file.h>
+#ifdef __linux__
+#include "launcher/launcher.h"
+#endif
 #endif
 
 CMRC_DECLARE(grrport_patches);
@@ -126,12 +129,20 @@ std::string NameOf(const std::filesystem::path& root) {
 }
 
 std::string NoGame(const std::filesystem::path& folder) {
-    return Say("No CUSAXXXXX folder or .zar archive found in\n{}\n\nPut Gravity Rush Remastered "
-               "beside Gravity Rush Remastered\xE2\x84\xA2"
-               ".exe as a folder or a .zar archive named by its title ID, for example CUSA01130 "
-               "or CUSA01130.zar. An update goes beside it as CUSA01130-patch, or copied over "
-               "the game.\n\n{}",
-               Common::FS::PathToUTF8String(folder), Language::Text(PkgNote));
+    std::string text =
+        Say("No CUSAXXXXX folder or .zar archive found in\n{}\n\nPut Gravity Rush Remastered "
+            "beside Gravity Rush Remastered\xE2\x84\xA2"
+            ".exe as a folder or a .zar archive named by its title ID, for example CUSA01130 "
+            "or CUSA01130.zar. An update goes beside it as CUSA01130-patch, or copied over "
+            "the game.\n\n{}",
+            Common::FS::PathToUTF8String(folder), Language::Text(PkgNote));
+#ifdef __linux__
+    constexpr std::string_view Windows = "\xE2\x84\xA2.exe";
+    if (const auto at = text.find(Windows); at != std::string::npos) {
+        text.replace(at, Windows.size(), "\xE2\x84\xA2.AppImage");
+    }
+#endif
+    return text;
 }
 
 // The game takes its trophy list's ID from npbind.dat, the update's over the game's. A missing or
@@ -349,9 +360,9 @@ std::optional<Dump> FindDump(const std::filesystem::path& folder) {
     return std::nullopt;
 }
 
-// Tells that no game was found. On Windows the message lets the player choose another folder.
+// Tells that no game was found. The launcher's message lets the player choose another folder.
 std::optional<std::filesystem::path> AskFolder(const std::string& text) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     LOG_ERROR(Loader, "GRRport: {}", text);
     return Launcher::AskGameFolder(text);
 #else

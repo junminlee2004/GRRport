@@ -30,6 +30,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include "launcher/launcher.h"
+#elif defined(__linux__)
+#include "launcher/launcher.h"
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
 #endif
@@ -192,7 +194,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (!noLauncher && !GrrPort::Launcher::Run(game->root)) {
         return 0;
     }
