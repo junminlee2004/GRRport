@@ -3,6 +3,12 @@
 
 #include <atomic>
 
+#ifdef __APPLE__
+#include <climits>
+#include <cstdlib>
+#include <filesystem>
+#include <mach-o/dyld.h>
+#endif
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_messagebox.h>
@@ -86,6 +92,13 @@ void SDLCALL ShowOnMainThread(void*) {
 } // namespace
 
 SDL_Window* Open() {
+#ifdef __APPLE__
+    // The Vulkan driver that comes with GRRport, for the loader SDL opens with the window.
+    char path[PATH_MAX];
+    u32 length = PATH_MAX;
+    _NSGetExecutablePath(path, &length);
+    setenv("VK_DRIVER_FILES", std::filesystem::path(path).parent_path().c_str(), 1);
+#endif
     const Settings::Display display = Settings::Get().display;
     const SDL_DisplayID screen = ChosenDisplay(display);
     const int initial_width = static_cast<int>(display.width);
