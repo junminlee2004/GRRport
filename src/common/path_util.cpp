@@ -151,6 +151,28 @@ std::string PathToUTF8String(const std::filesystem::path& path) {
     return std::string{u8_string.begin(), u8_string.end()};
 }
 
+bool WriteWholeFile(const std::filesystem::path& path, std::string_view text) {
+    fs::path written = path;
+    written += ".new";
+    {
+        std::ofstream out{written, std::ios::binary | std::ios::trunc};
+        out << text;
+        out.flush();
+        if (!out.good()) {
+            LOG_ERROR(Config, "GRRport: could not write {}", PathToUTF8String(written));
+            return false;
+        }
+    }
+    std::error_code error;
+    fs::rename(written, path, error);
+    if (error) {
+        LOG_ERROR(Config, "GRRport: could not replace {}: {}", PathToUTF8String(path),
+                  error.message());
+        return false;
+    }
+    return true;
+}
+
 const fs::path& GetUserPath(PathType shad_path) {
     return UserPaths.at(shad_path);
 }

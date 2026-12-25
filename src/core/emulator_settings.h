@@ -155,21 +155,9 @@ inline OverrideItem make_override(const char* key, Setting<T> Struct::* member) 
 }
 
 // -------------------------------
-// Support types
-// -------------------------------
-struct GameInstallDir {
-    std::filesystem::path path;
-    bool enabled;
-};
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GameInstallDir, path, enabled)
-
-// -------------------------------
 // General settings
 // -------------------------------
 struct GeneralSettings {
-    Setting<std::vector<GameInstallDir>> install_dirs;
-    Setting<std::filesystem::path> addon_install_dir;
-    Setting<std::filesystem::path> home_dir;
     Setting<std::filesystem::path> font_dir;
 
     Setting<int> volume_slider{100};
@@ -205,8 +193,7 @@ struct GeneralSettings {
     }
 };
 
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GeneralSettings, install_dirs, addon_install_dir, home_dir,
-                                   font_dir, volume_slider, neo_mode, dev_kit_mode,
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GeneralSettings, font_dir, volume_slider, neo_mode, dev_kit_mode,
                                    extra_dmem_in_mbytes, extra_fmem_in_mbytes,
                                    trophy_popup_disabled, trophy_notification_duration,
                                    trophy_notification_side, show_fps_counter, console_language,
@@ -441,10 +428,8 @@ public:
     void ClearGameSpecificOverrides();
 
     // general accessors
-    bool AddGameInstallDir(const std::filesystem::path& dir, bool enabled = true);
     /// The folder the settings name for dumped system fonts, or empty.
     std::filesystem::path GetFontsDir();
-    void SetAddonInstallDir(const std::filesystem::path& dir);
 
     /// The values in use of a config.json section, with the keys the file holds them under.
     nlohmann::json GetGroupValues(std::string_view section) const;
@@ -517,8 +502,6 @@ private:
             return fn(self.m_gpu);
         return decltype(fn(self.m_general)){};
     }
-
-    void MigrateNetworkKeys(const nlohmann::json& general, const nlohmann::json& network);
 
 public:
     // Used by the launcher to back up / restore settings (e.g. per-game settings dialog)

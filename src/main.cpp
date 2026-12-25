@@ -79,8 +79,6 @@ int main(int argc, char* argv[]) {
     bool configClean = false;
     bool configGlobal = false;
 
-    std::optional<std::filesystem::path> addGameFolder;
-    std::optional<std::filesystem::path> setAddonFolder;
     std::optional<std::string> patchFile;
 
     std::vector<std::pair<std::filesystem::path, std::string>> mounts;
@@ -101,8 +99,6 @@ int main(int argc, char* argv[]) {
     app.add_flag("--config-clean", configClean);
     app.add_flag("--config-global", configGlobal);
 
-    app.add_option("--add-game-folder", addGameFolder)->check(CLI::ExistingDirectory);
-    app.add_option("--set-addon-folder", setAddonFolder)->check(CLI::ExistingDirectory);
     app.add_option("--mount", mounts, "Mount source to destination");
     app.add_option("-e,--env", env_vars, "Environment variables to pass to the guest");
 
@@ -156,21 +152,6 @@ int main(int argc, char* argv[]) {
     // Load configurations
     EmulatorSettings.Load();
     UserSettings.Load();
-
-    // ---- Utility commands ----
-    if (addGameFolder) {
-        EmulatorSettings.AddGameInstallDir(*addGameFolder);
-        EmulatorSettings.Save();
-        LOG_INFO(Config, "Game folder successfully saved.");
-        return 0;
-    }
-
-    if (setAddonFolder) {
-        EmulatorSettings.SetAddonInstallDir(*setAddonFolder);
-        EmulatorSettings.Save();
-        LOG_INFO(Config, "Addon folder successfully saved.");
-        return 0;
-    }
 
     // GRRport starts only Gravity Rush Remastered beside the executable, checked at every start.
     const std::optional<GrrPort::GameCheck::Game> game = GrrPort::GameCheck::Find();

@@ -2,9 +2,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
 #include <fstream>
-#include <iomanip>
 #include <map>
 #include <common/path_util.h>
 #include <common/scm_rev.h>
@@ -60,20 +58,8 @@ void EmulatorSettingsImpl::SetInstance(std::shared_ptr<EmulatorSettingsImpl> ins
 // --------------------
 // General helpers
 // --------------------
-bool EmulatorSettingsImpl::AddGameInstallDir(const std::filesystem::path& dir, bool enabled) {
-    for (const auto& d : m_general.install_dirs.value)
-        if (d.path == dir)
-            return false;
-    m_general.install_dirs.value.push_back({dir, enabled});
-    return true;
-}
-
 std::filesystem::path EmulatorSettingsImpl::GetFontsDir() {
     return m_general.font_dir.value;
-}
-
-void EmulatorSettingsImpl::SetAddonInstallDir(const std::filesystem::path& dir) {
-    m_general.addon_install_dir.value = dir;
 }
 
 json EmulatorSettingsImpl::GetGroupValues(std::string_view section) const {
@@ -98,23 +84,8 @@ void EmulatorSettingsImpl::ClearGameSpecificOverrides() {
 }
 
 namespace {
-// Merges the freshly serialized sections over the file's current contents so keys and sections
-// unknown to this build survive a save. A key that is null in fresh is removed.
-json MergeOverExisting(const std::filesystem::path& path, const json& fresh) {
-    json existing = json::object();
-    if (std::ifstream existingIn{path}; existingIn.good()) {
-        try {
-            existingIn >> existing;
-        } catch (...) {
-            existing = json::object();
-        }
-    }
-    if (!existing.is_object()) {
-        existing = json::object();
-    }
-    existing.merge_patch(fresh); // overwrites known keys, keeps unknown ones
-    return existing;
-}
+// The sections of config.json that others read: GrrPort::Settings and the prompt packs.
+constexpr const char* OtherSections[] = {"GRRport", "GR2Fork"};
 } // namespace
 
 bool EmulatorSettingsImpl::Save(const std::string& serial) {
@@ -133,35 +104,20 @@ bool EmulatorSettingsImpl::Save(const std::string& serial) {
         j["Audio"] = m_audio;
         j["GPU"] = m_gpu;
 
-        // Preserve keys unknown to this build.
-        json existing = MergeOverExisting(path, j);
-        // Builds without the Network section read the network settings from General.
-        existing["General"].update(j["Network"]);
-
-        std::ofstream out(path);
-        if (!out) {
-            LOG_ERROR(Config, "Failed to open config for writing: {}", path.string());
-            return false;
+        // What else the file held is read by nothing and left out.
+        json existing = json::object();
+        if (std::ifstream in{path}; in.good()) {
+            existing = json::parse(in, nullptr, false);
         }
-        out << std::setw(2) << existing;
-        return !out.fail();
+        for (const char* section : OtherSections) {
+            if (existing.is_object() && existing.contains(section)) {
+                j[section] = existing[section];
+            }
+        }
+        return Common::FS::WriteWholeFile(path, j.dump(4));
     } catch (const std::exception& e) {
         LOG_ERROR(Config, "Error saving settings: {}", e.what());
         return false;
-    }
-}
-
-void EmulatorSettingsImpl::MigrateNetworkKeys(const json& general, const json& network) {
-    json current = m_network;
-    bool found = false;
-    for (const auto& item : m_network.GetOverrideableFields()) {
-        if (general.contains(item.key) && !network.contains(item.key)) {
-            current[item.key] = general.at(item.key);
-            found = true;
-        }
-    }
-    if (found) {
-        m_network = current.get<NetworkSettings>();
     }
 }
 
@@ -194,9 +150,6 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
 
             mergeGroup(m_general, "General");
             mergeGroup(m_network, "Network");
-            if (gj.contains("General") && gj["General"].is_object()) {
-                MigrateNetworkKeys(gj["General"], gj.value("Network", json::object()));
-            }
             mergeGroup(m_log, "Log");
             mergeGroup(m_debug, "Debug");
             mergeGroup(m_input, "Input");

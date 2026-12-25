@@ -6,6 +6,8 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Common::FS {
@@ -52,6 +54,10 @@ constexpr auto LOG_FILE = "log.txt";
 
 /// Whether the user folder and its folders exist and take files.
 [[nodiscard]] bool IsUserDirWritable();
+
+/// Writes the file at path whole: beside it first, then in its place, so a quit while it is
+/// written leaves the old file as it was. Logs a failure.
+bool WriteWholeFile(const std::filesystem::path& path, std::string_view text);
 
 /**
  * Gets the filesystem path associated with the PathType enum.

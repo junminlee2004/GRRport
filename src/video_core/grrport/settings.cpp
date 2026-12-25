@@ -11,7 +11,6 @@
 #include <string_view>
 #include <nlohmann/json.hpp>
 
-#include "common/logging/log.h"
 #include "common/path_util.h"
 #include "video_core/grrport/settings.h"
 
@@ -202,14 +201,8 @@ bool Write(const Values& values) {
     g_values = values;
     json root = ReadConfig();
     root[Section] = ToJson(values);
-    std::ofstream out{ConfigPath(), std::ios::trunc};
-    out << root.dump(4);
-    if (!out.good()) {
-        LOG_ERROR(Config, "GRRport: could not write {}",
-                  Common::FS::PathToUTF8String(ConfigPath()));
-        return false;
-    }
-    return true;
+    return Common::FS::WriteWholeFile(ConfigPath(),
+                                      root.dump(4, ' ', false, json::error_handler_t::replace));
 }
 
 } // namespace
