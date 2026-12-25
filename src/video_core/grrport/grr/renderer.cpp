@@ -3892,7 +3892,10 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         anisotropy = wanted;
         Textures::SetAnisotropy(anisotropy);
     }
-    if (const u32 sides = again ? shadow_sides : Scene::ShadowSides(packet.header->shadow_size);
+    // A frame without shadows leaves their maps as they are.
+    if (const u32 sides = again || packet.header->cascades == 0
+                              ? shadow_sides
+                              : Scene::ShadowSides(packet.header->shadow_size);
         sides != shadow_sides && d.device.waitIdle(dl) == vk::Result::eSuccess &&
         !SizeShadows(sides)) {
         return false;
