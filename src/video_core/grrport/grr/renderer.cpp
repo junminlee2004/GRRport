@@ -300,6 +300,7 @@ private:
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, const SceneRing::Packet& packet);
     void ReadTimes(u32 slot_index);
     void PublishStats();
+    void KeepOverlayOff() const;
     void Report();
 
     Device d;
@@ -3901,6 +3902,12 @@ void Thread::PublishStats() {
     published = {now, game_frames, frames, timed, cpu, wait, gpu_ms, capture_ms};
 }
 
+// RTSS opens only the display adapter that the renderer draws on.
+void Thread::KeepOverlayOff() const {
+    const vk::PhysicalDeviceProperties gpu = d.gpu.getProperties(d.dispatch);
+    KeepOverlayOffOtherAdapters(gpu.vendorID, gpu.deviceID);
+}
+
 void Thread::Report() {
     LOG_INFO(Render_Vulkan,
              "GRRport: renderer: {} frames drawn, {} captured frames not drawn, {} captures "
@@ -3910,6 +3917,8 @@ void Thread::Report() {
              frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
              timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0, draws,
              commands, markers);
+    // An overlay can enter the process after the renderer started.
+    KeepOverlayOff();
     const Meshes::Stats m = Meshes::TakeStats();
     memory->Refresh(frame);
     constexpr double Mb = 1.0 / (1 << 20);
@@ -3952,6 +3961,7 @@ void Thread::Run() {
         return;
     }
     LogOverlays();
+    KeepOverlayOff();
     u64 seen = 0;
     while (!lost) {
         SceneRing::Packet packet;
