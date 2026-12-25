@@ -75,8 +75,8 @@ protected:
     }
 
 private:
-    // Opens the file at path, adding to what it holds when keep is set; the game's log keeps it
-    // only while it is at most half of the limit.
+    // Opens the file at path, adding to what it holds when keep is set and that is at most the
+    // limit, which an older version's log can pass; for the game's log, half of the limit.
     void Open(const std::filesystem::path& path, bool keep, u64 size_limit) {
         if (file != nullptr) {
             std::fclose(file);
@@ -87,7 +87,7 @@ private:
         const u64 held = std::filesystem::is_regular_file(path, error)
                              ? std::filesystem::file_size(path, error)
                              : 0;
-        const bool add = keep && !error && (!game_log || held <= limit / 2);
+        const bool add = keep && !error && held <= (game_log ? limit / 2 : limit);
 #ifdef _WIN32
         file = _wfopen(path.c_str(), add ? L"ab" : L"wb");
 #else
