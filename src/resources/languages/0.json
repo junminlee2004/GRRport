@@ -117,6 +117,8 @@
     "Do you want to update now?": "今すぐアップデートしますか?",
     "Update": "アップデート",
     "Not Now": "後で",
+    "Downloading the update...": "アップデートをダウンロード中...",
+    "The update could not be installed.": "アップデートをインストールできませんでした。",
     "Import Save from shadPS4 or GR2fork": "shadPS4 または GR2fork からセーブをインポート",
     "Choose your shadPS4 or GR2fork folder": "shadPS4 または GR2fork のフォルダーを選択",
     "Import Save": "セーブのインポート",

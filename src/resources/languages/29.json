@@ -114,6 +114,8 @@
     "Do you want to update now?": "Perbarui sekarang?",
     "Update": "Perbarui",
     "Not Now": "Nanti Saja",
+    "Downloading the update...": "Mengunduh pembaruan...",
+    "The update could not be installed.": "Pembaruan tidak dapat dipasang.",
     "Import Save from shadPS4 or GR2fork": "Impor Data Simpanan dari shadPS4 atau GR2fork",
     "Choose your shadPS4 or GR2fork folder": "Pilih folder shadPS4 atau GR2fork Anda",
     "Import Save": "Impor Data Simpanan",

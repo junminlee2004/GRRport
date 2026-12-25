@@ -113,6 +113,8 @@
     "Do you want to update now?": "‫هل تريد التحديث الآن؟‬",
     "Update": "‫تحديث‬",
     "Not Now": "‫ليس الآن‬",
+    "Downloading the update...": "‫جارٍ تنزيل التحديث...‬",
+    "The update could not be installed.": "‫تعذّر تثبيت التحديث.‬",
     "Import Save from shadPS4 or GR2fork": "‫استيراد الحفظ من shadPS4 أو GR2fork‬",
     "Choose your shadPS4 or GR2fork folder": "‫اختر مجلد shadPS4 أو GR2fork‬",
     "Import Save": "‫استيراد الحفظ‬",

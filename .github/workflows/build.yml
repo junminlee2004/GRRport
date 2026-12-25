@@ -57,10 +57,10 @@ jobs:
       id: vars
       run: |
         echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_ENV
-        echo "shorthash=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
+        echo "shorthash=$(git rev-parse --short=8 HEAD)" >> $GITHUB_ENV
         echo "fullhash=$(git rev-parse HEAD)" >> $GITHUB_ENV
         echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
-        echo "shorthash=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+        echo "shorthash=$(git rev-parse --short=8 HEAD)" >> $GITHUB_OUTPUT
         echo "fullhash=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
 
   windows-sdl:
@@ -108,10 +108,11 @@ jobs:
     - name: Gather the release files
       run: .github/workflows/scripts/package.ps1 -Build build -Out dist
 
+    # The updater looks for a release's zips by these names.
     - name: Upload Windows SDL artifact
       uses: actions/upload-artifact@v7
       with:
-        name: grrport-win64-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
+        name: GRRport.build.${{ needs.get-info.outputs.shorthash }}.Windows
         path: ${{github.workspace}}/dist
         retention-days: 7
 
@@ -173,6 +174,6 @@ jobs:
     - name: Upload Linux SDL artifact
       uses: actions/upload-artifact@v7
       with:
-        name: grrport-linux-sdl-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}
+        name: GRRport.build.${{ needs.get-info.outputs.shorthash }}.Linux
         path: ${{github.workspace}}/dist
         retention-days: 7

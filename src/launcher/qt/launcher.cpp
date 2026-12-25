@@ -5,12 +5,12 @@
 #include <chrono>
 #include <clocale>
 #include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <QApplication>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QFileDialog>
 #include <QFontMetricsF>
@@ -23,12 +23,12 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QScreen>
 #include <QStyle>
 #include <QTextBrowser>
 #include <QTimer>
-#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QWindow>
@@ -76,8 +76,7 @@ enum class Item {
     Quit,
 };
 
-// How the launcher ends. Restart starts the executable again, for a change of the Paths tab to
-// take effect.
+// How the launcher ends. Restart starts the executable again after a new folder or an update.
 enum class Choice {
     Quit,
     Play,
@@ -154,6 +153,38 @@ bool AskUpdate(QWidget* owner, const Updater::Release& release) {
     QObject::connect(update, &QPushButton::clicked, &dialog, &QDialog::accept);
     QObject::connect(later, &QPushButton::clicked, &dialog, &QDialog::reject);
     return dialog.exec() == QDialog::Accepted;
+}
+
+// Downloads and installs a release behind a progress window. Returns whether its files are in
+// place.
+bool InstallUpdate(QWidget* owner, const Updater::Release& release) {
+    QProgressDialog progress{Tr("Downloading the update..."), Tr("Cancel"), 0, 0, owner};
+    progress.setWindowTitle(Tr("Update Available"));
+    progress.setFont(DialogFont());
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    progress.show();
+    const auto download = std::make_shared<Updater::Download>();
+    std::future<bool> installed = Updater::Install(release, download);
+    while (installed.wait_for(UpdatePoll) != std::future_status::ready) {
+        // The bar counts in KB, which fit its numbers.
+        progress.setMaximum(static_cast<int>(download->size / 1024));
+        progress.setValue(static_cast<int>(download->received / 1024));
+        QApplication::processEvents();
+        if (progress.wasCanceled()) {
+            download->stopped = true;
+            return false;
+        }
+    }
+    progress.close();
+    if (!installed.get()) {
+        QMessageBox::warning(owner, Tr("Update Available"),
+                             Tr("The update could not be installed."));
+        return false;
+    }
+    return true;
 }
 
 QString VersionText() {
@@ -239,8 +270,9 @@ public:
             }
             poll->stop();
             const std::optional<Updater::Release> release = found.get();
-            if (release && AskUpdate(this, *release)) {
-                QDesktopServices::openUrl(QUrl{QString::fromStdString(release->page)});
+            if (release && AskUpdate(this, *release) && InstallUpdate(this, *release)) {
+                choice = Choice::Restart;
+                close();
             }
         });
         poll->start(UpdatePoll);

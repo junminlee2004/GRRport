@@ -114,6 +114,8 @@
     "Do you want to update now?": "Şimdi güncellemek istiyor musunuz?",
     "Update": "Güncelle",
     "Not Now": "Şimdi Değil",
+    "Downloading the update...": "Güncelleme indiriliyor...",
+    "The update could not be installed.": "Güncelleme yüklenemedi.",
     "Import Save from shadPS4 or GR2fork": "shadPS4 veya GR2fork'tan Kayıt İçe Aktar",
     "Choose your shadPS4 or GR2fork folder": "shadPS4 veya GR2fork klasörünüzü seçin",
     "Import Save": "Kayıt İçe Aktar",

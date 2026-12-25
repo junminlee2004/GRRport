@@ -114,6 +114,8 @@
     "Do you want to update now?": "Chcete aktualizovat nyní?",
     "Update": "Aktualizovat",
     "Not Now": "Teď ne",
+    "Downloading the update...": "Stahování aktualizace...",
+    "The update could not be installed.": "Aktualizaci se nepodařilo nainstalovat.",
     "Import Save from shadPS4 or GR2fork": "Importovat uloženou hru ze shadPS4 nebo GR2fork",
     "Choose your shadPS4 or GR2fork folder": "Vyberte složku shadPS4 nebo GR2fork",
     "Import Save": "Importovat uloženou hru",

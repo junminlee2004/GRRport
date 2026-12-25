@@ -114,6 +114,8 @@
     "Do you want to update now?": "Vrei să actualizezi acum?",
     "Update": "Actualizează",
     "Not Now": "Nu acum",
+    "Downloading the update...": "Se descarcă actualizarea...",
+    "The update could not be installed.": "Actualizarea nu a putut fi instalată.",
     "Import Save from shadPS4 or GR2fork": "Importă salvarea din shadPS4 sau GR2fork",
     "Choose your shadPS4 or GR2fork folder": "Alege dosarul shadPS4 sau GR2fork",
     "Import Save": "Importă salvarea",

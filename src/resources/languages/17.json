@@ -117,6 +117,8 @@
     "Do you want to update now?": "Deseja atualizar agora?",
     "Update": "Atualizar",
     "Not Now": "Agora não",
+    "Downloading the update...": "Baixando a atualização...",
+    "The update could not be installed.": "Não foi possível instalar a atualização.",
     "Import Save from shadPS4 or GR2fork": "Importar dados salvos do shadPS4 ou GR2fork",
     "Choose your shadPS4 or GR2fork folder": "Escolha sua pasta do shadPS4 ou GR2fork",
     "Import Save": "Importar dados salvos",

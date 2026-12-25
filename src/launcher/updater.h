@@ -3,13 +3,14 @@
 
 #pragma once
 
+#include <atomic>
 #include <future>
+#include <memory>
 #include <optional>
 #include <string>
+#include "common/types.h"
 
-// The launcher's update check. When the launcher opens it asks GitHub for GRRport's latest stable
-// release and offers one that is ahead of this build. It downloads and installs nothing: when the
-// player agrees, the release's page opens in the browser.
+// The launcher's updater: installs GRRport's latest stable release from GitHub.
 namespace GrrPort::Launcher::Updater {
 
 /// A stable release whose build is ahead of this one.
@@ -17,13 +18,24 @@ struct Release {
     /// The release's title and its notes, as written on GitHub.
     std::string name;
     std::string notes;
-    /// The address of its page on GitHub.
-    std::string page;
+    /// The address of the zip for this system.
+    std::string zip;
 };
 
-/// Asks GitHub for the latest stable release on a thread of its own; pre-releases do not count.
-/// The answer holds the release when its build is ahead of this one, and nothing otherwise or
-/// when GitHub does not answer.
+/// A download as its window shows it.
+struct Download {
+    std::atomic<u64> received{};
+    std::atomic<u64> size{};
+    /// The window sets it to end the download.
+    std::atomic<bool> stopped{};
+};
+
+/// Asks GitHub for the latest stable release on a thread of its own. Answers nothing when it is not
+/// ahead of this build or GitHub does not answer.
 std::future<std::optional<Release>> Check();
+
+/// Downloads release's zip on a thread of its own and puts its files in place. The answer tells
+/// whether they are, for the launcher to restart.
+std::future<bool> Install(Release release, std::shared_ptr<Download> download);
 
 } // namespace GrrPort::Launcher::Updater

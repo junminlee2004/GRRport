@@ -114,6 +114,8 @@
     "Do you want to update now?": "Vill du uppdatera nu?",
     "Update": "Uppdatera",
     "Not Now": "Inte nu",
+    "Downloading the update...": "Hämtar uppdateringen...",
+    "The update could not be installed.": "Uppdateringen kunde inte installeras.",
     "Import Save from shadPS4 or GR2fork": "Importera sparfil från shadPS4 eller GR2fork",
     "Choose your shadPS4 or GR2fork folder": "Välj din shadPS4- eller GR2fork-mapp",
     "Import Save": "Importera sparfil",

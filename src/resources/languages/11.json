@@ -117,6 +117,8 @@
     "Do you want to update now?": "要立即更新吗？",
     "Update": "更新",
     "Not Now": "以后再说",
+    "Downloading the update...": "正在下载更新...",
+    "The update could not be installed.": "无法安装更新。",
     "Import Save from shadPS4 or GR2fork": "从 shadPS4 或 GR2fork 导入存档",
     "Choose your shadPS4 or GR2fork folder": "选择你的 shadPS4 或 GR2fork 文件夹",
     "Import Save": "导入存档",

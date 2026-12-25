@@ -114,6 +114,8 @@
     "Do you want to update now?": "Szeretnél most frissíteni?",
     "Update": "Frissítés",
     "Not Now": "Most nem",
+    "Downloading the update...": "Frissítés letöltése...",
+    "The update could not be installed.": "A frissítést nem sikerült telepíteni.",
     "Import Save from shadPS4 or GR2fork": "Mentés importálása shadPS4-ből vagy GR2forkból",
     "Choose your shadPS4 or GR2fork folder": "Válaszd ki a shadPS4 vagy GR2fork mappádat",
     "Import Save": "Mentés importálása",

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -73,7 +74,7 @@ constexpr UINT UpdatePoll = 100;
 struct State {
     const Art* art = nullptr;
     bool play = false;
-    // The executable starts again, for a change of the Paths tab to take effect.
+    // The executable starts again, for a change of the Paths tab or an update to take effect.
     bool restart = false;
     // The update check's answer, asked for as the launcher opens.
     std::future<std::optional<Updater::Release>> found;
@@ -325,6 +326,63 @@ bool AskUpdate(HWND owner, const Updater::Release& release) {
     return SUCCEEDED(TaskDialogIndirect(&config, &pressed, nullptr, nullptr)) && pressed == IDYES;
 }
 
+// An install as its window follows it.
+struct Installing {
+    std::shared_ptr<Updater::Download> download;
+    std::future<bool> installed;
+    bool done = false;
+};
+
+// The window's timer moves the bar and, once the install ends, closes the window as Cancel
+// does; done tells the two apart.
+HRESULT CALLBACK OnInstallEvent(HWND dialog, UINT notice, WPARAM wparam, LPARAM, LONG_PTR data) {
+    auto& installing = *reinterpret_cast<Installing*>(data);
+    if (notice == TDN_TIMER) {
+        const u64 size = installing.download->size;
+        if (size != 0) {
+            SendMessageW(dialog, TDM_SET_PROGRESS_BAR_POS,
+                         static_cast<WPARAM>(installing.download->received * 100 / size), 0);
+        }
+        if (!installing.done &&
+            installing.installed.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
+            installing.done = true;
+            SendMessageW(dialog, TDM_CLICK_BUTTON, IDCANCEL, 0);
+        }
+    } else if (notice == TDN_BUTTON_CLICKED && wparam == IDCANCEL && !installing.done) {
+        installing.download->stopped = true;
+    }
+    return S_OK;
+}
+
+// Downloads and installs a release behind a progress window. Returns whether its files are in
+// place.
+bool InstallUpdate(HWND owner, const Updater::Release& release) {
+    Installing installing;
+    installing.download = std::make_shared<Updater::Download>();
+    installing.installed = Updater::Install(release, installing.download);
+    const std::wstring title = Language::Text(L"Update Available");
+    const std::wstring text = Language::Text(L"Downloading the update...");
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = owner;
+    config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER;
+    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    config.pszWindowTitle = title.c_str();
+    config.pszContent = text.c_str();
+    config.pfCallback = &OnInstallEvent;
+    config.lpCallbackData = reinterpret_cast<LONG_PTR>(&installing);
+    TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
+    if (installing.download->stopped) {
+        return false;
+    }
+    if (!installing.installed.get()) {
+        MessageBoxW(owner, Language::Text(L"The update could not be installed.").c_str(),
+                    title.c_str(), MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    return true;
+}
+
 void Activate(HWND window, State& state, Item item) {
     switch (item) {
     case Item::Play:
@@ -442,9 +500,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
             state->found.wait_for(std::chrono::seconds{0}) == std::future_status::ready) {
             KillTimer(window, UpdateTimer);
             const std::optional<Updater::Release> release = state->found.get();
-            if (release && AskUpdate(window, *release)) {
-                ShellExecuteW(window, L"open", Common::UTF8ToUTF16W(release->page).c_str(), nullptr,
-                              nullptr, SW_SHOWNORMAL);
+            if (release && AskUpdate(window, *release) && InstallUpdate(window, *release)) {
+                state->restart = true;
+                DestroyWindow(window);
             }
         }
         return 0;

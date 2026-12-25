@@ -114,6 +114,8 @@
     "Do you want to update now?": "Θέλετε να γίνει ενημέρωση τώρα;",
     "Update": "Ενημέρωση",
     "Not Now": "Όχι τώρα",
+    "Downloading the update...": "Λήψη της ενημέρωσης...",
+    "The update could not be installed.": "Δεν ήταν δυνατή η εγκατάσταση της ενημέρωσης.",
     "Import Save from shadPS4 or GR2fork": "Εισαγωγή αποθήκευσης από shadPS4 ή GR2fork",
     "Choose your shadPS4 or GR2fork folder": "Επιλέξτε τον φάκελο του shadPS4 ή του GR2fork",
     "Import Save": "Εισαγωγή αποθήκευσης",
