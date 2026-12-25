@@ -104,21 +104,6 @@ void SDLCALL HoldCursorOnMainThread(void*) {
     SDL_SetWindowRelativeMouseMode(g_window, !Input::IsTouchpadSwipeEnabled());
 }
 
-// Main thread: the mouse's mode before a prompt freed the cursor, while the cursor is free.
-Input::MouseMode g_freed_mode = Input::MouseMode::Off;
-
-// While the cursor is free, the mouse turns neither the camera nor the stick.
-void SDLCALL FreeCursorOnMainThread(void*) {
-    g_freed_mode = Input::GetMouseMode();
-    Input::SetMouseMode(Input::MouseMode::Off);
-    SDL_SetWindowRelativeMouseMode(g_window, false);
-}
-
-void SDLCALL HoldCursorOnMainThread(void*) {
-    Input::SetMouseMode(g_freed_mode);
-    SDL_SetWindowRelativeMouseMode(g_window, !Input::IsTouchpadSwipeEnabled());
-}
-
 } // namespace
 
 SDL_Window* Open() {
@@ -144,10 +129,10 @@ SDL_Window* Open() {
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, initial_width);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, initial_height);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true);
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
     // The swapchain takes the screen's own pixels on a scaled desktop. The window's size stays in
     // the desktop's units.
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
     // The renderer shows it with its first picture.
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
     g_window = SDL_CreateWindowWithProperties(props);
