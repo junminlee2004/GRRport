@@ -7,6 +7,8 @@ if (WIN32)
         ${CMAKE_CURRENT_LIST_DIR}/art.h
         ${CMAKE_CURRENT_LIST_DIR}/audio_devices.cpp
         ${CMAKE_CURRENT_LIST_DIR}/audio_devices.h
+        ${CMAKE_CURRENT_LIST_DIR}/folder_picker.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/folder_picker.h
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.cpp
         ${CMAKE_CURRENT_LIST_DIR}/key_bindings.h
         ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
@@ -15,6 +17,8 @@ if (WIN32)
         ${CMAKE_CURRENT_LIST_DIR}/pad_commands.h
         ${CMAKE_CURRENT_LIST_DIR}/pad_navigation.cpp
         ${CMAKE_CURRENT_LIST_DIR}/pad_navigation.h
+        ${CMAKE_CURRENT_LIST_DIR}/save_import.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/save_import.h
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.cpp
         ${CMAKE_CURRENT_LIST_DIR}/setup_dialog.h)
 

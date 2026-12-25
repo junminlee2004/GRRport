@@ -4,6 +4,8 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
+#include <string>
 
 // The window the executable opens with once the game checks pass: the game's picture with Play,
 // Options and Quit, in the style of Nixxes' launcher for Rise of the Tomb Raider. -nolauncher
@@ -14,8 +16,12 @@ namespace GrrPort::Launcher {
 /// Windows program has no console of its own. Redirected output stays as it is.
 void AttachTerminal();
 
+/// Shows text, that no game was found, with a link to choose the folder that holds it. Returns the
+/// folder the player picks, or nothing.
+std::optional<std::filesystem::path> AskGameFolder(const std::string& text);
+
 /// Shows the launcher for the game at game until the player picks Play or Quit, and returns
-/// whether it was Play.
+/// whether it was Play. A change of the Paths tab starts the executable again and returns false.
 bool Run(const std::filesystem::path& game);
 
 } // namespace GrrPort::Launcher

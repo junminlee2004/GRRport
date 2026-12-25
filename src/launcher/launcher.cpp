@@ -5,17 +5,22 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <windows.h>
 // windows.h first
+#include <commctrl.h>
 #include <windowsx.h>
 
 #include "common/logging/log.h"
+#include "common/path_util.h"
 #include "common/scm_rev.h"
+#include "common/string_util.h"
 #include "core/language/language.h"
 #include "launcher/art.h"
+#include "launcher/folder_picker.h"
 #include "launcher/launcher.h"
 #include "launcher/pad_navigation.h"
 #include "launcher/setup_dialog.h"
@@ -60,6 +65,8 @@ constexpr std::array Entries{
 struct State {
     const Art* art = nullptr;
     bool play = false;
+    // The executable starts again, for a change of the Paths tab to take effect.
+    bool restart = false;
     std::wstring version;
     bool done = false;
     UINT dpi = USER_DEFAULT_SCREEN_DPI;
@@ -249,6 +256,35 @@ void Paint(HWND window, const State& state) {
     EndPaint(window, &paint);
 }
 
+// Tells what became of the request for the other user folder mode that this run started with.
+void ShowFolderNotice(HWND owner) {
+    const bool global = Common::FS::GetUserFolderMode() == Common::FS::UserFolderMode::Global;
+    const std::wstring global_folder = Common::FS::GetGlobalUserFolder().wstring();
+    const std::wstring portable_folder =
+        (Common::FS::GetExecutableDirectory() / Common::FS::PORTABLE_DIR).wstring();
+    // The folder in use, then the other.
+    const std::array<std::wstring, 2> folders{global ? global_folder : portable_folder,
+                                              global ? portable_folder : global_folder};
+    std::wstring text;
+    switch (Common::FS::GetUserFolderSwitch()) {
+    case Common::FS::UserFolderSwitch::None:
+        return;
+    case Common::FS::UserFolderSwitch::Kept:
+        text = Language::Text(L"A folder was already at\n{0}\nThe game uses it now. The folder "
+                              L"at\n{1}\nstays where it is.",
+                              folders);
+        break;
+    case Common::FS::UserFolderSwitch::Failed: {
+        const std::array<std::wstring, 2> moved{folders[1], folders[0]};
+        text = Language::Text(L"The folder could not be moved to\n{0}\nThe game still uses\n{1}",
+                              moved);
+        break;
+    }
+    }
+    MessageBoxW(owner, text.c_str(), Language::Text(L"User Data Folder").c_str(),
+                MB_OK | MB_ICONWARNING);
+}
+
 void Activate(HWND window, State& state, Item item) {
     switch (item) {
     case Item::Play:
@@ -256,7 +292,11 @@ void Activate(HWND window, State& state, Item item) {
         DestroyWindow(window);
         break;
     case Item::Options:
-        ShowSetup(window, *state.art);
+        if (ShowSetup(window, *state.art)) {
+            state.restart = true;
+            DestroyWindow(window);
+            break;
+        }
         // The menu takes the language Setup left.
         Layout(window, state);
         InvalidateRect(window, nullptr, FALSE);
@@ -372,6 +412,16 @@ bool Missing(DWORD id) {
     return handle == nullptr || handle == INVALID_HANDLE_VALUE;
 }
 
+// The link of the message that no game is found closes the message as OK does, and choose tells
+// the two apart.
+HRESULT CALLBACK OnNoGameEvent(HWND dialog, UINT notice, WPARAM, LPARAM, LONG_PTR choose) {
+    if (notice == TDN_HYPERLINK_CLICKED) {
+        *reinterpret_cast<bool*>(choose) = true;
+        SendMessageW(dialog, TDM_CLICK_BUTTON, IDOK, 0);
+    }
+    return S_OK;
+}
+
 } // namespace
 
 void AttachTerminal() {
@@ -397,9 +447,40 @@ void AttachTerminal() {
     }
 }
 
+std::optional<std::filesystem::path> AskGameFolder(const std::string& text) {
+    // The message and the picker draw at the monitor's own scale, as the launcher's windows do.
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const std::wstring content = Common::UTF8ToUTF16W(text);
+    const std::wstring link =
+        L"<a href=\"folder\">" + Language::Text(L"Choose custom game directory instead") + L"</a>";
+    bool choose = false;
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    // Escape and a pad's back button close it as OK does.
+    config.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_ALLOW_DIALOG_CANCELLATION;
+    config.dwCommonButtons = TDCBF_OK_BUTTON;
+    config.pszWindowTitle = Title;
+    config.pszMainIcon = TD_ERROR_ICON;
+    config.pszContent = content.c_str();
+    // The footer is the dialog's last row, under the OK button.
+    config.pszFooter = link.c_str();
+    config.pfCallback = &OnNoGameEvent;
+    config.lpCallbackData = reinterpret_cast<LONG_PTR>(&choose);
+    PadNavigation::Start();
+    TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
+    std::optional<std::filesystem::path> folder;
+    if (choose) {
+        folder = PickFolder(
+            nullptr, Language::Text(L"Choose the folder that holds your game and its update"));
+    }
+    PadNavigation::Stop();
+    return folder;
+}
+
 bool Run(const std::filesystem::path& game) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     bool play = true;
+    bool restart = false;
     {
         const Art art{game};
         State state;
@@ -428,6 +509,7 @@ bool Run(const std::filesystem::path& game) {
             ShowWindow(window, SW_SHOW);
             SetForegroundWindow(window);
             PadNavigation::Start();
+            ShowFolderNotice(window);
             MSG message{};
             while (!state.done && GetMessageW(&message, nullptr, 0, 0) > 0) {
                 TranslateMessage(&message);
@@ -435,11 +517,16 @@ bool Run(const std::filesystem::path& game) {
             }
             PadNavigation::Stop();
             play = state.play;
+            restart = state.restart;
         }
         DeleteObject(state.background);
         DeleteObject(state.menu_font);
         DeleteObject(state.version_font);
         UnregisterClassW(WindowClass, instance);
+    }
+    if (restart) {
+        Common::FS::RestartExecutable();
+        return false;
     }
     return play;
 }

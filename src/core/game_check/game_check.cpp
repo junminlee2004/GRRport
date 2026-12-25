@@ -15,6 +15,7 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 #include "core/file_format/npbind.h"
+#include "core/emulator_settings.h"
 #include "core/file_format/psf.h"
 #include "core/file_sys/ifile.h"
 #include "core/game_check/dump_check.h"
@@ -24,6 +25,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+// windows.h first
+#include "launcher/launcher.h"
 #else
 #include <fcntl.h>
 #include <sys/file.h>
@@ -71,11 +74,6 @@ void Warn(const std::string& text) {
     LOG_WARNING(Loader, "GRRport: {}", text);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Gravity Rush Remastered", text.c_str(),
                              nullptr);
-}
-
-// The user folder is beside the executable, or beside the app bundle or AppImage that holds it.
-std::filesystem::path ExecutableFolder() {
-    return Common::FS::GetUserPath(Common::FS::PathType::UserDir).parent_path();
 }
 
 std::optional<std::string> AppVersion(IBackend& files) {
@@ -205,26 +203,72 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     return Game{*root};
 }
 
+// A game and its update in a folder, by the title ID they are named after.
+struct Dump {
+    std::string id;
+    std::optional<std::filesystem::path> root;
+    std::optional<std::filesystem::path> update;
+};
+
+std::optional<Dump> FindDump(const std::filesystem::path& folder) {
+    if (folder.empty()) {
+        return std::nullopt;
+    }
+    for (const std::string_view serial : Common::GravityRushRemasteredSerials) {
+        Dump dump{std::string{serial}, Core::FileSys::ResolveGameRoot(folder / serial), {}};
+        for (const char* const suffix : UpdateSuffixes) {
+            if (!dump.update) {
+                dump.update = Core::FileSys::ResolveGameRoot(folder / (dump.id + suffix));
+            }
+        }
+        if (dump.root || dump.update) {
+            return dump;
+        }
+    }
+    return std::nullopt;
+}
+
+// Tells that no game was found. On Windows the message lets the player choose another folder.
+std::optional<std::filesystem::path> AskFolder(const std::string& text) {
+#ifdef _WIN32
+    LOG_ERROR(Loader, "GRRport: {}", text);
+    return Launcher::AskGameFolder(text);
+#else
+    Tell(text);
+    return std::nullopt;
+#endif
+}
+
 } // namespace
 
 std::optional<Game> Find() {
-    const std::filesystem::path folder = ExecutableFolder();
-    for (const std::string_view serial : Common::GravityRushRemasteredSerials) {
-        const std::string id{serial};
-        const std::optional<std::filesystem::path> root =
-            Core::FileSys::ResolveGameRoot(folder / id);
-        std::optional<std::filesystem::path> update;
-        for (const char* const suffix : UpdateSuffixes) {
-            if (!update) {
-                update = Core::FileSys::ResolveGameRoot(folder / (id + suffix));
+    const std::filesystem::path beside = Common::FS::GetExecutableDirectory();
+    std::filesystem::path chosen = EmulatorSettings.GetGameDirectory();
+    for (;;) {
+        // The folder the player chose counts before the executable's.
+        if (const std::optional<Dump> dump = FindDump(chosen)) {
+            const std::optional<Game> game = Check(dump->id, dump->root, dump->update);
+            // The settings keep a chosen folder once its dump passes the checks.
+            if (game && chosen != EmulatorSettings.GetGameDirectory()) {
+                EmulatorSettings.SetGameDirectory(chosen);
+                EmulatorSettings.Save();
             }
+            return game;
         }
-        if (root || update) {
-            return Check(id, root, update);
+        if (const std::optional<Dump> dump = FindDump(beside)) {
+            return Check(dump->id, dump->root, dump->update);
         }
+        const std::optional<std::filesystem::path> folder =
+            AskFolder(NoGame(chosen.empty() ? beside : chosen));
+        if (!folder) {
+            return std::nullopt;
+        }
+        chosen = *folder;
     }
-    Tell(NoGame(folder));
-    return std::nullopt;
+}
+
+bool HoldsGame(const std::filesystem::path& folder) {
+    return FindDump(folder).has_value();
 }
 
 bool HoldUserFolder() {
