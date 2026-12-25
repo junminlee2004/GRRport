@@ -23,7 +23,8 @@ struct Game {
 
 /// Finds the game and checks the dump. On a problem, tells the player in a message box and
 /// returns nothing. The box for no game at all lets the player choose the folder that holds it.
-std::optional<Game> Find();
+/// A folder given takes the place of the one in the settings, which keep it once it passes.
+std::optional<Game> Find(const std::filesystem::path& given = {});
 
 /// Whether folder holds the game or its update, checked or not.
 bool HoldsGame(const std::filesystem::path& folder);

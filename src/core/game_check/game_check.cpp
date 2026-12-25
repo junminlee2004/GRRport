@@ -362,9 +362,9 @@ std::optional<std::filesystem::path> AskFolder(const std::string& text) {
 
 } // namespace
 
-std::optional<Game> Find() {
+std::optional<Game> Find(const std::filesystem::path& given) {
     const std::filesystem::path beside = Common::FS::GetExecutableDirectory();
-    std::filesystem::path chosen = EmulatorSettings.GetGameDirectory();
+    std::filesystem::path chosen = given.empty() ? EmulatorSettings.GetGameDirectory() : given;
     for (;;) {
         // The folder the player chose counts before the executable's.
         if (const std::optional<Dump> dump = FindDump(chosen)) {

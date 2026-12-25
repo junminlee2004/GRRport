@@ -12,6 +12,7 @@
 #include <CLI/CLI.hpp>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_messagebox.h>
+#include <SDL3/SDL_stdinc.h>
 
 #include "GRRport.h"
 #include "common/arch.h"
@@ -40,6 +41,9 @@ int main(int argc, char* argv[]) {
     GrrPort::Launcher::AttachTerminal();
     SetConsoleOutputCP(CP_UTF8);
 #endif
+    CLI::App app{"GRRport CLI"};
+    // Windows gives argv in the ANSI code page, which lacks letters a folder's name may have.
+    argv = app.ensure_utf8(argv);
     GrrPort::GameCheck::RememberStart(argc, argv);
 
     // -nolauncher starts the game at once. CLI11 takes no long names after a single dash.
@@ -66,8 +70,6 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
-    CLI::App app{"GRRport CLI"};
-
     // ---- CLI state ----
     std::vector<std::string> gameArgs;
     std::optional<std::filesystem::path> overrideRoot;
@@ -79,6 +81,7 @@ int main(int argc, char* argv[]) {
     bool configClean = false;
     bool configGlobal = false;
 
+    std::filesystem::path gameFolder;
     std::optional<std::string> patchFile;
 
     std::vector<std::pair<std::filesystem::path, std::string>> mounts;
@@ -99,6 +102,9 @@ int main(int argc, char* argv[]) {
     app.add_flag("--config-clean", configClean);
     app.add_flag("--config-global", configGlobal);
 
+    app.add_option("--game", gameFolder,
+                   "Folder that holds the game and its update (same as Setup > Paths)")
+        ->check(CLI::ExistingDirectory);
     app.add_option("--mount", mounts, "Mount source to destination");
     app.add_option("-e,--env", env_vars, "Environment variables to pass to the guest");
 
@@ -168,8 +174,20 @@ int main(int argc, char* argv[]) {
         GrrPort::Settings::Set(values);
     }
 
-    // GRRport starts only Gravity Rush Remastered beside the executable, checked at every start.
-    const std::optional<GrrPort::GameCheck::Game> game = GrrPort::GameCheck::Find();
+    // The launcher restarts the executable with the same options once the player picks another
+    // folder there, and that folder then counts.
+    constexpr const char* GameTaken = "GRRPORT_GAME_TAKEN";
+    if (!gameFolder.empty()) {
+        if (SDL_getenv_unsafe(GameTaken) != nullptr) {
+            gameFolder.clear();
+        } else {
+            gameFolder = std::filesystem::absolute(gameFolder);
+            SDL_setenv_unsafe(GameTaken, "1", 1);
+        }
+    }
+
+    // GRRport starts only Gravity Rush Remastered, checked at every start.
+    const std::optional<GrrPort::GameCheck::Game> game = GrrPort::GameCheck::Find(gameFolder);
     if (!game) {
         return 1;
     }
