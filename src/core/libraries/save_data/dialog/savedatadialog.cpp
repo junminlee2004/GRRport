@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <magic_enum/magic_enum.hpp>
@@ -82,6 +83,8 @@ Error PS4_SYSV_ABI sceSaveDataDialogOpen(const OrbisSaveDataDialogParam* param) 
     g_status = Status::RUNNING;
     g_save_dialog_ui = SaveDialogUi(&g_state, &g_status, &g_result);
     // The mouse picks the dialog's saves and buttons until it finishes.
+    GrrPort::Window::FreeCursor(true);
+    // GRRport: the mouse picks the dialog's saves and buttons until it finishes.
     GrrPort::Window::FreeCursor(true);
     return Error::OK;
 }

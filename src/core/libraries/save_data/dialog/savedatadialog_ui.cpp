@@ -383,6 +383,10 @@ void SaveDialogUi::Finish(ButtonId buttonId, Result r) {
         if (*status == Status::RUNNING) {
             GrrPort::Window::FreeCursor(false);
         }
+        // GRRport: the camera takes the mouse back from the dialog.
+        if (*status == Status::RUNNING) {
+            GrrPort::Window::FreeCursor(false);
+        }
         *status = Status::FINISHED;
     }
     RemoveLayer(this);

@@ -387,6 +387,17 @@ Uint32 MousePolling(void* param, Uint32 id, Uint32 interval) {
             controller->UpdateGyro(no_rotation);
         }
     }
+    // GRRport: once the mouse leaves the stick, as while a prompt has the cursor, the stick would
+    // keep its last deflection; once it is back, the way it went meanwhile would turn the camera.
+    static MouseMode polled_mode = MouseMode::Off;
+    if (const MouseMode mode = mouse_mode; mode != polled_mode) {
+        if (polled_mode == MouseMode::Joystick) {
+            CenterMouseJoystick(controller);
+        } else if (mode == MouseMode::Joystick) {
+            SDL_GetRelativeMouseState(nullptr, nullptr);
+        }
+        polled_mode = mode;
+    }
     switch (mouse_gyro_hold_applied ? MouseMode::Gyro : mouse_mode) {
     case MouseMode::Joystick:
         EmulateJoystick(controller, interval);
