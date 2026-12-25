@@ -293,6 +293,7 @@ private:
     bool RebuildWindow();
     bool Recreate(bool keep_picture);
     void WriteRingDescriptors();
+    Placement RingPlacement() const;
     bool GrowRing(const Scene::Capacities& wanted);
     vk::Framebuffer Framebuffer(u32 image);
     bool Frame(const SceneRing::Packet& packet);
@@ -1998,6 +1999,11 @@ Scene::Capacities Wanted(const Scene::Header& header) {
     return c;
 }
 
+// Where the CPU writes the scenes: with little device memory the GPU reads them from system memory.
+Placement Thread::RingPlacement() const {
+    return memory->IsSmall() ? Placement::Staging : Placement::Upload;
+}
+
 // When a frame needs more room than its slot's (wanted, Wanted): a ring with that room, which the
 // draw thread takes up at its next frame. The GPU is drained first, so no frame reads the old ring
 // again, and the sets that read the ring are pointed at the new one. Its slots stay 4 GB at most
@@ -2016,7 +2022,7 @@ bool Thread::GrowRing(const Scene::Capacities& wanted) {
     if (bytes <= (1ull << 32) && wanted.bone_rows * 16ull <= max_storage_range &&
         wanted.pixel_rows * 16ull <= max_storage_range &&
         wanted.screen_words * 4ull <= max_storage_range) {
-        bigger = memory->CreateBuffer(bytes, RingUsage, Placement::Upload);
+        bigger = memory->CreateBuffer(bytes, RingUsage, RingPlacement());
     }
     if (bigger.mapped == nullptr) {
         if (bigger.buffer) {
@@ -2531,7 +2537,7 @@ bool Thread::Init() {
         return false;
     }
     max_storage_range = d.gpu.getProperties(dl).limits.maxStorageBufferRange;
-    ring = memory->CreateBuffer(SceneRing::Slots * ring_layout.bytes, RingUsage, Placement::Upload);
+    ring = memory->CreateBuffer(SceneRing::Slots * ring_layout.bytes, RingUsage, RingPlacement());
     if (ring.mapped == nullptr) {
         LOG_ERROR(Render_Vulkan, "GRRport: no scene ring");
         return false;
@@ -3949,10 +3955,12 @@ void Thread::Report() {
              "last "
              "report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} without memory, {} not 2D, "
              "{} in other formats or tilings, {} past their memory, {} without room, {} with a "
-             "resident serial; {} copies of run-time textures after {} checks",
+             "resident serial; {} copies of run-time textures after {} checks; quality {} for a "
+             "limit of {} MB, {} without their first levels ({:.1f} MB in system memory)",
              t.resident, t.descriptors - 1, t.image_bytes * Mb, t.uploaded, t.uploaded_bytes * Mb,
              t.waiting, t.waiting_bytes * Mb, t.no_data, t.not_2d, t.unsupported, t.past_memory,
-             t.no_room, t.collisions, t.runtime_copies, t.runtime_checks);
+             t.no_room, t.collisions, t.runtime_copies, t.runtime_checks, t.quality,
+             t.limit_bytes >> 20, t.reduced, t.saved_bytes * Mb);
     frames = 0;
     not_drawn = 0;
     cpu = wait = {};
