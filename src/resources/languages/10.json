@@ -333,6 +333,12 @@
     "Shows how much gravity energy is left.": "顯示剩餘的重力能量。",
     "Shows Kat's health.": "顯示角色的體力。",
     "Shows the mark that gravity shifts aim at.": "顯示重力操控瞄準的位置。",
-    "Exit to Title": "返回標題畫面"
+    "Exit to Title": "返回標題畫面",
+    "Menu Style": "選單風格",
+    "Original": "原版",
+    "Remastered": "重製版",
+    "Selects the menu UI style of the original version on PS Vita.": "選擇 PS Vita 原版的選單介面風格。",
+    "Selects the menu UI style of the remastered version on PS4.": "選擇 PS4 重製版的選單介面風格。",
+    "Some settings will require a restart to take effect.": "部分設定需要重新啟動才會生效。"
   }
 }

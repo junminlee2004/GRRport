@@ -95,6 +95,8 @@ enum Control : int {
     IdHdrPeak,
     IdHdrWhiteLabel,
     IdHdrWhite,
+    IdMenuStyleLabel,
+    IdMenuStyle,
     IdCrashCatcher,
     IdFrameRateLabel,
     IdFrameRate,
@@ -586,6 +588,8 @@ constexpr std::array HdrRows{
     Row{IdHdrPeakLabel, IdHdrPeak, L"HDR Peak Brightness", 212},
     Row{IdHdrWhiteLabel, IdHdrWhite, L"HDR Paper White", 270},
 };
+
+constexpr Row MenuStyleRow{IdMenuStyleLabel, IdMenuStyle, L"Menu Style", 328};
 
 constexpr int CrashCatcherTop = 413;
 
@@ -1718,6 +1722,7 @@ void ShowGame(const Dialog& dialog, const Settings::Game& game) {
             ? 0
             : 1 + static_cast<int>((size != GamePatches::RenderSizes.end() ? size : own_size) -
                                    GamePatches::RenderSizes.begin()));
+    Select(Item(dialog, IdMenuStyle), game.vita_menus ? 0 : 1);
     // Prompts the list lacks select none.
     const auto prompts = std::ranges::find(PromptChoices, std::string_view{game.button_prompts},
                                            &decltype(PromptChoices)::value_type::second);
@@ -1747,6 +1752,7 @@ Settings::Game ReadGame(const Dialog& dialog) {
     } else if (size > 0 && size <= static_cast<int>(GamePatches::RenderSizes.size())) {
         game.render_size = std::string(GamePatches::RenderSizes[size - 1].name);
     }
+    game.vita_menus = Selected(Item(dialog, IdMenuStyle)) == 0;
     if (const int prompts = Selected(Item(dialog, IdPrompts)); prompts >= 0) {
         game.button_prompts = PromptChoices[prompts].second;
     }
@@ -2051,7 +2057,7 @@ void Build(HWND window, Dialog& dialog) {
     page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_BUTTONW, L"HDR",
                                      BS_AUTOCHECKBOX | WS_TABSTOP, IdHdr, HdrLeft, HdrTop, HdrWidth,
                                      CheckHeight));
-    for (const Row& row : HdrRows) {
+    for (const Row& row : {HdrRows[0], HdrRows[1], MenuStyleRow}) {
         page_order.push_back(MakeControl(dialog, display_page, page_origin, WC_STATICW, row.text,
                                          SS_LEFT | SS_CENTERIMAGE, row.label, HdrLeft, row.top,
                                          HdrWidth, ComboHeight));
@@ -2470,6 +2476,8 @@ void Build(HWND window, Dialog& dialog) {
     for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
         AddText(Item(dialog, IdAspect), Wide(aspect.name));
     }
+    AddText(Item(dialog, IdMenuStyle), L"Original");
+    AddText(Item(dialog, IdMenuStyle), L"Remastered");
     for (const auto& [name, prompts] : PromptChoices) {
         if (prompts != KeyboardPrompts || PromptPacks::IsBuiltIn(prompts)) {
             AddText(Item(dialog, IdPrompts), name);

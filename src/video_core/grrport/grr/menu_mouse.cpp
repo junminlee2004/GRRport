@@ -23,6 +23,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/menu_mouse.h"
+#include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/hooks.h"
@@ -52,6 +53,7 @@ constexpr u64 TextTable = 0x22d3e88;
 // the first of them that shows there.
 constexpr u64 MenuTab = 0x90;
 constexpr u64 MenuNextTab = 0x94;
+constexpr s32 SettingsTab = 3;
 constexpr s32 IconTabs = 4;
 constexpr s32 FirstIcon = 3;
 constexpr s32 TabMap = 0;
@@ -115,6 +117,7 @@ constexpr u32 ButtonRight = 0x20;
 constexpr u32 ButtonDown = 0x40;
 constexpr u32 ButtonLeft = 0x80;
 constexpr u32 ButtonTriangle = 0x1000;
+constexpr u32 ButtonOptions = 0x8;
 constexpr u32 ButtonL1 = 0x400;
 constexpr u32 ButtonR1 = 0x800;
 // The numbers of the bits of the buttons that confirm and go back.
@@ -212,6 +215,16 @@ public:
         }
         pad->held |= buttons | held;
         pad->pressed |= buttons;
+    }
+
+    void Drop(u32 buttons) {
+        Press(0);
+        pad->pressed &= ~buttons;
+    }
+
+    u32 Pressed() {
+        Press(0);
+        return pad->pressed;
     }
 
     void Tilt(const Stick& to) {
@@ -704,8 +717,16 @@ void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
         g_prompt = 0;
     }
     buttons |= PageButtons(menu);
+    buttons |= SettingsPage::Resumed();
     if ((buttons | g_prompt) != 0) {
         g_menu_pad.Press(buttons, g_prompt);
+    }
+    if (Load<s32>(menu + MenuTab) == SettingsTab && Load<s32>(menu + MenuNextTab) == -1) {
+        const u32 leaves = ButtonOptions | ButtonL1 | ButtonR1 | Bit(CancelButton);
+        const u32 leaving = g_menu_pad.Pressed() & leaves;
+        if (leaving != 0 && SettingsPage::Notices(leaving)) {
+            g_menu_pad.Drop(leaves);
+        }
     }
 }
 

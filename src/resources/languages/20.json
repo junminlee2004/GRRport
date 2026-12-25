@@ -71,6 +71,12 @@
     "Shows how much gravity energy is left.": "Muestra la energía de gravedad que queda.",
     "Shows Kat's health.": "Muestra la salud de Kat.",
     "Shows the mark that gravity shifts aim at.": "Muestra el punto al que apuntas al transmutar la gravedad.",
-    "Exit to Title": "Salir al título"
+    "Exit to Title": "Salir al título",
+    "Menu Style": "Estilo del menú",
+    "Original": "Original",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Selecciona el estilo de menú de la versión original de PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Selecciona el estilo de menú de la versión remasterizada de PS4.",
+    "Some settings will require a restart to take effect.": "Algunos ajustes requieren reiniciar el juego."
   }
 }

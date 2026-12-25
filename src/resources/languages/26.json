@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Arată câtă energie gravitațională a rămas.",
     "Shows Kat's health.": "Arată viața lui Kat.",
     "Shows the mark that gravity shifts aim at.": "Arată unde țintește schimbarea gravitației.",
-    "Exit to Title": "Ieșire la ecranul de titlu"
+    "Exit to Title": "Ieșire la ecranul de titlu",
+    "Menu Style": "Stilul meniului",
+    "Original": "Original",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Selectează stilul meniului din versiunea originală pentru PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Selectează stilul meniului din versiunea remasterizată pentru PS4.",
+    "Some settings will require a restart to take effect.": "Unele setări necesită o repornire."
   }
 }

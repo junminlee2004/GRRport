@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Menampilkan sisa energi gravitasi.",
     "Shows Kat's health.": "Menampilkan kesehatan Kat.",
     "Shows the mark that gravity shifts aim at.": "Menampilkan titik bidik pergeseran gravitasi.",
-    "Exit to Title": "Keluar ke Layar Judul"
+    "Exit to Title": "Keluar ke Layar Judul",
+    "Menu Style": "Gaya Menu",
+    "Original": "Asli",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Memilih gaya menu dari versi asli di PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Memilih gaya menu dari versi remaster di PS4.",
+    "Some settings will require a restart to take effect.": "Beberapa pengaturan memerlukan mulai ulang."
   }
 }

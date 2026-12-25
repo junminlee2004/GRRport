@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Näyttää jäljellä olevan painovoimaenergian.",
     "Shows Kat's health.": "Näyttää Katin terveyden.",
     "Shows the mark that gravity shifts aim at.": "Näyttää, mihin painovoiman vaihto tähtää.",
-    "Exit to Title": "Poistu aloitusnäyttöön"
+    "Exit to Title": "Poistu aloitusnäyttöön",
+    "Menu Style": "Valikkotyyli",
+    "Original": "Alkuperäinen",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Valitsee alkuperäisen PS Vita -version valikkotyylin.",
+    "Selects the menu UI style of the remastered version on PS4.": "Valitsee remasteroidun PS4-version valikkotyylin.",
+    "Some settings will require a restart to take effect.": "Jotkin asetukset vaativat uudelleenkäynnistyksen."
   }
 }

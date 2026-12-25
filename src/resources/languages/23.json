@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Ukazuje, kolik zbývá gravitační energie.",
     "Shows Kat's health.": "Ukazuje zdraví Kat.",
     "Shows the mark that gravity shifts aim at.": "Ukazuje, kam míří změna gravitace.",
-    "Exit to Title": "Ukončit na úvodní obrazovku"
+    "Exit to Title": "Ukončit na úvodní obrazovku",
+    "Menu Style": "Styl nabídek",
+    "Original": "Původní",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Vybere styl nabídek původní verze pro PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Vybere styl nabídek remasterované verze pro PS4.",
+    "Some settings will require a restart to take effect.": "Některá nastavení vyžadují restart."
   }
 }

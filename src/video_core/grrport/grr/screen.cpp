@@ -323,6 +323,7 @@ std::atomic<u32> g_waiting = 0;
 struct Page {
     float scroll = 0.0f;
     std::vector<Box> boxes;
+    Menu menu = Menu::Tabs;
     u32 passes = 0;
 };
 std::mutex g_page_mutex;
@@ -740,6 +741,17 @@ Part Scroll(std::array<u8, MaxBlockBytes>& constants, u64 vertex_data, u32 verti
     if (right < -OwnTextShift / 2) {
         move(OwnTextShift, 0.0f);
         return Part::Text;
+    }
+    if (g_page.menu == Menu::VitaOptions) {
+        // The name, and the panels at the bottom left with the bubbles on them.
+        constexpr float NameBottom = 60.0f;
+        constexpr float SlidersLeft = 470.0f;
+        constexpr float SwitchesBottom = 290.0f;
+        if (bottom <= NameBottom || (left < SlidersLeft && bottom > SwitchesBottom)) {
+            return Part::Other;
+        }
+        move(0.0f, g_page.scroll);
+        return Part::Scrolled;
     }
     constexpr std::array<float, 2> HeaderLine{45.0f, 92.0f};
     if (!g_page_drawn && top >= HeaderLine[0] && bottom <= HeaderLine[1] && right - left > 100.0f) {
@@ -1440,10 +1452,10 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     return true;
 }
 
-void ShowBoxes(float scroll, std::vector<Box> boxes) {
+void ShowBoxes(float scroll, std::vector<Box> boxes, Menu menu) {
     constexpr u32 Passes = 3;
     std::scoped_lock lock{g_page_mutex};
-    g_next_page = {scroll, std::move(boxes), Passes};
+    g_next_page = {scroll, std::move(boxes), menu, Passes};
 }
 
 std::array<float, 2> FromWindow(float x, float y) {

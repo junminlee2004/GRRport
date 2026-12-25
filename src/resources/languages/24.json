@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "A megmaradt gravitációs energiát mutatja.",
     "Shows Kat's health.": "Kat életerejét mutatja.",
     "Shows the mark that gravity shifts aim at.": "Azt mutatja, hová céloz a gravitációváltás.",
-    "Exit to Title": "Kilépés a címképernyőre"
+    "Exit to Title": "Kilépés a címképernyőre",
+    "Menu Style": "Menüstílus",
+    "Original": "Eredeti",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Az eredeti PS Vita-verzió menüstílusát választja.",
+    "Selects the menu UI style of the remastered version on PS4.": "A felújított PS4-verzió menüstílusát választja.",
+    "Some settings will require a restart to take effect.": "Egyes beállításokhoz újraindítás szükséges."
   }
 }

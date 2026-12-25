@@ -30,6 +30,12 @@
     "Shows how much gravity energy is left.": "Affiche l'énergie de gravité restante.",
     "Shows Kat's health.": "Affiche la santé de Kat.",
     "Shows the mark that gravity shifts aim at.": "Affiche le point visé par les changements de gravité.",
-    "Exit to Title": "Quitter vers l'écran titre"
+    "Exit to Title": "Quitter vers l'écran titre",
+    "Menu Style": "Style des menus",
+    "Original": "Original",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Choisit le style de menu de la version originale sur PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Choisit le style de menu de la version remastérisée sur PS4.",
+    "Some settings will require a restart to take effect.": "Certains réglages nécessitent un redémarrage."
   }
 }

@@ -21,4 +21,15 @@ namespace GrrPort::Grr::SettingsPage {
 /// bytes.
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
+/// The game's thread: whether the PS Vita's options page shows the port's settings, which then take
+/// the pad, the keys and the mouse there; and the way on to them from below the page's own.
+bool ShowsOwnRows();
+void EnterOwnRows();
+
+/// On the game's thread, before a frame of the menu whose pressed buttons leave the tab: true when
+/// the notice that changed settings need a restart opens instead. The buttons come back from
+/// Resumed once it is read.
+bool Notices(u32 buttons);
+u32 Resumed();
+
 } // namespace GrrPort::Grr::SettingsPage

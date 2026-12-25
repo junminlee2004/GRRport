@@ -333,6 +333,12 @@
     "Shows how much gravity energy is left.": "남은 중력 에너지를 표시합니다.",
     "Shows Kat's health.": "캐릭터의 체력을 표시합니다.",
     "Shows the mark that gravity shifts aim at.": "중력 조작으로 겨냥하는 지점을 표시합니다.",
-    "Exit to Title": "타이틀로 나가기"
+    "Exit to Title": "타이틀로 나가기",
+    "Menu Style": "메뉴 스타일",
+    "Original": "오리지널",
+    "Remastered": "리마스터",
+    "Selects the menu UI style of the original version on PS Vita.": "PS Vita 오리지널 버전의 메뉴 UI를 선택합니다.",
+    "Selects the menu UI style of the remastered version on PS4.": "PS4 리마스터 버전의 메뉴 UI를 선택합니다.",
+    "Some settings will require a restart to take effect.": "일부 설정은 다시 시작해야 적용됩니다."
   }
 }

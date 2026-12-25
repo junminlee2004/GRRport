@@ -38,8 +38,10 @@ struct Box {
 };
 
 /// Game's thread, each frame: moves the pause menu's page up by scroll of its 540 rows, below its
-/// header, and draws boxes there, under the texts that are placed OwnTextShift to the left.
-void ShowBoxes(float scroll, std::vector<Box> boxes);
+/// header, and draws boxes there, under the texts that are placed OwnTextShift to the left. The
+/// PS Vita's options page keeps its name and its two bubbles instead.
+enum class Menu { Tabs, VitaOptions };
+void ShowBoxes(float scroll, std::vector<Box> boxes, Menu menu = Menu::Tabs);
 inline constexpr float OwnTextShift = 3000.0f;
 
 /// A corner of a triangle on the game's screen of 960 x 540, and its colour, not premultiplied.

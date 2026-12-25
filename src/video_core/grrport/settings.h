@@ -61,6 +61,8 @@ struct Game {
     /// The size the game renders at, a GamePatches::RenderSizes name; "1080p" is the game's own.
     /// GamePatches::AutomaticSize takes the one nearest to the monitor at each start.
     std::string render_size{"1080p"};
+    /// The PS Vita version's menus in play, which the PS4's still has.
+    bool vita_menus = false;
     /// The button prompts: "auto" shows those of player 1's pad, "playstation" the game's own, and
     /// "xbox", "switch", "steamdeck", "steamcontroller" and "keyboard" the pack of that name.
     std::string button_prompts{"auto"};

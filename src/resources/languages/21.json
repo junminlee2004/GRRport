@@ -299,6 +299,12 @@
     "Shows how much gravity energy is left.": "‫يعرض طاقة الجاذبية المتبقية.‬",
     "Shows Kat's health.": "‫يعرض صحة كات.‬",
     "Shows the mark that gravity shifts aim at.": "‫يعرض موضع التصويب عند تغيير الجاذبية.‬",
-    "Exit to Title": "‫الخروج إلى شاشة العنوان‬"
+    "Exit to Title": "‫الخروج إلى شاشة العنوان‬",
+    "Menu Style": "نمط القائمة",
+    "Original": "الأصلي",
+    "Remastered": "المحسّن",
+    "Selects the menu UI style of the original version on PS Vita.": "يختار نمط قوائم الإصدار الأصلي على PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "يختار نمط قوائم الإصدار المحسّن على PS4.",
+    "Some settings will require a restart to take effect.": "تتطلب بعض الإعدادات إعادة التشغيل."
   }
 }

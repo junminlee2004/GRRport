@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Kalan yerçekimi enerjisini gösterir.",
     "Shows Kat's health.": "Kat'in canını gösterir.",
     "Shows the mark that gravity shifts aim at.": "Yerçekimi değiştirirken nişan alınan yeri gösterir.",
-    "Exit to Title": "Başlık Ekranına Çık"
+    "Exit to Title": "Başlık Ekranına Çık",
+    "Menu Style": "Menü Stili",
+    "Original": "Orijinal",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "PS Vita'daki orijinal sürümün menü stilini seçer.",
+    "Selects the menu UI style of the remastered version on PS4.": "PS4'teki yenilenmiş sürümün menü stilini seçer.",
+    "Some settings will require a restart to take effect.": "Bazı ayarlar yeniden başlatma gerektirir."
   }
 }

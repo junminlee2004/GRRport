@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Hiện năng lượng trọng lực còn lại.",
     "Shows Kat's health.": "Hiện máu của Kat.",
     "Shows the mark that gravity shifts aim at.": "Hiện điểm nhắm khi đổi trọng lực.",
-    "Exit to Title": "Thoát ra màn hình tiêu đề"
+    "Exit to Title": "Thoát ra màn hình tiêu đề",
+    "Menu Style": "Kiểu menu",
+    "Original": "Bản gốc",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Chọn kiểu menu của phiên bản gốc trên PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Chọn kiểu menu của phiên bản làm lại trên PS4.",
+    "Some settings will require a restart to take effect.": "Một số cài đặt cần khởi động lại."
   }
 }

@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Viser hvor mye gravitasjonsenergi som er igjen.",
     "Shows Kat's health.": "Viser helsen til Kat.",
     "Shows the mark that gravity shifts aim at.": "Viser hvor tyngdekraftskiftet sikter.",
-    "Exit to Title": "Avslutt til tittelskjermen"
+    "Exit to Title": "Avslutt til tittelskjermen",
+    "Menu Style": "Menystil",
+    "Original": "Original",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Velger menystilen fra originalversjonen på PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Velger menystilen fra den remastrede versjonen på PS4.",
+    "Some settings will require a restart to take effect.": "Noen innstillinger krever en omstart."
   }
 }

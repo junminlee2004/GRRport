@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "Δείχνει πόση ενέργεια βαρύτητας απομένει.",
     "Shows Kat's health.": "Δείχνει την υγεία της Κατ.",
     "Shows the mark that gravity shifts aim at.": "Δείχνει πού στοχεύει η αλλαγή βαρύτητας.",
-    "Exit to Title": "Έξοδος στην οθόνη τίτλου"
+    "Exit to Title": "Έξοδος στην οθόνη τίτλου",
+    "Menu Style": "Στυλ μενού",
+    "Original": "Πρωτότυπο",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Επιλέγει το στυλ μενού της αρχικής έκδοσης στο PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Επιλέγει το στυλ μενού της remastered έκδοσης στο PS4.",
+    "Some settings will require a restart to take effect.": "Ορισμένες ρυθμίσεις απαιτούν επανεκκίνηση."
   }
 }

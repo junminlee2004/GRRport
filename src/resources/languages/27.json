@@ -300,6 +300,12 @@
     "Shows how much gravity energy is left.": "แสดงพลังงานแรงโน้มถ่วงที่เหลือ",
     "Shows Kat's health.": "แสดงพลังชีวิตของแคท",
     "Shows the mark that gravity shifts aim at.": "แสดงจุดที่เล็งเมื่อเปลี่ยนแรงโน้มถ่วง",
-    "Exit to Title": "ออกสู่หน้าจอไตเติล"
+    "Exit to Title": "ออกสู่หน้าจอไตเติล",
+    "Menu Style": "รูปแบบเมนู",
+    "Original": "ต้นฉบับ",
+    "Remastered": "รีมาสเตอร์",
+    "Selects the menu UI style of the original version on PS Vita.": "เลือกรูปแบบเมนูของเวอร์ชันต้นฉบับบน PS Vita",
+    "Selects the menu UI style of the remastered version on PS4.": "เลือกรูปแบบเมนูของเวอร์ชันรีมาสเตอร์บน PS4",
+    "Some settings will require a restart to take effect.": "การตั้งค่าบางอย่างต้องเริ่มเกมใหม่"
   }
 }

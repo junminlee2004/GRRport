@@ -335,6 +335,12 @@
     "Shows the mark that gravity shifts aim at.": "Mostra il punto a cui miri quando alteri la gravità.",
     "Exit to Title": "Esci al titolo",
     "Default": "Predefinito",
-    "Tutorials": "Tutorial"
+    "Tutorials": "Tutorial",
+    "Menu Style": "Stile dei menu",
+    "Original": "Originale",
+    "Remastered": "Remastered",
+    "Selects the menu UI style of the original version on PS Vita.": "Seleziona lo stile dei menu della versione originale per PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Seleziona lo stile dei menu della versione rimasterizzata per PS4.",
+    "Some settings will require a restart to take effect.": "Alcune impostazioni richiedono un riavvio."
   }
 }

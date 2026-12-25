@@ -333,6 +333,12 @@
     "Shows how much gravity energy is left.": "Показывает остаток энергии гравитации.",
     "Shows Kat's health.": "Показывает здоровье Кэт.",
     "Shows the mark that gravity shifts aim at.": "Показывает, куда нацелено изменение гравитации.",
-    "Exit to Title": "Выйти на титульный экран"
+    "Exit to Title": "Выйти на титульный экран",
+    "Menu Style": "Стиль меню",
+    "Original": "Оригинал",
+    "Remastered": "Ремастер",
+    "Selects the menu UI style of the original version on PS Vita.": "Выбирает стиль меню оригинальной версии для PS Vita.",
+    "Selects the menu UI style of the remastered version on PS4.": "Выбирает стиль меню обновлённой версии для PS4.",
+    "Some settings will require a restart to take effect.": "Некоторые настройки требуют перезапуска."
   }
 }

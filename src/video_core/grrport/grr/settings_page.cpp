@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <SDL3/SDL_events.h>
@@ -44,6 +45,14 @@ constexpr Hooks::Entry PageFrame{0x759ab0, 6, Hooks::FramePrologue};
 // int FUN_012c8700(view, key): asks a question each frame, 0 while it is open, 2 for yes and -2
 // for no.
 constexpr Hooks::Entry AskQuestion{0x12c8700, 6, Hooks::FramePrologue};
+
+// void FUN_012c7fb0(view): draws a question. The view's bubbles are the objects at + 0x40, yes, and
+// + 0x48, no.
+constexpr Hooks::Entry DrawQuestion{0x12c7fb0, 6, Hooks::FramePrologue};
+constexpr u64 NoBubble = 0x48;
+// Which menus the game opens in play, 1 for the PS4's and 0 for the PS Vita's, as its launch switch
+// -psvui sets it.
+constexpr u64 MenuStyle = 0x19e82c8;
 
 // The page's state, and its selected row of seven.
 constexpr u64 PageState = 0x50;
@@ -95,6 +104,7 @@ constexpr u32 ButtonRight = 0x20;
 constexpr u32 ButtonDown = 0x40;
 constexpr u32 ButtonLeft = 0x80;
 constexpr u32 ButtonR2 = 0x200;
+constexpr u32 ButtonTriangle = 0x1000;
 constexpr u32 Directions = ButtonUp | ButtonRight | ButtonDown | ButtonLeft;
 // The bit of the button that confirms, which here sets the selected row to its default.
 constexpr u64 ConfirmButton = 0x19e83b8;
@@ -110,6 +120,7 @@ constexpr u64 MenuNextTab = 0x94;
 // ignores the pad. The tab sets it on triangle, but not where FUN_0040af50 returns 4.
 constexpr char ReturnToTitle[] = "CodeTriggeredReturnToTitle";
 constexpr char TitleQuestion[] = "conf_title";
+constexpr char YesLabel[] = "yesno_yes";
 constexpr char CancelMission[] = "CodeTriggeredCancelMission";
 constexpr u64 GetFlag = 0x40ae20;
 constexpr u64 SetFlag = 0x40ae60;
@@ -121,6 +132,7 @@ constexpr s32 AnswerNo = -2;
 // The tab's caption, for either confirm button.
 constexpr std::string_view Caption = "map_screen_options_controls_";
 constexpr std::string_view RestartNote = "Some changes take effect the next time the game starts.";
+constexpr std::string_view RestartNotice = "Some settings will require a restart to take effect.";
 // A key that starts with one of these is a text of the port's own, which follows, drawn from its
 // left end or about its middle, and the game's texts that are laid out so.
 constexpr std::string_view LeftText = "grrport:";
@@ -152,18 +164,24 @@ s32& RowField(u32 row, u64 field) {
 }
 
 // A row of the port's: its name, its choices from the left end of the slider, and the one that is
-// the game's own. A switch has two, off and on.
+// the game's own. A row of two is a switch.
 struct Row {
     std::string_view name;
     u32 count = 0;
     u32 original = 0;
     u32 (*get)(const Values& values) = nullptr;
     void (*set)(Values& values, u32 choice) = nullptr;
-    // The choice's name; none for a switch.
+    // The choice's name; none for off and on.
     std::string (*choice)(u32 choice) = nullptr;
     // The change shows from the next start.
     bool restart = false;
     std::string_view tip = {};
+    // The first choice's tip, where it has one of its own.
+    std::string_view first_tip = {};
+
+    bool IsSwitch() const {
+        return count == 2;
+    }
 };
 
 template <typename Array, typename Value>
@@ -218,6 +236,11 @@ constexpr std::array<u32, 9> StreamingSizes{0, 1024, 2048, 3072, 4096, 6144, 819
 // The rows below the game's own.
 const std::vector<Row>& OwnRows() {
     static const std::vector<Row> rows{
+        Row{"Menu Style", 2, 1, [](const Values& v) -> u32 { return v.game.vita_menus ? 0 : 1; },
+            [](Values& v, u32 choice) { v.game.vita_menus = choice == 0; },
+            [](u32 choice) { return Say(choice == 0 ? "Original" : "Remastered"); }, true,
+            "Selects the menu UI style of the remastered version on PS4.",
+            "Selects the menu UI style of the original version on PS Vita."},
         Row{"Preset", PresetCount + 1, PresetCount - 1,
             [](const Values& v) { return static_cast<u32>(Settings::MatchPreset(v)); },
             [](Values& v, u32 choice) {
@@ -380,9 +403,11 @@ using PageFrameFunction = void PS4_SYSV_ABI (*)(u64 page, s32 closing);
 using DrawTextFunction = void PS4_SYSV_ABI (*)(float x, float y, const void* style,
                                                const char* key);
 using AskQuestionFunction = s32 PS4_SYSV_ABI (*)(u64 view, const char* key);
+using DrawQuestionFunction = void PS4_SYSV_ABI (*)(u64 view);
 
 PageFrameFunction g_page_frame = nullptr;
 AskQuestionFunction g_ask_question = nullptr;
+DrawQuestionFunction g_draw_question = nullptr;
 
 // The game's thread: the port's row that is selected, none for one of the game's, how far down the
 // list is scrolled and how far it goes, in the screen's rows.
@@ -404,8 +429,17 @@ struct Wish {
     s32 value;
 };
 std::optional<Wish> g_wish;
-// The question asks whether to leave for the desktop.
-std::atomic<bool> g_desktop{false};
+// What the title's question asks: whether to leave for the title or the desktop, or nothing, as it
+// tells that settings need a restart. It stays that until the next one, as an answered question
+// fades out.
+enum class Question { Title, Desktop, Notice };
+std::atomic<Question> g_question{Question::Title};
+bool g_answered = true;
+// The choices of the rows that need a restart, as the game started and as they were last told of,
+// and the buttons that leave the tab once the notice is read.
+std::vector<u32> g_started;
+std::vector<u32> g_told;
+u32 g_leaving = 0;
 
 void Select(u32 row) {
     u32& selected = *reinterpret_cast<u32*>(Data(Selected));
@@ -423,7 +457,8 @@ bool ReturningToTitle() {
 
 void AskDesktop() {
     if (!ReturningToTitle() && Call<s32>(Place) != PlaceWithoutTitle) {
-        g_desktop.store(true, std::memory_order_relaxed);
+        g_question = Question::Desktop;
+        g_answered = false;
         Call<void>(SetFlag, ReturnToTitle, u32{1});
     }
 }
@@ -597,13 +632,14 @@ void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool se
     }
     DrawText(60.0f, middle - 9.0f, NameSize, White, LeftText, Say(row.name, language));
     const u32 choice = row.get(values);
-    if (row.choice == nullptr) {
+    if (row.IsSwitch()) {
         for (u32 i = 0; i < 2; i++) {
             const bool chosen = i == choice;
             AddFramed(boxes, {SwitchSides[i], middle - 12.0f, SwitchSides[i + 1], middle + 12.0f},
                       chosen ? White : Grey);
             DrawText((SwitchSides[i] + SwitchSides[i + 1]) / 2, middle - 0.5f, ChoiceSize, Ink,
-                     MiddleText, Say(i == 0 ? "Off" : "On", language));
+                     MiddleText,
+                     row.choice != nullptr ? row.choice(i) : Say(i == 0 ? "Off" : "On", language));
         }
         return;
     }
@@ -660,7 +696,8 @@ void DrawPage(float scroll, bool bar) {
         write(Say(row.name, language), TitleSize);
         boxes.push_back({{TipLeft + 16.0f, y + 4.0f, TipRight - 16.0f, y + 6.0f}, Ink});
         y += 16.0f;
-        write(Say(row.tip, language), TipSize);
+        const bool first = !row.first_tip.empty() && row.get(Settings::Get()) == 0;
+        write(Say(first ? row.first_tip : row.tip, language), TipSize);
         if (row.restart) {
             y += LineHeight / 2;
             write(Say(RestartNote, language), TipSize);
@@ -693,6 +730,10 @@ void Choose(const Row& row, u32 choice) {
     }
 }
 
+bool WithVitaMenus() {
+    return Load<u8>(Data(MenuStyle)) == 0;
+}
+
 // The game keeps its row lit when the pad goes on to the port's.
 bool OwnRowLit() {
     const s32 state = RowField(Load<u32>(Data(Selected)), RowState);
@@ -701,6 +742,9 @@ bool OwnRowLit() {
 
 void SelectOwn(u32 row) {
     g_row.reset();
+    if (WithVitaMenus()) {
+        return;
+    }
     if (Load<u32>(Data(Selected)) != row || !OwnRowLit()) {
         Select(row);
     }
@@ -749,7 +793,7 @@ void SelectOfAll(u32 row) {
 void SetWithMouse(u32 row, float x, bool grabs) {
     if (row >= OwnRowCount) {
         const Row& own = OwnRows()[row - OwnRowCount];
-        if (own.count != 0 && own.choice == nullptr) {
+        if (own.IsSwitch()) {
             if (x >= SwitchSides.front() && x < SwitchSides.back()) {
                 Choose(own, x < SwitchSides[1] ? 0 : 1);
             }
@@ -886,7 +930,7 @@ void MoveRow(const Pad& pad, bool reset, bool switched, Clock::time_point now) {
     if (reset) {
         choice = row.original;
     } else if (switched) {
-        choice = row.choice == nullptr ? 1 - before : before;
+        choice = row.IsSwitch() ? 1 - before : before;
     } else if (direction == ButtonLeft) {
         choice -= choice != 0 ? 1 : 0;
     } else if (direction == ButtonRight) {
@@ -901,9 +945,6 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
     g_last_frame = now;
     const bool active = Load<s32>(page + PageState) == StateActive && closing == 0;
     const bool asking = ReturningToTitle();
-    if (!asking) {
-        g_desktop.store(false, std::memory_order_relaxed);
-    }
     const bool takes_pad =
         active && !asking && Call<u8>(TakesPad, Load<u64>(Data(Menu)), SettingsTab) != 0;
     if (takes_pad) {
@@ -1095,8 +1136,9 @@ const u8* FindText(std::string_view key, u32 language) {
                                                           Texts::Decode(like)))
                                : nullptr;
     }
-    const bool question = key == TitleQuestion && g_desktop.load(std::memory_order_relaxed);
-    if (!question && !key.starts_with(Caption)) {
+    const bool notice = g_question == Question::Notice && (key == TitleQuestion || key == YesLabel);
+    const bool question = key == TitleQuestion && g_question == Question::Desktop;
+    if (!notice && !question && !key.starts_with(Caption)) {
         return nullptr;
     }
     const u8* const own = Texts::Own(std::string(key).c_str(), language);
@@ -1104,6 +1146,10 @@ const u8* FindText(std::string_view key, u32 language) {
         return nullptr;
     }
     const Texts::Record record = Texts::Decode(own);
+    if (notice) {
+        return Texts::Keep(
+            Texts::Plain(Say(key == YesLabel ? "OK" : RestartNotice, language), record));
+    }
     if (question) {
         // The game's own second line, that progress which is not saved is lost, stays.
         const size_t line = record.text.find('\n');
@@ -1120,20 +1166,376 @@ s32 PS4_SYSV_ABI OnAskQuestion(u64 view, const char* key) {
     if (quitting) {
         return 0;
     }
-    const bool desktop = g_desktop.load(std::memory_order_relaxed) && key != nullptr &&
-                         std::string_view(key) == TitleQuestion;
+    if (g_answered) {
+        g_question = Question::Title;
+    }
     const s32 answer = g_ask_question(view, key);
-    if (desktop && answer == AnswerYes) {
+    if (answer == 0) {
+        return 0;
+    }
+    g_answered = true;
+    if (key == nullptr || std::string_view(key) != TitleQuestion) {
+        return answer;
+    }
+    if (g_question == Question::Notice) {
+        return AnswerNo;
+    }
+    if (g_question == Question::Desktop && answer == AnswerYes) {
         quitting = true;
         SDL_Event quit{.type = SDL_EVENT_QUIT};
         SDL_PushEvent(&quit);
         return 0;
     }
-    if (answer == AnswerNo) {
-        g_desktop.store(false, std::memory_order_relaxed);
-    }
     return answer;
 }
+
+// Something the game draws that is ready and does not show.
+s32 PS4_SYSV_ABI Nothing() {
+    return 1;
+}
+
+// The notice has one answer.
+void PS4_SYSV_ABI OnDrawQuestion(u64 view) {
+    if (g_question != Question::Notice) {
+        g_draw_question(view);
+        return;
+    }
+    static const auto functions = [] {
+        std::array<s32 PS4_SYSV_ABI (*)(), 0x40> table;
+        table.fill(&Nothing);
+        return table;
+    }();
+    static const void* const hidden = functions.data();
+    const u64 bubble = Load<u64>(view + NoBubble);
+    *reinterpret_cast<const void**>(view + NoBubble) = &hidden;
+    g_draw_question(view);
+    *reinterpret_cast<u64*>(view + NoBubble) = bubble;
+}
+
+std::vector<u32> RestartChoices() {
+    std::vector<u32> choices;
+    const Values values = Settings::Get();
+    for (const Row& row : OwnRows()) {
+        if (row.restart) {
+            choices.push_back(row.get(values));
+        }
+    }
+    return choices;
+}
+
+// Whether a row that needs a restart has changed since it was last told of, which this does.
+bool NeedsNotice() {
+    std::vector<u32> choices = RestartChoices();
+    if (choices == g_told) {
+        return false;
+    }
+    g_told = std::move(choices);
+    return g_told != g_started;
+}
+
+// The PS Vita's options page, which the game shows in place of its own menu's tab when it is told
+// to: a name above switches at the left and sliders at the right, with two bubbles below the
+// switches. Past those the port's settings come up at the right, with what the selected one does in
+// place of the switches.
+namespace Vita {
+
+// void FUN_005c4340(page), its frame, and void FUN_005c6080(page, still), which draws it and gives
+// it the finger unless it is still.
+constexpr Hooks::Entry Frame{0x5c4340, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry Draw{0x5c6080, 6, Hooks::FramePrologue};
+// Whether it shows, whether it has loaded, the bubble that closes or resets it as it plays its
+// part, and which was pressed.
+constexpr u64 Shows = 0x5b;
+constexpr u64 LoadState = 0x1a8;
+constexpr s32 Loaded = 2;
+constexpr u64 Playing = 0xf8;
+constexpr u64 Pressed = 0x128;
+constexpr u32 PressedBack = 1;
+constexpr u32 PressedReset = 2;
+
+using FrameFunction = void PS4_SYSV_ABI (*)(u64 page);
+using DrawFunction = void PS4_SYSV_ABI (*)(u64 page, u8 still);
+FrameFunction g_frame = nullptr;
+DrawFunction g_draw = nullptr;
+
+constexpr float Left = 503.0f;
+constexpr float Right = 903.0f;
+constexpr float Step = 62.0f;
+constexpr float Knob = 42.0f;
+constexpr std::array<float, 4> Track{934.0f, PageTop + 2.0f, 943.0f, PageBottom - 2.0f};
+// The bubbles, whose place the page's file gives.
+constexpr std::array<float, 4> Back{62.0f, 336.0f, 322.0f, 394.0f};
+constexpr std::array<float, 4> Reset{64.0f, 444.0f, 360.0f, 502.0f};
+constexpr Colour Dark = Linear(0.3f, 0.3f, 0.3f);
+constexpr Colour Blue = Linear(0.17f, 0.52f, 0.73f);
+constexpr Colour Lit = Linear(0.16f, 0.16f, 0.16f);
+constexpr Colour Light = Linear(0.92f, 0.92f, 0.92f);
+
+float Height() {
+    return static_cast<float>(OwnRows().size()) * Step;
+}
+
+bool In(const std::array<float, 4>& area, const MenuMouse::State& mouse) {
+    return mouse.x >= area[0] && mouse.x <= area[2] && mouse.y >= area[1] && mouse.y <= area[3];
+}
+
+// The notice that settings need a restart, and its answer.
+bool g_notice_shows = false;
+constexpr std::array<float, 4> NoticeArea{230.0f, 170.0f, 730.0f, 290.0f};
+constexpr std::array<float, 4> OkArea{390.0f, 350.0f, 570.0f, 410.0f};
+
+// A white bubble with a black edge, a row of the screen at a time where its corners are round.
+void AddBubble(std::vector<Screen::Box>& boxes, const std::array<float, 4>& area) {
+    const auto fill = [&](float edge, const Colour& colour) {
+        const float left = area[0] + edge;
+        const float top = area[1] + edge;
+        const float right = area[2] - edge;
+        const float bottom = area[3] - edge;
+        const float radius = std::min((bottom - top) / 2, 40.0f);
+        for (float y = 0.0f; y < radius; y += 1.0f) {
+            const float up = radius - y - 0.5f;
+            const float in = radius - std::sqrt(radius * radius - up * up);
+            boxes.push_back({{left + in, top + y, right - in, top + y + 1.0f}, colour});
+            boxes.push_back({{left + in, bottom - y - 1.0f, right - in, bottom - y}, colour});
+        }
+        boxes.push_back({{left, top + radius, right, bottom - radius}, colour});
+    };
+    fill(0.0f, Ink);
+    fill(3.0f, White);
+}
+
+void DrawNotice(u32 language) {
+    std::vector<Screen::Box> boxes;
+    AddBubble(boxes, NoticeArea);
+    AddBubble(boxes, OkArea);
+    constexpr float Size = 0.66f;
+    constexpr float Em = 22.5f;
+    const float middle = (NoticeArea[0] + NoticeArea[2]) / 2;
+    const std::vector<std::string> lines =
+        Lines(Say(RestartNotice, language), (NoticeArea[2] - NoticeArea[0] - 60.0f) / (Em * Size));
+    float y = (NoticeArea[1] + NoticeArea[3]) / 2 - 13.0f * static_cast<float>(lines.size() - 1);
+    for (const std::string& line : lines) {
+        DrawText(middle, y, Size, Ink, MiddleText, line);
+        y += 26.0f;
+    }
+    DrawText((OkArea[0] + OkArea[2]) / 2, (OkArea[1] + OkArea[3]) / 2, Size, Ink, MiddleText,
+             Say("OK", language));
+    // Far enough for the page to be out of sight.
+    Screen::ShowBoxes(PageHeight + Height(), std::move(boxes), Screen::Menu::VitaOptions);
+}
+
+void DrawOwn(u32 language) {
+    std::vector<Screen::Box> boxes;
+    const Values values = Settings::Get();
+    const std::vector<Row>& rows = OwnRows();
+    constexpr float NameSize = 0.66f;
+    constexpr float ChoiceSize = 0.56f;
+    for (u32 i = 0; i < rows.size(); i++) {
+        const Row& row = rows[i];
+        const float top = PageBottom - g_scroll + static_cast<float>(i) * Step;
+        if (top >= PageBottom || top + Step <= PageTop) {
+            continue;
+        }
+        if (g_row == i) {
+            boxes.push_back({{Left - 12.0f, top, Right + 12.0f, top + Step}, Lit});
+        }
+        DrawText(Left, top + 6.0f, NameSize, White, LeftText, Say(row.name, language));
+        const float middle = top + 43.0f;
+        const u32 choice = row.get(values);
+        if (row.IsSwitch()) {
+            const float half = (Right - Left) / 2;
+            for (u32 side = 0; side < 2; side++) {
+                const float from = Left + half * static_cast<float>(side);
+                const bool chosen = side == choice;
+                boxes.push_back(
+                    {{from, middle - 13.0f, from + half, middle + 13.0f}, chosen ? Light : Dark});
+                DrawText(from + half / 2, middle - 0.5f, ChoiceSize, chosen ? Ink : White,
+                         MiddleText,
+                         row.choice != nullptr ? row.choice(side)
+                                               : Say(side == 0 ? "Off" : "On", language));
+            }
+            continue;
+        }
+        const float at = Left + (Right - Left - Knob) * static_cast<float>(choice) /
+                                    static_cast<float>(row.count - 1);
+        boxes.push_back({{Left, middle - 4.0f, at, middle + 4.0f}, Blue});
+        boxes.push_back({{at + Knob, middle - 4.0f, Right, middle + 4.0f}, Dark});
+        boxes.push_back({{at, middle - 13.0f, at + Knob, middle + 13.0f}, Light});
+        DrawText(Right - 60.0f, top + 14.0f, ChoiceSize, White, MiddleText, row.choice(choice));
+    }
+    if (g_scroll > 0.0f) {
+        const Row& row = rows[g_row.value_or(0)];
+        constexpr float TipLeft = 57.0f;
+        constexpr float TipWidth = 400.0f;
+        constexpr float TipSize = 0.56f;
+        constexpr float Em = 22.5f;
+        float y = PageTop + 10.0f + std::max(PageHeight - g_scroll, 0.0f);
+        const auto write = [&](const std::string& text, float size) {
+            for (const std::string& line : Lines(text, TipWidth / (Em * size))) {
+                DrawText(TipLeft, y, size, White, LeftText, line);
+                y += 22.0f;
+            }
+        };
+        write(Say(row.name, language), NameSize);
+        boxes.push_back({{TipLeft, y + 4.0f, TipLeft + TipWidth, y + 6.0f}, Light});
+        y += 16.0f;
+        const bool first = !row.first_tip.empty() && row.get(values) == 0;
+        write(Say(first ? row.first_tip : row.tip, language), TipSize);
+        if (row.restart) {
+            y += 11.0f;
+            write(Say(RestartNote, language), TipSize);
+        }
+    }
+    const float whole = PageHeight + Height();
+    const float inside = Track[3] - Track[1];
+    const float at = Track[1] + inside * g_scroll / whole;
+    boxes.push_back({Track, Dark});
+    boxes.push_back({{Track[0], at, Track[2], at + inside * PageHeight / whole}, Light});
+    // Its boxes also clip the page's own, so that there is always something to scroll by.
+    Screen::ShowBoxes(std::max(g_scroll, 0.001f), std::move(boxes), Screen::Menu::VitaOptions);
+}
+
+void SetWithMouse(const Row& row, float x) {
+    if (row.IsSwitch()) {
+        Choose(row, x < (Left + Right) / 2 ? 0 : 1);
+        g_grabbed.reset();
+        return;
+    }
+    const float share = std::clamp((x - Left - Knob / 2) / (Right - Left - Knob), 0.0f, 1.0f);
+    Choose(row, static_cast<u32>(std::lround(share * static_cast<float>(row.count - 1))));
+}
+
+void TakeMouse(u64 page, const MenuMouse::State& mouse) {
+    static bool bar = false;
+    if (!mouse.held && !mouse.pressed) {
+        g_grabbed.reset();
+        bar = false;
+    }
+    bar |= mouse.pressed && mouse.x >= Track[0] - 10.0f && mouse.x <= Track[2] + 10.0f &&
+           mouse.y >= Track[1] && mouse.y <= Track[3];
+    if (mouse.wheel != 0.0f || bar) {
+        const float whole = PageHeight + Height();
+        const float to = bar ? (mouse.y - Track[1]) / (Track[3] - Track[1]) * whole - PageHeight / 2
+                             : g_scroll_to - mouse.wheel * 2 * Step;
+        g_scroll_to = std::clamp(to, 0.0f, Height());
+        // The page's own controls take the finger where they are: they show whole or not at all.
+        if (g_scroll_to < PageHeight) {
+            const bool on = bar ? to >= PageHeight / 2 : mouse.wheel < 0.0f;
+            g_scroll_to = on ? PageHeight : 0.0f;
+        }
+        g_stays = g_scroll_to != 0.0f;
+        if (!g_stays) {
+            g_row.reset();
+        } else if (!g_row) {
+            g_row = 0;
+        }
+    }
+    if (g_grabbed) {
+        SetWithMouse(OwnRows()[*g_grabbed], mouse.x);
+        return;
+    }
+    if (bar || !g_row || !(mouse.moved || mouse.pressed || mouse.wheel != 0.0f)) {
+        return;
+    }
+    const float list = PageBottom - g_scroll;
+    const float under = (mouse.y - list) / Step;
+    if (mouse.x >= Left - 12.0f && mouse.x <= Right + 12.0f && mouse.y >= PageTop &&
+        mouse.y < PageBottom && under >= 0.0f && under < static_cast<float>(OwnRows().size())) {
+        const u32 row = static_cast<u32>(under);
+        if (g_row != row) {
+            PlaySelect();
+            g_row = row;
+        }
+        g_stays = true;
+        if (mouse.pressed && mouse.x >= Left && mouse.x <= Right &&
+            mouse.y >= list + static_cast<float>(row) * Step + 24.0f) {
+            g_grabbed = row;
+            SetWithMouse(OwnRows()[row], mouse.x);
+        }
+    } else if (mouse.pressed && (In(Back, mouse) || In(Reset, mouse))) {
+        *reinterpret_cast<u32*>(page + Pressed) |= In(Back, mouse) ? PressedBack : PressedReset;
+    }
+}
+
+bool Active(u64 page) {
+    return Load<u8>(page + Shows) != 0 && Load<s32>(page + LoadState) == Loaded &&
+           Load<s32>(page + Playing) == -1;
+}
+
+void PS4_SYSV_ABI OnFrame(u64 page) {
+    const Clock::time_point now = Clock::now();
+    const float seconds = std::min(std::chrono::duration<float>(now - g_last_frame).count(), 0.05f);
+    g_last_frame = now;
+    const bool active = Active(page);
+    const bool switched = PauseMenu::Take(PauseMenu::Request::Switch) && active;
+    const bool reset = PauseMenu::Take(PauseMenu::Request::Default) && active;
+    if (!active) {
+        g_row.reset();
+        g_stays = false;
+        g_grabbed.reset();
+        g_scroll_to = 0.0f;
+        g_notice_shows = false;
+    } else if (g_notice_shows) {
+        const MenuMouse::State mouse = MenuMouse::Now();
+        const u32 answers = 1u << (Load<u32>(Data(ConfirmButton)) & 31);
+        u32& pressed = *reinterpret_cast<u32*>(page + Pressed);
+        if (switched || (pressed & PressedBack) != 0 || (ReadPad().pressed & answers) != 0 ||
+            (mouse.pressed && In(OkArea, mouse))) {
+            PlaySelect();
+            g_notice_shows = false;
+            pressed = PressedBack;
+        }
+    } else {
+        TakeMouse(page, MenuMouse::Now());
+        const std::optional<u32> before = g_row;
+        if (g_row) {
+            const Pad& pad = ReadPad();
+            const u32 confirm = 1u << (Load<u32>(Data(ConfirmButton)) & 31);
+            // The confirming button switches here, as a tap does.
+            MoveRow(pad, reset, switched || (pad.pressed & confirm) != 0, now);
+        }
+        if (g_row && g_row != before) {
+            const float top = PageHeight + static_cast<float>(*g_row) * Step;
+            g_scroll_to = std::clamp(g_scroll_to, top + Step - PageHeight, top);
+            g_scroll_to = std::clamp(g_scroll_to, PageHeight, Height());
+        } else if (!g_row) {
+            g_scroll_to = 0.0f;
+        }
+        u32& pressed = *reinterpret_cast<u32*>(page + Pressed);
+        if (g_row && ((pressed & PressedReset) != 0 || (ReadPad().pressed & ButtonTriangle) != 0)) {
+            // Resets what shows: the port's settings, which leaves the page's own.
+            pressed &= ~PressedReset;
+            PlaySelect();
+            Values values = Settings::Get();
+            for (const Row& row : OwnRows()) {
+                row.set(values, row.original);
+            }
+            Settings::Set(values);
+        }
+        if ((pressed & PressedBack) != 0 && NeedsNotice()) {
+            pressed = 0;
+            g_notice_shows = true;
+        }
+    }
+    constexpr float Speed = 14.0f;
+    g_scroll += (g_scroll_to - g_scroll) * (1.0f - std::exp(-Speed * seconds));
+    if (std::abs(g_scroll_to - g_scroll) < 0.5f) {
+        g_scroll = g_scroll_to;
+    }
+    g_frame(page);
+    if (g_notice_shows) {
+        DrawNotice(Texts::Shown());
+    } else if (active) {
+        DrawOwn(Texts::Shown());
+    }
+}
+
+void PS4_SYSV_ABI OnDraw(u64 page, u8 still) {
+    g_draw(page,
+           still != 0 || !Active(page) || (g_scroll == 0.0f && !ShowsOwnRows()) ? still : u8{1});
+}
+
+} // namespace Vita
 
 template <typename Function>
 bool Replace(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity, const Hooks::Entry& entry,
@@ -1153,12 +1555,45 @@ bool Replace(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity, const 
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_base = module_base;
+    if (Settings::Get().game.vita_menus) {
+        *reinterpret_cast<u8*>(Data(MenuStyle)) = 0;
+    }
+    g_started = g_told = RestartChoices();
     // The page's frame last: it needs the question.
-    if (Replace(module_base, c, capacity, AskQuestion, &OnAskQuestion, g_ask_question) &&
-        Replace(module_base, c, capacity, PageFrame, &OnPageFrame, g_page_frame)) {
+    if (Replace(module_base, c, capacity, DrawQuestion, &OnDrawQuestion, g_draw_question) &&
+        Replace(module_base, c, capacity, AskQuestion, &OnAskQuestion, g_ask_question) &&
+        Replace(module_base, c, capacity, PageFrame, &OnPageFrame, g_page_frame) &&
+        Replace(module_base, c, capacity, Vita::Draw, &Vita::OnDraw, Vita::g_draw) &&
+        Replace(module_base, c, capacity, Vita::Frame, &Vita::OnFrame, Vita::g_frame)) {
         Texts::Add(&FindText);
         SettingsPicture::Load();
     }
+}
+
+bool Notices(u32 buttons) {
+    if (Call<s32>(Place) == PlaceWithoutTitle || !NeedsNotice()) {
+        return false;
+    }
+    g_leaving = buttons;
+    g_question = Question::Notice;
+    g_answered = false;
+    Call<void>(SetFlag, ReturnToTitle, u32{1});
+    return true;
+}
+
+bool ShowsOwnRows() {
+    return WithVitaMenus() && (g_row.has_value() || Vita::g_notice_shows);
+}
+
+void EnterOwnRows() {
+    if (WithVitaMenus()) {
+        g_row = 0;
+        g_scroll_to = PageHeight;
+    }
+}
+
+u32 Resumed() {
+    return std::exchange(g_leaving, 0);
 }
 
 } // namespace GrrPort::Grr::SettingsPage
