@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
@@ -66,6 +67,19 @@ std::optional<std::string> AppVersion(IBackend& files) {
     return version ? std::optional<std::string>{*version} : std::nullopt;
 }
 
+bool IsThisGame(IBackend& files) {
+    const std::optional<std::vector<u8>> bytes = files.ReadFile("sce_sys/param.sfo");
+    PSF psf;
+    if (!bytes || !psf.Open(*bytes)) {
+        return false;
+    }
+    const std::string_view content = psf.GetString("CONTENT_ID").value_or("");
+    const std::string_view title = psf.GetString("TITLE_ID").value_or("");
+    return std::ranges::any_of(Common::GravityRushRemasteredSerials, [&](std::string_view serial) {
+        return title == serial || content.find(serial) != content.npos;
+    });
+}
+
 std::string NoGame(const std::filesystem::path& folder) {
     return Say("No CUSAXXXXX folder or .zar archive found in\n{}\n\nPut Gravity Rush Remastered "
                "beside Gravity Rush Remastered\xE2\x84\xA2"
@@ -94,6 +108,16 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     }
     if (!(update != nullptr && update->Exists("eboot.bin")) && !game->Exists("eboot.bin")) {
         Tell(Say("No eboot.bin found. Your game files may be corrupted."));
+        return std::nullopt;
+    }
+
+    // The loader takes the title ID from param.sfo, and the hooks fit only this game.
+    const std::unique_ptr<IBackend>& started =
+        update != nullptr && update->Exists("sce_sys/param.sfo") ? update : game;
+    if (!IsThisGame(*started)) {
+        Tell(Say("The file sce_sys/param.sfo in {} is missing, damaged or from another game. Dump "
+                 "Gravity Rush Remastered again.",
+                 started == game ? id : update_name));
         return std::nullopt;
     }
 

@@ -66,6 +66,9 @@ bool PSF::Open(const std::vector<u8>& psf_buffer) {
     map_integers.clear();
 
     // Parse file contents
+    if (psf_buffer.size() < sizeof(PSFHeader)) {
+        return false;
+    }
     PSFHeader header{};
     std::memcpy(&header, psf_data, sizeof(header));
 
@@ -78,10 +81,22 @@ bool PSF::Open(const std::vector<u8>& psf_buffer) {
         return false;
     }
 
+    if (sizeof(PSFHeader) + u64{header.index_table_entries} * sizeof(PSFRawEntry) >
+        psf_buffer.size()) {
+        LOG_ERROR(Core, "PSF index table lies outside the file");
+        return false;
+    }
+
     for (u32 i = 0; i < header.index_table_entries; i++) {
         PSFRawEntry raw_entry{};
         std::memcpy(&raw_entry, psf_data + sizeof(PSFHeader) + i * sizeof(PSFRawEntry),
                     sizeof(raw_entry));
+        if (u64{header.key_table_offset} + raw_entry.key_offset >= psf_buffer.size() ||
+            u64{header.data_table_offset} + raw_entry.data_offset + raw_entry.param_len >
+                psf_buffer.size()) {
+            LOG_ERROR(Core, "PSF entry {} lies outside the file", i);
+            return false;
+        }
 
         Entry& entry = entry_list.emplace_back();
         entry.key = std::string{(char*)(psf_data + header.key_table_offset + raw_entry.key_offset)};
