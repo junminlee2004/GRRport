@@ -105,7 +105,7 @@ int main(int argc, char* argv[]) {
     app.add_flag("--config-global", configGlobal);
 
     app.add_option("--game", gameFolder,
-                   "Folder that holds the game and its update (same as Setup > Paths)")
+                   "Folder that holds the game and its update (same as Options > Paths)")
         ->check(CLI::ExistingDirectory);
     app.add_option("--mount", mounts, "Mount source to destination");
     app.add_option("-e,--env", env_vars, "Environment variables to pass to the guest");
