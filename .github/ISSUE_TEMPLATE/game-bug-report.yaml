@@ -11,13 +11,9 @@ body:
         ## Important: Read First
 
         **Please do not make support requests on GitHub. Our issue tracker is for tracking bugs and feature requests only.
-        If you have a support request or are unsure about the nature of your issue please contact us on [discord](https://discord.gg/bFJxfftGW6).**
+        If you have a support request or are unsure about the nature of your issue please contact us on [discord](https://discord.gg/hnHRpzxGzG).**
 
         This repository does not provide support for modded games. You should perform and test a clean game installation before submitting an issue.
-
-        This repository does not provide support for game patches. If you are having issues with patches please refer to [Cheats and Patches Repository](https://github.com/shadps4-emu/ps4_cheats).
-
-        Before submitting an issue please check [Game Compatibility Repository](https://github.com/shadps4-compatibility/shadps4-game-compatibility) for the information about the status of the game.
 
         Please make an effort to make sure your issue isn't already reported.
 
@@ -39,13 +35,11 @@ body:
       options:
         - label: I have searched for a similar issue in this repository and did not find one.
           required: true
-        - label: I am using an official build obtained from [releases](https://github.com/shadps4-emu/shadPS4/releases) or updated one of those builds using its in-app updater.
+        - label: I am using an official build obtained from [releases](https://github.com/junminlee2004/GRRport/releases).
           required: true
         - label: I have re-dumped the game and performed a clean install without mods and the issue is still present.
           required: true
         - label: I have disabled all patches and cheats and the issue is still present.
-          required: true
-        - label: I have all the required [system modules](https://github.com/shadps4-emu/shadPS4/wiki/I.-Quick-start-%5BUsers%5D#4-dumping-firmware-modules) installed.
           required: true
   - type: textarea
     id: desc

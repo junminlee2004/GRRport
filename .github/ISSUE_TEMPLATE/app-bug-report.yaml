@@ -11,7 +11,7 @@ body:
         ## Important: Read First
 
         **Please do not make support requests on GitHub. Our issue tracker is for tracking bugs and feature requests only.
-        If you have a support request or are unsure about the nature of your issue please contact us on [discord](https://discord.gg/bFJxfftGW6).**
+        If you have a support request or are unsure about the nature of your issue please contact us on [discord](https://discord.gg/hnHRpzxGzG).**
 
         Please make an effort to make sure your issue isn't already reported.
 
@@ -23,7 +23,7 @@ body:
       options:
         - label: I have searched for a similar issue in this repository and did not find one.
           required: true
-        - label: I am using an official build obtained from [releases](https://github.com/shadps4-emu/shadPS4/releases) or updated one of those builds using its in-app updater.
+        - label: I am using an official build obtained from [releases](https://github.com/junminlee2004/GRRport/releases).
           required: true
   - type: textarea
     id: desc

@@ -9,28 +9,17 @@ path = [
     "cmake/CMakeDarwinPresets.json",
     "cmake/CMakeLinuxPresets.json",
     "cmake/CMakeWindowsPresets.json",
-    "documents/Screenshots/*",
-    "documents/Screenshots/Linux/*",
-    "documents/Screenshots/Windows/*",
-    "flake.lock",
-    "scripts/ps4_names.txt",
     "src/dist/MacOSBundleInfo.plist.in",
     "src/dist/grrport.desktop",
     "src/dist/grrport.rc",
     "src/resources/icons/controller.png",
-    "src/resources/icons/experimental.png",
-    "src/resources/icons/folder.png",
-    "src/resources/icons/graphics.png",
-    "src/resources/icons/log.png",
     "src/resources/icons/profiles.png",
     "src/resources/icons/settings.png",
-    "src/resources/icons/trophy.png",
     "src/resources/bronze.png",
     "src/resources/gold.png",
     "src/resources/platinum.png",
     "src/resources/silver.png",
     "src/resources/trophy.wav",
-    "AGENTS.md",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "shadPS4 Emulator Project"
@@ -43,22 +32,10 @@ SPDX-FileCopyrightText = "2009-2010 Iowa State University"
 SPDX-License-Identifier = "BSL-1.0"
 
 [[annotations]]
-path = "externals/renderdoc/**"
-precedence = "aggregate"
-SPDX-FileCopyrightText = "2019-2024 Baldur Karlsson"
-SPDX-License-Identifier = "MIT"
-
-[[annotations]]
 path = "externals/stb/**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2017 Sean Barrett"
 SPDX-License-Identifier = "MIT"
-
-[[annotations]]
-path = "externals/tracy/**"
-precedence = "aggregate"
-SPDX-FileCopyrightText = "2017-2024 Bartosz Taudul <wolf@nereid.pl>"
-SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
 path = "src/imgui/renderer/fonts/NotoSans-Regular.ttf"
@@ -97,16 +74,6 @@ SPDX-FileCopyrightText = "Copyright (c) 2004, 2005 Tristan Grimmer"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-path = "externals/gcn/include/**"
-SPDX-FileCopyrightText = "NONE"
-SPDX-License-Identifier = "CC0-1.0"
-
-[[annotations]]
 path = "cmake/CMakeRC.cmake"
 SPDX-FileCopyrightText = "Copyright (c) 2017 vector-of-bool <vectorofbool@gmail.com>"
-SPDX-License-Identifier = "MIT"
-
-[[annotations]]
-path = "src/video_core/host_shaders/fsr/*"
-SPDX-FileCopyrightText = "Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved."
 SPDX-License-Identifier = "MIT"
