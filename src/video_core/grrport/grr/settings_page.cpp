@@ -1281,7 +1281,7 @@ bool In(const std::array<float, 4>& area, const MenuMouse::State& mouse) {
 
 // The notice that settings need a restart, and its answer.
 bool g_notice_shows = false;
-constexpr std::array<float, 4> NoticeArea{230.0f, 170.0f, 730.0f, 290.0f};
+constexpr std::array<float, 4> NoticeArea{180.0f, 170.0f, 780.0f, 270.0f};
 constexpr std::array<float, 4> OkArea{390.0f, 350.0f, 570.0f, 410.0f};
 
 // A white bubble with a black edge, a row of the screen at a time where its corners are round.
