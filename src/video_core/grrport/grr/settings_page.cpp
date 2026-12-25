@@ -565,7 +565,7 @@ void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool se
             const bool chosen = i == choice;
             AddFramed(boxes, {Sides[i], middle - 12.0f, Sides[i + 1], middle + 12.0f},
                       chosen ? White : Grey);
-            DrawText((Sides[i] + Sides[i + 1]) / 2, middle - 7.5f, ChoiceSize, Ink, MiddleText,
+            DrawText((Sides[i] + Sides[i + 1]) / 2, middle - 0.5f, ChoiceSize, Ink, MiddleText,
                      Say(i == 0 ? "Off" : "On", language));
         }
         return;
@@ -578,7 +578,7 @@ void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool se
                                 static_cast<float>(row.count - 1);
     AddFramed(boxes, {at, middle - 10.0f, at + KnobWidth, middle + 10.0f},
               selected ? White : Paper);
-    DrawText(540.0f, middle - 7.5f, ChoiceSize, White, MiddleText, row.choice(choice));
+    DrawText(540.0f, middle - 0.5f, ChoiceSize, White, MiddleText, row.choice(choice));
 }
 
 // Draws the port's rows below the game's page, what the selected one does beside them, and the
@@ -588,7 +588,7 @@ void DrawPage(float scroll, bool bar) {
     const u32 language = Texts::Shown();
     if (scroll > 0.0f) {
         const float list = PageTop + PageHeight - scroll;
-        boxes.push_back({{42.0f, list - Margin, 918.0f, PageBottom}, Sheet});
+        boxes.push_back({{42.0f, list - Margin, 918.0f, PageBottom + Margin}, Sheet});
         AddFramed(boxes, {45.0f, list, 611.0f, list + ListHeight()}, Panel);
         const Values values = Settings::Get();
         const std::vector<Row>& rows = OwnRows();
@@ -610,7 +610,7 @@ void DrawPage(float scroll, bool bar) {
         float y = card + 16.0f;
         const auto write = [&](const std::string& text, float size) {
             // A text's height in the screen's rows at size 1.
-            constexpr float Em = 27.0f;
+            constexpr float Em = 21.0f;
             for (const std::string& line :
                  Lines(text, (TipRight - TipLeft - 32.0f) / (Em * size))) {
                 DrawText(TipLeft + 16.0f, y, size, Ink, LeftText, line);

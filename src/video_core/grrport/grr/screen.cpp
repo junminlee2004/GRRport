@@ -329,7 +329,7 @@ Page g_page;
 bool g_page_drawn = false;
 std::vector<std::pair<Scene::ScreenDraw, Scene::ScreenCall>> g_page_texts;
 // The rows between the header and the caption.
-constexpr std::array<float, 2> PageRows{83.0f, 490.0f};
+constexpr std::array<float, 2> PageRows{78.5f, 494.0f};
 u32 g_peak_draws = 0;
 u32 g_peak_words = 0;
 
