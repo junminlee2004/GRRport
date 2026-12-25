@@ -105,9 +105,17 @@ constexpr u64 CityTo = 0x22dc158;
 constexpr Hooks::Entry UpdateMissions{0x5d2880, 6, Hooks::FramePrologue};
 constexpr u64 MissionsState = 0x54;
 constexpr s32 MissionsReady = 1;
+// A column's cards, a vector each.
+constexpr u64 MissionsCards = 0x148;
+constexpr u64 MissionsCardsBytes = 0x20;
+constexpr u64 CardNumber = 0x58;
+// Where a column has the card before the scroll's, that card, and the one after it.
 constexpr u64 MissionsPlaces = 0xc0;
+constexpr u64 MissionsScrolls = 0x1a0;
 constexpr u64 MissionsPlaceBytes = 0x30;
 constexpr u64 MissionsSpeeds = 0x1ac;
+// The column a finger drags, or 3.
+constexpr u64 MissionsDragged = 0x3b8;
 constexpr u64 MissionsOpened = 0x400;
 constexpr u32 MissionsColumns = 3;
 // void FUN_005cb0c0(customize): a frame of the list of powers. Its scroll counts half screens.
@@ -115,11 +123,13 @@ constexpr Hooks::Entry UpdateCustomize{0x5cb0c0, 6, Hooks::FramePrologue};
 constexpr u64 CustomizeShows = 0x60;
 constexpr u64 CustomizeAsks = 0x78;
 constexpr u64 CustomizeRowHeight = 0x1e8;
+constexpr u64 CustomizeScroll = 0x4a0;
 constexpr u64 CustomizeSpeed = 0x4b4;
 constexpr u64 CustomizeState = 0x4d8;
 constexpr s32 CustomizeReady = 2;
 // Half of the menus' units across the screen, as wide as 960.
 constexpr float HalfWidth = 4.8f;
+constexpr float HalfHeight = 2.72f;
 // bool FUN_005a0d00(name): whether the comic of that name is open.
 constexpr u64 IsOpen = 0x5a0d00;
 // 0 for the PS Vita's menus.
@@ -273,7 +283,7 @@ struct Slider {
     s32 steps = 0;
 };
 
-// The game's thread: what the comics, and what the map has shown since the last
+// The game's thread: what the comics, and what the map and the missions have shown since the last
 // frame, and the options page's sliders while it takes input.
 std::vector<Target> g_parts;
 std::vector<Target> g_places;
@@ -750,6 +760,37 @@ void AddPins(u64 map, bool ring) {
     }
 }
 
+// Adds the cards, and scrolls until the one the lock is on is one of the three in the middle.
+void AddCards(u64 page) {
+    using Floats = std::array<float, 2>;
+    for (u32 column = 0; column < MissionsColumns; ++column) {
+        const u64 places = page + MissionsPlaces + column * MissionsPlaceBytes;
+        const std::array<Floats, 3> at{Read<Floats>(places - 0x10), Read<Floats>(places),
+                                       Read<Floats>(places + 0x10)};
+        const u64 scroll_at = page + MissionsScrolls + column * sizeof(float);
+        const float scroll = Read<float>(scroll_at);
+        const auto cards =
+            Read<std::array<u64, 2>>(page + MissionsCards + column * MissionsCardsBytes);
+        for (u64 entry = cards[0]; entry != cards[1]; entry += sizeof(u64)) {
+            const u64 card = Read<u64>(entry);
+            const float number = static_cast<float>(Read<s32>(card + CardNumber));
+            const float below = number - scroll;
+            const Floats& from = below >= 0.0f ? at[1] : at[0];
+            const Floats& to = below >= 0.0f ? at[2] : at[1];
+            const float part = below >= 0.0f ? below : below + 1.0f;
+            g_places.push_back(Around(card, std::lerp(from[0], to[0], part) / HalfWidth,
+                                      std::lerp(from[1], to[1], part) / HalfHeight, 287.0f,
+                                      134.0f));
+            if (std::abs(below) > 1.0f && Locked(card) && Read<s32>(page + MissionsDragged) == 3) {
+                const float wanted = std::clamp(scroll, number - 1.0f, number + 1.0f);
+                const float left = wanted - scroll;
+                Write(scroll_at, std::abs(left) < 0.01f ? wanted : scroll + 0.25f * left);
+                Write(page + MissionsSpeeds + column * sizeof(float), 0.0f);
+            }
+        }
+    }
+}
+
 void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     const u64 page = registers->rdi;
     if (Read<u8>(page + OptionsShow) == 0 || Read<s32>(page + OptionsState) != OptionsLoaded ||
@@ -803,6 +844,9 @@ void PS4_SYSV_ABI BeforeMissions(u32, const Hooks::Registers* registers, u64) {
         Read<s32>(page + MissionsState) != MissionsReady || Read<u64>(page + MissionsOpened) != 0) {
         return;
     }
+    if (!HelpOpen()) {
+        AddCards(page);
+    }
     const MenuMouse::State& mouse = MenuMouse::Now();
     const auto away = [&](u32 column) {
         const float x = Read<float>(page + MissionsPlaces + column * MissionsPlaceBytes);
@@ -824,6 +868,13 @@ void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
     }
     const float distance = -MenuMouse::Now().wheel * Read<float>(page + CustomizeRowHeight);
     Write(page + CustomizeSpeed, Read<float>(page + CustomizeSpeed) + ListSpeed(distance, 0.01f));
+    // The row the lock is on comes whole into view. The tabs are left of the rows.
+    const Target& row = g_lock.target;
+    const float over = std::max(row.bottom - 540.0f, 0.0f) + std::min(row.top, 0.0f);
+    if (g_lock.on && g_lock.taps == 0 && row.X() > 120.0f && std::abs(over) > 8.0f) {
+        Write(page + CustomizeSpeed, 0.0f);
+        Write(page + CustomizeScroll, Read<float>(page + CustomizeScroll) + 0.2f * over / 270.0f);
+    }
 }
 
 } // namespace
