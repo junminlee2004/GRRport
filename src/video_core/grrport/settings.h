@@ -60,6 +60,80 @@ struct Game {
     std::map<std::string, bool> extras;
 };
 
+/// A pass's quality: Original draws it as the game does, the lower ones cost less and show less.
+enum class Quality : u32 {
+    Original,
+    Medium,
+    Low,
+    Off,
+};
+
+/// What the renderer draws and how finely. Every one takes effect while the game runs.
+struct Graphics {
+    /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024; Off draws none.
+    Quality shadows{Quality::Original};
+    bool ambient_occlusion{true};
+    bool depth_of_field{true};
+    bool bloom{true};
+    bool antialiasing{true};
+};
+
+/// A quality preset of the launcher: the passes it sets.
+struct Preset {
+    std::string_view name;
+    Quality shadows;
+    bool ambient_occlusion;
+    bool depth_of_field;
+    bool bloom;
+    bool antialiasing;
+    /// The aspect and render size the preset also sets, or empty to leave them.
+    std::string_view aspect;
+    std::string_view render_size;
+    /// Also sets VSync off, the gyro fixes of a device held upright and the texture streaming
+    /// budget of a Steam Deck.
+    bool handheld{false};
+};
+
+/// The texture streaming budget of a handheld preset, in MB.
+inline constexpr u32 HandheldStreaming = 4096;
+
+/// From the cheapest to the game's own.
+inline constexpr std::array Presets{
+    Preset{.name = "Lowest",
+           .shadows = Quality::Off,
+           .ambient_occlusion = false,
+           .depth_of_field = false,
+           .bloom = false,
+           .antialiasing = false},
+    Preset{.name = "Low",
+           .shadows = Quality::Low,
+           .ambient_occlusion = false,
+           .depth_of_field = false,
+           .bloom = true,
+           .antialiasing = false},
+    Preset{.name = "Steam Deck",
+           .shadows = Quality::Low,
+           .ambient_occlusion = true,
+           .depth_of_field = true,
+           .bloom = true,
+           .antialiasing = false,
+           .aspect = "16:10",
+           .render_size = "720p",
+           .handheld = true},
+    Preset{.name = "Medium",
+           .shadows = Quality::Medium,
+           .ambient_occlusion = true,
+           .depth_of_field = true,
+           .bloom = true,
+           .antialiasing = true},
+    Preset{.name = "PS4 Original",
+           .shadows = Quality::Original,
+           .ambient_occlusion = true,
+           .depth_of_field = true,
+           .bloom = true,
+           .antialiasing = true},
+};
+
 /// An integrated GPU's share of installed RAM when texture streaming takes the budget itself: the
 /// RAM beyond what the game's process (a working set of about 4.2 GB) and the system keep, and
 /// at least LeastRamShare.
@@ -72,6 +146,7 @@ constexpr u64 RamShare(u64 installed) {
 struct Values {
     Display display;
     Game game;
+    Graphics graphics;
     /// The device memory GRRport keeps its textures within, in MB; 0 takes the budget the driver
     /// gives the process, or on an integrated GPU its share of RAM. With less, textures keep
     /// fewer mip levels.
@@ -80,6 +155,10 @@ struct Values {
 
 /// Any thread: the settings, read from config.json on first use.
 Values Get();
+
+/// Any thread, cheap enough for every frame: the graphics settings in use. A change of config.json
+/// by another program, as the launcher beside a running game, is read within a second.
+Graphics LiveGraphics();
 
 /// Any thread: stores the settings and writes them to config.json, keeping its other sections.
 bool Set(const Values& values);

@@ -92,8 +92,7 @@ constexpr u32 Timestamps = 3;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
 constexpr u32 GridVertices = 2 * 2 * 101 + 2 * 3;
 constexpr u32 CrossVertices = 2 * 3;
-// The shadow map: one layer of this size per cascade, as the game's (renderer +0xf578).
-constexpr u32 ShadowSize = 2048;
+using Scene::ShadowSize;
 // The scene in high range, as the game's (RGBA16F, renderer +0xf850), its alpha the ink contours'
 // signal; the characters' mask, which stands for the game's stencil value 0x80.
 constexpr vk::Format SceneFormat = vk::Format::eR16G16B16A16Sfloat;
@@ -2071,12 +2070,14 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     }
     const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
     const vk::Viewport viewport{
-        .y = static_cast<float>(ShadowSize),
-        .width = static_cast<float>(ShadowSize),
-        .height = -static_cast<float>(ShadowSize),
+        .y = static_cast<float>(header.shadow_size),
+        .width = static_cast<float>(header.shadow_size),
+        .height = -static_cast<float>(header.shadow_size),
         .maxDepth = 1.0f,
     };
-    const vk::Rect2D area{.extent = {ShadowSize, ShadowSize}};
+    // The whole layer clears: a lookup just past the part in use finds light.
+    const vk::Rect2D layer{.extent = {ShadowSize, ShadowSize}};
+    const vk::Rect2D area{.extent = {header.shadow_size, header.shadow_size}};
     const Scene::Layout& where = header.layout;
     const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
     const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.caster_draws,
@@ -2095,7 +2096,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             {
                 .renderPass = shadow_pass,
                 .framebuffer = shadow_framebuffers[c],
-                .renderArea = area,
+                .renderArea = layer,
                 .clearValueCount = 1,
                 .pClearValues = &clear,
             },

@@ -185,6 +185,8 @@ static_assert(sizeof(DrawCommand) == 20);
 
 /// The shadow pass (FUN_00674b30) draws one cascade, or four.
 inline constexpr u32 MaxCascades = 4;
+/// The shadow map: one layer of this size per cascade, as the game's (renderer +0xf578).
+inline constexpr u32 ShadowSize = 2048;
 
 /// The rows of the frame's light (the game's frame pixel constants, frame packet +0x2cd0): the
 /// camera's forward axis; the near and far ends of the shadows' fade and its scale and offset; the
@@ -522,6 +524,8 @@ struct Header {
     /// and each cascade's crop of that space, the scales of x and y, then their offsets;
     /// the caster draws, one per instance, and each cascade's commands.
     u32 cascades = 0;
+    /// The part of each cascade's layer the casters draw into, from its corner, in texels a side.
+    u32 shadow_size = ShadowSize;
     std::array<float, 16> light_view_proj{};
     std::array<std::array<float, 4>, MaxCascades> cascade_crops{};
     u32 casters = 0;

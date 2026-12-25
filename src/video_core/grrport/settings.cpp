@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -52,6 +53,28 @@ constexpr std::pair<VSync, std::string_view> VSyncNames[] = {
     {VSync::TripleBuffered, "triple"},
 };
 
+constexpr std::pair<Quality, std::string_view> QualityNames[] = {
+    {Quality::Original, "original"},
+    {Quality::Medium, "medium"},
+    {Quality::Low, "low"},
+    {Quality::Off, "off"},
+};
+
+void ReadGraphics(const json& section, Graphics& graphics) {
+    if (const auto shadows = section.find("shadow_quality");
+        shadows != section.end() && shadows->is_string()) {
+        for (const auto& [value, name] : QualityNames) {
+            if (shadows->get<std::string>() == name) {
+                graphics.shadows = value;
+            }
+        }
+    }
+    graphics.ambient_occlusion = ReadBool(section, "ambient_occlusion", graphics.ambient_occlusion);
+    graphics.depth_of_field = ReadBool(section, "depth_of_field", graphics.depth_of_field);
+    graphics.bloom = ReadBool(section, "bloom", graphics.bloom);
+    graphics.antialiasing = ReadBool(section, "antialiasing", graphics.antialiasing);
+}
+
 void ReadGame(const json& section, Game& game) {
     game.frame_rate = ReadU32(section, "frame_rate", game.frame_rate);
     if (const auto aspect = section.find("aspect");
@@ -79,6 +102,7 @@ Values FromJson(const json& root) {
     }
     const json& section = *it;
     ReadGame(section, values.game);
+    ReadGraphics(section, values.graphics);
     values.texture_streaming_mb =
         ReadU32(section, "texture_streaming_mb", values.texture_streaming_mb);
     Display& display = values.display;
@@ -114,6 +138,13 @@ json ToJson(const Values& values) {
             vsync = name;
         }
     }
+    const Graphics& graphics = values.graphics;
+    std::string_view shadows = "original";
+    for (const auto& [value, name] : QualityNames) {
+        if (graphics.shadows == value) {
+            shadows = name;
+        }
+    }
     const Game& game = values.game;
     json extras = json::object();
     for (const auto& [name, on] : game.extras) {
@@ -136,6 +167,11 @@ json ToJson(const Values& values) {
         {"render_size", game.render_size},
         {"extras", std::move(extras)},
         {"texture_streaming_mb", values.texture_streaming_mb},
+        {"shadow_quality", std::string(shadows)},
+        {"ambient_occlusion", graphics.ambient_occlusion},
+        {"depth_of_field", graphics.depth_of_field},
+        {"bloom", graphics.bloom},
+        {"antialiasing", graphics.antialiasing},
     };
 }
 
@@ -165,6 +201,33 @@ bool Write(const Values& values) {
 Values Get() {
     std::scoped_lock lock{g_mutex};
     return Loaded();
+}
+
+Graphics LiveGraphics() {
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point next_look{};
+    static std::filesystem::file_time_type seen{};
+    std::scoped_lock lock{g_mutex};
+    if (const auto now = Clock::now(); now >= next_look) {
+        next_look = now + std::chrono::seconds{1};
+        std::error_code error;
+        const auto written = std::filesystem::last_write_time(ConfigPath(), error);
+        if (!error && written != seen) {
+            const json root = ReadConfig();
+            // A file still being written does not parse: the next look reads it.
+            if (!root.empty()) {
+                const bool first = seen == std::filesystem::file_time_type{};
+                seen = written;
+                Values values = Loaded();
+                values.graphics = FromJson(root).graphics;
+                g_values = values;
+                if (!first) {
+                    LOG_INFO(Config, "GRRport: took the graphics settings of config.json");
+                }
+            }
+        }
+    }
+    return Loaded().graphics;
 }
 
 bool Set(const Values& values) {

@@ -31,6 +31,7 @@
 #include "video_core/grrport/grr/screen.h"
 #include "video_core/grrport/grr/textures.h"
 #include "video_core/grrport/hooks.h"
+#include "video_core/grrport/settings.h"
 
 namespace GrrPort::Grr::FrameCapture {
 
@@ -75,7 +76,9 @@ constexpr u64 CasterSlopeBias = 0x2a30;
 constexpr u64 ShadowSplit = 0x8a0;
 constexpr u64 CascadeTexture = 0x8f0;
 constexpr u64 CascadeSize = 0x968;
-constexpr float ShadowTexel = 1.0f / 2048.0f;
+constexpr float ShadowTexel = 1.0f / Scene::ShadowSize;
+// The shadow maps' texels a side in the order of Settings::Quality.
+constexpr std::array<u32, 3> ShadowSizes{Scene::ShadowSize, 1536, 1024};
 constexpr u64 PointLightConstants = 0x2d10;
 constexpr u32 PointLightBytes = 0x420;
 constexpr u32 PointLightRecordBytes = 32;
@@ -1676,10 +1679,15 @@ void CaptureSolidCasters() {
     g_caster_work.notify_one();
 }
 
+// The player's graphics settings, read at each frame's start. They only take away from what the
+// game's frame asks for.
+Settings::Graphics g_graphics;
+
 // The frame's constants, and the light's view-projection and crops of its shadow pass.
 Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
     Scene::FrameConstants frame{};
-    if (Read<u8>(packet + ShadowsOn) != 0) {
+    if (Read<u8>(packet + ShadowsOn) != 0 && g_graphics.shadows != Settings::Quality::Off) {
+        header.shadow_size = ShadowSizes[static_cast<u32>(g_graphics.shadows)];
         header.cascades = Read<u32>(packet + ShadowMode) == 2 ? Scene::MaxCascades : 1;
         header.caster_slope_bias = Read<float>(packet + CasterSlopeBias);
     }
@@ -1695,8 +1703,9 @@ Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
 
 // The characters' shadow (Scene::FrameConstants::character_shadow and the rest), as
 // FUN_00675560 and Reflection_gso make it; without its constants in the frame's constant memory
-// it stays 0.
-void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, Scene::FrameConstants& frame) {
+// it stays 0. scale is the part of the shadow map's sides in use.
+void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, float scale,
+                            Scene::FrameConstants& frame) {
     frame.shadow_mode = Read<u32>(packet + ShadowMode);
     const u64 constants = Read<u64>(packet + FrameVertexConstants);
     if (constants != 0 && (constants == block || constants == overflow) &&
@@ -1704,6 +1713,11 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, Scene::FrameCon
         const u64 rows = Read<u64>(constants) + Read<s32>(packet + FrameVertexConstants + 8) +
                          CharacterShadowRow * 16ull;
         frame.character_shadow = Read<std::array<float, 16>>(rows);
+        // One cascade is looked up at these coordinates, four through cascade_texture.
+        for (u32 row = 0; row < 4 && frame.shadow_mode != 2; row++) {
+            frame.character_shadow[row * 4] *= scale;
+            frame.character_shadow[row * 4 + 1] *= scale;
+        }
         if (Read<u32>(packet + FrameVertexConstants + 12) >= (ShadowOffsetRow + 1) * 16) {
             frame.shadow_offset =
                 Read<std::array<float, 4>>(rows + (ShadowOffsetRow - CharacterShadowRow) * 16ull);
@@ -1713,10 +1727,10 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, Scene::FrameCon
     const auto first = Read<std::array<u32, 2>>(packet + CascadeSize);
     for (u32 c = 0; c < Scene::MaxCascades; c++) {
         const u64 cascade = packet + c * CascadeStride;
-        frame.cascade_texture[c] = {Read<float>(cascade + CascadeTexture),
-                                    Read<float>(cascade + CascadeTexture + 0x14),
-                                    Read<float>(cascade + CascadeTexture + 0x30),
-                                    Read<float>(cascade + CascadeTexture + 0x34)};
+        frame.cascade_texture[c] = {Read<float>(cascade + CascadeTexture) * scale,
+                                    Read<float>(cascade + CascadeTexture + 0x14) * scale,
+                                    Read<float>(cascade + CascadeTexture + 0x30) * scale,
+                                    Read<float>(cascade + CascadeTexture + 0x34) * scale};
         const auto size = Read<std::array<u32, 2>>(cascade + CascadeSize);
         const float x = first[0] != 0 ? ShadowTexel * size[0] / first[0] : 0.0f;
         const float y = first[1] != 0 ? ShadowTexel * size[1] / first[1] : 0.0f;
@@ -1794,13 +1808,17 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
         variant |= Scene::CompositeCorrection;
     }
     variant |= Read<u8>(packet + InkOn) != 0 ? Scene::CompositeContour : 0;
-    variant |= Read<u8>(packet + BloomOn) != 0 ? Scene::CompositeBloom : 0;
+    const bool bloom_on = Read<u8>(packet + BloomOn) != 0 && g_graphics.bloom;
+    variant |= bloom_on ? Scene::CompositeBloom : 0;
     variant |= Read<u8>(packet + ExposureOn) != 0 ? Scene::CompositeExposure : 0;
     frame.composite = variant;
     header.composite = variant;
-    header.bloom_blurs = Read<u32>(g_module_base + BloomBlurs - ImageBase);
-    header.post_aa =
-        Read<u32>(g_module_base + PostAntiAliasing - ImageBase) == PostAntiAliasingOn ? 1 : 0;
+    // The exposure measures the bloom's down-sample, which stays without the blurs.
+    header.bloom_blurs = g_graphics.bloom ? Read<u32>(g_module_base + BloomBlurs - ImageBase) : 0;
+    header.post_aa = g_graphics.antialiasing && Read<u32>(g_module_base + PostAntiAliasing -
+                                                          ImageBase) == PostAntiAliasingOn
+                         ? 1
+                         : 0;
     header.capture = Read<u64>(packet + CaptureTarget) != 0 ? 1 : 0;
     const auto clear = Read<std::array<float, 3>>(packet + ClearColour);
     header.clear_colour = {SrgbToLinear(clear[0]), SrgbToLinear(clear[1]), SrgbToLinear(clear[2])};
@@ -1810,8 +1828,9 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
 // FUN_00650080).
 void CaptureSsao(u64 packet, Scene::Header& header) {
     const auto global = [](u64 address) { return g_module_base + address - ImageBase; };
-    const bool ssao = Read<u8>(global(SsaoOn)) != 0 && Read<u8>(global(SsaoDepth)) != 0;
-    const bool dof = Read<u8>(global(DofOn)) != 0;
+    const bool ssao = g_graphics.ambient_occlusion && Read<u8>(global(SsaoOn)) != 0 &&
+                      Read<u8>(global(SsaoDepth)) != 0;
+    const bool dof = g_graphics.depth_of_field && Read<u8>(global(DofOn)) != 0;
     if (!ssao && !dof) {
         return;
     }
@@ -2769,6 +2788,7 @@ void Capture(u64 packet, u64 renderer) {
     if (slot == nullptr) {
         return;
     }
+    g_graphics = Settings::LiveGraphics();
     Scene::Header header{};
     header.layout = layout;
     header.view_proj = Read<Matrix>(packet + ViewProj);
@@ -2792,7 +2812,8 @@ void Capture(u64 packet, u64 renderer) {
     header.keys = std::min(Read<u32>(packet + QueueCount), Scene::MaxMarkers);
     Scene::FrameConstants frame = CaptureCascades(packet, header);
     CaptureLight(packet, block, overflow, frame, header);
-    CaptureCharacterShadow(packet, block, overflow, frame);
+    CaptureCharacterShadow(packet, block, overflow,
+                           static_cast<float>(header.shadow_size) / Scene::ShadowSize, frame);
     CaptureComposite(packet, renderer, frame, header);
     CaptureSsao(packet, header);
     CaptureSky(packet, frame, header);
