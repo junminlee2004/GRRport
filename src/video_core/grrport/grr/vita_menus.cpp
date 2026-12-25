@@ -13,15 +13,9 @@
 #include "input/controller.h"
 #include "video_core/grrport/grr/menu_mouse.h"
 #include "video_core/grrport/grr/scripts.h"
+#include "video_core/grrport/grr/settings_page.h"
 #include "video_core/grrport/grr/vita_menus.h"
 #include "video_core/grrport/hooks.h"
-
-// TODO: goes once settings_page.h has them.
-namespace GrrPort::Grr::SettingsPage {
-inline bool ShowsOwnRows() {
-    return false;
-}
-} // namespace GrrPort::Grr::SettingsPage
 
 namespace GrrPort::Grr::VitaMenus {
 
