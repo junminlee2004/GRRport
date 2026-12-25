@@ -477,7 +477,7 @@ constexpr Colour Paper = Linear(0.95f, 0.93f, 0.88f);
 constexpr Colour Panel = Linear(0.17f, 0.09f, 0.26f);
 constexpr Colour Band = Linear(0.32f, 0.17f, 0.46f);
 // The band over the picture, which shows through it.
-constexpr Colour ClearBand{0.18f, 0.08f, 0.33f, 0.5f};
+constexpr Colour ClearBand{0.6f, 0.6f, 0.6f, 0.25f};
 constexpr Colour Grey = Linear(0.5f, 0.48f, 0.52f);
 // What the page's panels lie on.
 constexpr Colour Sheet = Linear(0.914f, 0.831f, 0.718f);
@@ -1022,7 +1022,7 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
     const bool keyboard = PromptPacks::HasMenuKeys();
     // The caption ends at the page's right side, and past this width it leaves the left one: in the
     // height of its text, by Width, which is up to an eighth more than the font's own.
-    constexpr float MostWidth = 51.0f;
+    constexpr float MostWidth = 47.0f;
     constexpr float IconWidth = 1.1f;
     std::vector<Prompt> prompts = PromptsOf(own);
     const auto title = std::ranges::find(prompts, TitleIcon, &Prompt::icon);
@@ -1054,16 +1054,16 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
         }
         return width > MostWidth;
     };
+    // The last is Select, which goes first when the rest leaves it no room.
+    if (keyboard && wide() && prompts.back().icon != "2") {
+        prompts.pop_back();
+    }
     if (wide()) {
         prompts[at + 1].label = Say("Quit Game", language);
     }
     if (std::string title_label = Say("Exit to Title", language);
         wide() && title_label.size() < prompts[at].label.size()) {
         prompts[at].label = std::move(title_label);
-    }
-    // The last is Select, which goes first when the rest leaves it no room.
-    if (keyboard && wide() && prompts.back().icon != "2") {
-        prompts.pop_back();
     }
     Texts::Record caption = own;
     caption.text.clear();

@@ -23,6 +23,7 @@
 
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/menu_mouse.h"
+#include "video_core/grrport/grr/pause_menu.h"
 #include "video_core/grrport/grr/texts.h"
 #include "video_core/grrport/hooks.h"
 #include "video_core/grrport/window.h"
@@ -311,6 +312,8 @@ std::mutex g_captions_mutex;
 constexpr float CaptionTop = 486.0f;
 constexpr float CaptionBottom = 526.0f;
 constexpr std::string_view MeasureKey = "grrmouse:";
+// Space in the Settings tab's caption, which presses no button of the pad.
+constexpr u32 SwitchRow = 1u << 31;
 
 // The pad's buttons by their characters in the game's font of icons.
 u32 ButtonOf(char icon) {
@@ -372,8 +375,10 @@ Caption ReadCaption(const u8* record) {
         until.text = std::string(Texts::Part(text.text, 0, until.runs.back().last));
         until.text.resize(until.text.find_last_not_of(' ') + 1);
         until.runs.back().last = static_cast<u16>(Texts::Characters(until.text));
-        const bool none = icon.empty() || (switches && icon.front() == '5');
-        caption.prompts.push_back({none ? 0 : ButtonOf(icon.front()), Texts::Keep(until)});
+        const u32 button = icon.empty()                      ? 0
+                           : switches && icon.front() == '5' ? SwitchRow
+                                                             : ButtonOf(icon.front());
+        caption.prompts.push_back({button, Texts::Keep(until)});
     }
     return caption;
 }
@@ -690,6 +695,10 @@ void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
     buttons |= TabButtons(menu);
     if (g_now.pressed) {
         g_prompt = CaptionButton();
+        if (g_prompt == SwitchRow) {
+            PauseMenu::Ask(PauseMenu::Request::Switch);
+            g_prompt = 0;
+        }
         buttons |= g_prompt;
     } else if (!g_now.held) {
         g_prompt = 0;
