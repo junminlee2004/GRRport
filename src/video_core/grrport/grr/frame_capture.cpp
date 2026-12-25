@@ -126,6 +126,10 @@ constexpr u64 PostAntiAliasing = 0x19e832c;
 constexpr u32 PostAntiAliasingOn = 2;
 // The bloom's blurs across and down (FUN_00670e20), a game global.
 constexpr u64 BloomBlurs = 0x19e8344;
+// "LODMultiplier" of the game's debug menu, 0.5 to 5 there: how many times the scene's level of
+// detail distances the models change their level at (FUN_0066d010).
+constexpr u64 LodMultiplier = 0x19e82e0;
+constexpr float OwnLodMultiplier = 2.0f;
 // SSAO's globals (FUN_00652800 and its passes): its switch and its camera-space depth's (bytes);
 // the blur's passes across and down; the radius, the bias, Apply's strength and offset (floats);
 // the blur's edge divisor (an integer); and the projection it inverts (frame packet +0xb0).
@@ -1683,6 +1687,9 @@ void CaptureSolidCasters() {
 // game's frame asks for.
 Settings::Graphics g_graphics;
 
+// Whether the game's level of detail multiplier is the one LodMultiplier names.
+bool g_lod_known = false;
+
 // The frame's constants, and the light's view-projection and crops of its shadow pass.
 Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
     Scene::FrameConstants frame{};
@@ -2789,6 +2796,12 @@ void Capture(u64 packet, u64 renderer) {
         return;
     }
     g_graphics = Settings::LiveGraphics();
+    if (g_lod_known) {
+        const float multiplier =
+            OwnLodMultiplier * static_cast<float>(g_graphics.detail_distance) / 100.0f;
+        std::memcpy(reinterpret_cast<void*>(g_module_base + LodMultiplier - ImageBase), &multiplier,
+                    sizeof(multiplier));
+    }
     Scene::Header header{};
     header.layout = layout;
     header.view_proj = Read<Matrix>(packet + ViewProj);
@@ -3335,6 +3348,11 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         !Screen::Install(module_base, c, capacity) ||
         !Particles::Install(module_base, c, capacity)) {
         return false;
+    }
+    g_lod_known = Read<float>(module_base + LodMultiplier - ImageBase) == OwnLodMultiplier;
+    if (!g_lod_known) {
+        LOG_WARNING(Render_Vulkan, "GRRport: the level of detail multiplier is not the expected "
+                                   "one, its setting does nothing");
     }
     g_render = true;
     Renderer::Start();

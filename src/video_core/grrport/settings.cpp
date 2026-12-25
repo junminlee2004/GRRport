@@ -82,6 +82,7 @@ void ReadGraphics(const json& section, Graphics& graphics) {
         }
     };
     choice("anisotropic_filtering", AnisotropyLevels, graphics.anisotropic_filtering);
+    choice("detail_distance", DetailLevels, graphics.detail_distance);
     choice("field_of_view", FieldOfViewLevels, graphics.field_of_view);
     choice("screen_shake", ScreenShakeLevels, graphics.screen_shake);
 }
@@ -184,6 +185,7 @@ json ToJson(const Values& values) {
         {"bloom", graphics.bloom},
         {"antialiasing", graphics.antialiasing},
         {"anisotropic_filtering", graphics.anisotropic_filtering},
+        {"detail_distance", graphics.detail_distance},
         {"field_of_view", graphics.field_of_view},
         {"screen_shake", graphics.screen_shake},
     };

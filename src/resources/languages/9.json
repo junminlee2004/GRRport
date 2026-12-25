@@ -221,6 +221,7 @@
     "Steam Deck also sets Aspect Ratio to 16:10, Render Resolution to 720p (1280 x 800) and VSync to Off on the Display tab, and Swap Gyro Yaw/Roll and Invert Gyro Yaw on the Controller tab. Changing a choice makes the preset Custom. With Texture Streaming below the GPU's memory, textures keep fewer mip levels: first those not drawn for a while, then the largest.": "'Steam Deck' 프리셋은 '디스플레이' 탭의 '화면 비율'을 16:10, '렌더링 해상도'를 720p (1280 x 800), '수직 동기화'를 '끔'으로 설정하고, '컨트롤러' 탭의 '자이로 요/롤 서로 바꾸기(휴대용 기기)'와 '자이로 요 반전'도 켭니다. 항목을 변경하면 프리셋이 '사용자 지정'으로 바뀝니다. '텍스처 스트리밍'이 GPU 메모리보다 작으면 텍스처의 밉 레벨이 줄어듭니다. 한동안 그려지지 않은 텍스처부터, 그다음에는 가장 큰 텍스처부터 줄입니다.",
     "Anisotropic Filtering": "이방성 필터링",
     "Screen Shake": "화면 흔들림",
-    "Field of View": "시야각"
+    "Field of View": "시야각",
+    "Level of Detail": "디테일 수준"
   }
 }

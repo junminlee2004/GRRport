@@ -181,6 +181,8 @@ enum Control : int {
     IdAnisotropy,
     IdTextureStreamingLabel,
     IdTextureStreaming,
+    IdDetailLabel,
+    IdDetail,
     IdFieldOfViewLabel,
     IdFieldOfView,
     IdScreenShakeLabel,
@@ -445,6 +447,9 @@ constexpr std::array<const wchar_t*, 4> QualityChoices{L"PS4 Original", L"Medium
 constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x", L"16x"};
+// In the order of Settings::DetailLevels.
+constexpr std::array<const wchar_t*, 7> DetailChoices{L"25%",  L"50%",  L"75%", L"PS4 Original",
+                                                      L"150%", L"200%", L"250%"};
 // In the order of Settings::FieldOfViewLevels.
 constexpr std::array<const wchar_t*, 15> FieldOfViewChoices{
     L"80%",  L"85%",  L"90%",  L"95%",  L"PS4 Original", L"105%", L"110%", L"115%",
@@ -524,7 +529,14 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.texture_streaming_mb = TextureStreamingSizes[choice];
                 }},
-    GraphicsRow{IdFieldOfViewLabel, IdFieldOfView, L"Field of View", RightColumn, 2,
+    GraphicsRow{IdDetailLabel, IdDetail, L"Level of Detail", RightColumn, 2, DetailChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::DetailLevels, values.graphics.detail_distance);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.detail_distance = Settings::DetailLevels[choice];
+                }},
+    GraphicsRow{IdFieldOfViewLabel, IdFieldOfView, L"Field of View", RightColumn, 3,
                 FieldOfViewChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::FieldOfViewLevels, values.graphics.field_of_view);
@@ -532,7 +544,7 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.graphics.field_of_view = Settings::FieldOfViewLevels[choice];
                 }},
-    GraphicsRow{IdScreenShakeLabel, IdScreenShake, L"Screen Shake", RightColumn, 3,
+    GraphicsRow{IdScreenShakeLabel, IdScreenShake, L"Screen Shake", RightColumn, 4,
                 ScreenShakeChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::ScreenShakeLevels, values.graphics.screen_shake);

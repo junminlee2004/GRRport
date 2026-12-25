@@ -70,6 +70,8 @@ enum class Quality : u32 {
 
 /// The choices of Graphics::anisotropic_filtering.
 inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
+/// The choices of Graphics::detail_distance, within the range the game's own debug menu gives it.
+inline constexpr std::array<u32, 7> DetailLevels{25, 50, 75, 100, 150, 200, 250};
 /// The choices of Graphics::field_of_view, from the narrowest.
 inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 105, 110, 115,
                                                        120, 125, 130, 135, 140, 145, 150};
@@ -87,6 +89,9 @@ struct Graphics {
     /// The scene's textures' anisotropic filtering, an AnisotropyLevels entry: 0 off, else the
     /// most samples.
     u32 anisotropic_filtering{16};
+    /// How far the models keep their finer levels of detail, in percent of the game's distances, a
+    /// DetailLevels entry. Presets leave it.
+    u32 detail_distance{100};
     /// The field of view of the player's cameras, in percent of the game's own, a
     /// FieldOfViewLevels entry. Presets leave it.
     u32 field_of_view{100};
