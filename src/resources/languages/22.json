@@ -7,6 +7,7 @@
     "n/a": "s. o.",
     "Right Alt": "Alt Car",
     "No key was pressed; {0} keeps its key.": "Aucune touche pressée; {0} garde sa touche.",
-    "Circle": "Cercle"
+    "Circle": "Cercle",
+    "No button was pressed; {0} keeps its button.": "Aucun bouton pressé; {0} garde son bouton."
   }
 }

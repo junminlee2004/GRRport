@@ -41,4 +41,8 @@ bool MotionAllowed();
 /// Whether the program holds the pack of a button prompt layout.
 bool IsBuiltIn(std::string_view layout);
 
+/// The layout of the pad that plays as player 1, as the Automatic setting picks it: "keyboard"
+/// when no pad is connected, "playstation" for the game's own prompts.
+std::string_view AutomaticLayout();
+
 } // namespace PromptPacks

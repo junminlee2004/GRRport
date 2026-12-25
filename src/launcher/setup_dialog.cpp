@@ -36,6 +36,7 @@
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
 #include "input/input_handler.h"
+#include "input/pad_bindings.h"
 #include "input/selected_pad.h"
 #include "launcher/art.h"
 #include "launcher/audio_devices.h"
@@ -178,6 +179,7 @@ enum Control : int {
     IdPaddle = IdPaddleLabel + 4,
     IdPromptsLabel = IdPaddle + 4,
     IdPrompts,
+    IdPadBindings,
     IdTouchSwipe,
     IdTouchSwipeNote,
     IdMouseDpiLabel,
@@ -438,6 +440,7 @@ using PaddleBindings = std::array<int, Paddles.size()>;
 
 // The button prompts, below the paddles: Settings::Game::button_prompts and its choices.
 constexpr int PromptsTop = 592;
+constexpr RECT PadBindingsButton{433, 592, 577, 614};
 constexpr std::string_view KeyboardPrompts = "keyboard";
 constexpr std::array<std::pair<const wchar_t*, std::string_view>, 7> PromptChoices{{
     {L"Automatic", "auto"},
@@ -752,6 +755,8 @@ struct Dialog {
     bool touch_swipe = false;
     // The keys of the game's functions as the Key Bindings dialog left them, to save on Ok.
     std::optional<KeyBindings> key_bindings;
+    // The pad's buttons as the Button Bindings dialog left them, to save on Ok.
+    std::optional<Input::PadBindings::Map> pad_bindings;
     // The input config the hotkeys are in, and the hotkeys it holds and as edited.
     std::filesystem::path global_config;
     HotkeyInputs hotkeys_saved;
@@ -1331,6 +1336,17 @@ void ShowSliderValue(const Dialog& dialog, HWND bar) {
             }
         }
     }
+}
+
+// The prompts whose names the Button Bindings dialog gives the pad's buttons: the Button Prompts
+// choice, PlayStation for the keyboard's.
+std::string PadNamesLayout(const Dialog& dialog) {
+    const int chosen = Selected(Item(dialog, IdPrompts));
+    std::string_view layout = chosen >= 0 ? PromptChoices[chosen].second : "auto";
+    if (layout == "auto") {
+        layout = PromptPacks::AutomaticLayout();
+    }
+    return std::string(layout == KeyboardPrompts ? "playstation" : layout);
 }
 
 // The gamepads connected now, in SDL's order.
@@ -2105,6 +2121,8 @@ void Build(HWND window, Dialog& dialog) {
     controller_order.push_back(
         add(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, IdPrompts,
             {ComboLeft, PromptsTop, ComboLeft + ComboWidth, PromptsTop + ComboListHeight}));
+    controller_order.push_back(add(WC_BUTTONW, L"Button Bindings...", BS_PUSHBUTTON | WS_TABSTOP,
+                                   IdPadBindings, PadBindingsButton));
     KeepTabOrder(controller_order);
     set_scroll(controller_page, ControllerPageBottom);
 
@@ -2452,6 +2470,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             ShowPaddles(dialog, {});
             Check(dialog, IdTouchSwipe, false);
             dialog.key_bindings = DefaultKeyBindings();
+            dialog.pad_bindings = Input::PadBindings::Defaults();
             dialog.hotkeys = DefaultHotkeys();
             ShowLanguage(dialog, GeneralSettings{}.console_language.value);
             // Another user folder holds other saves, so its mode is no setting to reset.
@@ -2518,6 +2537,16 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             }
         }
         break;
+    case IdPadBindings:
+        if (code == BN_CLICKED) {
+            const Input::PadBindings::Map buttons =
+                dialog.pad_bindings ? *dialog.pad_bindings
+                                    : Input::PadBindings::Read(dialog.input_config);
+            if (auto edited = EditPadBindings(window, buttons, PadNamesLayout(dialog))) {
+                dialog.pad_bindings = std::move(edited);
+            }
+        }
+        break;
     case IDOK: {
         dialog.values = ReadGraphics(dialog);
         dialog.values.display = Read(dialog);
@@ -2538,6 +2567,11 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         SaveController(window, dialog);
         if (dialog.key_bindings && !SaveKeyBindings(dialog.input_config, *dialog.key_bindings)) {
             Tell(window, L"The key bindings could not be saved.", L"Key Bindings",
+                 MB_OK | MB_ICONWARNING);
+        }
+        if (dialog.pad_bindings &&
+            !Input::PadBindings::Save(dialog.input_config, *dialog.pad_bindings)) {
+            Tell(window, L"The button bindings could not be saved.", L"Button Bindings",
                  MB_OK | MB_ICONWARNING);
         }
         if (!SaveHotkeys(dialog)) {

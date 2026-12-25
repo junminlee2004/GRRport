@@ -10,6 +10,8 @@
 #include <ranges>
 #include <set>
 #include <string_view>
+#include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_init.h>
 #include <windows.h>
 // windows.h first
 #include <commctrl.h>
@@ -17,6 +19,7 @@
 #include "core/language/language.h"
 #include "input/game_functions.h"
 #include "input/input_handler.h"
+#include "input/pad_bindings.h"
 #include "launcher/key_bindings.h"
 #include "launcher/pad_commands.h"
 
@@ -55,6 +58,10 @@ struct Editor {
     KeyBindings keys;
     // In rows after the functions.
     HotkeyInputs hotkeys;
+    // The Button Bindings dialog edits buttons, named as layout's prompts show them.
+    bool pad = false;
+    Input::PadBindings::Map buttons;
+    std::string layout;
     UINT dpi = USER_DEFAULT_SCREEN_DPI;
     HFONT font = nullptr;
     HWND list = nullptr;
@@ -276,6 +283,103 @@ std::string KeyName(WPARAM key, LPARAM flags) {
     }
 }
 
+// ------------------------------------------------------------------------------- pad buttons
+
+// A pad button by the input config's input name; triggers are axes.
+struct PadInput {
+    std::string_view name;
+    SDL_GamepadButton button;
+    SDL_GamepadAxis axis;
+};
+
+constexpr std::array<PadInput, 16> PadInputs{{
+    {"cross", SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_AXIS_INVALID},
+    {"circle", SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_AXIS_INVALID},
+    {"square", SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_AXIS_INVALID},
+    {"triangle", SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_AXIS_INVALID},
+    {"l1", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_AXIS_INVALID},
+    {"r1", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_AXIS_INVALID},
+    {"l2", SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_AXIS_LEFT_TRIGGER},
+    {"r2", SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER},
+    {"l3", SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_AXIS_INVALID},
+    {"r3", SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_AXIS_INVALID},
+    {"options", SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_AXIS_INVALID},
+    {"back", SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_AXIS_INVALID},
+    {"pad_up", SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_AXIS_INVALID},
+    {"pad_down", SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_AXIS_INVALID},
+    {"pad_left", SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_AXIS_INVALID},
+    {"pad_right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_AXIS_INVALID},
+}};
+
+// A pad button's name as the layout's prompts show it: the face buttons by position, the rest by
+// their print on that pad.
+std::wstring PadText(std::string_view layout, std::string_view name) {
+    if (name.empty()) {
+        return L"\x2014";
+    }
+    struct Names {
+        std::string_view layout;
+        std::array<const wchar_t*, 12> text;
+    };
+    static constexpr std::array<std::string_view, 12> Order{
+        "cross", "circle", "square", "triangle", "l1",      "r1",
+        "l2",    "r2",     "l3",     "r3",       "options", "back"};
+    static constexpr std::array<Names, 5> Layouts{{
+        {"xbox",
+         {L"A", L"B", L"X", L"Y", L"LB", L"RB", L"LT", L"RT", L"LS", L"RS", L"Menu", L"View"}},
+        {"switch",
+         {L"B", L"A", L"Y", L"X", L"L", L"R", L"ZL", L"ZR", L"LS", L"RS", L"+", L"\x2212"}},
+        {"steamdeck",
+         {L"A", L"B", L"X", L"Y", L"L1", L"R1", L"L2", L"R2", L"L3", L"R3", L"Menu", L"View"}},
+        {"steamcontroller",
+         {L"A", L"B", L"X", L"Y", L"LB", L"RB", L"LT", L"RT", L"Stick", L"Right Pad", L"Start",
+          L"Back"}},
+        {"playstation",
+         {L"Cross", L"Circle", L"Square", L"Triangle", L"L1", L"R1", L"L2", L"R2", L"L3", L"R3",
+          L"OPTIONS", L"SHARE"}},
+    }};
+    const auto names = std::ranges::find(Layouts, layout, &Names::layout);
+    const Names& chosen = names != Layouts.end() ? *names : Layouts.back();
+    if (const auto at = std::ranges::find(Order, name); at != Order.end()) {
+        return Tr(chosen.text[at - Order.begin()]);
+    }
+    if (name == "pad_up") {
+        return Tr(L"D-pad up");
+    }
+    if (name == "pad_down") {
+        return Tr(L"D-pad down");
+    }
+    if (name == "pad_left") {
+        return Tr(L"D-pad left");
+    }
+    if (name == "pad_right") {
+        return Tr(L"D-pad right");
+    }
+    return Wide(name);
+}
+
+// The PlayStation button the Button Bindings dialog binds for a function, or empty for the left
+// stick's. The gravity slide holds R2 too, which is Evade's.
+std::string_view GameButton(const Game::Function& function) {
+    if (function.name == "gr2_gravity_slide") {
+        return "l2";
+    }
+    const auto buttons = Input::PadBindings::GameButtons();
+    return std::ranges::find(buttons, function.output) != buttons.end() ? function.output
+                                                                        : std::string_view{};
+}
+
+// The functions the dialog lists, in its order.
+std::vector<Game::Function> Listed(const Editor& editor) {
+    const auto functions = Game::Functions();
+    std::vector<Game::Function> listed(functions.begin(), functions.end());
+    if (editor.pad) {
+        std::erase_if(listed,
+                      [](const Game::Function& function) { return GameButton(function).empty(); });
+    }
+    return listed;
+}
+
 // ------------------------------------------------------------------------------- key capture
 
 struct Capture {
@@ -283,18 +387,30 @@ struct Capture {
     HFONT font = nullptr;
     // Takes up to three keys held together, once they are all released.
     bool combination = false;
+    // Takes a pad button instead of a key or mouse button.
+    bool pad = false;
     int seconds_left = CaptureSeconds;
     bool done = false;
     std::string key;
     // A combination's keys in the order pressed, and the keys held now.
     std::vector<std::string> inputs;
     std::set<std::string> down;
+    std::vector<SDL_Gamepad*> pads;
+    // Pad buttons held since before the popup opened, which count once released.
+    std::set<std::string_view> held;
 };
 
 constexpr size_t CombinationInputs = 3;
 
+constexpr UINT_PTR CountdownTimer = 1;
+constexpr UINT_PTR PadTimer = 2;
+constexpr UINT PadPollMs = 15;
+// A trigger counts as pressed past half its travel.
+constexpr Sint16 TriggerPressed = 16384;
+
 void Finish(Capture& capture, std::string key) {
-    if (!capture.done && (key.empty() || Input::string_to_keyboard_key_map.contains(key))) {
+    if (!capture.done &&
+        (key.empty() || capture.pad || Input::string_to_keyboard_key_map.contains(key))) {
         capture.key = std::move(key);
         capture.done = true;
     }
@@ -324,13 +440,51 @@ void Release(Capture& capture, const std::string& key) {
     capture.done = true;
 }
 
-// A popup that takes the next key or mouse button, or nothing when the countdown ends.
+// The pad buttons pressed now on any open pad.
+std::set<std::string_view> PressedPadInputs(const Capture& capture) {
+    SDL_UpdateGamepads();
+    std::set<std::string_view> pressed;
+    for (SDL_Gamepad* const pad : capture.pads) {
+        for (const PadInput& input : PadInputs) {
+            const bool down = input.button != SDL_GAMEPAD_BUTTON_INVALID
+                                  ? SDL_GetGamepadButton(pad, input.button)
+                                  : SDL_GetGamepadAxis(pad, input.axis) > TriggerPressed;
+            if (down) {
+                pressed.insert(input.name);
+            }
+        }
+    }
+    return pressed;
+}
+
+void PollPads(Capture& capture) {
+    const std::set<std::string_view> pressed = PressedPadInputs(capture);
+    std::erase_if(capture.held, [&](std::string_view name) { return !pressed.contains(name); });
+    for (const std::string_view name : pressed) {
+        if (!capture.held.contains(name)) {
+            Finish(capture, std::string(name));
+            return;
+        }
+    }
+}
+
+// A popup that takes the next key, mouse button or pad button, or nothing when the countdown ends.
 LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* const capture = reinterpret_cast<Capture*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     if (capture == nullptr) {
         return DefWindowProcW(window, message, wparam, lparam);
     }
-    if (capture->combination) {
+    if (capture->pad) {
+        // Escape gives up; other keys and the mouse do nothing.
+        if (message == WM_KEYDOWN && wparam == VK_ESCAPE) {
+            capture->done = true;
+            return 0;
+        }
+        if ((message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
+            (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST)) {
+            return 0;
+        }
+    } else if (capture->combination) {
         // Keys only: the mouse does nothing.
         switch (message) {
         case WM_KEYDOWN:
@@ -386,6 +540,10 @@ LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         Finish(*capture, GET_WHEEL_DELTA_WPARAM(wparam) > 0 ? "mousewheelright" : "mousewheelleft");
         return 0;
     case WM_TIMER:
+        if (wparam == PadTimer) {
+            PollPads(*capture);
+            return 0;
+        }
         if (--capture->seconds_left <= 0) {
             capture->done = true;
         }
@@ -402,11 +560,12 @@ LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
         const HGDIOBJ old_font = SelectObject(dc, capture->font);
         SetBkMode(dc, TRANSPARENT);
-        const std::wstring text =
-            Tr(capture->combination
-                   ? L"Hold up to three keys together for\n{0}\n\nNothing changes in {1} s."
-                   : L"Press a key or mouse button for\n{0}\n\nNothing changes in {1} s.",
-               {capture->function, std::to_wstring(capture->seconds_left)});
+        const std::wstring text = Tr(
+            capture->pad ? L"Press a button on the controller for\n{0}\n\nNothing changes in {1} s."
+            : capture->combination
+                ? L"Hold up to three keys together for\n{0}\n\nNothing changes in {1} s."
+                : L"Press a key or mouse button for\n{0}\n\nNothing changes in {1} s.",
+            {capture->function, std::to_wstring(capture->seconds_left)});
         InflateRect(&area, 0, -MulDiv(area.bottom, 1, 10));
         DrawTextW(dc, text.c_str(), -1, &area, DT_CENTER | DT_WORDBREAK);
         SelectObject(dc, old_font);
@@ -418,8 +577,8 @@ LRESULT CALLBACK CaptureProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     }
 }
 
-// Waits for a key or mouse button over owner, or for a combination of keys when combination is
-// set. Empty when the countdown ends first.
+// Waits for a key or mouse button over owner, for a combination of keys when combination is set,
+// or for a pad button in the Button Bindings dialog. Empty when the countdown ends first.
 std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& function,
                        bool combination = false) {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -443,16 +602,29 @@ std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& fun
     if (window == nullptr) {
         return {};
     }
-    Capture capture{function, editor.font, combination};
+    // The pads would answer the popup as the keyboard does.
+    const PadCommands::Pause pause;
+    Capture capture{function, editor.font, combination, editor.pad};
+    const bool gamepads = capture.pad && SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+    if (gamepads) {
+        int count = 0;
+        SDL_JoystickID* const ids = SDL_GetGamepads(&count);
+        for (int i = 0; i < count; ++i) {
+            if (SDL_Gamepad* const opened = SDL_OpenGamepad(ids[i])) {
+                capture.pads.push_back(opened);
+            }
+        }
+        SDL_free(ids);
+        capture.held = PressedPadInputs(capture);
+        SetTimer(window, PadTimer, PadPollMs, nullptr);
+    }
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&capture));
     EnableWindow(owner, FALSE);
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
     SetFocus(window);
     SetCapture(window);
-    SetTimer(window, 1, 1000, nullptr);
-    // The pads would answer the popup as the keyboard does.
-    const PadCommands::Pause pause;
+    SetTimer(window, CountdownTimer, 1000, nullptr);
     MSG message{};
     while (!capture.done) {
         const BOOL got = GetMessageW(&message, nullptr, 0, 0);
@@ -464,7 +636,14 @@ std::string CaptureKey(HWND owner, const Editor& editor, const std::wstring& fun
         }
         DispatchMessageW(&message);
     }
-    KillTimer(window, 1);
+    KillTimer(window, CountdownTimer);
+    KillTimer(window, PadTimer);
+    for (SDL_Gamepad* const opened : capture.pads) {
+        SDL_CloseGamepad(opened);
+    }
+    if (gamepads) {
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
     SetWindowLongPtrW(window, GWLP_USERDATA, 0);
     ReleaseCapture();
     EnableWindow(owner, TRUE);
@@ -493,11 +672,23 @@ void SetCell(HWND list, int row, int column, const std::wstring& text) {
     SendMessageW(list, LVM_SETITEMTEXTW, row, reinterpret_cast<LPARAM>(&item));
 }
 
+// The pad button bound to a function's PlayStation button; both of them for the gravity slide.
+std::wstring PadCell(const Editor& editor, const Game::Function& function) {
+    const auto text = [&](std::string_view button) {
+        const auto bound = editor.buttons.find(button);
+        return PadText(editor.layout,
+                       bound != editor.buttons.end() ? bound->second : std::string_view{});
+    };
+    const std::string_view button = GameButton(function);
+    return button == "l2" ? text(button) + L" + " + text("r2") : text(button);
+}
+
 void ShowRows(const Editor& editor) {
-    const auto functions = Game::Functions();
+    const auto functions = Listed(editor);
     for (size_t i = 0; i < functions.size(); ++i) {
         SetCell(editor.list, static_cast<int>(i), 1, Tr(Wide(functions[i].pad)));
-        SetCell(editor.list, static_cast<int>(i), 2, KeyText(editor.keys[i]));
+        SetCell(editor.list, static_cast<int>(i), 2,
+                editor.pad ? PadCell(editor, functions[i]) : KeyText(editor.keys[i]));
     }
     for (size_t i = 0; i < editor.hotkeys.size(); ++i) {
         SetCell(editor.list, static_cast<int>(functions.size() + i), 2,
@@ -555,10 +746,42 @@ void ChangeHotkey(HWND window, Editor& editor, size_t index) {
     ShowStatus(window, Tr(L"{0} now does {1}.", {CombinationText(inputs), label}));
 }
 
+// Takes a pad button for a function's PlayStation button. A pad button that another PlayStation
+// button had moves to this one.
+void BindButton(HWND window, Editor& editor, const Game::Function& function) {
+    const std::wstring label = Tr(Wide(function.label));
+    const std::string input = CaptureKey(window, editor, label);
+    if (input.empty()) {
+        ShowStatus(window, Tr(L"No button was pressed; {0} keeps its button.", {label}));
+        return;
+    }
+    std::wstring status = Tr(L"{0} now does {1}.", {PadText(editor.layout, input), label});
+    const std::string_view button = GameButton(function);
+    for (auto& [other, bound] : editor.buttons) {
+        if (other == button || bound != input) {
+            continue;
+        }
+        bound.clear();
+        // No function is on L3 and R3.
+        const auto listed = Listed(editor);
+        if (const auto loser = std::ranges::find(listed, other, &GameButton);
+            loser != listed.end()) {
+            status += L" " + Tr(L"{0} has no button now.", {Tr(Wide(loser->label))});
+        }
+    }
+    editor.buttons[std::string(button)] = input;
+    ShowRows(editor);
+    ShowStatus(window, status);
+}
+
 // Takes a key for the selected function. A key that another function had moves to this one.
 void ChangeKey(HWND window, Editor& editor) {
     const int row = SelectedRow(editor);
-    const auto functions = Game::Functions();
+    const auto functions = Listed(editor);
+    if (editor.pad && row >= 0) {
+        BindButton(window, editor, functions[row]);
+        return;
+    }
     if (row >= static_cast<int>(functions.size())) {
         ChangeHotkey(window, editor, row - functions.size());
         return;
@@ -591,7 +814,7 @@ void ChangeKey(HWND window, Editor& editor) {
 }
 
 void Build(HWND window, Editor& editor) {
-    SetWindowTextW(window, Tr(L"Key Bindings").c_str());
+    SetWindowTextW(window, Tr(editor.pad ? L"Button Bindings" : L"Key Bindings").c_str());
     editor.dpi = GetDpiForWindow(window);
     editor.font =
         CreateFontW(-MulDiv(8, static_cast<int>(editor.dpi), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE,
@@ -614,7 +837,8 @@ void Build(HWND window, Editor& editor) {
                               IdList, ListArea);
     SendMessageW(editor.list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
                  LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES | LVS_EX_DOUBLEBUFFER);
-    constexpr std::array<const wchar_t*, 3> Headers{L"Game Function", L"Controller", L"Key"};
+    const std::array<const wchar_t*, 3> Headers{L"Game Function", L"Controller",
+                                                editor.pad ? L"Button" : L"Key"};
     for (size_t i = 0; i < Headers.size(); ++i) {
         LVCOLUMNW column{};
         column.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -623,7 +847,7 @@ void Build(HWND window, Editor& editor) {
         column.pszText = header.data();
         SendMessageW(editor.list, LVM_INSERTCOLUMNW, i, reinterpret_cast<LPARAM>(&column));
     }
-    const auto functions = Game::Functions();
+    const auto functions = Listed(editor);
     for (size_t i = 0; i < functions.size(); ++i) {
         const std::wstring label = Tr(Wide(functions[i].label));
         LVITEMW item{};
@@ -643,14 +867,17 @@ void Build(HWND window, Editor& editor) {
     ShowRows(editor);
 
     MakeControl(editor, window, WC_STATICW,
-                Tr(L"Double-click a function, then press its key. Mouse buttons and the wheel "
-                   L"count.")
+                Tr(editor.pad
+                       ? L"Double-click a function, then press its button on the controller."
+                       : L"Double-click a function, then press its key. Mouse buttons and the "
+                         L"wheel count.")
                     .c_str(),
                 SS_LEFT, IdStatus, StatusLine);
-    MakeControl(editor, window, WC_BUTTONW, Tr(L"Change Key...").c_str(),
+    MakeControl(editor, window, WC_BUTTONW,
+                Tr(editor.pad ? L"Change Button..." : L"Change Key...").c_str(),
                 BS_PUSHBUTTON | WS_TABSTOP, IdChange, ChangeButton);
-    MakeControl(editor, window, WC_BUTTONW, Tr(L"Clear Key").c_str(), BS_PUSHBUTTON | WS_TABSTOP,
-                IdClear, ClearButton);
+    MakeControl(editor, window, WC_BUTTONW, Tr(editor.pad ? L"Clear Button" : L"Clear Key").c_str(),
+                BS_PUSHBUTTON | WS_TABSTOP, IdClear, ClearButton);
     MakeControl(editor, window, WC_BUTTONW, Tr(L"Defaults").c_str(), BS_PUSHBUTTON | WS_TABSTOP,
                 IdDefaults, DefaultsButton);
     MakeControl(editor, window, WC_BUTTONW, Tr(L"OK").c_str(), BS_DEFPUSHBUTTON | WS_TABSTOP, IDOK,
@@ -682,18 +909,25 @@ INT_PTR CALLBACK EditorProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
             return TRUE;
         case IdClear:
             if (const int row = SelectedRow(*editor); row >= 0) {
-                const size_t functions = Game::Functions().size();
-                (row < static_cast<int>(functions) ? editor->keys[row]
-                                                   : editor->hotkeys[row - functions])
+                const auto listed = Listed(*editor);
+                const size_t functions = listed.size();
+                (editor->pad ? editor->buttons[std::string(GameButton(listed[row]))]
+                 : row < static_cast<int>(functions) ? editor->keys[row]
+                                                     : editor->hotkeys[row - functions])
                     .clear();
                 ShowRows(*editor);
             }
             return TRUE;
         case IdDefaults:
-            editor->keys = DefaultKeyBindings();
-            editor->hotkeys = DefaultHotkeys();
+            if (editor->pad) {
+                editor->buttons = Input::PadBindings::Defaults();
+            } else {
+                editor->keys = DefaultKeyBindings();
+                editor->hotkeys = DefaultHotkeys();
+            }
             ShowRows(*editor);
-            ShowStatus(window, Tr(L"Every function has its default key again."));
+            ShowStatus(window, Tr(editor->pad ? L"Every function has its default button again."
+                                              : L"Every function has its default key again."));
             return TRUE;
         case IDOK:
         case IDCANCEL:
@@ -837,8 +1071,8 @@ bool SaveKeyBindings(const std::filesystem::path& file, const KeyBindings& keys)
     return !out.fail();
 }
 
-std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys,
-                                           HotkeyInputs& hotkeys) {
+// Shows the dialog over owner. Returns whether OK closed it.
+static bool Edit(HWND owner, Editor& editor) {
     struct alignas(4) Template {
         DLGTEMPLATE header;
         WORD menu;
@@ -847,21 +1081,38 @@ std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys,
     };
     Template dialog_template{};
     dialog_template.header.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME;
-    wcscpy_s(dialog_template.title, L"Key Bindings");
-
-    Editor editor;
-    editor.keys = keys;
-    editor.keys.resize(Game::Functions().size());
-    editor.hotkeys = hotkeys;
+    wcscpy_s(dialog_template.title, editor.pad ? L"Button Bindings" : L"Key Bindings");
     const INT_PTR result =
         DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &dialog_template.header, owner,
                                 &EditorProc, reinterpret_cast<LPARAM>(&editor));
     DeleteObject(editor.font);
-    if (result != IDOK) {
+    return result == IDOK;
+}
+
+std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys,
+                                           HotkeyInputs& hotkeys) {
+    Editor editor;
+    editor.keys = keys;
+    editor.keys.resize(Game::Functions().size());
+    editor.hotkeys = hotkeys;
+    if (!Edit(owner, editor)) {
         return std::nullopt;
     }
     hotkeys = editor.hotkeys;
     return editor.keys;
+}
+
+std::optional<Input::PadBindings::Map> EditPadBindings(HWND owner,
+                                                       const Input::PadBindings::Map& buttons,
+                                                       std::string_view layout) {
+    Editor editor;
+    editor.pad = true;
+    editor.buttons = buttons;
+    editor.layout = layout;
+    if (!Edit(owner, editor)) {
+        return std::nullopt;
+    }
+    return editor.buttons;
 }
 
 } // namespace GrrPort::Launcher

@@ -22,6 +22,7 @@
 #include <vector>
 
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_init.h>
 #include <cmrc/cmrc.hpp>
 #include <nlohmann/json.hpp>
 #include <zlib.h>
@@ -1240,6 +1241,15 @@ bool MotionAllowed() {
 bool IsBuiltIn(std::string_view layout) {
     return cmrc::grrport_prompt_mods::get_filesystem().is_file(
         fmt::format("{}/GRR/{}/pack.json", BuiltInPacks, layout));
+}
+
+std::string_view AutomaticLayout() {
+    const bool gamepads = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+    const std::string_view layout = PadLayout();
+    if (gamepads) {
+        SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    }
+    return layout;
 }
 
 } // namespace PromptPacks

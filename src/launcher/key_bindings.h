@@ -6,8 +6,11 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <windows.h>
+// windows.h first
+#include "input/pad_bindings.h"
 
 // The keys of the game's functions (Input::GameFunctions), one input config key name per function
 // in its order, empty for none.
@@ -38,5 +41,11 @@ HotkeyInputs ReadHotkeys(const std::filesystem::path& file);
 /// the edited keys on OK and leaves the edited hotkeys in hotkeys.
 std::optional<KeyBindings> EditKeyBindings(HWND owner, const KeyBindings& keys,
                                            HotkeyInputs& hotkeys);
+
+/// Shows the Button Bindings dialog over owner, naming the pad's buttons as layout's prompts show
+/// them ("xbox", "switch", ...). Returns the edited buttons on OK.
+std::optional<Input::PadBindings::Map> EditPadBindings(HWND owner,
+                                                       const Input::PadBindings::Map& buttons,
+                                                       std::string_view layout);
 
 } // namespace GrrPort::Launcher

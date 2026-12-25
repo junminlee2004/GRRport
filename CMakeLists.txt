@@ -687,6 +687,8 @@ set(INPUT src/input/controller.cpp
           src/input/steam_overlay.h
           src/input/game_functions.cpp
           src/input/game_functions.h
+          src/input/pad_bindings.cpp
+          src/input/pad_bindings.h
           src/input/controller_state.cpp
           src/input/input_handler.cpp
           src/input/input_handler.h
