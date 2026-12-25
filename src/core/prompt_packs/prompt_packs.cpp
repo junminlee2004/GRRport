@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -981,7 +982,14 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
         }
         if (!pack.slots.empty()) {
             const auto font = ReadOriginal(archives, KeyFontArchive, KeyFontPath);
-            if (!font || !Keyboard::Compose(pack.slots, *font, Keyboard::BoundLabels(), members)) {
+            bool drawn = false;
+            if (font) {
+                // The game's threads have small stacks, and FreeType takes 16 KiB of one to draw.
+                std::thread{[&] {
+                    drawn = Keyboard::Compose(pack.slots, *font, Keyboard::BoundLabels(), members);
+                }}.join();
+            }
+            if (!drawn) {
                 LOG_ERROR(Loader, "Prompt packs: the {} pack is not applied", pack.name);
                 // The layout's pack is the first, so every member so far is one of its own.
                 members.clear();
