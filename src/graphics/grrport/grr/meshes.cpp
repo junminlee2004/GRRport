@@ -852,6 +852,17 @@ bool Find(u64 mesh, Resident& resident) {
     return true;
 }
 
+void FetchEntry(u64 mesh) {
+    g_table.Fetch(Read<u32>(mesh + SerialOffset));
+}
+
+void FetchResident(u64 mesh) {
+    if (const u64 value = g_table.Load(Read<u32>(mesh + SerialOffset)); (value & ReadyBit) != 0) {
+        const Resident& resident = ResidentAt(static_cast<u32>(value & HandleMask) - 1);
+        __builtin_prefetch(&resident);
+    }
+}
+
 bool Create(const Device& device, Memory& memory, u32 slots) {
     g_device = &device;
     g_memory = &memory;

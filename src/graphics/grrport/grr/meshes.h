@@ -68,6 +68,10 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 /// Threads that capture a frame: where the mesh at mesh lies. False while it is not resident.
 bool Find(u64 mesh, Resident& resident);
 
+/// Any thread: asks the memory for what Find reads, first its entry, then what that leads to.
+void FetchEntry(u64 mesh);
+void FetchResident(u64 mesh);
+
 /// Render thread: creates the vertex and index buffers and a staging buffer for each of slots
 /// frame slots.
 bool Create(const Device& device, Memory& memory, u32 slots);

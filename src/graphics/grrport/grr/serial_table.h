@@ -31,6 +31,12 @@ public:
         return 0;
     }
 
+    /// Any thread: asks the memory for what Load reads first.
+    void Fetch(u32 serial) const {
+        const Slots* t = current.load(std::memory_order_acquire);
+        __builtin_prefetch(&t->at[Home(serial, t->mask)]);
+    }
+
     /// Writers: sets entry, whose serial had none; false when it had one.
     bool Insert(u64 entry) {
         const u32 serial = static_cast<u32>(entry >> 32);

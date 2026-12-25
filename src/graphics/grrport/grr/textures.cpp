@@ -74,7 +74,6 @@ constexpr u32 CopySerialTries = 16;
 constexpr Hooks::Entry Free{0x41c040, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
 
 constexpr u64 TextureMemory = 0x18;
-constexpr u64 TextureSerial = 0x20;
 constexpr u64 TextureSharp = 0x28;
 constexpr u64 TextureSampler = 0x48;
 // A buffer record: the address, then the size in bytes.
@@ -476,7 +475,7 @@ bool ReadsOpaque(const Layout& layout, std::span<const u8> data) {
 
 // Copies the data of the texture the game just built into a job.
 void Register(u64 texture, u64 gnf, u32 index) {
-    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u32 serial = Read<u32>(texture + SerialOffset);
     const u64 record = Read<u64>(texture + TextureMemory);
     if (serial == 0 || record == 0) {
         std::scoped_lock lock{g_mutex};
@@ -557,7 +556,7 @@ void Unload(u32 serial) {
 
 // Stops sampling the texture the game is freeing, and its copies.
 void Unregister(u64 texture) {
-    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u32 serial = Read<u32>(texture + SerialOffset);
     if (serial == 0) {
         return;
     }
@@ -739,12 +738,12 @@ void DropPictures(u32 serial) {
 
 void PS4_SYSV_ABI OnStillBuild(u32, const Hooks::Registers* registers, u64) {
     const u32 serial = static_cast<u32>(registers->rdx);
-    const u32 source = Read<u32>(registers->rcx + TextureSerial);
+    const u32 source = Read<u32>(registers->rcx + SerialOffset);
     std::scoped_lock lock{g_picture_mutex};
     const auto it = g_pictures.find(source);
     if (it != g_pictures.end()) {
         const Picture still{0, it->second.frames};
-        g_pictures.erase(Read<u32>(registers->rdi + TextureSerial));
+        g_pictures.erase(Read<u32>(registers->rdi + SerialOffset));
         g_pictures.insert_or_assign(serial, still);
     }
 }
@@ -765,7 +764,7 @@ void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
 
 void PS4_SYSV_ABI OnFree(u32, const Hooks::Registers* registers, u64) {
     if (registers->rdi != 0) {
-        DropPictures(Read<u32>(registers->rdi + TextureSerial));
+        DropPictures(Read<u32>(registers->rdi + SerialOffset));
         Unregister(registers->rdi);
     }
 }
@@ -1203,8 +1202,12 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     return true;
 }
 
+void FetchEntry(u64 texture) {
+    g_table.Fetch(Read<u32>(texture + SerialOffset));
+}
+
 u32 Find(u64 texture, Use use) {
-    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u32 serial = Read<u32>(texture + SerialOffset);
     const u64 value = Load(serial);
     if ((value & ReadyBit) == 0) {
         return 0;
@@ -1239,7 +1242,7 @@ u32 FindMap(u64 texture, u64 frame, Use use) {
 }
 
 u32 FindQueued(u64 texture, Use use) {
-    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u32 serial = Read<u32>(texture + SerialOffset);
     std::scoped_lock lock{g_mutex};
     const auto it = g_runtime.find(serial);
     const u32 descriptor = Queued(it != g_runtime.end() ? it->second.copy : serial);
@@ -1251,7 +1254,7 @@ u32 FindQueued(u64 texture, Use use) {
 }
 
 u32 FindRuntime(u64 texture, u64 frame) {
-    const u32 serial = Read<u32>(texture + TextureSerial);
+    const u32 serial = Read<u32>(texture + SerialOffset);
     Runtime runtime;
     {
         std::scoped_lock lock{g_mutex};
@@ -1324,8 +1327,8 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
         return Describe(sharp, layout) == Kind::Converted ? Copy(layout, sharp.Address(), true)
                                                           : 0u;
     };
-    const u32 owner = Read<u32>(chroma + TextureSerial);
-    const u32 serial = Read<u32>(picture + TextureSerial);
+    const u32 owner = Read<u32>(chroma + SerialOffset);
+    const u32 serial = Read<u32>(picture + SerialOffset);
     std::scoped_lock lock{g_picture_mutex};
     // The player gives its picture a new serial when the frames' size changes.
     std::erase_if(g_pictures, [owner, serial](const auto& other) {
@@ -1347,7 +1350,7 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
 
 MoviePlanes FindMovie(u64 texture) {
     std::scoped_lock lock{g_picture_mutex};
-    const auto it = g_pictures.find(Read<u32>(texture + TextureSerial));
+    const auto it = g_pictures.find(Read<u32>(texture + SerialOffset));
     if (it == g_pictures.end() || it->second.frames.empty()) {
         return {};
     }

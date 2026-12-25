@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <charconv>
 #include <numeric>
 #include <span>
@@ -93,20 +94,35 @@ constexpr Hooks::Entry ModelsUnder{0x66d4f1, 6, {0x66, 0x66, 0x66, 0x66, 0x66, 0
 constexpr u64 ModelsUnderEnd = 0x66d6dc;
 constexpr u64 UnderCount = 0x38;
 constexpr u64 UnderOffset = 0x40;
+constexpr u64 ModelPartCount = 0x18;
+constexpr u64 ModelParts = 0x1c;
+constexpr u64 ModelNodes = 0x2c;
 constexpr u64 ModelTables = 0x90;
 constexpr u64 ModelInUse = 0x190;
 constexpr u64 ModelHidden = 0x198;
 constexpr u64 ModelDetail = 0x254;
 constexpr u64 ModelFade = 0x26c;
+constexpr u32 ModelsAhead = 4;
+// A part of a model: its drawer, which holds its materials, and the places of its matrix in its
+// node's and of the node in the model's table.
+constexpr u64 PartStride = 0x50;
+constexpr u64 PartMatrix = 0x8;
+constexpr u64 PartNode = 0xa;
+constexpr u64 NodeMatrices = 0x30;
+constexpr u64 DrawerMaterialCount = 0x1a;
+constexpr u64 DrawerParameters = 0x178;
+constexpr u64 DrawerMaterials = 0x200;
+constexpr u64 MaterialFlags = 0x2e;
 constexpr u64 FrameSeconds = 0x19e8434;
 constexpr u64 Signal = 0x4018c0;
 constexpr u64 Renderer = 0x22a9e88;
+constexpr u64 RendererPacket = 0x1ee78;
 constexpr u64 CullStart = 0x1eeb8;
 constexpr u64 DrawStart = 0x1eec8;
-constexpr u64 EmitterReady = 0x1eee8;
-// Of the threads' ends, which only FUN_00426690 waits for; a semaphore whose first word is 0 is not
-// signalled.
-constexpr std::array<u64, 2> ThreadEnds{0x1eef8, 0x1ef08};
+// Of the visible emitters, which are all known before the particles' job starts, and of the
+// threads' ends, which only FUN_00426690 waits for: a semaphore whose first word is 0 is neither
+// signalled nor waited for.
+constexpr std::array<u64, 3> NoSemaphores{0x1eee8, 0x1eef8, 0x1ef08};
 constexpr std::array<u64, 2> JobEnds{0x1f0a8, 0x1f0b8};
 constexpr s32 ThreadsEach = 3;
 constexpr u64 ParticleJob = 0x66d990;
@@ -119,9 +135,6 @@ constexpr u64 EmitterRoom = 0x2ad8;
 constexpr u64 ModelParameters = 0x178;
 constexpr u64 ModelTextures = 0x188;
 constexpr u32 UntouchedCopy = 3;
-// The most signals the particles' job can have waiting, one for each visible emitter. It starts
-// after the last of them.
-constexpr u64 EmitterSignals = 0x4263e2;
 
 // The boxes of a model's bones in the world, in FUN_00436a60: the loop over a box's eight corners.
 constexpr Hooks::Entry BoxCorners{0x4377e0, 6, {0xc5, 0x7a, 0x7e, 0x44, 0x18, 0x08}};
@@ -156,12 +169,15 @@ constexpr std::array<u64, 2> Regions{0x4f60, 0x4fa0};
 // behind one, whose place goes to failed, which the caller passes as last for it to be the first
 // looked at the next time; 1 across one; 2 before all.
 constexpr Hooks::Entry BoxInPlanes{0x668550, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry PartInPlanes{0x668de0, 6, Hooks::FramePrologue};
 struct Planes {
     u32 count;
-    std::array<u32, 19> corners; // as Region's
-    std::array<std::array<float, 4>, 19> planes;
+    std::array<u32, 16> corners; // as Region's
+    std::array<u32, 3> unused;
+    std::array<std::array<float, 4>, 16> planes;
 };
 static_assert(offsetof(Planes, planes) == 0x50);
+constexpr std::array<u64, 2> JobPlanes{0x4c80, 0x4dd0};
 
 // The sine of the frame's time by a swaying material's rate (xmm0), which FUN_00445410 and
 // FUN_00446280 have FUN_013bddf0 work out for each item: nearly always the last one's again.
@@ -243,6 +259,9 @@ struct Chunk {
     u32 end;
 };
 
+// Visible models whose items are yet to be made.
+constexpr u32 VisibleAhead = 8;
+
 // What a cull thread holds while it makes a frame's items, packet 0 on other threads.
 struct ItemMaker {
     u64 packet;
@@ -250,6 +269,9 @@ struct ItemMaker {
     Chunk constants;
     u32 key_count;
     u32 number;
+    u32 pushed;
+    u32 made;
+    std::array<u64, VisibleAhead> visible;
     std::array<u64, 512> keys;
 };
 thread_local ItemMaker t_maker;
@@ -387,18 +409,7 @@ void GiveKeys(ItemMaker& maker) {
     do {
         given = std::min(maker.key_count, MaxKeys - std::min(first, MaxKeys));
     } while (!count.compare_exchange_weak(first, first + given, std::memory_order_relaxed));
-    std::array<u32, 256> counts{};
-    u64* const keys = At<u64*>(maker.packet + Keys) + first;
-    for (u32 i = 0; i < given; i++) {
-        keys[i] = maker.keys[i];
-        counts[(maker.keys[i] >> 24) & 0xff]++;
-    }
-    for (u32 category = 0; category < counts.size(); category++) {
-        if (counts[category] != 0) {
-            std::atomic_ref{At<u32>(maker.packet + CategoryCounts + category * 4)}.fetch_add(
-                counts[category], std::memory_order_relaxed);
-        }
-    }
+    std::copy_n(maker.keys.begin(), given, At<u64*>(maker.packet + Keys) + first);
     maker.key_count = 0;
 }
 
@@ -518,8 +529,83 @@ void HandOn() {
     }
 }
 
-// Makes a visible model's items.
-void PS4_SYSV_ABI OnPushVisible(u64 packet, u64 model) {
+// Some planes by their numbers: 1 or -1 by axis for the corner of a box that is behind one last,
+// and their values.
+struct PlaneColumns {
+    alignas(32) std::array<std::array<float, 16>, 3> sides;
+    std::array<std::array<float, 16>, 4> values;
+    const Planes* of;
+};
+// Those that the job's threads test every box against, while it runs.
+std::array<PlaneColumns, 2> g_job_planes{};
+
+void ToColumns(const Planes& planes, PlaneColumns& columns) {
+    columns = {};
+    for (u32 plane = 0; plane < std::min<u32>(planes.count, planes.planes.size()); plane++) {
+        for (u32 axis = 0; axis < 3; axis++) {
+            columns.sides[axis][plane] = (planes.corners[plane] >> axis & 1) != 0 ? -1.0f : 1.0f;
+        }
+        for (u32 value = 0; value < 4; value++) {
+            columns.values[value][plane] = planes.planes[plane][value];
+        }
+    }
+    columns.of = &planes;
+}
+
+// Other threads wrote the models and what they point to, so each line of them is a wait for the
+// memory unless it is asked for some models ahead.
+void Fetch(u64 address) {
+    // Not _mm_prefetch, whose hints mean others with the Windows headers.
+    __builtin_prefetch(reinterpret_cast<const void*>(address));
+}
+
+// What FUN_0066dd30 reads of a visible model's first parts, a step further along their pointers
+// each time: what FetchModel left of the model; the parts; their drawers and nodes; the drawers'
+// first materials and where the nodes' matrices are; those.
+constexpr u32 PartSteps = 5;
+void FetchParts(u64 model, u32 step) {
+    constexpr u32 Most = 4;
+    if (step == 0) {
+        for (const u64 field : {0x18, 0x40, 0x78, 0x90, 0x178, 0x1d0, 0x20f}) {
+            Fetch(model + field);
+        }
+        return;
+    }
+    const u64 tables = At<u64>(model + ModelTables);
+    const u64 parts = tables + At<s32>(model + ModelParts);
+    const u64 nodes = tables + At<s32>(model + ModelNodes);
+    const u32 count = std::min(At<u32>(model + ModelPartCount), Most);
+    for (u32 i = 0; i < count; i++) {
+        const u64 part = parts + i * PartStride;
+        if (step == 1) {
+            Fetch(part);
+            Fetch(part + PartStride - 1);
+            continue;
+        }
+        const u64 drawer = At<u64>(part);
+        const u64 node_place = nodes + At<u16>(part + PartNode) * 8ull;
+        if (step == 2) {
+            Fetch(drawer + DrawerMaterialCount);
+            Fetch(drawer + DrawerParameters);
+            Fetch(drawer + DrawerMaterials);
+            Fetch(node_place);
+            continue;
+        }
+        const u64 node = At<u64>(node_place);
+        if (step == 3) {
+            Fetch(node + NodeMatrices);
+            if (drawer != 0) {
+                Fetch(At<u64>(drawer + DrawerMaterials) + MaterialFlags);
+            }
+        } else if (node != 0) {
+            const u64 matrix = At<u64>(node + NodeMatrices) + At<u16>(part + PartMatrix) * 64ull;
+            Fetch(matrix);
+            Fetch(matrix + 63);
+        }
+    }
+}
+
+void MakeItems(u64 packet, u64 model) {
     ItemMaker& maker = t_maker;
     const bool changes = (At<u64>(model + ModelParameters) | At<u64>(model + ModelTextures)) != 0;
     u32 copy = UntouchedCopy;
@@ -538,17 +624,40 @@ void PS4_SYSV_ABI OnPushVisible(u64 packet, u64 model) {
     }
 }
 
+void MakeNext(ItemMaker& maker) {
+    MakeItems(maker.packet, maker.visible[maker.made++ % VisibleAhead]);
+}
+
+// Makes a visible model's items, some models later.
+void PS4_SYSV_ABI OnPushVisible(u64 packet, u64 model) {
+    ItemMaker& maker = t_maker;
+    if (maker.packet != packet) {
+        MakeItems(packet, model);
+        return;
+    }
+    if (maker.pushed - maker.made == VisibleAhead) {
+        MakeNext(maker);
+    }
+    maker.visible[maker.pushed++ % VisibleAhead] = model;
+    for (u32 step = 0; step < PartSteps && maker.pushed - maker.made > step; step++) {
+        FetchParts(maker.visible[(maker.pushed - 1 - step) % VisibleAhead], step);
+    }
+}
+
+// Whether a model under one is of the level of detail that is drawn.
+bool InReach(u64 above, const Under& under) {
+    const Detail& detail = At<Detail>(above + ModelDetail);
+    return under.nearest >= 0.0f
+               ? under.nearest <= detail.distance && detail.distance < under.farthest
+               : under.first_detail <= detail.level && detail.level <= under.last_detail;
+}
+
 // Whether a model under one is shown this frame, and how. As the game's loop has it, but for a
 // count of those not shown, which nothing reads.
 bool IsShown(u64 above, const Under& under) {
     const Fade& from = At<Fade>(above + ModelFade);
-    const Detail& detail = At<Detail>(above + ModelDetail);
     Fade& fade = At<Fade>(under.model + ModelFade);
-    const bool shown =
-        At<u32>(under.model + ModelHidden) == 0 &&
-        (under.nearest >= 0.0f
-             ? under.nearest <= detail.distance && detail.distance < under.farthest
-             : under.first_detail <= detail.level && detail.level <= under.last_detail);
+    const bool shown = At<u32>(under.model + ModelHidden) == 0 && InReach(above, under);
     if (fade.frame + 1 != from.frame) {
         fade = shown ? Fade{Fade::Shown, 1.0f} : Fade{};
     }
@@ -570,6 +679,18 @@ bool IsShown(u64 above, const Under& under) {
     return amount > 0.0f;
 }
 
+// What the culling reads of a model itself, or, out of reach, IsShown.
+void FetchModel(u64 above, const Under& under) {
+    if (!InReach(above, under)) {
+        Fetch(under.model + ModelInUse);
+        Fetch(under.model + ModelFade);
+        return;
+    }
+    for (const u64 field : {0xa0, 0xbf, 0xe3, 0x158, 0x190, 0x1b7, 0x220, 0x254, 0x277}) {
+        Fetch(under.model + field);
+    }
+}
+
 void CullUnder(u64 packet, Models models) {
     const Under* const under =
         &At<Under>(At<u64>(models.above + ModelTables) + At<s32>(models.above + UnderOffset));
@@ -577,7 +698,11 @@ void CullUnder(u64 packet, Models models) {
     if (listed) {
         t_loops[t_depth++] = &models;
     }
+    u32 fetched = models.next;
     while (models.next < models.end) {
+        for (; fetched < std::min(models.next + ModelsAhead, models.end); fetched++) {
+            FetchModel(models.above, under[fetched]);
+        }
         const Under& one = under[models.next++];
         if (At<u8>(one.model + ModelInUse) != 0 && IsShown(models.above, one)) {
             HandOn();
@@ -625,6 +750,9 @@ void PS4_SYSV_ABI OnModels(u64 packet) {
         for (Models models; TakeModels(models);) {
             CullUnder(packet, models);
         }
+        while (maker.made != maker.pushed) {
+            MakeNext(maker);
+        }
         g_busy--;
         // Main adds to the list until it has its end, and a busy thread may hand models on: those
         // that none takes it takes itself before it stops being busy.
@@ -653,10 +781,12 @@ void PS4_SYSV_ABI OnModels(u64 packet) {
     if (g_running.fetch_sub(1) != 1) {
         return;
     }
+    for (PlaneColumns& columns : g_job_planes) {
+        columns.of = nullptr;
+    }
     const u64 renderer = At<u64>(Image(Renderer));
     At<u32>(packet + EmitterEnd) =
         std::min(At<u32>(packet + EmitterCount), At<u32>(packet + EmitterRoom));
-    Call(Signal, renderer + EmitterReady, 1);
     Call(ParticleJob, packet);
     for (const u64 semaphore : JobEnds) {
         Call(Signal, renderer + semaphore, 1);
@@ -664,7 +794,7 @@ void PS4_SYSV_ABI OnModels(u64 packet) {
 }
 
 void PS4_SYSV_ABI OnStartJob(u64 renderer) {
-    for (const u64 semaphore : ThreadEnds) {
+    for (const u64 semaphore : NoSemaphores) {
         At<u32>(renderer + semaphore) = 0;
     }
     g_running = 2 * ThreadsEach;
@@ -672,6 +802,9 @@ void PS4_SYSV_ABI OnStartJob(u64 renderer) {
     g_given = 0;
     g_taken = 0;
     g_numbers = 0;
+    for (u32 i = 0; i < JobPlanes.size(); i++) {
+        ToColumns(At<Planes>(At<u64>(renderer + RendererPacket) + JobPlanes[i]), g_job_planes[i]);
+    }
     Call(Signal, renderer + CullStart, ThreadsEach);
     Call(Signal, renderer + DrawStart, ThreadsEach);
 }
@@ -688,6 +821,9 @@ void PS4_SYSV_ABI OnSortKeys(u64 packet) {
             places[byte][(from[i] >> (byte * 8)) & 0xff]++;
         }
     }
+    // The keys' highest byte is their category.
+    u32* const counts = &At<u32>(packet + CategoryCounts);
+    std::copy_n(places[3].begin(), QueueCategories, counts);
     for (u32 byte = 0; byte < places.size(); byte++) {
         std::exclusive_scan(places[byte].begin(), places[byte].end(), places[byte].begin(), 0u);
         for (u32 i = 0; i < count; i++) {
@@ -695,7 +831,6 @@ void PS4_SYSV_ABI OnSortKeys(u64 packet) {
         }
         std::swap(from, to);
     }
-    u32* const counts = &At<u32>(packet + CategoryCounts);
     std::exclusive_scan(counts, counts + QueueCategories, &At<u32>(packet + CategoryFirsts), 0u);
 }
 
@@ -817,31 +952,68 @@ u16 PS4_SYSV_ABI OnNearRegions(u64 packet, const float* box) {
     return out;
 }
 
-void PS4_SYSV_ABI OnBoxInPlanes(const Planes& planes, u32& result, u32& failed, const float* box,
-                                const float* size, u32 last) {
-    const __m128 centre = _mm_loadu_ps(box);
-    const __m128 half = _mm_loadu_ps(size);
-    bool across = false;
-    const auto behind = [&](u32 plane) {
-        const u32 corner = planes.corners[plane];
-        if (Distance(Corner(centre, half, corner), planes.planes[plane], box[3]) > 0.0f) {
-            failed = plane;
-            result = 0;
-            return true;
-        }
-        across |= Distance(Corner(centre, half, ~corner), planes.planes[plane], box[3]) > 0.0f;
+// The planes, a bit each, that a box's corner is behind: the last one to be (way 1), or the first
+// (way -1). Summed in the game's order.
+u32 Behind(const PlaneColumns& columns, const float* centre, const float* half, float way) {
+    const float w = centre[3] + 0.0f * half[3];
+    u32 behind = 0;
+    for (u32 i = 0; i < 16; i += 8) {
+        const auto product = [&](u32 axis) {
+            const __m256 corner =
+                _mm256_add_ps(_mm256_mul_ps(_mm256_load_ps(&columns.sides[axis][i]),
+                                            _mm256_set1_ps(half[axis] * way)),
+                              _mm256_set1_ps(centre[axis]));
+            return _mm256_mul_ps(corner, _mm256_load_ps(&columns.values[axis][i]));
+        };
+        const __m256 xyz = _mm256_add_ps(_mm256_add_ps(product(0), product(1)), product(2));
+        const __m256 distance = _mm256_add_ps(
+            xyz, _mm256_mul_ps(_mm256_set1_ps(w), _mm256_load_ps(&columns.values[3][i])));
+        behind |= static_cast<u32>(
+                      _mm256_movemask_ps(_mm256_cmp_ps(distance, _mm256_setzero_ps(), _CMP_GT_OQ)))
+                  << i;
+    }
+    return behind;
+}
+
+// Whether a box is behind any of the planes, and which: the one that the last box was behind, else
+// the first.
+bool IsBehind(const PlaneColumns& columns, u32& failed, const float* centre, const float* half,
+              u32 last) {
+    const u32 behind = Behind(columns, centre, half, 1.0f);
+    if (behind == 0) {
+        failed = 0;
         return false;
-    };
-    if (last < planes.count && behind(last)) {
+    }
+    const bool again = last < 16 && (behind >> last & 1) != 0;
+    failed = again ? last : static_cast<u32>(std::countr_zero(behind));
+    return true;
+}
+
+const PlaneColumns& ColumnsOf(const Planes& planes, PlaneColumns& own) {
+    for (const PlaneColumns& columns : g_job_planes) {
+        if (columns.of == &planes) {
+            return columns;
+        }
+    }
+    ToColumns(planes, own);
+    return own;
+}
+
+void PS4_SYSV_ABI OnBoxInPlanes(const Planes& planes, u32& result, u32& failed, const float* centre,
+                                const float* half, u32 last) {
+    PlaneColumns own;
+    const PlaneColumns& columns = ColumnsOf(planes, own);
+    if (IsBehind(columns, failed, centre, half, last)) {
+        result = 0;
         return;
     }
-    for (u32 plane = 0; plane < planes.count; plane++) {
-        if (plane != last && behind(plane)) {
-            return;
-        }
-    }
-    failed = 0;
-    result = across ? 1 : 2;
+    result = Behind(columns, centre, half, -1.0f) != 0 ? 1 : 2;
+}
+
+u64 PS4_SYSV_ABI OnPartInPlanes(const Planes& planes, u32& failed, const float* centre,
+                                const float* half, u32 last) {
+    PlaneColumns own;
+    return IsBehind(ColumnsOf(planes, own), failed, centre, half, last);
 }
 
 // The least and the most of the corners' places (xmm7 and xmm15: x and y, xmm4 and xmm14: z and w)
@@ -886,33 +1058,21 @@ void WriteBoxCorners(Xbyak::CodeGenerator& c) {
     }
 }
 
-// One pair of an argument and its sine for each place, read and written whole.
-void WriteSine(Xbyak::CodeGenerator& c, u64 end) {
-    using namespace Xbyak::util;
-    Xbyak::Label last;
-    Xbyak::Label other;
-    const void* const back = reinterpret_cast<const void*>(Image(end));
-    c.vmovd(eax, xmm0);
-    c.mov(rcx, ptr[rip + last]);
-    c.cmp(eax, ecx);
-    c.jne(other);
-    c.shr(rcx, 32);
-    c.vmovd(xmm0, ecx);
-    c.jmp(back, Xbyak::CodeGenerator::T_NEAR);
-    c.L(other);
-    c.push(rax);
-    c.push(rax);
-    c.call(reinterpret_cast<const void*>(Image(Sine)));
-    c.pop(rdx);
-    c.pop(rdx);
-    c.vmovd(eax, xmm0);
-    c.shl(rax, 32);
-    c.or_(rax, rdx);
-    c.mov(ptr[rip + last], rax);
-    c.jmp(back, Xbyak::CodeGenerator::T_NEAR);
-    c.align(8);
-    c.L(last);
-    c.dq(0);
+// The last arguments' sines, each thread's own.
+float PS4_SYSV_ABI OnSwaySine(float argument) {
+    struct Known {
+        u32 argument;
+        float sine;
+    };
+    // The sine of 0 is 0, as all are at first.
+    thread_local std::array<Known, 16> t_known{};
+    const u32 bits = std::bit_cast<u32>(argument);
+    Known& known = t_known[(bits ^ bits >> 8 ^ bits >> 16) % t_known.size()];
+    if (known.argument != bits) {
+        const auto sine = reinterpret_cast<float PS4_SYSV_ABI (*)(float, u32, u32)>(Image(Sine));
+        known = {bits, sine(argument, 0, 0)};
+    }
+    return known.sine;
 }
 
 void Apply(std::span<const Patch> cut) {
@@ -964,6 +1124,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     replace(SortKeys, &OnSortKeys);
     replace(CascadesOfBox, &OnCascadesOfBox);
     replace(BoxInPlanes, &OnBoxInPlanes);
+    replace(PartInPlanes, &OnPartInPlanes);
     std::ranges::for_each(Cuts, &Apply);
     if (capacity - c.getSize() < 2048) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the game's drawing");
@@ -983,7 +1144,6 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     c.call(rax);
     c.jmp(reinterpret_cast<const void*>(Image(ModelsUnderEnd)), Xbyak::CodeGenerator::T_NEAR);
     replace(ModelsUnder, under);
-    At<u32>(Image(EmitterSignals)) = 0x10000;
     const u8* const corners = c.getCurr();
     WriteBoxCorners(c);
     c.jmp(reinterpret_cast<const void*>(Image(BoxCornersEnd)), Xbyak::CodeGenerator::T_NEAR);
@@ -1011,7 +1171,10 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     replace(NearRegions, regions);
     for (const Hooks::Entry& sine : SwaySines) {
         const u8* const code = c.getCurr();
-        WriteSine(c, sine.address + sine.size);
+        c.mov(rax, reinterpret_cast<u64>(&OnSwaySine));
+        c.call(rax);
+        c.jmp(reinterpret_cast<const void*>(Image(sine.address + sine.size)),
+              Xbyak::CodeGenerator::T_NEAR);
         replace(sine, code);
     }
 }

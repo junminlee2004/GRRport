@@ -26,6 +26,9 @@ namespace GrrPort::Grr::Textures {
 /// descriptor 0 is a white texture.
 inline constexpr u32 FirstDescriptors = 1u << 14;
 
+/// Where a texture object of the game holds its serial, by which Find finds it.
+inline constexpr u64 SerialOffset = 0x20;
+
 /// When the executable loads: observes the GNF and run-time texture builds and the texture frees.
 bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
@@ -41,6 +44,9 @@ enum class Use {
 /// not resident. One whose first levels streaming took is not resident for Use::Whole: its upload
 /// is queued (FindQueued).
 u32 Find(u64 texture, Use use = Use::Ask);
+
+/// Any thread: asks the memory for what Find reads first, the texture's serial being there.
+void FetchEntry(u64 texture);
 
 /// Draw thread: the same for a texture an item draws with, which the game samples as the texture's
 /// own S# says; its top two bits are set where that clamps the coordinates, u then v

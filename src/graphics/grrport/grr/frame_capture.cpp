@@ -39,6 +39,16 @@ namespace GrrPort::Grr::FrameCapture {
 
 namespace {
 
+// Whether value is one of a few, tested in place: the library's find is a call for each.
+template <typename T, size_t N>
+bool Holds(const std::array<T, N>& few, T value) {
+    bool held = false;
+    for (const T one : few) {
+        held |= one == value;
+    }
+    return held;
+}
+
 // FUN_00428de0(result, renderer, frame packet) draws the 3D frame from the packet.
 constexpr Hooks::Entry DrawFrame{0x428de0, 6, Hooks::FramePrologue};
 // The render thread's frame (FUN_005f9180): the 3D frame (FUN_00428de0, through FUN_0041f0d0)
@@ -807,7 +817,7 @@ u32 FindTextureAt(u64 item, u64 offset, Textures::Use use = Textures::Use::Sampl
 // The texture an item's pass binds to slot 1: its own for PassTextureCategories, else the one
 // its class's draw binds.
 u32 FindItemTexture(u64 item, u32 category, const MeshItemClass& item_class) {
-    if (std::ranges::find(PassTextureCategories, category) == PassTextureCategories.end()) {
+    if (!Holds(PassTextureCategories, category)) {
         return FindTexture(item, item_class);
     }
     const u64 texture = Read<u64>(item + PassTexture);
@@ -870,7 +880,7 @@ void CaptureCharacterShape(u64 address, u32 size, Extra& extra) {
 Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overflow, u64 address,
                 u32 size) {
     Extra extra;
-    if (std::ranges::find(CharacterClasses, item_class.vtable) != CharacterClasses.end()) {
+    if (Holds(CharacterClasses, item_class.vtable)) {
         extra.flags = Scene::DrawOpaque;
         if (item_class.vtable == OwnStencilClass &&
             Read<u8>(item + CharacterStencil) != PassStencil) {
@@ -884,7 +894,7 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
         }
         return extra;
     }
-    if (std::ranges::find(ContourClasses, item_class.vtable) == ContourClasses.end()) {
+    if (!Holds(ContourClasses, item_class.vtable)) {
         return extra;
     }
     const float scale = Read<float>(item + ContourScale);
@@ -1371,7 +1381,7 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
         extra.flags = Scene::DrawTransform |
                       ((variant & CardDither) != 0 ? VariantDither << Scene::DrawVariantShift : 0u);
     }
-    const bool leaf = std::ranges::find(LeafClasses, layout.vtable) != LeafClasses.end();
+    const bool leaf = Holds(LeafClasses, layout.vtable);
     const u8 programs = leaf ? Read<u8>(item + LeafPrograms) : u8{0};
     if (leaf) {
         extra.flags |=
@@ -1510,28 +1520,63 @@ u64 ItemOf(u64 keys, u64 items, u32 i) {
     return items + ((Read<u64>(keys + i * 8ull) >> 32) << 4);
 }
 
-// Other threads wrote the items and what they point to, so each is a wait for the memory unless it
-// is asked for some items ahead of key i.
-void FetchAhead(u64 keys, u64 items, u32 i, u32 count, const std::array<u64, 2>& blocks) {
-    const auto fetch = [](u64 address, u32 lines) {
-        for (u32 line = 0; line < lines; line++) {
-            _mm_prefetch(reinterpret_cast<const char*>(address + line * 64), _MM_HINT_T0);
+// What the items up to eight keys ahead point to, by key; 0 where that is not of a known class.
+constexpr u32 KeysAhead = 8;
+struct Ahead {
+    u64 vtable = 0;
+    const MeshItemClass* item_class = nullptr;
+    std::array<u64, KeysAhead> draw_objects{};
+    std::array<u64, KeysAhead> meshes{};
+    std::array<u64, KeysAhead> textures{};
+};
+
+// Other threads wrote the items and what they point to, so each step along their pointers is a
+// wait for the memory unless it is asked for some items ahead of key i.
+void FetchAhead(Ahead& ahead, u64 keys, u64 items, u32 i, u32 count,
+                const std::array<u64, 2>& blocks) {
+    const auto fetch = [](u64 address, u32 bytes) {
+        for (u64 line = address & ~63ull; line < address + bytes; line += 64) {
+            __builtin_prefetch(reinterpret_cast<const void*>(line));
         }
     };
-    if (i + 16 < count) {
-        fetch(ItemOf(keys, items, i + 16), 3);
+    if (i + 2 * KeysAhead < count) {
+        fetch(ItemOf(keys, items, i + 2 * KeysAhead), 192);
     }
-    if (i + 8 < count) {
-        const u64 item = ItemOf(keys, items, i + 8);
-        fetch(Read<u64>(item + ItemDrawObject), 1);
-        const u64 constants = Read<u64>(item + ItemConstants);
-        if (constants != 0 && std::ranges::find(blocks, constants) != blocks.end()) {
-            fetch(Read<u64>(constants) + Read<s32>(item + ItemConstants + 8), 3);
+    if (const u32 at = i % KeysAhead; i + KeysAhead < count) {
+        const u64 item = ItemOf(keys, items, i + KeysAhead);
+        if (const u64 vtable = Read<u64>(item); vtable != ahead.vtable) {
+            ahead.vtable = vtable;
+            ahead.item_class = FindClass(item);
+        }
+        const MeshItemClass* const known = ahead.item_class;
+        const u64 draw_object = known != nullptr ? Read<u64>(item + ItemDrawObject) : 0;
+        const u64 texture =
+            known != nullptr && known->texture != 0 ? Read<u64>(item + known->texture) : 0;
+        ahead.draw_objects[at] = draw_object;
+        ahead.textures[at] = texture;
+        fetch(draw_object + DrawMesh, DrawIndexCount + 4 - DrawMesh);
+        fetch(texture + Textures::SerialOffset, 1);
+        for (const auto& [place, most] :
+             {std::pair{ItemConstants, 192u}, {ItemPixelConstants, 128u}}) {
+            if (const u64 block = Read<u64>(item + place); block != 0 && Holds(blocks, block)) {
+                fetch(Read<u64>(block) + Read<s32>(item + place + 8),
+                      std::min(Read<u32>(item + place + 12), most));
+            }
         }
     }
-    if (i + 4 < count) {
-        const u64 draw_object = Read<u64>(ItemOf(keys, items, i + 4) + ItemDrawObject);
-        fetch(draw_object != 0 ? Read<u64>(draw_object + DrawMesh) + Meshes::SerialOffset : 0, 1);
+    if (const u32 at = (i + 4) % KeysAhead; i + 4 < count) {
+        const u64 draw_object = ahead.draw_objects[at];
+        ahead.meshes[at] = draw_object != 0 ? Read<u64>(draw_object + DrawMesh) : 0;
+        fetch(ahead.meshes[at] + Meshes::SerialOffset, 1);
+        if (const u64 texture = ahead.textures[at]; texture != 0) {
+            Textures::FetchEntry(texture);
+        }
+    }
+    if (const u64 mesh = ahead.meshes[(i + 2) % KeysAhead]; mesh != 0 && i + 2 < count) {
+        Meshes::FetchEntry(mesh);
+    }
+    if (const u64 mesh = ahead.meshes[(i + 1) % KeysAhead]; mesh != 0 && i + 1 < count) {
+        Meshes::FetchResident(mesh);
     }
 }
 
@@ -1658,8 +1703,7 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
     const u64 constants = Read<u64>(item + ItemConstants);
     const MeshItemClass* const item_class = FindClass(item);
     MeshRange range;
-    if (mask == 0 || item_class == nullptr || constants == 0 ||
-        std::ranges::find(c.blocks, constants) == c.blocks.end() ||
+    if (mask == 0 || item_class == nullptr || constants == 0 || !Holds(c.blocks, constants) ||
         instances * sizeof(Matrix) > Read<u32>(item + ItemConstants + 12) ||
         c.casters + instances > out.room.casters || FindMeshRange(item, range) != Found::Range ||
         range.skinned) {
@@ -1704,12 +1748,13 @@ void CaptureSolidCasters() {
         return;
     }
     SolidCasters& c = g_solid_casters;
+    Ahead ahead;
     for (u32 i = 0; i < c.key_count; i++) {
         const u32 category = Read<u8>(c.keys + i * 8ull + 3);
         if (!IsCasterCategory(category)) {
             continue;
         }
-        FetchAhead(c.keys, c.items, i, c.key_count, c.blocks);
+        FetchAhead(ahead, c.keys, c.items, i, c.key_count, c.blocks);
         if (!CaptureSolidCaster(c, ItemOf(c.keys, c.items, i), category)) {
             c.others.push_back(i);
         }
@@ -2271,7 +2316,7 @@ void CaptureVariant(u64 item, u32 category, Extra& extra) {
     if (category == DummyCategory && (variant & CardDither) != 0) {
         extra.flags |= VariantDither << Scene::DrawVariantShift;
     }
-    if (std::ranges::find(MainCategories, category) != MainCategories.end()) {
+    if (Holds(MainCategories, category)) {
         extra.flags |= variant << Scene::DrawVariantShift;
         if ((variant & MainSpecular) != 0) {
             extra.contour_colour[0] = FindTextureAt(item, MainSpecularMap);
@@ -2490,14 +2535,12 @@ bool CaptureDistortion(Output& out, u64 item, u32 category, Scene::CommandRange&
     if (item_class == nullptr || vertex == 0 || (vertex != block && vertex != overflow)) {
         return false;
     }
-    const bool refraction =
-        std::ranges::find(RefractionClasses, item_class->vtable) != RefractionClasses.end();
-    if (refraction
-            ? Read<u32>(item + ItemConstants + 12) < RefractionVertexBytes
-            : std::ranges::find(DistortionClasses, item_class->vtable) == DistortionClasses.end() ||
-                  Read<u32>(item + ItemConstants + 12) < DistortionVertexBytes || pixel == 0 ||
-                  (pixel != block && pixel != overflow) ||
-                  Read<u32>(item + ItemPixelConstants + 12) < 4) {
+    const bool refraction = Holds(RefractionClasses, item_class->vtable);
+    if (refraction ? Read<u32>(item + ItemConstants + 12) < RefractionVertexBytes
+                   : !Holds(DistortionClasses, item_class->vtable) ||
+                         Read<u32>(item + ItemConstants + 12) < DistortionVertexBytes ||
+                         pixel == 0 || (pixel != block && pixel != overflow) ||
+                         Read<u32>(item + ItemPixelConstants + 12) < 4) {
         return false;
     }
     const u64 address = Read<u64>(vertex) + Read<s32>(item + ItemConstants + 8);
@@ -2564,9 +2607,8 @@ bool CaptureGStone(Output& out, u64 item, u32 category, const Inverse& inverse, 
     Scene::Header& header = out.header;
     const MeshItemClass* const item_class = FindClass(item);
     const u64 vertex = Read<u64>(item + ItemConstants);
-    if (item_class == nullptr ||
-        std::ranges::find(GStoneClasses, item_class->vtable) == GStoneClasses.end() ||
-        vertex == 0 || (vertex != block && vertex != overflow) ||
+    if (item_class == nullptr || !Holds(GStoneClasses, item_class->vtable) || vertex == 0 ||
+        (vertex != block && vertex != overflow) ||
         Read<u32>(item + ItemConstants + 12) < (GStoneWorldViewProjRow + 4) * 16) {
         return false;
     }
@@ -2922,19 +2964,20 @@ void Capture(u64 packet, u64 renderer) {
     BeginFills(header.keys);
     g_caster_work = CasterWork::Ready;
     g_caster_work.notify_one();
+    Ahead ahead;
     for (u32 i = 0; i < header.keys; i++) {
         const u32 category = Read<u8>(keys + i * 8ull + 3);
         if (const bool caster = IsCasterCategory(category); caster || category == PrepassCategory) {
             header.prepass += caster && header.cascades != 0 ? 0 : 1;
             continue;
         }
-        FetchAhead(keys, items, i, header.keys, blocks);
+        FetchAhead(ahead, keys, items, i, header.keys, blocks);
         const u64 item = ItemOf(keys, items, i);
         if (category == CloudCategory && !clouds) {
             header.clouds_off++;
             continue;
         }
-        if (std::ranges::find(UndrawnCategories, category) != UndrawnCategories.end()) {
+        if (Holds(UndrawnCategories, category)) {
             header.undrawn++;
             continue;
         }
@@ -2950,8 +2993,8 @@ void Capture(u64 packet, u64 renderer) {
             }
             continue;
         }
-        if (const auto part = std::ranges::find(DistortionCategories, category);
-            part != DistortionCategories.end()) {
+        if (Holds(DistortionCategories, category)) {
+            const auto part = std::ranges::find(DistortionCategories, category);
             if (!CaptureDistortion(
                     out, item, category,
                     header.distortions[part - DistortionCategories.begin()]
@@ -2962,7 +3005,7 @@ void Capture(u64 packet, u64 renderer) {
             continue;
         }
         // The enemies' bodies and contour shells, with their own rows.
-        const bool enemy = std::ranges::find(EnemyCategories, category) != EnemyCategories.end();
+        const bool enemy = Holds(EnemyCategories, category);
         if (enemy || category == EnemyContourCategory) {
             if (!CaptureEnemy(out, item, category, enemy ? header.enemies : header.enemy_contours,
                               inverse, block, overflow)) {
@@ -3044,8 +3087,7 @@ void Capture(u64 packet, u64 renderer) {
         } else if (character && IsWorldViewProj(character_wvp, inverse, position)) {
             header.character_layout++;
             world_view_proj = character_wvp;
-        } else if (two &&
-                   std::ranges::find(LambertCategories, category) != LambertCategories.end()) {
+        } else if (two && Holds(LambertCategories, category)) {
             header.wvp_only++;
             world_view_proj = second;
             if (!IsWorldViewProj(second, inverse, position)) {
@@ -3122,7 +3164,7 @@ void Capture(u64 packet, u64 renderer) {
     for (const u32 i : solid.others) {
         const u64 item = ItemOf(keys, items, i);
         const u64 constants = Read<u64>(item + ItemConstants);
-        if (constants == 0 || std::ranges::find(blocks, constants) == blocks.end()) {
+        if (constants == 0 || !Holds(blocks, constants)) {
             header.no_constants++;
             continue;
         }
