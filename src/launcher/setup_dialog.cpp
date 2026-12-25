@@ -181,6 +181,8 @@ enum Control : int {
     IdAnisotropy,
     IdTextureStreamingLabel,
     IdTextureStreaming,
+    IdScreenShakeLabel,
+    IdScreenShake,
     IdGraphicsNote,
     IdExtras,
     IdDefaults,
@@ -441,6 +443,10 @@ constexpr std::array<const wchar_t*, 4> QualityChoices{L"PS4 Original", L"Medium
 constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x", L"16x"};
+// In the order of Settings::ScreenShakeLevels.
+constexpr std::array<const wchar_t*, 11> ScreenShakeChoices{L"Off", L"10%", L"20%",         L"30%",
+                                                            L"40%", L"50%", L"60%",         L"70%",
+                                                            L"80%", L"90%", L"PS4 Original"};
 // In MB; 0 for the memory the driver gives.
 constexpr std::array<u32, 9> TextureStreamingSizes{0,    1024, 2048,  3072, 4096,
                                                    6144, 8192, 12288, 16384};
@@ -511,6 +517,14 @@ constexpr std::array GraphicsRows{
                 },
                 [](Settings::Values& values, int choice) {
                     values.texture_streaming_mb = TextureStreamingSizes[choice];
+                }},
+    GraphicsRow{IdScreenShakeLabel, IdScreenShake, L"Screen Shake", RightColumn, 2,
+                ScreenShakeChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::ScreenShakeLevels, values.graphics.screen_shake);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.screen_shake = Settings::ScreenShakeLevels[choice];
                 }},
 };
 

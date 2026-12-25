@@ -70,6 +70,8 @@ enum class Quality : u32 {
 
 /// The choices of Graphics::anisotropic_filtering.
 inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
+/// The choices of Graphics::screen_shake.
+inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 
 /// What the renderer draws and how finely. Every one takes effect while the game runs.
 struct Graphics {
@@ -82,6 +84,9 @@ struct Graphics {
     /// The scene's textures' anisotropic filtering, an AnisotropyLevels entry: 0 off, else the
     /// most samples.
     u32 anisotropic_filtering{16};
+    /// How far the camera shakes, in percent of the game's own shake, a ScreenShakeLevels entry.
+    /// The pad's rumble stays. Presets leave it.
+    u32 screen_shake{100};
 
     bool operator==(const Graphics&) const = default;
 };

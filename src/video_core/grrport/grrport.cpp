@@ -22,6 +22,7 @@
 #include "video_core/grrport/grr/hud.h"
 #include "video_core/grrport/grr/region.h"
 #include "video_core/grrport/grr/mouse_camera.h"
+#include "video_core/grrport/grr/shake.h"
 #include "video_core/grrport/grr/steps.h"
 #include "video_core/grrport/grr/sway.h"
 #include "video_core/grrport/grr/tilt.h"
@@ -222,6 +223,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::Hud::Install(module_base, c, StubAreaSize);
     Grr::MenuNotes::Install(module_base, c, StubAreaSize);
     Grr::MouseCamera::Install(module_base, c, StubAreaSize);
+    Grr::Shake::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort

@@ -38,6 +38,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/serial_table.h
     ${CMAKE_CURRENT_LIST_DIR}/screen.cpp
     ${CMAKE_CURRENT_LIST_DIR}/screen.h
+    ${CMAKE_CURRENT_LIST_DIR}/shake.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/shake.h
     ${CMAKE_CURRENT_LIST_DIR}/ssao.cpp
     ${CMAKE_CURRENT_LIST_DIR}/ssao.h
     ${CMAKE_CURRENT_LIST_DIR}/steps.cpp

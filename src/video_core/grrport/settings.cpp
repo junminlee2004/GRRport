@@ -82,6 +82,7 @@ void ReadGraphics(const json& section, Graphics& graphics) {
         }
     };
     choice("anisotropic_filtering", AnisotropyLevels, graphics.anisotropic_filtering);
+    choice("screen_shake", ScreenShakeLevels, graphics.screen_shake);
 }
 
 void ReadGame(const json& section, Game& game) {
@@ -182,6 +183,7 @@ json ToJson(const Values& values) {
         {"bloom", graphics.bloom},
         {"antialiasing", graphics.antialiasing},
         {"anisotropic_filtering", graphics.anisotropic_filtering},
+        {"screen_shake", graphics.screen_shake},
     };
 }
 
