@@ -25,7 +25,7 @@ const int MaxLevel = 3;
 const int LevelOffset = 3;
 
 float Z(ivec2 at, int level) {
-    const ivec2 size = textureSize(source, level);
+    const ivec2 size = max(pc.extent.xy >> level, 1);
     if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size))) {
         return 0.0;
     }
@@ -48,20 +48,23 @@ void main() {
     const float shrink = max(1.0, disk / pc.scale.z);
     disk /= shrink;
     float sum = 0.0;
-    for (int i = 0; i < Samples; i++) {
-        const float alpha = (float(i) + 0.5) / float(Samples);
-        const float angle = alpha * TurnAngle + spin;
-        const float r = alpha * disk;
-        const int level = clamp(int(floor(log2(r))) - LevelOffset, 0, MaxLevel);
-        const ivec2 at = pixel + ivec2(r * vec2(cos(angle), sin(angle)));
-        float sample_z = Z(at >> level, level);
-        if (sample_z == 0.0) {
-            sample_z = -1000000.0;
+    // Under a pixel every sample is the pixel itself, which adds nothing.
+    if (disk >= 1.0) {
+        for (int i = 0; i < Samples; i++) {
+            const float alpha = (float(i) + 0.5) / float(Samples);
+            const float angle = alpha * TurnAngle + spin;
+            const float r = alpha * disk;
+            const int level = clamp(int(floor(log2(r))) - LevelOffset, 0, MaxLevel);
+            const ivec2 at = pixel + ivec2(r * vec2(cos(angle), sin(angle)));
+            float sample_z = Z(at >> level, level);
+            if (sample_z == 0.0) {
+                sample_z = -1000000.0;
+            }
+            const vec3 v = (Position(at, sample_z) - c) * shrink;
+            const float vv = dot(v, v);
+            const float f = max(pc.sample_terms.y - vv, 0.0);
+            sum += f * f * f * max((dot(v, n) - pc.sample_terms.w) / (0.01 + vv), 0.0);
         }
-        const vec3 v = (Position(at, sample_z) - c) * shrink;
-        const float vv = dot(v, v);
-        const float f = max(pc.sample_terms.y - vv, 0.0);
-        sum += f * f * f * max((dot(v, n) - pc.sample_terms.w) / (0.01 + vv), 0.0);
     }
     // The quad's box filter, across and then down, as the game's: each derivative is taken
     // outside the branch, the one down after the step across.

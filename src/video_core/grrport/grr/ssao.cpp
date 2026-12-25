@@ -8,7 +8,7 @@
 #include "common/logging/log.h"
 #include "video_core/grrport/grr/device.h"
 #include "video_core/grrport/grr/shaders/grr_composite_vert.h"
-#include "video_core/grrport/grr/shaders/grr_ssao_apply_frag.h"
+#include "video_core/grrport/grr/shaders/grr_ssao_blur_apply_frag.h"
 #include "video_core/grrport/grr/shaders/grr_ssao_blur_frag.h"
 #include "video_core/grrport/grr/shaders/grr_ssao_csz_frag.h"
 #include "video_core/grrport/grr/shaders/grr_ssao_gen_frag.h"
@@ -37,6 +37,7 @@ struct Constants {
     std::array<float, 4> sample_terms;
     std::array<float, 4> scale;
     std::array<float, 4> pass_terms;
+    std::array<s32, 4> extent;
 };
 static_assert(sizeof(Constants) <= 128);
 
@@ -67,7 +68,7 @@ vk::Pipeline g_create;
 vk::Pipeline g_minify;
 vk::Pipeline g_generate;
 vk::Pipeline g_blur;
-vk::Pipeline g_apply;
+vk::Pipeline g_blur_apply;
 vk::Extent2D g_extent{};
 Image g_depth;
 std::array<vk::ImageView, Levels> g_level_views{};
@@ -259,6 +260,7 @@ Constants FrameConstants(const Scene::Header& header) {
         .sample_terms = {radius, radius * radius, std::pow(radius, -5.0f), header.ssao_bias},
         .scale = {h * header.projection_y * 0.5f, KeyScale,
                   RadiusCap * h / static_cast<float>(Scene::ScreenHeight), 0.0f},
+        .extent = {static_cast<s32>(g_extent.width), static_cast<s32>(g_extent.height)},
     };
 }
 
@@ -329,8 +331,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
     g_minify = CreatePipeline(GRR_SSAO_MINIFY_FRAG, g_depth_pass, false);
     g_generate = CreatePipeline(GRR_SSAO_GEN_FRAG, g_occlusion_pass, false);
     g_blur = CreatePipeline(GRR_SSAO_BLUR_FRAG, g_occlusion_pass, false);
-    g_apply = CreatePipeline(GRR_SSAO_APPLY_FRAG, g_scene_pass, true);
-    if (!g_create || !g_minify || !g_generate || !g_blur || !g_apply) {
+    g_blur_apply = CreatePipeline(GRR_SSAO_BLUR_APPLY_FRAG, g_scene_pass, true);
+    if (!g_create || !g_minify || !g_generate || !g_blur || !g_blur_apply) {
         LOG_ERROR(Render_Vulkan, "GRRport: no pipelines for SSAO");
         return false;
     }
@@ -438,18 +440,19 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer 
     }
     // GenCSZ into the first occlusion target (FUN_006530b0).
     pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_generate, SetLevels);
-    // The blurs, across and down by turns, each from one target into the other (FUN_00653340).
-    for (u32 i = 0; i < 2 * header.ssao_blurs; i++) {
+    // The blurs, across and down by turns, each from one target into the other (FUN_00653340), but
+    // the last. The game sets one of each.
+    for (u32 i = 0; i + 1 < 2 * header.ssao_blurs; i++) {
         const u32 from = i & 1;
         constants.pass_terms = {from == 0 ? 1.0f : 0.0f, from == 0 ? 0.0f : 1.0f, header.ssao_edge,
                                 0.0f};
         pass(g_occlusion_pass, g_occlusion_framebuffers[from ^ 1], g_extent, g_blur,
              from == 0 ? SetOcclusion0 : SetOcclusion1);
     }
-    // Apply, multiplied into the scene's colour (FUN_006534c0).
+    // The last and Apply, multiplied into the scene's colour (FUN_006534c0).
     constants.pass_terms = {header.ssao_strength, header.ssao_offset,
-                            1.0f / (header.ssao_offset + 1.0f), 0.0f};
-    pass(g_scene_pass, scene_framebuffer, g_extent, g_apply, SetOcclusion0);
+                            1.0f / (header.ssao_offset + 1.0f), header.ssao_edge};
+    pass(g_scene_pass, scene_framebuffer, g_extent, g_blur_apply, SetOcclusion1);
 }
 
 } // namespace GrrPort::Grr::Ssao

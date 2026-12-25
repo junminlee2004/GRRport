@@ -5,8 +5,9 @@
 // constants (Ssao::Constants): the third and fourth columns of the matrix from pixels and depth to
 // view space; SAO's projInfo; the radius, its square, 1 / radius^5 and the bias; the scale from
 // view space to pixels (projScale), the depth's key scale and the samples' radius cap in pixels;
-// and a pass's own: the blur's axis
-// and edge factor, or Apply's strength, offset and 1 / (offset + 1).
+// a pass's own: the blur's axis and edge factor, or Apply's strength, offset and 1 / (offset + 1)
+// and its blur's edge factor; and the targets' size, which costs less than asking the texture at
+// every tap.
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 
@@ -17,4 +18,5 @@ layout(push_constant) uniform Constants {
     vec4 sample_terms;
     vec4 scale;
     vec4 pass_terms;
+    ivec4 extent;
 } pc;
