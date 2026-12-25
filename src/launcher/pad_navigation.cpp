@@ -375,7 +375,9 @@ void InDialog(HWND dialog, HWND focus, Command command) {
             return;
         }
         if (command == Command::Accept) {
-            if (row >= 0) {
+            if ((ListView_GetExtendedListViewStyle(focus) & LVS_EX_CHECKBOXES) != 0) {
+                Press(focus, VK_SPACE);
+            } else if (row >= 0) {
                 DoubleClick(focus, row);
             }
             return;

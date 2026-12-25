@@ -175,6 +175,18 @@ std::string KeyName(WPARAM key, LPARAM flags) {
     if (key >= VK_NUMPAD0 && key <= VK_NUMPAD9) {
         return "kp" + std::to_string(key - VK_NUMPAD0);
     }
+    if (!extended) {
+        // The number pad's keys with Num Lock off. The game knows them by their numbers.
+        static constexpr std::array<WPARAM, 10> Pad{VK_INSERT, VK_END,   VK_DOWN,  VK_NEXT,
+                                                    VK_LEFT,   VK_CLEAR, VK_RIGHT, VK_HOME,
+                                                    VK_UP,     VK_PRIOR};
+        if (const auto at = std::ranges::find(Pad, key); at != Pad.end()) {
+            return "kp" + std::to_string(at - Pad.begin());
+        }
+        if (key == VK_DELETE) {
+            return "kpperiod";
+        }
+    }
     switch (key) {
     case VK_SHIFT: {
         const UINT scan = (flags >> 16) & 0xff;

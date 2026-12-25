@@ -2283,6 +2283,9 @@ void Build(HWND window, Dialog& dialog) {
 void Command(HWND window, Dialog& dialog, int id, int code) {
     if (code == CBN_SELCHANGE && (id == IdAspect || id == IdRenderSize ||
                                   std::ranges::contains(GraphicsRows, id, &GraphicsRow::combo))) {
+        if (id == IdAspect) {
+            FillRenderSizes(dialog, Selected(Item(dialog, IdRenderSize)));
+        }
         ShowPreset(dialog);
         return;
     }
@@ -2315,11 +2318,6 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         if (code == CBN_SELCHANGE) {
             const u32 backend = static_cast<u32>(Selected(Item(dialog, IdAudioBackend)));
             ShowAudioBackend(dialog, backend, AudioDevices::Get(backend));
-        }
-        break;
-    case IdAspect:
-        if (code == CBN_SELCHANGE) {
-            FillRenderSizes(dialog, Selected(Item(dialog, IdRenderSize)));
         }
         break;
     case IdLanguage:
