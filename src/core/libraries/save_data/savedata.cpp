@@ -396,7 +396,7 @@ static Error saveDataMount(const OrbisSaveDataMount2* mount_info,
 
     bool to_be_created = !save_instance.Exists();
 
-    if (to_be_created) { // Check size
+    if (to_be_created || !is_ro) { // Check size: the game empties a save before it writes it
 
         if (mount_info->blocks < OrbisSaveDataBlocksMin2 ||
             mount_info->blocks > OrbisSaveDataBlocksMax) {
@@ -405,7 +405,8 @@ static Error saveDataMount(const OrbisSaveDataMount2* mount_info,
 
         const auto root_save = Common::FS::GetUserPath(Common::FS::PathType::SaveDataDir);
         fs::create_directories(root_save);
-        const auto available = fs::space(root_save).available;
+        std::error_code ec; // the most there is when the space is not known
+        const auto available = fs::space(root_save, ec).available;
 
         auto requested_size = save_instance.GetMaxBlocks() * OrbisSaveDataBlockSize;
         if (requested_size > available) {
@@ -750,7 +751,11 @@ Error PS4_SYSV_ABI sceSaveDataSaveIcon(const OrbisSaveDataMountPoint* mountPoint
 
     try {
         const Common::FS::IOFile file(path, Common::FS::FileAccessMode::Create);
-        file.WriteRaw<u8>(icon->buf, std::min(icon->bufSize, icon->dataSize));
+        if (file.IsOpen()) {
+            file.WriteRaw<u8>(icon->buf, std::min(icon->bufSize, icon->dataSize));
+        } else { // the game writes no save when this call fails
+            LOG_ERROR(Lib_SaveData, "The save's picture cannot be written");
+        }
     } catch (const fs::filesystem_error& e) {
         LOG_ERROR(Lib_SaveData, "Failed to load icon: {}", e.what());
         return Error::INTERNAL;

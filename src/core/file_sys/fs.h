@@ -52,7 +52,10 @@ public:
         Mod
     };
 
-    explicit MntPoints() = default;
+    // GetMount's pointers stay valid while the save folder comes and goes at the end.
+    explicit MntPoints() {
+        m_mnt_pairs.reserve(32);
+    }
     ~MntPoints() = default;
 
     std::shared_ptr<IBackend> CreateBackend(const std::filesystem::path& host_path, bool read_only);

@@ -200,15 +200,14 @@ void SaveInstance::Umount() {
     }
     mounted = false;
     if (!read_only) {
-        const bool ok = param_sfo.Encode(param_sfo_path);
-        if (!ok) {
-            throw fs::filesystem_error("Failed to write param.sfo", param_sfo_path,
-                                       std::make_error_code(std::errc::permission_denied));
+        if (!param_sfo.Encode(param_sfo_path)) { // the save itself is written
+            LOG_ERROR(Lib_SaveData, "Failed to write param.sfo");
         }
     }
     param_sfo = PSF();
 
-    fs::remove(corrupt_file_path);
+    std::error_code ec;
+    fs::remove(corrupt_file_path, ec);
     g_mnt->Unmount(mount_point);
 }
 

@@ -115,7 +115,13 @@ static void ApplyUnlockToXmlFile(const std::filesystem::path& xml_path, OrbisNpT
         }
     }
 
-    doc.save_file(xml_path.native().c_str());
+    // Whole or not at all: a file cut short would lose every trophy.
+    auto written = xml_path;
+    written += ".tmp";
+    std::error_code ec;
+    if (doc.save_file(written.native().c_str())) {
+        std::filesystem::rename(written, xml_path, ec);
+    }
 }
 
 // Reads every unlocked trophy out of a user's save XML as (id, timestamp) pairs.

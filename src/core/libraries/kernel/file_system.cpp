@@ -382,6 +382,9 @@ s32 PS4_SYSV_ABI close(s32 fd) {
     }
     ReleaseFlockState(file);
     if (file->type == Core::FileSys::FileType::Regular) {
+        if (file->handle != nullptr) {
+            file->handle->Flush(); // a save is on the disk once the game closed it
+        }
         file->handle.reset();
     }
     file->is_opened = false;
