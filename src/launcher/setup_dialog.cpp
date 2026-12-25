@@ -95,6 +95,9 @@ enum Control : int {
     IdAudioDevice,
     IdPadSpeakerDeviceLabel,
     IdPadSpeakerDevice,
+    IdVolumeLabel,
+    IdVolume,
+    IdVolumeValue,
     IdSignUp,
     IdOnlineIdLabel,
     IdOnlineId,
@@ -282,6 +285,8 @@ constexpr std::array SoundRows{
     Row{IdAudioDeviceLabel, IdAudioDevice, L"Audio Device", 117},
     Row{IdPadSpeakerDeviceLabel, IdPadSpeakerDevice, L"DS4 Speaker Device", 146},
 };
+constexpr int VolumeTop = 186;
+constexpr int MaxVolume = 500; // The volume hotkeys' limit.
 
 // In the order of Settings::VSync.
 constexpr std::array VSyncNames{L"Off", L"Double Buffered", L"Triple Buffered"};
@@ -680,9 +685,22 @@ Deadzones ShownDeadzones(const Dialog& dialog) {
     return deadzones;
 }
 
+void ShowVolumeValue(const Dialog& dialog, LRESULT value) {
+    SetWindowTextW(Item(dialog, IdVolumeValue), (std::to_wstring(value) + L"%").c_str());
+}
+
+void ShowVolume(const Dialog& dialog, int value) {
+    SendMessageW(Item(dialog, IdVolume), TBM_SETPOS, TRUE, value);
+    ShowVolumeValue(dialog, value);
+}
+
 // The number beside a slider follows it.
 void ShowSliderValue(const Dialog& dialog, HWND bar) {
     const LRESULT value = SendMessageW(bar, TBM_GETPOS, 0, 0);
+    if (GetDlgCtrlID(bar) == IdVolume) {
+        ShowVolumeValue(dialog, value);
+        return;
+    }
     for (const Stick& stick : Sticks) {
         for (const Slider& slider : stick.sliders) {
             if (slider.bar == GetDlgCtrlID(bar)) {
@@ -1229,6 +1247,19 @@ void Build(HWND window, Dialog& dialog) {
                                           ComboLeft, row.top, ExtrasList.right - ComboLeft,
                                           ComboListHeight));
     }
+    const int value_left = ExtrasList.right - SliderValueWidth;
+    sound_order.push_back(MakeControl(dialog, sound_page, page_origin, WC_STATICW, L"Volume",
+                                      SS_LEFT, IdVolumeLabel, LabelLeft, VolumeTop,
+                                      value_left - LabelLeft, InfoHeight));
+    sound_order.push_back(MakeControl(dialog, sound_page, page_origin, WC_STATICW, L"", SS_RIGHT,
+                                      IdVolumeValue, value_left, VolumeTop, SliderValueWidth,
+                                      InfoHeight));
+    const HWND volume_bar = MakeControl(
+        dialog, sound_page, page_origin, TRACKBAR_CLASSW, L"", TBS_HORZ | TBS_NOTICKS | WS_TABSTOP,
+        IdVolume, LabelLeft - SliderOverhang, VolumeTop + SliderTop,
+        ExtrasList.right - LabelLeft + 2 * SliderOverhang, SliderHeight);
+    SendMessageW(volume_bar, TBM_SETRANGE, FALSE, MAKELPARAM(0, MaxVolume));
+    sound_order.push_back(volume_bar);
     KeepTabOrder(sound_order);
 
     const HWND online_page = dialog.pages[OnlinePage];
@@ -1312,6 +1343,7 @@ void Build(HWND window, Dialog& dialog) {
     ShowGame(dialog, dialog.values.game);
     const u32 audio_backend = AudioDevices::Backend();
     ShowAudioBackend(dialog, audio_backend, AudioDevices::Get(audio_backend));
+    ShowVolume(dialog, EmulatorSettings.GetVolumeSlider());
     ShowController(dialog);
     ShowOnline(dialog);
     SendMessageW(window, DM_SETDEFID, IDOK, 0);
@@ -1362,6 +1394,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
             Show(dialog, Settings::Display{});
             ShowGame(dialog, Settings::Game{});
             ShowAudioBackend(dialog, AudioSettings{}.audio_backend.value, {});
+            ShowVolume(dialog, GeneralSettings{}.volume_slider.value);
             for (const Toggle& toggle : Toggles) {
                 Check(dialog, toggle.id, toggle.fallback);
             }
@@ -1405,9 +1438,11 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         dialog.values.display = Read(dialog);
         dialog.values.game = ReadGame(dialog);
         Settings::Set(dialog.values);
-        // The game starts in the language the launcher shows; SaveController saves it, and the
-        // audio backend and devices.
+        // The game starts in the language the launcher shows; SaveController saves it, the
+        // audio backend and devices and the volume.
         EmulatorSettings.SetConsoleLanguage(Language::Current());
+        EmulatorSettings.SetVolumeSlider(
+            static_cast<int>(SendMessageW(Item(dialog, IdVolume), TBM_GETPOS, 0, 0)));
         const u32 audio_backend = static_cast<u32>(Selected(Item(dialog, IdAudioBackend)));
         EmulatorSettings.SetAudioBackend(audio_backend);
         AudioDevices::Set(audio_backend,
