@@ -84,8 +84,15 @@ public:
     void Destroy(Image& image);
 
 private:
+    bool AllocateImage(const VkImageCreateInfo& image_info, bool dedicated, Image& image);
+    /// The memory types an allocation of bytes may take: all (0), or on an integrated GPU without
+    /// those of the small heaps that are full, so it goes to the largest heap.
+    u32 TypesWithRoom(u64 bytes) const;
+
     const Device& d;
     VmaAllocator allocator = nullptr;
+    /// An integrated GPU's memory types outside its largest heap, one bit each; else none.
+    u32 side_types = 0;
     u64 forced_budget = ~u64{0};
     bool integrated = false;
     Budget device_budget{};

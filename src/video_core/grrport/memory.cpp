@@ -23,6 +23,7 @@
 
 // After vk_common.h, which sets the Vulkan header options.
 #include <vk_mem_alloc.h>
+#include <vulkan/vulkan_format_traits.hpp>
 
 namespace GrrPort {
 
@@ -32,6 +33,10 @@ namespace {
 constexpr u64 BlockSize = 32_MB;
 // Device-local allocations at least this large are logged with the code that made them.
 constexpr u64 LoggedBytes = 8_MB;
+// The allocator makes a block in a heap while the heap's budget has room for it, and a block is
+// at least this large and at least the allocation. Without the room every buffer and image gets
+// device memory of its own, and a driver takes only a few thousand of those.
+constexpr u64 LeastBlockRoom = 16_MB;
 
 void LogLarge(const std::source_location& where, u64 bytes, std::string_view what) {
     if (bytes < LoggedBytes) {
@@ -63,6 +68,16 @@ u64 InstalledRam() {
 #endif
 }
 
+// The bytes of an image's texels, a third more with mip levels.
+u64 ImageBytes(const VkImageCreateInfo& info) {
+    const vk::Format format = static_cast<vk::Format>(info.format);
+    const std::array<u8, 3> block = vk::blockExtent(format);
+    const u64 columns = (info.extent.width + block[0] - 1) / block[0];
+    const u64 rows = (info.extent.height + block[1] - 1) / block[1];
+    const u64 bytes = columns * rows * info.arrayLayers * vk::blockSize(format);
+    return info.mipLevels > 1 ? bytes * 4 / 3 : bytes;
+}
+
 } // namespace
 
 bool Memory::Create() {
@@ -91,6 +106,19 @@ bool Memory::Create() {
     }
     integrated =
         d.gpu.getProperties(d.dispatch).deviceType == vk::PhysicalDeviceType::eIntegratedGpu;
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(allocator, &properties);
+    u32 main_heap = 0;
+    for (u32 i = 0; i < properties->memoryHeapCount; i++) {
+        if (properties->memoryHeaps[i].size > properties->memoryHeaps[main_heap].size) {
+            main_heap = i;
+        }
+    }
+    for (u32 i = 0; integrated && i < properties->memoryTypeCount; i++) {
+        if (properties->memoryTypes[i].heapIndex != main_heap) {
+            side_types |= 1u << i;
+        }
+    }
     if (megabytes != 0) {
         forced_budget = megabytes << 20;
         LOG_INFO(Render_Vulkan, "GRRport memory: device-local budget capped at {} MB", megabytes);
@@ -129,11 +157,19 @@ Buffer Memory::CreateBuffer(u64 size, vk::BufferUsageFlags usage, Placement plac
         allocation_info.requiredFlags =
             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     }
+    allocation_info.memoryTypeBits = TypesWithRoom(size);
     Buffer buffer{.size = size};
     VkBuffer handle = VK_NULL_HANDLE;
     VmaAllocationInfo result{};
-    if (vmaCreateBuffer(allocator, &buffer_info, &allocation_info, &handle, &buffer.allocation,
-                        &result) != VK_SUCCESS) {
+    VkResult made = vmaCreateBuffer(allocator, &buffer_info, &allocation_info, &handle,
+                                    &buffer.allocation, &result);
+    if (made != VK_SUCCESS && allocation_info.memoryTypeBits != 0) {
+        // No memory type of a heap with room takes this buffer.
+        allocation_info.memoryTypeBits = 0;
+        made = vmaCreateBuffer(allocator, &buffer_info, &allocation_info, &handle,
+                               &buffer.allocation, &result);
+    }
+    if (made != VK_SUCCESS) {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory for a buffer of {} bytes", size);
         return {};
     }
@@ -144,6 +180,25 @@ Buffer Memory::CreateBuffer(u64 size, vk::BufferUsageFlags usage, Placement plac
     buffer.mapped = static_cast<u8*>(result.pMappedData);
     buffer.address = d.device.getBufferAddress({.buffer = buffer.buffer}, d.dispatch);
     return buffer;
+}
+
+u32 Memory::TypesWithRoom(u64 bytes) const {
+    if (side_types == 0) {
+        return 0;
+    }
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(allocator, &properties);
+    std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+    vmaGetHeapBudgets(allocator, budgets.data());
+    u32 full = 0;
+    for (u32 i = 0; i < properties->memoryTypeCount; i++) {
+        const VmaBudget& heap = budgets[properties->memoryTypes[i].heapIndex];
+        if ((side_types >> i & 1) != 0 &&
+            heap.usage + std::max(bytes * 2, LeastBlockRoom) > heap.budget) {
+            full |= 1u << i;
+        }
+    }
+    return full == 0 ? 0 : ~full;
 }
 
 void Memory::Refresh(u64 frame) {
@@ -188,21 +243,12 @@ Image Memory::CreateImage(vk::Format format, vk::Extent2D extent, vk::ImageUsage
         .usage = static_cast<VkImageUsageFlags>(usage),
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
-    const VmaAllocationCreateInfo allocation_info{
-        .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-    };
     Image image{.format = format, .extent = extent};
-    VkImage handle = VK_NULL_HANDLE;
-    VmaAllocationInfo result{};
-    if (vmaCreateImage(allocator, &image_info, &allocation_info, &handle, &image.allocation,
-                       &result) != VK_SUCCESS) {
+    if (!AllocateImage(image_info, true, image)) {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory for a {}x{} {} image", extent.width,
                   extent.height, vk::to_string(format));
         return {};
     }
-    image.image = handle;
-    image.size = result.size;
     LogLarge(where, image.size,
              fmt::format("a {}x{} {} image", extent.width, extent.height, vk::to_string(format)));
     const vk::ImageViewCreateInfo view_info{
@@ -233,19 +279,10 @@ Image Memory::CreateTexture(vk::Format format, vk::Extent2D extent, u32 levels,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     };
     // Thousands of small textures share the allocator's blocks.
-    const VmaAllocationCreateInfo allocation_info{
-        .flags = dedicated ? VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT : 0u,
-        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-    };
     Image image{.format = format, .extent = extent};
-    VkImage handle = VK_NULL_HANDLE;
-    VmaAllocationInfo result{};
-    if (vmaCreateImage(allocator, &image_info, &allocation_info, &handle, &image.allocation,
-                       &result) != VK_SUCCESS) {
+    if (!AllocateImage(image_info, dedicated, image)) {
         return {};
     }
-    image.image = handle;
-    image.size = result.size;
     const vk::ImageViewCreateInfo view_info{
         .image = image.image,
         .viewType = cube ? vk::ImageViewType::eCube : vk::ImageViewType::e2D,
@@ -255,6 +292,30 @@ Image Memory::CreateTexture(vk::Format format, vk::Extent2D extent, u32 levels,
     };
     image.view = d.device.createImageView(view_info, nullptr, d.dispatch).value;
     return image;
+}
+
+bool Memory::AllocateImage(const VkImageCreateInfo& image_info, bool dedicated, Image& image) {
+    VmaAllocationCreateInfo allocation_info{
+        .flags = dedicated ? VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT : 0u,
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+        .memoryTypeBits = TypesWithRoom(ImageBytes(image_info)),
+    };
+    VkImage handle = VK_NULL_HANDLE;
+    VmaAllocationInfo result{};
+    VkResult made = vmaCreateImage(allocator, &image_info, &allocation_info, &handle,
+                                   &image.allocation, &result);
+    if (made != VK_SUCCESS && allocation_info.memoryTypeBits != 0) {
+        // No memory type of a heap with room takes this image.
+        allocation_info.memoryTypeBits = 0;
+        made = vmaCreateImage(allocator, &image_info, &allocation_info, &handle, &image.allocation,
+                              &result);
+    }
+    if (made != VK_SUCCESS) {
+        return false;
+    }
+    image.image = handle;
+    image.size = result.size;
+    return true;
 }
 
 void Memory::Destroy(Image& image) {
