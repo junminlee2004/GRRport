@@ -282,6 +282,14 @@ float Limit(const Scene::Header& header, u32 later) {
            static_cast<float>(later) * (1.0f / header.ssao_edge + KeySlack);
 }
 
+Constants ApplyConstants(const Scene::Header& header) {
+    Constants constants = FrameConstants(header);
+    constants.pass_terms = {header.ssao_strength, header.ssao_offset,
+                            1.0f / (header.ssao_offset + 1.0f), header.ssao_edge};
+    constants.scale[3] = Limit(header, 0);
+    return constants;
+}
+
 // Draws a pipeline over size inside a render pass.
 void Draw(vk::CommandBuffer cmd, const Constants& constants, vk::Extent2D size,
           vk::Pipeline pipeline, SetIndex set) {
@@ -349,10 +357,7 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
         return false;
     }
     std::ranges::copy(sets, g_sets.begin());
-    const vk::PushConstantRange range{
-        .stageFlags = vk::ShaderStageFlagBits::eFragment,
-        .size = sizeof(Constants),
-    };
+    const vk::PushConstantRange range = PushRange();
     g_layout = device.device
                    .createPipelineLayout({.setLayoutCount = 1,
                                           .pSetLayouts = &g_set_layout,
@@ -492,11 +497,23 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
 
 // The last blur and Apply, multiplied into the scene's colour (FUN_006534c0).
 void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header) {
-    Constants constants = FrameConstants(header);
-    constants.pass_terms = {header.ssao_strength, header.ssao_offset,
-                            1.0f / (header.ssao_offset + 1.0f), header.ssao_edge};
-    constants.scale[3] = Limit(header, 0);
-    Draw(cmd, constants, g_extent, g_blur_apply, SetOcclusion1);
+    Draw(cmd, ApplyConstants(header), g_extent, g_blur_apply, SetOcclusion1);
+}
+
+vk::DescriptorSetLayout SetLayout() {
+    return g_set_layout;
+}
+
+vk::PushConstantRange PushRange() {
+    return {.stageFlags = vk::ShaderStageFlagBits::eFragment, .size = sizeof(Constants)};
+}
+
+void BindApply(vk::CommandBuffer cmd, const Scene::Header& header, vk::PipelineLayout layout) {
+    const Constants constants = ApplyConstants(header);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 1, g_sets[SetOcclusion1], {},
+                           g_device->dispatch);
+    cmd.pushConstants(layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants), &constants,
+                      g_device->dispatch);
 }
 
 } // namespace GrrPort::Grr::Ssao

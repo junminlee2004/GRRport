@@ -42,6 +42,7 @@
 #define FRAME_SET 1
 #define FRAME_BINDING 0
 #include "frame.glsl"
+#include "ink.glsl"
 layout(set = 1, binding = 1) uniform sampler2DArrayShadow shadow_map;
 // The pixel constants of the frame's items (Scene::PixelOffset).
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
@@ -410,7 +411,7 @@ vec4 GStone(bool blended) {
     const float towards = max(dot(mirrored, view), 0.0);
     return vec4(lit + copy * Ease((1.0 - facing - m1.w) / (1.0 - m1.w)) * m2.x +
                     frame.light[4].rgb * m0.y * (towards > 0.0 ? pow(towards, m0.z) : 0.0),
-                facing);
+                Ink(facing));
 }
 
 void Shade() {
@@ -470,7 +471,7 @@ void Shade() {
         if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
             light += frame.light[4].rgb * Shadow();
         }
-        colour = vec4(base.rgb * m0.rgb * light, 1.0);
+        colour = vec4(base.rgb * m0.rgb * light, Ink(1.0));
         character = 0.0;
         return;
     }
@@ -511,7 +512,7 @@ void Shade() {
         colour = vec4(texel * m0.rgb *
                           (frame.light[3].rgb + frame.light[2].rgb * facing +
                            frame.light[4].rgb * (toward * lit)),
-                      facing);
+                      Ink(facing));
         character = 0.0;
         return;
     }
@@ -597,7 +598,7 @@ void Shade() {
     const float facing = max(dot(normal, normalize(to_eye)), 0.0);
     // G_BG_Dummy: how far it faces the eye, in the colour as in the alpha.
     if (stand_in) {
-        colour = vec4(facing);
+        colour = vec4(vec3(facing), Ink(facing));
         character = 0.0;
         return;
     }
@@ -702,7 +703,7 @@ void Shade() {
             highlight += sun * (gloss.y * (towards > 0.0 ? pow(towards, gloss.x) : 0.0));
         }
     }
-    colour = vec4(highlight + tinted * light, opaque ? 0.0 : facing);
+    colour = vec4(highlight + tinted * light, opaque ? 0.0 : Ink(facing));
     // The Blend programs: the colour times the material's alpha (its first row's w), which is
     // the alpha.
     if (category == BlendCategory) {

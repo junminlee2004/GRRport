@@ -186,7 +186,7 @@ grr_add_shader(upscale_sharpen.comp grr_upscale_sharpen_comp)
 grr_add_shader(composite.vert grr_sky_vert DEPTH=0.00005)
 grr_add_shader(sky.frag grr_sky_frag SKY=0)
 grr_add_shader(sky.frag grr_sky_fog_frag SKY=1)
-grr_add_shader(sky.frag grr_sky_contour_frag SKY=2)
+grr_add_shader(sky.frag grr_sky_shaded_fog_frag SKY=2)
 foreach(BITS 32 64 128)
     grr_add_shader(detile.comp grr_detile_micro_${BITS}_comp
                    BITS_PER_PIXEL=${BITS} IS_MACRO_TILED=0)

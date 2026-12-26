@@ -2079,6 +2079,10 @@ void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header)
     if (header.sky_pass == (Scene::SkyPass | Scene::SkyFog) && c[1][0] > 0.0f) {
         header.fog_covers = Read<float>(packet + FogEnd);
     }
+    // The ink contours fade with the fog alone.
+    if (header.sky_pass != (Scene::SkyPass | Scene::SkyFog)) {
+        c[0] = c[1] = {};
+    }
     g_sky = c;
 }
 

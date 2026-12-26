@@ -28,4 +28,11 @@ bool Runs(const Scene::Header& header);
 void Record(vk::CommandBuffer cmd, const Scene::Header& header);
 void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header);
 
+/// The layout of the set and the push constants that ssao_blur.glsl's Light reads, for a pipeline
+/// of the renderer's that applies the occlusion in RecordApply's place, and what binds them to its
+/// layout, as set 1.
+vk::DescriptorSetLayout SetLayout();
+vk::PushConstantRange PushRange();
+void BindApply(vk::CommandBuffer cmd, const Scene::Header& header, vk::PipelineLayout layout);
+
 } // namespace GrrPort::Grr::Ssao

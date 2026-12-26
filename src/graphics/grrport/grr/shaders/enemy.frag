@@ -12,6 +12,10 @@
 // (G_CH_Contour_fso, the enemies' too; Scene::DrawContour): its colour times its alpha, alpha 0.
 
 #include "textures.glsl"
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame.glsl"
+#include "ink.glsl"
 // The pixel constants of the frame's items (Scene::PixelOffset), an enemy's as Scene::EnemyRows.
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
@@ -48,6 +52,7 @@ void main() {
     const float facing = dot(Unit(to_eye), Unit(normal));
     const vec3 ramp =
         texture(Map(material.y), vec2(min(1.0, scale.x * (1.0 - facing)), 0.0)).rgb;
-    colour = (material.x & DrawBlend) != 0u ? vec4(ramp * scale.y, scale.y) : vec4(ramp, facing);
+    colour = (material.x & DrawBlend) != 0u ? vec4(ramp * scale.y, scale.y)
+                                            : vec4(ramp, Ink(facing));
     mask = (material.x & 0xffu) == MarkedCategory ? EnemyMask : 0.0;
 }

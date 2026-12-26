@@ -11,7 +11,11 @@
 // and its blur's edge factor; and the targets' size, which costs less than asking the texture at
 // every tap, and 1 / that size as floats' bits.
 
-layout(set = 0, binding = 0) uniform sampler2D source;
+#ifndef SSAO_SET
+#define SSAO_SET 0
+#endif
+
+layout(set = SSAO_SET, binding = 0) uniform sampler2D source;
 
 layout(push_constant) uniform Constants {
     vec4 z_column;
@@ -22,3 +26,14 @@ layout(push_constant) uniform Constants {
     vec4 pass_terms;
     ivec4 extent;
 } pc;
+
+// The camera-space z of a pixel from its depth. A driver that rounds this one way now and another
+// way later makes far walls flicker.
+float CameraZ(vec2 at, float depth) {
+    precise float up = at.x * pc.z_column.x + at.y * pc.z_column.y + depth * pc.z_column.z +
+                       pc.z_column.w;
+    precise float below = at.x * pc.w_column.x + at.y * pc.w_column.y + depth * pc.w_column.z +
+                          pc.w_column.w;
+    precise float z = up / below;
+    return z;
+}

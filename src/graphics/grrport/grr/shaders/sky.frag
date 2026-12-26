@@ -10,8 +10,8 @@
 // along the view; the fog's colour, mixed to the sky by how far z is past where the sky shows
 // through, blended over the scene by the fog curve of how far z is past where the fog starts. On
 // a character the colour is times the characters' tone factor, which the composite divides out.
-// SKY 2 (GfxRenderPassSkyContourAlpha_fso): 1 less how far z is past where the ink contours fade,
-// which the scene's alpha, the contours' signal, is multiplied by.
+// SKY 2: the occlusion (ssao.frag's PASS 3) and the fog over it in one blend, which adds the colour
+// to the scene's times the alpha.
 
 layout(set = 0, binding = 0) uniform sampler2D sky;
 // SKY 0 draws in the pass that writes the depth, so it reads the scene's size from the mask.
@@ -23,6 +23,10 @@ layout(set = 0, binding = 2) uniform sampler2D character_mask;
 #define FRAME_SET 0
 #define FRAME_BINDING 3
 #include "frame.glsl"
+#if SKY == 2
+#define SSAO_SET 1
+#include "ssao_blur.glsl"
+#endif
 
 layout(location = 0) out vec4 target;
 
@@ -37,25 +41,30 @@ void main() {
 #if SKY == 0
     target = sky_values.x * texture(sky, uv);
 #else
-    const float z = starts.w / (1.0 - texelFetch(depth, pixel, 0).r * lengths.w);
-#if SKY == 1
+    const float at = texelFetch(depth, pixel, 0).r;
+    const float z = starts.w / (1.0 - at * lengths.w);
     const float fog = clamp(lengths.x * z - starts.x * lengths.x, 0.0, 1.0);
     const float through = clamp(lengths.y * z - starts.y * lengths.y, 0.0, 1.0);
     const vec3 colour =
         mix(frame.sky_constants[2].rgb, sky_values.x * texture(sky, uv).rgb, through);
     const float alpha = sky_values.w * fog / (fog + sky_values.z);
-    if (alpha == 0.0) {
+#if SKY == 2
+    // The gravity stones, drawn after the occlusion, take none.
+    const vec4 centre = texelFetch(source, pixel, 0);
+    const float light = Covered(centre, at) ? 1.0 : Light(centre);
+#else
+    const float light = 1.0;
+#endif
+    if (alpha == 0.0 && light == 1.0) {
         discard; // the blend would change nothing
     }
     // The mask holds less for an enemy (Scene::EnemyMask).
     const float character = step(0.5, texelFetch(character_mask, pixel, 0).r);
-    target = vec4(colour * (1.0 - character * (1.0 - sky_values.y)), alpha);
+    const vec3 toned = colour * (1.0 - character * (1.0 - sky_values.y));
+#if SKY == 2
+    target = vec4(toned * alpha, light * (1.0 - alpha));
 #else
-    const float ink = 1.0 - clamp(lengths.z * z - starts.z * lengths.z, 0.0, 1.0);
-    if (ink == 1.0) {
-        discard; // the blend would change nothing
-    }
-    target = vec4(0.0, 0.0, 0.0, ink);
+    target = vec4(toned, alpha);
 #endif
 #endif
 }
