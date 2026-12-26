@@ -482,10 +482,11 @@ struct CommandRange {
 };
 
 /// A run of solid commands; main when all are of G_BG_Main's plain or PL programs without a normal
-/// map (mesh.frag's MAIN), culled when the back faces of all are.
+/// map (mesh.frag's MAIN), lit when those are the PL ones, culled when the back faces of all are.
 struct SolidRun {
     CommandRange range;
     bool main;
+    bool lit;
     bool culled;
 };
 
@@ -582,6 +583,8 @@ struct Header {
     /// nor take; and their commands not next to the others of their kind, drawn as the rest.
     CommandRange sky;
     CommandRange clouds;
+    /// The stand-ins (0x41) without a texture, a fade or a skin, back faces culled.
+    CommandRange stand_ins;
     CommandRange occluders;
     CommandRange stones;
     /// Kat's veins (G_CH_Vein, category 0x18), drawn as effects of VeinEffectState after the

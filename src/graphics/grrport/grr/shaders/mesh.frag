@@ -34,8 +34,10 @@
 // faded in by how squarely it faces, plus the scene's half-size copy at the pixel pushed by the
 // leaned view normal, faded in by how little it faces, plus the sun's highlight; alpha that facing.
 // G_BG_Mblend (0x1a) is lit as G_BG_Main, its texture mixed to a second by a mask, uncut.
-// With MAIN the program serves G_BG_Main's plain and PL draws alone, those that cut nothing and
-// have no normal map (Scene::SolidRun::main): most of the picture, without the others' branches.
+// With MAIN, G_BG_Main's plain category or its PL one, the program serves that one's draws alone,
+// those that cut nothing and have no normal map (Scene::SolidRun::main): most of the picture,
+// without the others' branches, and the plain ones without the lights' loop, whose registers let
+// AMD's GPUs run half as many pixels at once.
 
 #include "textures.glsl"
 
@@ -436,8 +438,7 @@ void Shade() {
 #endif
     const uint texture_index = material.y;
 #ifdef MAIN
-    const uint category =
-        (flags & CategoryBits) == PointLitCategory ? PointLitCategory : MainCategory;
+    const uint category = MAIN;
     const vec2 at = uv;
     const vec4 base = texture(Map(texture_index), at);
     const bool opaque = false;
@@ -676,14 +677,16 @@ void Shade() {
         float lit = fade.z;
         const vec3 from_sun = frame.light[5].xyz;
         const float toward = max(-dot(normal, from_sun), 0.0);
-        // The Specular programs: the sun mirrored in the surface, towards the eye.
-        const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
-        const float towards = max(dot(mirrored, normalize(to_eye)), 0.0);
+        // The programs with a highlight: the sun mirrored in the surface, towards the eye.
+        float towards = 0.0;
+        if (gloss.y != 0.0 || vblend || mblend) {
+            const vec3 mirrored = from_sun - normal * (2.0 * dot(normal, from_sun));
+            towards = max(dot(mirrored, normalize(to_eye)), 0.0);
+        }
         if (!(by_category && category == MainCategory)) {
             const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
             // The shadow is looked up only where it counts: before its end and in the sun's light.
-            const bool shines = gloss.y != 0.0 || vblend || mblend;
-            const bool seen = depth < fade.y && (toward > 0.0 || shines && towards > 0.0);
+            const bool seen = depth < fade.y && (toward > 0.0 || towards > 0.0);
             const float shadow = seen ? Shadow() : 0.0;
             lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
         }
@@ -712,8 +715,8 @@ void Shade() {
                 towards > 0.0 ? vec2(pow(towards, m3.x), pow(towards, m3.y)) : vec2(0.0);
             highlight =
                 sun * mix(first_strength * powers.x, second_strength * powers.y, mask);
-        } else {
-            highlight += sun * (gloss.y * (towards > 0.0 ? pow(towards, gloss.x) : 0.0));
+        } else if (towards > 0.0) {
+            highlight += sun * (gloss.y * pow(towards, gloss.x));
         }
     }
     colour = vec4(highlight + tinted * light, opaque ? 0.0 : Ink(facing));

@@ -1206,6 +1206,10 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     Scene::DrawCommand command = WriteCommand(out, range, first_draw);
     const bool culled = (flags & Scene::DrawCull) != 0;
     out.culled.back() = culled;
+    if (category == DummyCategory && culled && draw.texture == 0 && !range.skinned &&
+        (flags & VariantDither << Scene::DrawVariantShift) == 0) {
+        Extend(header.stand_ins, header.commands - 1);
+    }
     if (category == DummyCategory && (flags & VariantDither << Scene::DrawVariantShift) == 0) {
         // A stand-in's pixels read its flags and texture alone. A run of the same ones names one
         // first draw, so that they draw at once: in a city they are thousands.
@@ -1224,14 +1228,16 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     const bool main = ((category == 0x13 && draw.pixel_rows >= MainRows) ||
                        (category == 0x14 && draw.pixel_rows >= PointLitRows)) &&
                       (flags >> Scene::DrawVariantShift & MainNormal) == 0;
+    const bool lit = main && category == 0x14;
     if (header.solid_runs != 0) {
         Scene::SolidRun& last = header.solids[header.solid_runs - 1];
-        if (last.main == main && last.culled == culled && Extend(last.range, header.commands - 1)) {
+        if (last.main == main && last.lit == lit && last.culled == culled &&
+            Extend(last.range, header.commands - 1)) {
             return;
         }
     }
     if (header.solid_runs != Scene::MaxSolidRuns) {
-        header.solids[header.solid_runs++] = {{header.commands - 1, 1}, main, culled};
+        header.solids[header.solid_runs++] = {{header.commands - 1, 1}, main, lit, culled};
     }
 }
 

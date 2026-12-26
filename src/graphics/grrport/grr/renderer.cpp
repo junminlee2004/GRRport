@@ -57,6 +57,7 @@
 #include "graphics/grrport/grr/shaders/grr_gain_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_frag.h"
+#include "graphics/grrport/grr/shaders/grr_mesh_main_lit_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_vert.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_split_vert.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_vert.h"
@@ -76,6 +77,8 @@
 #include "graphics/grrport/grr/shaders/grr_solid_shadow_vert.h"
 #include "graphics/grrport/grr/shaders/grr_solid_vert.h"
 #include "graphics/grrport/grr/shaders/grr_split_vert.h"
+#include "graphics/grrport/grr/shaders/grr_standin_frag.h"
+#include "graphics/grrport/grr/shaders/grr_standin_vert.h"
 #include "graphics/grrport/grr/ssao.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/grr/upscaler.h"
@@ -600,10 +603,12 @@ private:
     vk::Pipeline clouds;
     // The solid draws (Scene::Header::solids): the depth of those culled and of the others, among
     // them the occluders (Scene::Header::occluders), then their colours, tested against it, of
-    // those not culled and of the culled.
+    // those not culled and of the culled; the main ones' then again for the lit.
     std::array<vk::Pipeline, 2> solid_depths{};
     std::array<vk::Pipeline, 2> solids{};
-    std::array<vk::Pipeline, 2> main_solids{};
+    std::array<vk::Pipeline, 4> main_solids{};
+    // The plain stand-ins (Scene::Header::stand_ins).
+    vk::Pipeline stand_ins;
     // The enemies' bodies (Scene::Header::enemies): with a geometry stage where the device has
     // one, which splits their triangles as the game's does. Their contour shells
     // (Scene::Header::enemy_contours) with the same programs, the front faces culled.
@@ -1582,7 +1587,13 @@ bool Thread::CreatePipelines() {
         main_solids[culled] =
             CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_FRAG, mesh_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
+        main_solids[2 + culled] =
+            CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_LIT_FRAG, mesh_input,
+                           vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
     }
+    scene_states.depth_write = true;
+    stand_ins = CreatePipeline(GRR_STANDIN_VERT, GRR_STANDIN_FRAG, mesh_input,
+                               vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
     // The casters read World where the meshes read World * ViewProj. The shadow pass culls their
     // back faces (FUN_00674b30: cull value 2 with the game's HiRes shadows, 0x19e82c1, on unless
     // it starts with -lowresshadows), as the scene pass's cull value 2 does.
@@ -1602,8 +1613,9 @@ bool Thread::CreatePipelines() {
         CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, caster_input,
                        vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
     if (!lines || !meshes[0] || !meshes[1] || !split_contours || !clouds || !solid_depths[0] ||
-        !solid_depths[1] || !solids[0] || !solids[1] || !main_solids[0] || !main_solids[1] ||
-        !shadows || !solid_shadows || !CreateBloom() || !CreateComposite() || !CreateSky()) {
+        !solid_depths[1] || !solids[0] || !solids[1] ||
+        std::ranges::contains(main_solids, vk::Pipeline{}) || !stand_ins || !shadows ||
+        !solid_shadows || !CreateBloom() || !CreateComposite() || !CreateSky()) {
         return false;
     }
     sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -3941,7 +3953,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        constexpr size_t Others = 12 + Distortions * Scene::EffectDepthModes;
+        constexpr size_t Others = 13 + Distortions * Scene::EffectDepthModes;
         std::array<Apart, Others + Scene::MaxSolidRuns> apart{{
             {Within(header, header.occluders), {}},
             {Within(header, header.stones), {}},
@@ -3955,8 +3967,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemy_contours), enemy_contours},
             {Within(header, header.contours), split_contours},
             {Within(header, header.leaves), meshes[0]},
+            {Within(header, header.stand_ins), stand_ins},
         }};
-        size_t next_apart = 12;
+        size_t next_apart = 13;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};
@@ -3965,7 +3978,8 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         for (u32 i = 0; i < header.solid_runs; i++) {
             const Scene::SolidRun& run = header.solids[i];
             apart[next_apart++] = {Within(header, run.range),
-                                   (run.main ? main_solids : solids)[run.culled]};
+                                   run.main ? main_solids[run.lit * 2 + run.culled]
+                                            : solids[run.culled]};
         }
         std::ranges::sort(apart, {}, [](const Apart& a) { return a.range.first; });
         u32 next = 0;
@@ -3979,9 +3993,10 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                 MarkStep(cmd, std::ranges::contains(main_solids, a.pipeline) ? Step::Walls
                               : std::ranges::contains(solids, a.pipeline)    ? Step::Solids
                               : a.pipeline == meshes[0]                      ? Step::Leaves
+                              : a.pipeline == stand_ins                      ? Step::StandIns
                                                                              : Step::Shells);
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, a.pipeline, dl);
-                if (std::ranges::contains(main_solids, a.pipeline)) {
+                if (a.pipeline == stand_ins || std::ranges::contains(main_solids, a.pipeline)) {
                     DrawIndirect(cmd, packet.offset + header.layout.commands, a.range);
                 } else {
                     DrawCommands(cmd, packet, a.range);

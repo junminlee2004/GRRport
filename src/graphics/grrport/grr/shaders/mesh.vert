@@ -11,7 +11,8 @@
 // G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it. A leaf may bend
 // in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a character's or an enemy core's geometry program
 // (contour.geom) also takes the vertex in the mesh's space. With MAIN the draws are the plain
-// background's alone (Scene::SolidRun::main), whose pixel program reads less.
+// background's alone (Scene::SolidRun::main), whose pixel program reads less; with STAND_IN the
+// plain stand-ins' (Scene::Header::stand_ins), whose pixel program (standin.frag) reads least.
 
 layout(push_constant) uniform Constants {
     // Scene::Header::clip_to_world, in the game's order: rows load as columns, as the per-draw
@@ -67,7 +68,9 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 
 // The world position less the eye's.
 layout(location = 0) out vec3 from_eye;
+#ifndef STAND_IN
 layout(location = 1) out vec2 uv;
+#endif
 #ifdef MAIN
 // As in mesh.frag.
 layout(location = 2) flat out uvec4 material;
@@ -75,14 +78,16 @@ layout(location = 4) flat out uvec3 pixel;
 #endif
 layout(location = 3) out vec3 world_normal;
 // The second texture coordinates, and the tangent and binormal turned as the normal is.
-#ifndef MAIN
+#if !defined(MAIN) && !defined(STAND_IN)
 layout(location = 5) out vec2 uv1;
 layout(location = 6) out vec3 world_tangent;
 layout(location = 7) out vec3 world_binormal;
 layout(location = 8) out vec4 colour;
 #endif
+#ifndef STAND_IN
 // The shadow's coordinates (ShadowPoint).
 layout(location = 9) out vec4 shadow_point;
+#endif
 #ifdef GEOMETRY
 // The vertex, its position's fourth value as w, and its normal.
 layout(location = 10) out vec4 model_position;
@@ -101,7 +106,7 @@ void main() {
     vec3 normal = vertex_normal.xyz;
     vec3 tangent = vertex_tangent.xyz;
     vec3 binormal = vertex_binormal.xyz;
-#ifndef MAIN
+#if !defined(MAIN) && !defined(STAND_IN)
     // A draw of a mesh without skin has no bones (Scene::NoBones).
     if (draw.z != 0xffffffffu) {
         SkinWithFrame(posed, normal, tangent, binormal, bone_index, bone_weight, draw.z, draw.w);
@@ -132,6 +137,7 @@ void main() {
 #endif
     vec4 clip = Transform(world_view_proj, posed);
     from_eye = (pc.clip_to_world * clip).xyz;
+#ifndef STAND_IN
     uv = texcoord.xy;
     vec3 place = pc.eye.xyz + from_eye;
 #ifndef MAIN
@@ -152,6 +158,7 @@ void main() {
     world_binormal = (pc.clip_to_world * (world_view_proj * vec4(binormal, 0.0))).xyz;
 #endif
     shadow_point = ShadowPoint(place, clip.w);
+#endif
 #ifdef MAIN
     material = uvec4(draw.xy, draw_pixel.zw);
     pixel = uvec3(draw_pixel.xy, contour.z);
@@ -160,7 +167,7 @@ void main() {
     world_normal = dot(normal, normal) > 0.0
                        ? (pc.clip_to_world * (world_view_proj * vec4(normal, 0.0))).xyz
                        : vec3(0.0);
-#ifndef MAIN
+#if !defined(MAIN) && !defined(STAND_IN)
     if ((draw.x & DrawFixedDepth) != 0u) {
         clip.z = uintBitsToFloat(contour.w) * clip.w;
     }
