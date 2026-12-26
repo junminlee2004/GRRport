@@ -97,7 +97,52 @@ constexpr u64 TutorialsRows = 0x22ed695;
 constexpr u64 TutorialShows = 0x22ed5f4;
 // The map's zoom, 1 to 3, which Triangle takes on to 3 and then back.
 constexpr u64 MapZoom = 0xfc;
+constexpr s32 MapDistrict = 2;
 constexpr s32 MapNearest = 3;
+// void FUN_006365e0(page): draws the map. void FUN_005b8390(scene, node, params): draws a scene, by
+// the matrix from its space to the clip space at params +0x40.
+constexpr Hooks::Entry DrawMap{0x6365e0, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry DrawScene{0x5b8390, 6, Hooks::FramePrologue};
+constexpr u64 SceneMatrix = 0x40;
+// The map's page: whether it is the map to warp from, its parts, of which 0 is the city, the one
+// that shows, the target's callout, the frames since a selection, the details and the state.
+constexpr u64 MapMode = 0x54;
+constexpr s32 MapToWarp = 1;
+constexpr u64 MapParts = 0xc0;
+constexpr u64 MapCallout = 0xe0;
+constexpr u64 MapSince = 0xf0;
+constexpr u64 MapPart = 0xf8;
+constexpr s32 MapUnderground = 5;
+constexpr u64 MapDetails = 0x128;
+constexpr u64 MapState = 0x140;
+constexpr s32 DetailsClosed = 0;
+constexpr s32 DetailsOpen = 5;
+constexpr u64 PartScene = 0x8;
+constexpr u64 PartState = 0x24;
+constexpr s32 PartShown = 2;
+constexpr u64 PartIcons = 0xd0;
+constexpr u64 PartIconsEnd = 0xd8;
+constexpr u64 PartSelected = 0xe8;
+constexpr u64 PartDistricts = 0xf0;
+constexpr u64 DistrictSelected = 0x4;
+constexpr u64 IconStatus = 0x8;
+constexpr u64 IconScene = 0x10;
+constexpr u64 IconMission = 0x40;
+constexpr s32 IconPlayer = -3;
+constexpr u64 KatHouse = 0x22e41b0;
+constexpr u64 Manhole = 0x22e41b4;
+// What the page calls: Part** (parts, id), District** (districts, id), (page, type),
+// (details, type, status, mission), const char* (page, part, details open) and int ().
+constexpr u64 FindPart = 0x12c1e70;
+constexpr u64 FindDistrict = 0x12c2100;
+constexpr u64 ShowCallout = 0x628190;
+constexpr u64 ShowDetails = 0x63afc0;
+constexpr u64 MapCaptionOf = 0x635e60;
+constexpr u64 MapCaption = 0x22e3d58;
+constexpr u64 MapRestriction = 0x40af50;
+constexpr s32 NoZooming = 2;
+constexpr s32 NoSelecting = 4;
+constexpr u64 PlayAnimation = 0x98;
 // The menu's state: active, or on its way there.
 constexpr u64 MenuState = 0x50;
 constexpr s32 StateActive = 1;
@@ -550,16 +595,180 @@ u32 CategoryButtons() {
                                                    : 0;
 }
 
+using Matrix = std::array<float, 16>;
+
+// The scenes of the map's last draw. The menu draws outside its update.
+std::mutex g_map_mutex;
+std::map<u64, Matrix> g_map_drawn;
+std::map<u64, Matrix> g_map_drawing;
+std::atomic<bool> g_map_draws{false};
+
+void PS4_SYSV_ABI BeforeMapDraw(u32, const Hooks::Registers*, u64) {
+    std::scoped_lock lock{g_map_mutex};
+    g_map_drawing.clear();
+    g_map_draws = true;
+}
+
+void PS4_SYSV_ABI OnScene(u32, const Hooks::Registers* registers, u64) {
+    if (!g_map_draws) {
+        return;
+    }
+    std::scoped_lock lock{g_map_mutex};
+    g_map_drawing[registers->rdi] = Load<Matrix>(registers->rdx + SceneMatrix);
+}
+
+void PS4_SYSV_ABI AfterMapDraw(u32, const Hooks::Arguments*, u64) {
+    std::scoped_lock lock{g_map_mutex};
+    g_map_draws = false;
+    g_map_drawn.swap(g_map_drawing);
+}
+
+std::optional<Matrix> DrawnBy(u64 scene) {
+    std::scoped_lock lock{g_map_mutex};
+    const auto it = g_map_drawn.find(scene);
+    return it == g_map_drawn.end() ? std::nullopt : std::optional{it->second};
+}
+
+std::array<float, 2> OnScreen(const Matrix& m, float x, float y, float z) {
+    const auto at = [&](size_t i) { return x * m[i] + y * m[4 + i] + z * m[8 + i] + m[12 + i]; };
+    return {480.0f * (1.0f + at(0) / at(3)), 270.0f * (1.0f - at(1) / at(3))};
+}
+
+// The city's district at a point of the screen, or 0.
+s32 DistrictAt(const Matrix& map, std::array<float, 2> point) {
+    struct District {
+        s32 id;
+        float left, right, top, bottom;
+    };
+    // The bounds of the game's models of them, in the order that settles where two overlap.
+    constexpr std::array<District, 4> Districts{{{1, 0.98f, 6.04f, -2.55f, 1.38f},
+                                                 {3, -4.66f, -1.0f, -2.63f, 0.34f},
+                                                 {2, -1.96f, 3.83f, -4.19f, -1.17f},
+                                                 {4, -3.1f, 4.36f, 0.19f, 5.46f}}};
+    const auto o = OnScreen(map, 0.0f, 0.0f, 0.0f);
+    const auto i = OnScreen(map, 1.0f, 0.0f, 0.0f);
+    const auto k = OnScreen(map, 0.0f, 0.0f, 1.0f);
+    const float ix = i[0] - o[0], iy = i[1] - o[1], kx = k[0] - o[0], ky = k[1] - o[1];
+    const float px = point[0] - o[0], py = point[1] - o[1];
+    const float area = ix * ky - iy * kx;
+    if (area == 0.0f) {
+        return 0;
+    }
+    const float x = (px * ky - py * kx) / area;
+    const float z = (ix * py - iy * px) / area;
+    for (const District& d : Districts) {
+        if (x >= d.left && x <= d.right && z >= d.top && z <= d.bottom) {
+            return d.id;
+        }
+    }
+    return 0;
+}
+
+// What the page does once the stick has found an icon (FUN_00630d00).
+void SelectIcon(u64 page, u64 part, u64 icon) {
+    Call<void>(PlaySound, static_cast<const char*>("sys_select"));
+    Call<void>(ShowCallout, page, Load<s32>(icon));
+    Store(part + PartSelected, icon);
+    Store(page + MapSince, s32{0});
+    const u64 scene = Load<u64>(Load<u64>(page + MapCallout) + 8);
+    reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(
+        Load<u64>(Load<u64>(scene) + PlayAnimation))(scene, "callout");
+    const u64 details = Load<u64>(page + MapDetails);
+    if (Load<s32>(details) != DetailsClosed) {
+        Call<void>(ShowDetails, details, Load<s32>(icon), Load<s32>(icon + IconStatus),
+                   Load<u64>(icon + IconMission));
+        Store(Data(MapCaption), Call<u64>(MapCaptionOf, page, Load<s32>(page + MapPart), s32{1}));
+    }
+}
+
+// The part of the map that shows.
+u64 ShownPart(u64 page) {
+    return *Call<u64*>(FindPart, page + MapParts, page + MapPart);
+}
+
+bool MapTakesInput(u64 page) {
+    return Load<s32>(page + MapState) == StateActive &&
+           Load<s32>(ShownPart(page) + PartState) == PartShown;
+}
+
+// A click on the map: the buttons that go with it.
+u32 ClickMap(u64 page, std::array<float, 2> point) {
+    if (!MapTakesInput(page)) {
+        return 0;
+    }
+    const u64 part = ShownPart(page);
+    if (Load<s32>(page + MapPart) == 0) {
+        const auto map = DrawnBy(Load<u64>(part + PartScene));
+        const s32 chosen = map ? DistrictAt(*map, point) : 0;
+        if (chosen == 0) {
+            return 0;
+        }
+        for (s32 id = 1; id <= 4; ++id) {
+            const u64 district = *Call<u64*>(FindDistrict, part + PartDistricts, &id);
+            Store(district + DistrictSelected, s32{id == chosen});
+        }
+        return Bit(ConfirmButton);
+    }
+    const s32 details = Load<s32>(Load<u64>(page + MapDetails));
+    if (details != DetailsClosed && details != DetailsOpen) {
+        return 0;
+    }
+    // The panel of the details covers the map's left part. A click on it goes with them.
+    if (details == DetailsOpen && point[0] < 490.0f && point[1] < 391.0f) {
+        return Bit(ConfirmButton);
+    }
+    // An icon's picture is 0.32 wide, its middle 0.18 above the place: 100 pixels to 1.
+    constexpr float Middle = 0.18f;
+    float nearest = 20.0f;
+    u64 icon = 0;
+    for (u64 i = Load<u64>(part + PartIcons); i != Load<u64>(part + PartIconsEnd); i += 8) {
+        const u64 other = Load<u64>(i);
+        const s32 type = Load<s32>(other);
+        if (type == IconPlayer ||
+            (Load<s32>(page + MapMode) == MapToWarp && type != Load<s32>(Data(Manhole)) &&
+             type != Load<s32>(Data(KatHouse)))) {
+            continue;
+        }
+        if (const auto drawn = DrawnBy(Load<u64>(other + IconScene))) {
+            const auto [x, y] = OnScreen(*drawn, 0.0f, Middle, 0.0f);
+            const float distance = std::hypot(point[0] - x, point[1] - y);
+            if (distance < nearest) {
+                nearest = distance;
+                icon = other;
+            }
+        }
+    }
+    if (icon == 0) {
+        return details == DetailsOpen ? Bit(CancelButton) : 0;
+    }
+    if (icon == Load<u64>(part + PartSelected)) {
+        return Bit(ConfirmButton);
+    }
+    if (Call<s32>(MapRestriction) == NoSelecting) {
+        return 0;
+    }
+    SelectIcon(page, part, icon);
+    return details == DetailsClosed ? Bit(ConfirmButton) : 0;
+}
+
 // Where the button went down on the map, until it comes up, and whether it has been dragged since.
 std::optional<std::array<float, 2>> g_map_from;
 bool g_map_dragged = false;
 
-// The wheel zooms, dragging is the stick, which goes from place to place, and a click confirms the
-// selected one.
-// shortcut: a click does not select the place under it, until the map's projection is known.
+// The wheel zooms, dragging is the stick, which goes from place to place, and a click selects the
+// place under it and shows its details, where one more click confirms.
 u32 MapButtons(u64 page) {
     const s32 notches = TakeNotches();
-    const s32 zoom = Load<s32>(page + MapZoom);
+    s32 zoom = Load<s32>(page + MapZoom);
+    const s32 restriction = Call<s32>(MapRestriction);
+    // The button goes from the city to a district, nearer, and back to the city. The wheel goes out
+    // from the district too, as from near.
+    if (notches < 0 && zoom == MapDistrict && Load<s32>(page + MapPart) != MapUnderground &&
+        MapTakesInput(page) && Load<s32>(Load<u64>(page + MapDetails)) == DetailsClosed &&
+        restriction != NoZooming && restriction != NoSelecting) {
+        zoom = MapNearest;
+        Store(page + MapZoom, zoom);
+    }
     u32 buttons = (notches > 0 && zoom < MapNearest) || (notches < 0 && zoom == MapNearest)
                       ? ButtonTriangle
                       : 0;
@@ -579,7 +788,7 @@ u32 MapButtons(u64 page) {
         const float y = g_now.y - (*g_map_from)[1];
         const float length = std::hypot(x, y);
         if (!g_now.held) {
-            buttons |= g_map_dragged ? 0 : Bit(ConfirmButton);
+            buttons |= g_map_dragged ? 0 : ClickMap(page, *g_map_from);
             g_map_from.reset();
         } else if (length >= Reach) {
             g_map_dragged = true;
@@ -839,6 +1048,10 @@ void Point(std::optional<std::array<float, 2>> at) {
     g_point = at;
 }
 
+std::optional<std::array<float, 2>> Pointed() {
+    return g_shown ? std::optional{Screen::FromWindow(g_x, g_y)} : g_point.load();
+}
+
 void Watch(const SDL_Event& event) {
     constexpr int Tilted = 16000;
     switch (event.type) {
@@ -912,10 +1125,7 @@ std::vector<Screen::Point> Cursor() {
         SDL_RunOnMainThread(open ? &Free : &Hold, nullptr, false);
     }
     std::vector<Screen::Point> points;
-    std::optional<std::array<float, 2>> at = g_point;
-    if (g_shown) {
-        at = Screen::FromWindow(g_x, g_y);
-    }
+    const std::optional<std::array<float, 2>> at = Pointed();
     if (freed && at) {
         // A pixel's height.
         const float rim = Screen::FromWindow(0.0f, 1.0f)[1] - Screen::FromWindow(0.0f, 0.0f)[1];
@@ -944,6 +1154,11 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         !ok(Hooks::ObserveEntry(module_base, UpdateVitaQuestion, c, capacity, &BeforeQuestion,
                                 1))) {
         LOG_ERROR(Input, "GRRport: the pause menu's texts are not the expected code");
+    }
+    if (!ok(Hooks::ObserveReturn(module_base, DrawMap, c, capacity, &AfterMapDraw, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, DrawMap, c, capacity, &BeforeMapDraw, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, DrawScene, c, capacity, &OnScene, 0))) {
+        LOG_ERROR(Input, "GRRport: the pause menu's map is not the expected code");
     }
 }
 

@@ -50,6 +50,9 @@ bool TakeBack();
 /// Any thread: where the cursor is on the game's screen while the mouse does not show it.
 void Point(std::optional<std::array<float, 2>> at);
 
+/// Any thread: where the cursor shows, or nothing.
+std::optional<std::array<float, 2>> Pointed();
+
 /// Main thread, for every event: where the mouse is, and whether the player uses it.
 void Watch(const SDL_Event& event);
 
