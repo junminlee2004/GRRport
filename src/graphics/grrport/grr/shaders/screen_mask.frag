@@ -8,13 +8,14 @@
 
 #include "screen.glsl"
 
-// screen.vert's outputs, the first two unread here.
-layout(location = 0) in vec2 uv;
-layout(location = 1) in vec4 colour;
-layout(location = 2) flat in uint draw_index;
+// screen.frag's push constants.
+layout(push_constant) uniform Constants {
+    vec4 pixel;
+    uint draw_index;
+} pc;
 
 layout(location = 0) out float target;
 
 void main() {
-    target = Constant(draws[draw_index].pixel_constants, 0u);
+    target = Constant(draws[pc.draw_index].pixel_constants, 0u);
 }

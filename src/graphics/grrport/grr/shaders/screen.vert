@@ -19,7 +19,6 @@
 
 layout(location = 0) out vec2 uv;
 layout(location = 1) out vec4 colour;
-layout(location = 2) flat out uint draw_index;
 
 float Word(uint at) {
     return uintBitsToFloat(words[at]);
@@ -95,5 +94,4 @@ void main() {
     // Every 2D draw at one depth, which nothing tests.
     clip.z = 0.5 * clip.w;
     gl_Position = clip;
-    draw_index = uint(gl_InstanceIndex);
 }

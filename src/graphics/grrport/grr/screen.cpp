@@ -1127,10 +1127,7 @@ vk::RenderPass g_load_pass;
 vk::RenderPass g_mask_pass;
 vk::Framebuffer g_mask_framebuffer;
 vk::Sampler g_mask_sampler;
-vk::Sampler g_repeat_sampler;
-vk::Sampler g_clamp_sampler;
-vk::Sampler g_repeat_point_sampler;
-vk::Sampler g_clamp_point_sampler;
+std::array<vk::Sampler, 4> g_samplers{};
 vk::DescriptorSetLayout g_set_layout;
 vk::DescriptorPool g_pool;
 vk::DescriptorSet g_set;
@@ -1140,9 +1137,11 @@ std::array<vk::Pipeline, Scene::ScreenBlends> g_back_pipelines{};
 std::array<vk::Pipeline, Scene::ScreenBlends> g_scene_pipelines{};
 vk::Pipeline g_mask_pipeline;
 
-// screen.frag's push constants: 1 / the target's size, and the game's pixels per target pixel.
+// screen.frag's push constants: 1 / the target's size, the game's pixels per target pixel, and the
+// draw's index.
 struct PushConstants {
     std::array<float, 4> pixel;
+    u32 draw;
 };
 
 // A pass that draws over a target and keeps it, from and to the shader-read layout, after the
@@ -1231,13 +1230,7 @@ bool CreateSet() {
         vk::DescriptorSetLayoutBinding{1, vk::DescriptorType::eStorageBufferDynamic, 1, both},
         vk::DescriptorSetLayoutBinding{2, vk::DescriptorType::eCombinedImageSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
-        vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eSampler, 1,
-                                       vk::ShaderStageFlagBits::eFragment},
-        vk::DescriptorSetLayoutBinding{4, vk::DescriptorType::eSampler, 1,
-                                       vk::ShaderStageFlagBits::eFragment},
-        vk::DescriptorSetLayoutBinding{6, vk::DescriptorType::eSampler, 1,
-                                       vk::ShaderStageFlagBits::eFragment},
-        vk::DescriptorSetLayoutBinding{7, vk::DescriptorType::eSampler, 1,
+        vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eSampler, 4,
                                        vk::ShaderStageFlagBits::eFragment},
         vk::DescriptorSetLayoutBinding{8, vk::DescriptorType::eCombinedImageSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
@@ -1268,33 +1261,16 @@ bool CreateSet() {
         return false;
     }
     g_set = sets[0];
-    const vk::DescriptorImageInfo repeat{.sampler = g_repeat_sampler};
-    const vk::DescriptorImageInfo clamp{.sampler = g_clamp_sampler};
-    const vk::DescriptorImageInfo repeat_point{.sampler = g_repeat_point_sampler};
-    const vk::DescriptorImageInfo clamp_point{.sampler = g_clamp_point_sampler};
-    const std::array writes{
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 3,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eSampler,
-                               .pImageInfo = &repeat},
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 4,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eSampler,
-                               .pImageInfo = &clamp},
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 6,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eSampler,
-                               .pImageInfo = &repeat_point},
-        vk::WriteDescriptorSet{.dstSet = g_set,
-                               .dstBinding = 7,
-                               .descriptorCount = 1,
-                               .descriptorType = vk::DescriptorType::eSampler,
-                               .pImageInfo = &clamp_point},
-    };
-    d.device.updateDescriptorSets(writes, {}, dl);
+    std::array<vk::DescriptorImageInfo, 4> samplers;
+    for (u32 i = 0; i < samplers.size(); i++) {
+        samplers[i] = {.sampler = g_samplers[i]};
+    }
+    const vk::WriteDescriptorSet write{.dstSet = g_set,
+                                       .dstBinding = 3,
+                                       .descriptorCount = static_cast<u32>(samplers.size()),
+                                       .descriptorType = vk::DescriptorType::eSampler,
+                                       .pImageInfo = samplers.data()};
+    d.device.updateDescriptorSets(write, {}, dl);
     return true;
 }
 
@@ -1582,13 +1558,15 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
     g_mask_pass = CreatePass(vk::Format::eR8Unorm);
     // The game reads the mask by point (S# XY filters 0) and clamps it.
     g_mask_sampler = CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
-    g_repeat_sampler = CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eRepeat);
-    g_clamp_sampler = CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
-    g_repeat_point_sampler = CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eRepeat);
-    g_clamp_point_sampler =
-        CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
-    if (!g_load_pass || !g_mask_pass || !g_mask_sampler || !g_repeat_sampler || !g_clamp_sampler ||
-        !g_repeat_point_sampler || !g_clamp_point_sampler || !CreateSet()) {
+    // By Scene::ScreenSampler bits: repeated or clamped, filtered or by point.
+    g_samplers = {
+        CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eRepeat),
+        CreateSampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge),
+        CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eRepeat),
+        g_mask_sampler,
+    };
+    if (!g_load_pass || !g_mask_pass || !g_mask_sampler || !g_samplers[0] || !g_samplers[1] ||
+        !g_samplers[2] || !CreateSet()) {
         return false;
     }
     const std::array set_layouts{Textures::SetLayout(), g_set_layout};
@@ -1682,7 +1660,7 @@ bool CreateMask(vk::Extent2D extent) {
 void SetHeldFrame(vk::ImageView view) {
     // As the game's sampler for it: a panel's cubic filter wraps past the frame's rim.
     const vk::DescriptorImageInfo held{
-        .sampler = g_repeat_sampler,
+        .sampler = g_samplers[0],
         .imageView = view,
         .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
     };
@@ -1712,7 +1690,8 @@ void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Framebuf
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, sets, dynamic, dl);
     const PushConstants constants{{1.0f / extent.width, 1.0f / extent.height,
                                    static_cast<float>(header.screen_size[0]) / extent.width,
-                                   static_cast<float>(header.screen_size[1]) / extent.height}};
+                                   static_cast<float>(header.screen_size[1]) / extent.height},
+                                  0};
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
                       &constants, dl);
     const auto& back_pipelines = over_scene ? g_scene_pipelines : g_back_pipelines;
@@ -1770,6 +1749,8 @@ void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Framebuf
                 area = shown;
                 cmd.setScissor(0, areas[area], dl);
             }
+            cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment,
+                              offsetof(PushConstants, draw), sizeof(i), &i, dl);
             cmd.draw(call.count, 1, 0, i, dl);
         }
         cmd.endRenderPass(dl);

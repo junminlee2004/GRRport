@@ -23,20 +23,20 @@
 
 layout(set = 0, binding = 2) uniform texture2D textures[];
 layout(set = 1, binding = 2) uniform sampler2D mask;
-layout(set = 1, binding = 3) uniform sampler repeat_sampler;
-layout(set = 1, binding = 4) uniform sampler clamp_sampler;
-layout(set = 1, binding = 6) uniform sampler repeat_point_sampler;
-layout(set = 1, binding = 7) uniform sampler clamp_point_sampler;
+// By Scene::ScreenSampler bits: repeated or clamped, filtered or by point.
+layout(set = 1, binding = 3) uniform sampler samplers[4];
 layout(set = 1, binding = 8) uniform sampler2D held;
 
-// 1 / the target's size, and the game's pixels per target pixel.
+// 1 / the target's size, the game's pixels per target pixel, and the draw, the same for all its
+// pixels: as an input AMD's and Intel's compilers would read it for each pixel and loop around each
+// texture.
 layout(push_constant) uniform Constants {
     vec4 pixel;
+    uint draw_index;
 } pc;
 
 layout(location = 0) in vec2 uv;
 layout(location = 1) in vec4 colour;
-layout(location = 2) flat in uint draw_index;
 
 layout(location = 0) out vec4 target;
 
@@ -45,22 +45,14 @@ vec4 SampleTexture(uint descriptor, uint bits, vec2 at) {
     if (descriptor == TextureHeld) {
         return textureLod(held, at, 0.0);
     }
-    switch (bits & (SamplerClamp | SamplerPoint)) {
-    case SamplerClamp:
-        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], clamp_sampler), at, 0.0);
-    case SamplerPoint:
-        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], repeat_point_sampler), at,
-                          0.0);
-    case SamplerClamp | SamplerPoint:
-        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], clamp_point_sampler), at,
-                          0.0);
-    default:
-        return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], repeat_sampler), at, 0.0);
-    }
+    return textureLod(
+        sampler2D(textures[nonuniformEXT(descriptor)], samplers[nonuniformEXT(bits & 3u)]), at,
+        0.0);
 }
 
 vec4 Plane(uint descriptor, vec2 at) {
-    return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], clamp_sampler), at, 0.0);
+    return textureLod(sampler2D(textures[nonuniformEXT(descriptor)], samplers[SamplerClamp]), at,
+                      0.0);
 }
 
 // A movie's frame as MovieTexture_fso draws it into the texture the game samples: its planes, Y
@@ -86,10 +78,10 @@ vec2 Size(Draw d) {
     if (d.luma != 0u) {
         const vec2 crop = unpackUnorm2x16(d.crop);
         const ivec2 plane =
-            textureSize(sampler2D(textures[nonuniformEXT(d.luma)], clamp_sampler), 0);
+            textureSize(sampler2D(textures[nonuniformEXT(d.luma)], samplers[SamplerClamp]), 0);
         return vec2(plane) * vec2(crop.y - crop.x, 1.0);
     }
-    return vec2(textureSize(sampler2D(textures[nonuniformEXT(d.texture)], repeat_sampler), 0));
+    return vec2(textureSize(sampler2D(textures[nonuniformEXT(d.texture)], samplers[0]), 0));
 }
 
 // ComicDemoMap1Bicubic_fso's filter: the B-spline's four weights along each axis paired into two
@@ -157,7 +149,7 @@ vec4 Colmat(uint c, vec4 p) {
 }
 
 void main() {
-    const Draw d = draws[draw_index];
+    const Draw d = draws[pc.draw_index];
     const uint pixel = (d.programs >> 8) & 0xffu;
     const uint kind = pixel & 0xfu;
     const uint c = d.pixel_constants;
