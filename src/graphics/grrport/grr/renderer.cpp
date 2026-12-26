@@ -4461,10 +4461,8 @@ void Thread::Run() {
     KeepOverlayOff();
     u64 seen = 0;
     while (!lost) {
-        // With low latency on, the newest scene is taken once the GPU has room for it, not before.
-        if (LowLatency::On()) {
-            (void)d.device.waitForFences(slots[next_slot].done, true, UINT64_MAX, d.dispatch);
-        }
+        // The newest scene is taken once the GPU has room for it, not before.
+        (void)d.device.waitForFences(slots[next_slot].done, true, UINT64_MAX, d.dispatch);
         SceneRing::Packet packet;
         if (!SceneRing::Take(seen, packet)) {
             // Paused with F9 the game publishes nothing.
