@@ -126,6 +126,8 @@ constexpr u32 UploadTries = 300;
 constexpr u32 LoggedRejects = 6;
 // The positions before a mesh's own: the least and the most of those its lists draw (cull.comp).
 constexpr u32 BoxVertices = 2;
+// What an index can name. The largest of the game's 24,301 meshes has 63,266 vertices.
+constexpr u32 MaxVertices = 0x10000;
 
 template <typename T>
 T Read(u64 address) {
@@ -463,7 +465,7 @@ bool Nowhere(const Skin& skin, u32 v) {
 }
 
 // Shrinks the triangles of a skinned mesh's lists that have a vertex nowhere to a point.
-void DropNowhere(u64 mesh, const Skin& skin, std::span<u32> indices) {
+void DropNowhere(u64 mesh, const Skin& skin, std::span<u16> indices) {
     const u32 lists = Read<u16>(mesh + MeshListCount);
     for (u32 l = 0; l < lists; l++) {
         s64 begin;
@@ -501,8 +503,8 @@ void Register(u64 mesh) {
     const u64 index_address = Read<u64>(index_record);
     const u32 indices = Read<u32>(index_record + RecordBytes) >> (wide ? 2 : 1);
     u32 position_bytes;
-    if (!VectorFormat(position, position_bytes) || position.records == 0 || index_address == 0 ||
-        indices == 0) {
+    if (!VectorFormat(position, position_bytes) || position.records == 0 ||
+        position.records > MaxVertices || index_address == 0 || indices == 0) {
         if (g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
             LogMesh("not taken (format)", mesh, serial, position, indices, wide);
         }
@@ -521,7 +523,7 @@ void Register(u64 mesh) {
         .vertices = BoxVertices + position.records,
         .indices = indices,
     };
-    job.data.resize(job.vertices * VertexSize + u64{indices} * 4);
+    job.data.resize(job.vertices * VertexSize + u64{indices} * sizeof(u16));
     const bool has_texcoord = ((vertex_slots >> TexcoordSlot) & 1) != 0 &&
                               TexcoordFormat(texcoord) && texcoord.records >= position.records;
     const float scale = TexcoordScale(mesh, TexcoordSlot);
@@ -586,13 +588,14 @@ void Register(u64 mesh) {
             box[0][k] = std::min(box[0][k], positions[BoxVertices + index][k]);
             box[1][k] = std::max(box[1][k], positions[BoxVertices + index][k]);
         }
-        std::memcpy(out, &index, 4);
-        out += 4;
+        const u16 narrow = static_cast<u16>(index);
+        std::memcpy(out, &narrow, sizeof(narrow));
+        out += sizeof(narrow);
     }
     std::ranges::copy(box, positions);
     if (skinned) {
         DropNowhere(mesh, skin,
-                    {reinterpret_cast<u32*>(job.data.data() + job.data.size()) - indices, indices});
+                    {reinterpret_cast<u16*>(job.data.data() + job.data.size()) - indices, indices});
     }
     if (bad != 0 && g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
         LogMesh("not taken (indices)", mesh, serial, position, indices, wide);
@@ -969,7 +972,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         }
         const u32 vertex_bytes = job.vertices * static_cast<u32>(VertexSize);
         const u32 position_bytes = job.vertices * static_cast<u32>(sizeof(Position));
-        const u32 index_bytes = job.indices * 4;
+        const u32 index_bytes = job.indices * static_cast<u32>(sizeof(u16));
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
         u64 vertex_offset = 0;
         u64 index_offset = 0;
@@ -1013,7 +1016,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         AllocationAt(job.handle) = allocation;
         ResidentAt(job.handle) = {
             .first_vertex = static_cast<u32>(vertex_offset) + BoxVertices,
-            .first_index = static_cast<u32>(index_offset / 4),
+            .first_index = static_cast<u32>(index_offset / sizeof(u16)),
             .index_count = job.indices,
             .skinned = job.skinned,
         };

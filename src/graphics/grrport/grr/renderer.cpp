@@ -2980,7 +2980,7 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.draws,
                                                 Meshes::AttributesOffset()};
     cmd.bindVertexBuffers(0, buffers, offsets, dl);
-    cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
+    cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
     cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants), &constants,
                       dl);
 }
@@ -3363,7 +3363,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets,
                                dl);
         cmd.bindVertexBuffers(0, buffers, offsets, dl);
-        cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
+        cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
         const Constants constants{.matrix = header.light_view_proj, .eye = header.cascade_crops[c]};
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
                           &constants, dl);

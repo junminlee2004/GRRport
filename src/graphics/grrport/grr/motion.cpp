@@ -582,7 +582,7 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, vk
                              Meshes::VertexBuffer()};
     const std::array<vk::DeviceSize, 3> offsets{0, 0, Meshes::AttributesOffset()};
     cmd.bindVertexBuffers(0, buffers, offsets, dl);
-    cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint32, dl);
+    cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
     IndexLast();
     auto* const instances = reinterpret_cast<Instance*>(g_instances[slot].mapped);
     u32 moving = 0;

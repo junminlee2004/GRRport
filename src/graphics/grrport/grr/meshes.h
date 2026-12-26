@@ -24,7 +24,7 @@ namespace GrrPort::Grr::Meshes {
 /// quarter when full (Episode 25's underground holds 161 MB and 55 MB, another mission 260 MB of
 /// vertices), up to the device's largest buffer.
 inline constexpr u64 VertexBytes = 128_MB;
-inline constexpr u64 IndexBytes = 64_MB;
+inline constexpr u64 IndexBytes = 32_MB;
 
 /// A vertex in the renderer's buffer: the position, and apart from it, as a solid draw's depth
 /// needs nothing else, the four bones a skinned mesh's vertex follows and their weights (zeros for
@@ -33,7 +33,7 @@ inline constexpr u64 IndexBytes = 64_MB;
 /// value (1 where its format has three; the characters' contour shells split a triangle's edge only
 /// where it is above 0), the colour in 255ths (white for a mesh without colours, or with colours in
 /// a format other than 8_8_8_8 UNORM), and the tangent and binormal in half floats (zeros for a
-/// mesh without them). Indices are 32 bits each.
+/// mesh without them). Indices are 16 bits each.
 using Position = std::array<float, 3>;
 struct Vertex {
     std::array<u8, 4> bones;
