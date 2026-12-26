@@ -5151,7 +5151,7 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     // A frame without shadows leaves their maps as they are, unless the player turned shadows off.
     const bool keeps = again || (packet.header->cascades == 0 &&
                                  Settings::LiveGraphics().shadows != Settings::Quality::Off);
-    if (const u32 sides = keeps && shadow_map.image
+    if (const u32 sides = keeps && (again || shadow_map.image)
                               ? shadow_sides
                               : Scene::ShadowSides(packet.header->shadow_size);
         sides != shadow_sides && WaitIdle() == vk::Result::eSuccess && !SizeShadows(sides)) {
