@@ -426,11 +426,14 @@ vec4 GStone(bool blended) {
 
 void Shade() {
     const uint flags = material.x;
-    // The back faces the game's pass culls (Scene::DrawCull). Dropped at the end of main: with a
-    // discard here, Intel's Windows driver reads far too coarse mips below on a UHD Graphics.
+#ifndef MAIN
+    // The back faces the game's pass culls (Scene::DrawCull); the main solids' pipeline does.
+    // Dropped at the end of main: with a discard here, Intel's Windows driver reads far too coarse
+    // mips below on a UHD Graphics.
     if ((flags & DrawCull) != 0u && !gl_FrontFacing) {
         cut = true;
     }
+#endif
     const uint texture_index = material.y;
 #ifdef MAIN
     const uint category =
