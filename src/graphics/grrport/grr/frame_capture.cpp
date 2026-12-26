@@ -1251,6 +1251,104 @@ struct DepthOrder {
 // The solid draws of the depth before the scene, those with their back faces culled and the others.
 std::array<DepthOrder, 2> g_solid_orders;
 
+void AddSolidDepth(const Scene::DrawCommand& command, bool culled, float depth) {
+    g_solid_orders[culled].Add(command, depth, -4.0f, 14.0f);
+}
+
+// The solid draws of one instance until the queue's end, grouped by their mesh, matrix and culling.
+// The game draws a mesh as index lists, one for each of its materials, that lie one behind the
+// other but apart in the queue. Depth needs no material, so those that touch draw as one.
+struct SolidLists {
+    static constexpr u32 None = ~0u;
+    static constexpr u32 Buckets = 4096;
+    struct List {
+        u32 first_index;
+        u32 index_count;
+        u32 next;
+    };
+    struct Group {
+        Matrix world_view_proj;
+        s32 vertex_offset;
+        bool culled;
+        // The first of its draws, and the depth it is put in order by.
+        u32 first_draw;
+        float depth;
+        // The first of its lists, which follow each other by their first index.
+        u32 lists;
+        // The next group of its bucket.
+        u32 next;
+    };
+    std::vector<Group> groups;
+    std::vector<List> lists;
+    std::vector<u32> buckets = std::vector<u32>(Buckets, None);
+
+    void Add(const Matrix& m, const MeshRange& range, bool culled, u32 first_draw, float depth) {
+        // The origin tells most places of a mesh apart.
+        const auto origin =
+            std::bit_cast<std::array<u64, 2>>(std::array{m[12], m[13], m[14], m[15]});
+        const u64 mesh = static_cast<u32>(range.vertex_offset);
+        u32& bucket = buckets[_mm_crc32_u64(_mm_crc32_u64(mesh, origin[0]), origin[1]) % Buckets];
+        u32 g = bucket;
+        while (g != None &&
+               !(groups[g].vertex_offset == range.vertex_offset && groups[g].culled == culled &&
+                 std::memcmp(&groups[g].world_view_proj, &m, sizeof(m)) == 0)) {
+            g = groups[g].next;
+        }
+        if (g == None) {
+            g = static_cast<u32>(groups.size());
+            groups.push_back({m, range.vertex_offset, culled, first_draw, depth, None, bucket});
+            bucket = g;
+        }
+        u32* at = &groups[g].lists;
+        while (*at != None && lists[*at].first_index < range.first_depth_index) {
+            at = &lists[*at].next;
+        }
+        const u32 next = std::exchange(*at, static_cast<u32>(lists.size()));
+        lists.push_back({range.first_depth_index, range.index_count, next});
+    }
+
+    // Adds the groups' commands to g_solid_orders and forgets them all.
+    void Take() {
+        for (const Group& group : groups) {
+            Scene::DrawCommand command{.instance_count = 1,
+                                       .vertex_offset = group.vertex_offset,
+                                       .first_instance = group.first_draw};
+            for (u32 l = group.lists; l != None; l = lists[l].next) {
+                const List& list = lists[l];
+                // Behind a list that ends within a triangle the next one's would be cut otherwise.
+                if (command.index_count != 0 && command.index_count % 3 == 0 &&
+                    command.first_index + command.index_count == list.first_index) {
+                    command.index_count += list.index_count;
+                    continue;
+                }
+                if (command.index_count != 0) {
+                    AddSolidDepth(command, group.culled, group.depth);
+                }
+                command.first_index = list.first_index;
+                command.index_count = list.index_count;
+            }
+            if (command.index_count != 0) {
+                AddSolidDepth(command, group.culled, group.depth);
+            }
+        }
+        groups.clear();
+        lists.clear();
+        std::ranges::fill(buckets, None);
+    }
+};
+SolidLists g_solid_lists;
+
+// Writes the solid draws' depth commands: the culled ones from the front on, the others from the
+// back.
+void WriteSolidDepths(Output& out) {
+    g_solid_lists.Take();
+    Scene::Header& header = out.header;
+    header.culled_solids = static_cast<u32>(g_solid_orders[true].commands.size());
+    header.other_solids = static_cast<u32>(g_solid_orders[false].commands.size());
+    g_solid_orders[true].Write(out.solid_commands);
+    g_solid_orders[false].Write(out.solid_commands + (out.room.draws - header.other_solids));
+}
+
 // As WriteCommand, keeping the commands of the categories drawn apart together, and the solid ones
 // also in commands of their own. draw: one of the command's.
 void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene::Draw& draw) {
@@ -1286,15 +1384,19 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     if (range.skinned || !IsSolid(category, flags)) {
         return;
     }
-    (culled ? header.culled_solids : header.other_solids)++;
-    command.first_index = range.first_depth_index;
     // By the clip w of the corner of its box that lies farthest.
     const Matrix& m = draw.world_view_proj;
     float far_w = m[15];
     for (u32 i = 0; i < 3; i++) {
         far_w += std::max(m[i * 4 + 3] * range.box[0][i], m[i * 4 + 3] * range.box[1][i]);
     }
-    g_solid_orders[culled].Add(command, std::log2(far_w), -4.0f, 14.0f);
+    const float depth = std::log2(far_w);
+    if (command.instance_count == 1) {
+        g_solid_lists.Add(m, range, culled, first_draw, depth);
+    } else {
+        command.first_index = range.first_depth_index;
+        AddSolidDepth(command, culled, depth);
+    }
     const bool main = ((category == 0x13 && draw.pixel_rows >= MainRows) ||
                        (category == 0x14 && draw.pixel_rows >= PointLitRows)) &&
                       (flags >> Scene::DrawVariantShift & MainNormal) == 0;
@@ -1754,6 +1856,23 @@ u32 CascadesShowing(const Scene::Header& header, const std::array<Meshes::Positi
     return showing;
 }
 
+// As CascadesShowing, for a mesh the wind bends: shadow.vert puts a vertex back at its distance
+// from the mesh's origin, measured in the world, so that it stays within a sphere around that.
+u32 CascadesShowingBent(const Scene::Header& header, const std::array<Meshes::Position, 2>& box,
+                        const Matrix& world) {
+    float square = 0.0f;
+    for (u32 i = 0; i < 3; i++) {
+        const float farthest = std::max(std::abs(box[0][i]), std::abs(box[1][i]));
+        square += farthest * farthest;
+    }
+    // More than the program's roots round by.
+    const float radius = std::sqrt(square) * 1.0001f;
+    const Matrix place{1.0f, 0.0f, 0.0f, 0.0f, 0.0f,      1.0f,      0.0f,      0.0f,
+                       0.0f, 0.0f, 1.0f, 0.0f, world[12], world[13], world[14], 1.0f};
+    return CascadesShowing(header, {{{-radius, -radius, -radius}, {radius, radius, radius}}},
+                           place);
+}
+
 // Writes the commands of a caster's instances: in each cascade one for each run that shows there.
 struct CasterRuns {
     const Output& out;
@@ -1846,7 +1965,9 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
         header.cascades_with_casters |= mask;
         const bool wind = vegetation && Read<u8>(item + VegetationWind) != 0;
         const bool rigid = category != EnemyCasters && bones.first == Scene::NoBones && !wind;
-        const u32 showing = mask & (rigid ? CascadesShowing(header, range.box, world) : ~0u);
+        const u32 showing = mask & (rigid  ? CascadesShowing(header, range.box, world)
+                                    : wind ? CascadesShowingBent(header, range.box, world)
+                                           : ~0u);
         if (showing == 0) {
             continue;
         }
@@ -3400,8 +3521,7 @@ void Capture(u64 packet, u64 renderer) {
         const Scene::Marker marker{position[0], position[1], position[2], category};
         std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
-    g_solid_orders[true].Write(out.solid_commands);
-    g_solid_orders[false].Write(out.solid_commands + (out.room.draws - header.other_solids));
+    WriteSolidDepths(out);
     CaptureSolidCasters();
     g_caster_work.wait(CasterWork::Taken);
     const SolidCasters& solid = g_solid_casters;
