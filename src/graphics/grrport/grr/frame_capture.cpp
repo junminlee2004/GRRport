@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstring>
 #include <functional>
+#include <numeric>
 #include <span>
 #include <string>
 #include <thread>
@@ -1187,6 +1188,39 @@ bool IsSolid(u32 category, u32 flags) {
 constexpr u32 MainRows = 5;
 constexpr u32 PointLitRows = 6;
 
+// Commands put in the order of their steps, those of a step as they came. Where the nearest are
+// drawn first, a depth takes fewer writes.
+struct DepthOrder {
+    static constexpr u32 Steps = 256;
+    std::vector<std::pair<Scene::DrawCommand, u32>> commands;
+    std::vector<Scene::DrawCommand> sorted;
+
+    // Of depths between first and last; no number and what lies past them goes to the ends.
+    void Add(const Scene::DrawCommand& command, float depth, float first, float last) {
+        const float step = (depth - first) / (last - first) * Steps;
+        commands.emplace_back(command,
+                              step > 0.0f ? static_cast<u32>(std::min(step, Steps - 1.0f)) : 0);
+    }
+
+    void Write(Scene::DrawCommand* out) {
+        std::array<u32, Steps> next{};
+        for (const auto& [command, step] : commands) {
+            next[step]++;
+        }
+        std::exclusive_scan(next.begin(), next.end(), next.begin(), 0u);
+        sorted.resize(commands.size());
+        for (const auto& [command, step] : commands) {
+            sorted[next[step]++] = command;
+        }
+        // At once: the ring is slow to write out of order.
+        std::memcpy(out, sorted.data(), sorted.size() * sizeof(Scene::DrawCommand));
+        commands.clear();
+    }
+};
+
+// The solid draws of the depth before the scene, those with their back faces culled and the others.
+std::array<DepthOrder, 2> g_solid_orders;
+
 // As WriteCommand, keeping the commands of the categories drawn apart together, and the solid ones
 // also in commands of their own. draw: one of the command's.
 void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene::Draw& draw) {
@@ -1222,9 +1256,15 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     if (range.skinned || !IsSolid(category, flags)) {
         return;
     }
-    const u32 at = culled ? header.culled_solids++ : out.room.draws - ++header.other_solids;
+    (culled ? header.culled_solids : header.other_solids)++;
     command.first_index = range.first_depth_index;
-    std::memcpy(&out.solid_commands[at], &command, sizeof(command));
+    // By the clip w of the corner of its box that lies farthest.
+    const Matrix& m = draw.world_view_proj;
+    float far_w = m[15];
+    for (u32 i = 0; i < 3; i++) {
+        far_w += std::max(m[i * 4 + 3] * range.box[0][i], m[i * 4 + 3] * range.box[1][i]);
+    }
+    g_solid_orders[culled].Add(command, std::log2(far_w), -4.0f, 14.0f);
     const bool main = ((category == 0x13 && draw.pixel_rows >= MainRows) ||
                        (category == 0x14 && draw.pixel_rows >= PointLitRows)) &&
                       (flags >> Scene::DrawVariantShift & MainNormal) == 0;
@@ -1459,7 +1499,8 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     }
     extra.flags |= (programs & LeafWind) != 0 ? Scene::DrawWind : 0u;
     DrawFill fill{
-        .draw = MakeDraw({}, category, texture, bones, extra, pixel),
+        .draw = MakeDraw(Read<Matrix>(records + layout.world_view_proj), category, texture, bones,
+                         extra, pixel),
         .slides = slides,
         .records = records,
         .stride = layout.stride,
@@ -1535,7 +1576,8 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     const PixelConstants pixel = CapturePixelConstants(out, item, block, overflow);
     const u32 first_draw = header.draws;
     DrawFill fill{
-        .draw = MakeDraw({}, category, texture, {}, extra, pixel),
+        .draw = MakeDraw(Read<Matrix>(address + offset + sizeof(Matrix)), category, texture, {},
+                         extra, pixel),
         .records = address + offset,
         .stride = stride,
         .world_view_proj = sizeof(Matrix),
@@ -1619,9 +1661,10 @@ void FetchAhead(Ahead& ahead, u64 keys, u64 items, u32 i, u32 count,
 }
 
 // The cascades a mesh with no bones and no wind can cast into where world puts it. One whose box
-// lies past a side or the depth range of a cascade draws nothing there: no depth is clamped.
+// lies past a side or the depth range of a cascade draws nothing there: no depth is clamped. depth
+// takes how far from the light the box ends, -1 to 1.
 u32 CascadesShowing(const Scene::Header& header, const std::array<Meshes::Position, 2>& box,
-                    const Matrix& world) {
+                    const Matrix& world, float* depth = nullptr) {
     const Matrix& light = header.light_view_proj;
     if (light[3] != 0.0f || light[7] != 0.0f || light[11] != 0.0f || light[15] != 1.0f) {
         return ~0u;
@@ -1657,6 +1700,9 @@ u32 CascadesShowing(const Scene::Header& header, const std::array<Meshes::Positi
     _mm256_store_pd(m.data(), middle);
     _mm256_store_pd(e.data(), reach);
     _mm256_store_pd(t.data(), terms);
+    if (depth != nullptr) {
+        *depth = static_cast<float>(m[2] + e[2]);
+    }
     // A box that is not a number, or turned inside out, compares false and shows.
     constexpr double Rounding = 0x1p-16;
     const auto past = [&](u32 axis, double scale, double offset) {
@@ -1683,18 +1729,27 @@ struct CasterRuns {
     const Output& out;
     std::array<u32, Scene::MaxCascades>& counts;
     Scene::DrawCommand command;
+    // Null for commands that stay as they come.
+    std::array<DepthOrder, Scene::MaxCascades>* orders = nullptr;
     std::array<u32, Scene::MaxCascades> lengths{};
+    std::array<float, Scene::MaxCascades> depths{};
 
     // The next caster, instance, shows in the cascades of showing; none ends all runs before it.
-    void Add(u32 instance, u32 showing) {
+    void Add(u32 instance, u32 showing, float depth = 0.0f) {
         for (u32 c = 0; c < Scene::MaxCascades; c++) {
             if (((showing >> c) & 1) != 0) {
+                depths[c] = lengths[c] == 0 ? depth : std::min(depths[c], depth);
                 lengths[c]++;
             } else if (lengths[c] != 0) {
                 command.instance_count = lengths[c];
                 command.first_instance = instance - lengths[c];
-                std::memcpy(&out.cascade_commands[c * out.room.casters + counts[c]++], &command,
-                            sizeof(command));
+                if (orders != nullptr) {
+                    (*orders)[c].Add(command, depths[c], -1.0f, 1.0f);
+                } else {
+                    std::memcpy(&out.cascade_commands[c * out.room.casters + counts[c]], &command,
+                                sizeof(command));
+                }
+                counts[c]++;
                 lengths[c] = 0;
             }
         }
@@ -1810,6 +1865,7 @@ struct SolidCasters {
     std::array<u32, Scene::MaxCascades> commands{};
     u32 cascades_with_casters = 0;
     std::vector<u32> others;
+    std::array<DepthOrder, Scene::MaxCascades> orders;
 };
 SolidCasters g_solid_casters;
 enum class CasterWork : u32 { Ready, Taken, Done };
@@ -1847,6 +1903,7 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
         .command = {.index_count = range.index_count,
                     .first_index = range.first_depth_index,
                     .vertex_offset = range.vertex_offset},
+        .orders = &c.orders,
     };
     for (u32 n = 0; n < instances; n++) {
         const Matrix world = Read<Matrix>(address + n * sizeof(Matrix));
@@ -1855,9 +1912,10 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
         }
         placed = true;
         c.cascades_with_casters |= mask;
-        if (const u32 showing = mask & CascadesShowing(out.header, range.box, world);
+        float depth = 0.0f;
+        if (const u32 showing = mask & CascadesShowing(out.header, range.box, world, &depth);
             showing != 0) {
-            runs.Add(c.casters, showing);
+            runs.Add(c.casters, showing, depth);
             std::memcpy(reinterpret_cast<Matrix*>(out.casters) + c.casters++, &world,
                         sizeof(world));
         }
@@ -1887,6 +1945,9 @@ void CaptureSolidCasters() {
         if (!CaptureSolidCaster(c, ItemOf(c.keys, c.items, i), category)) {
             c.others.push_back(i);
         }
+    }
+    for (u32 cascade = 0; cascade < c.cascades; cascade++) {
+        c.orders[cascade].Write(c.out->cascade_commands + cascade * c.out->room.casters);
     }
     g_caster_work = CasterWork::Done;
     g_caster_work.notify_one();
@@ -3100,6 +3161,7 @@ void Capture(u64 packet, u64 renderer) {
         .cascades = header.cascades,
         .key_count = header.cascades != 0 ? header.keys : 0,
         .others = std::move(g_solid_casters.others),
+        .orders = std::move(g_solid_casters.orders),
     };
     BeginFills(header.keys);
     g_caster_work = CasterWork::Ready;
@@ -3293,6 +3355,8 @@ void Capture(u64 packet, u64 renderer) {
         const Scene::Marker marker{position[0], position[1], position[2], category};
         std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
     }
+    g_solid_orders[true].Write(out.solid_commands);
+    g_solid_orders[false].Write(out.solid_commands + (out.room.draws - header.other_solids));
     CaptureSolidCasters();
     g_caster_work.wait(CasterWork::Taken);
     const SolidCasters& solid = g_solid_casters;
