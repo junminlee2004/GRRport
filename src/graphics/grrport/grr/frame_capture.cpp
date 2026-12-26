@@ -1728,6 +1728,7 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
             continue;
         }
         placed = true;
+        header.cascades_with_casters |= mask;
         const bool wind = vegetation && Read<u8>(item + VegetationWind) != 0;
         const bool rigid = category != EnemyCasters && bones.first == Scene::NoBones && !wind;
         const u32 showing = mask & (rigid ? CascadesShowing(header, range.box, world) : ~0u);
@@ -1780,6 +1781,7 @@ struct SolidCasters {
     u32 casters = 0;
     u32 caster_items = 0;
     std::array<u32, Scene::MaxCascades> commands{};
+    u32 cascades_with_casters = 0;
     std::vector<u32> others;
 };
 SolidCasters g_solid_casters;
@@ -1825,6 +1827,7 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
             continue;
         }
         placed = true;
+        c.cascades_with_casters |= mask;
         if (const u32 showing = mask & CascadesShowing(out.header, range.box, world);
             showing != 0) {
             runs.Add(c.casters, showing);
@@ -3264,6 +3267,7 @@ void Capture(u64 packet, u64 renderer) {
     out.solid_casters = header.casters = solid.casters;
     header.caster_items = solid.caster_items;
     header.solid_casters = header.cascade_commands = solid.commands;
+    header.cascades_with_casters = solid.cascades_with_casters;
     for (size_t n = 0; n < solid.others.size(); n++) {
         if (n + 8 < solid.others.size()) {
             Fetch(ItemOf(keys, items, solid.others[n + 8]), 192);
@@ -3294,9 +3298,7 @@ void Capture(u64 packet, u64 renderer) {
     if (const u64 pattern = Read<u64>(packet + DitherPattern); pattern != 0) {
         frame.dither[0] = Textures::Find(pattern, Textures::Use::Whole);
     }
-    for (u32 c = 0; c < header.cascades; c++) {
-        frame.cascades_with_casters |= header.cascade_commands[c] != 0 ? 1u << c : 0u;
-    }
+    frame.cascades_with_casters = header.cascades_with_casters;
     std::memcpy(slot + layout.frame, &frame, sizeof(frame));
     g_pending_header = header;
     g_pending_slot = slot;

@@ -552,6 +552,8 @@ struct Header {
     std::array<std::array<float, 4>, MaxCascades> cascade_crops{};
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
+    /// A bit per cascade that takes casters, whether one shows in it or not.
+    u32 cascades_with_casters = 0;
     /// How many of those are of solid casters, whose depth needs their positions alone. These come
     /// first, and of their instances the slot holds just World, before the others' draws.
     std::array<u32, MaxCascades> solid_casters{};

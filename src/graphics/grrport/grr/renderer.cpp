@@ -3358,7 +3358,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                            static_cast<u32>(packet.offset + where.draws)};
     for (u32 c = 0; c < header.cascades; c++) {
         // The mesh pass reads no layer of a cascade without casters.
-        if (header.cascade_commands[c] == 0) {
+        if (((header.cascades_with_casters >> c) & 1) == 0) {
             continue;
         }
         cmd.beginRenderPass(
@@ -3425,7 +3425,7 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
     };
     u32 count = 1;
     for (u32 c = 0; c < header.cascades; c++) {
-        if (header.cascade_commands[c] != 0) {
+        if (((header.cascades_with_casters >> c) & 1) != 0) {
             barriers[count] = barriers[0];
             barriers[count].image = shadow_map.image;
             barriers[count++].subresourceRange.baseArrayLayer = c;
