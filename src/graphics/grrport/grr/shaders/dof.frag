@@ -50,8 +50,11 @@ void main() {
     for (int x = int(start); x < min(int(ceil(end)), int(start) + 128); x++) {
         const ivec2 at = ivec2(x, pixel.y);
         const float coc = Load(second, at).r;
-        sum += (min(float(x + 1), end) - max(float(x), start)) *
-               vec4(Load(first, at).rgb * coc, coc);
+        // What is in focus adds nothing, and its colour stays unread.
+        if (coc > 0.0) {
+            sum += (min(float(x + 1), end) - max(float(x), start)) *
+                   vec4(Load(first, at).rgb * coc, coc);
+        }
     }
     target = sum / pc.span.x;
 #elif PASS == 2
