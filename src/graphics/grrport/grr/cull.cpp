@@ -12,6 +12,7 @@
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/meshes.h"
 #include "graphics/grrport/grr/shaders/grr_cull_comp.h"
+#include "graphics/grrport/grr/shaders/grr_cull_few_comp.h"
 #include "graphics/grrport/grr/shaders/grr_farthest_comp.h"
 
 namespace GrrPort::Grr::Cull {
@@ -21,6 +22,8 @@ namespace {
 // farthest.glsl's tiles: the first level's size, and the last's.
 constexpr u32 TileSize = 8;
 constexpr u32 LastTileSize = 64;
+// cull.comp's lanes a group.
+constexpr u32 GroupLanes = 32;
 // The most groups a dispatch may have on any GPU; a frame's further commands draw all they hold.
 constexpr u32 MaxGroups = 65535;
 // Below this many triangles in a frame, finding the hidden draws costs more than drawing them.
@@ -35,10 +38,17 @@ std::vector<vk::DescriptorSet> g_sets;
 vk::PipelineLayout g_layout;
 vk::Pipeline g_farthest;
 vk::Pipeline g_cull;
+vk::Pipeline g_cull_few;
 u64 g_max_range = 0;
 vk::Extent2D g_extent{};
 vk::ImageView g_depth;
 Buffer g_tiles;
+
+// farthest.comp reads the extent alone.
+struct Constants {
+    vk::Extent2D extent;
+    u32 commands;
+};
 
 vk::Pipeline CreatePipeline(std::span<const u32> code) {
     const auto& dl = g_device->dispatch;
@@ -115,7 +125,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     g_sets.assign(sets.begin(), sets.end());
     const vk::PushConstantRange range{
         .stageFlags = vk::ShaderStageFlagBits::eCompute,
-        .size = sizeof(vk::Extent2D),
+        .size = sizeof(Constants),
     };
     g_layout = device.device
                    .createPipelineLayout({.setLayoutCount = 1,
@@ -129,7 +139,8 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     }
     g_farthest = CreatePipeline(GRR_FARTHEST_COMP);
     g_cull = CreatePipeline(GRR_CULL_COMP);
-    return g_farthest && g_cull;
+    g_cull_few = CreatePipeline(GRR_CULL_FEW_COMP);
+    return g_farthest && g_cull && g_cull_few;
 }
 
 bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
@@ -186,7 +197,8 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     };
     g_device->device.updateDescriptorSets(writes, {}, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, g_layout, 0, set, {}, dl);
-    cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(g_extent), &g_extent,
+    const Constants constants{g_extent, header.queue_commands};
+    cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants), &constants,
                       dl);
     // The tiles once the frame before has read them, then their readers, then the draws.
     const auto wait = [&](vk::PipelineStageFlags next, vk::AccessFlags reads) {
@@ -203,6 +215,10 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_farthest, dl);
     cmd.dispatch((g_extent.width + LastTileSize - 1) / LastTileSize,
                  (g_extent.height + LastTileSize - 1) / LastTileSize, 1, dl);
+    wait(vk::PipelineStageFlagBits::eComputeShader, shader);
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_cull_few, dl);
+    cmd.dispatch((header.queue_commands + GroupLanes - 1) / GroupLanes, 1, 1, dl);
+    // A larger command may be left with few draws, which no lane may take for its own.
     wait(vk::PipelineStageFlagBits::eComputeShader, shader);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_cull, dl);
     cmd.dispatch(std::min(header.queue_commands, MaxGroups), 1, 1, dl);

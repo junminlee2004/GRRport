@@ -7,6 +7,8 @@
 // Leaves out of a command the draws no pixel of which can show, as their mesh's box lies outside
 // the picture or behind the farthest depth of every tile it covers: the depth only gets nearer.
 // The others' records move together in their order, which decides between draws at one depth.
+// Most commands hold a draw or two, for which a group would leave its other lanes idle: with FEW
+// each lane takes one of those, without it a group takes one of the rest.
 
 #include "farthest.glsl"
 
@@ -29,14 +31,19 @@ layout(std430, set = 0, binding = 4) buffer Commands {
 
 layout(push_constant) uniform Constants {
     ivec2 extent;
+    uint commands;
 } pc;
+
+const uint Few = 4;
 
 // Scene::NoBones, Scene::DrawWind and Scene::CategoryBits.
 const uint NoBones = 0xffffffffu;
 const uint DrawWind = 0x01000000u;
 const uint CategoryBits = 0xffu;
 
+#ifndef FEW
 shared uint shown_lanes;
+#endif
 
 // The background's materials (G_BG_Main, its Vblend, Mblend, leaves, blended items and stand-ins;
 // Lambert), whose vertex programs place a mesh without bones by its matrix, a leaf's after the
@@ -127,9 +134,43 @@ bool Shown(uvec4 draw[DrawRows], vec3 low, vec3 high) {
     return false;
 }
 
+#ifdef FEW
+void main() {
+    const uint command = gl_GlobalInvocationID.x * CommandWords;
+    const uint count = gl_GlobalInvocationID.x < pc.commands ? commands[command + 1] : 0;
+    if (count == 0 || count > Few) {
+        return;
+    }
+    const int mesh = int(commands[command + 3]);
+    const uint first = commands[command + 4];
+    const vec3 low = PositionAt(mesh - 2);
+    const vec3 high = PositionAt(mesh - 1);
+    uint kept = 0;
+    for (uint i = 0; i < count; i++) {
+        uvec4 draw[DrawRows];
+        for (uint r = 0; r < DrawRows; r++) {
+            draw[r] = draws[(first + i) * DrawRows + r];
+        }
+        if (Shown(draw, low, high)) {
+            if (kept != i) {
+                for (uint r = 0; r < DrawRows; r++) {
+                    draws[(first + kept) * DrawRows + r] = draw[r];
+                }
+            }
+            kept++;
+        }
+    }
+    if (kept != count) {
+        commands[command + 1] = kept;
+    }
+}
+#else
 void main() {
     const uint command = gl_WorkGroupID.x * CommandWords;
     const uint count = commands[command + 1];
+    if (count <= Few) {
+        return;
+    }
     const int mesh = int(commands[command + 3]);
     const uint first = commands[command + 4];
     const vec3 low = PositionAt(mesh - 2);
@@ -170,3 +211,4 @@ void main() {
         commands[command + 1] = kept;
     }
 }
+#endif
