@@ -14,8 +14,8 @@ layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 target;
 
 vec3 ToSrgb(vec3 linear) {
-    return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
-               step(vec3(0.0031308), linear));
+    return mix(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92,
+               lessThan(linear, vec3(0.0031308)));
 }
 
 void main() {

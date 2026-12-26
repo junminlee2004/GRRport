@@ -39,30 +39,33 @@ vec4 Load(sampler2D source, ivec2 at) {
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
 #if PASS == 0
-    const vec4 at = vec4(gl_FragCoord.xy, Load(first, pixel).r, 1.0);
+    const vec4 at = vec4(gl_FragCoord.xy, texelFetch(first, pixel, 0).r, 1.0);
     const float z = dot(at, pc.z_column) / dot(at, pc.w_column);
     target = vec4(clamp((-z - pc.focus.x) * pc.focus.y, 0.0, 1.0));
 #elif PASS == 1
     const float start = float(pixel.x) * pc.span.x;
     const float end = start + pc.span.x;
-    vec4 sum = vec4(0.0);
     // 128 texels pass the largest image side over the quarter target's 270 lines.
-    for (int x = int(start); x < min(int(ceil(end)), int(start) + 128); x++) {
+    const int last = min(min(int(ceil(end)), int(start) + 128), textureSize(first, 0).x);
+    vec4 sum = vec4(0.0);
+    for (int x = int(start); x < last; x++) {
         const ivec2 at = ivec2(x, pixel.y);
-        const float coc = Load(second, at).r;
+        const float coc = texelFetch(second, at, 0).r;
         // What is in focus adds nothing, and its colour stays unread.
         if (coc > 0.0) {
             sum += (min(float(x + 1), end) - max(float(x), start)) *
-                   vec4(Load(first, at).rgb * coc, coc);
+                   vec4(texelFetch(first, at, 0).rgb * coc, coc);
         }
     }
     target = sum / pc.span.x;
 #elif PASS == 2
     const float start = float(pixel.y) * pc.span.y;
     const float end = start + pc.span.y;
+    const int last = min(min(int(ceil(end)), int(start) + 128), textureSize(first, 0).y);
     vec4 sum = vec4(0.0);
-    for (int y = int(start); y < min(int(ceil(end)), int(start) + 128); y++) {
-        sum += (min(float(y + 1), end) - max(float(y), start)) * Load(first, ivec2(pixel.x, y));
+    for (int y = int(start); y < last; y++) {
+        sum += (min(float(y + 1), end) - max(float(y), start)) *
+               texelFetch(first, ivec2(pixel.x, y), 0);
     }
     target = sum / pc.span.y;
 #elif PASS == 3
@@ -74,7 +77,7 @@ void main() {
     }
     target = sum;
 #else
-    const float a = Load(first, pixel).r;
+    const float a = texelFetch(first, pixel, 0).r;
     const vec4 b = texture(second, gl_FragCoord.xy * pc.step_size.zw);
     const float spread = a * (b.a + 1.0 - a);
     target = vec4(b.rgb * a * spread, 1.0 - spread * (1.0 - a + a * a));

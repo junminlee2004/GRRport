@@ -35,14 +35,16 @@ void main() {
              0.13 * (Load(pixel + 2 * step) + Load(pixel - 2 * step)) +
              0.12 * (Load(pixel + 3 * step) + Load(pixel - 3 * step));
 #else
-    const int along = pixel.x * pc.step.x + pixel.y * pc.step.y;
-    const ivec2 line = pixel - along * pc.step;
-    const float start = float(along) * pc.span;
+    const bool across = pc.step.x != 0;
+    const ivec2 size = textureSize(source, 0);
+    const float start = float(across ? pixel.x : pixel.y) * pc.span;
     const float end = start + pc.span;
-    vec4 sum = vec4(0.0);
     // 128 texels pass the largest image side over the bloom's 270 lines.
-    for (int t = int(start); t < min(int(ceil(end)), int(start) + 128); t++) {
-        sum += (min(float(t + 1), end) - max(float(t), start)) * Load(line + t * pc.step);
+    const int last = min(min(int(ceil(end)), int(start) + 128), across ? size.x : size.y);
+    vec4 sum = vec4(0.0);
+    for (int t = int(start); t < last; t++) {
+        sum += (min(float(t + 1), end) - max(float(t), start)) *
+               texelFetch(source, across ? ivec2(t, pixel.y) : ivec2(pixel.x, t), 0);
     }
     target = pc.scale * sum / pc.span;
 #endif

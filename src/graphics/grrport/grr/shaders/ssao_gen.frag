@@ -9,8 +9,7 @@
 // samples on a 7-turn spiral, turned per pixel by ((3 X) ^ (Y + X Y)) x 10 (X, Y the pixel mod 32
 // plus 32), out to the radius in pixels (projScale x radius / -z, shrunk by s = max(1, it / cap) to
 // at most the cap, the game's 64 of its 1080 lines), each read from the level its distance picks
-// (floor(log2 r) - 3, 0 to 3), a sample past the image at -1e6; with v its offset from the pixel
-// times s, as the game's, each adds
+// (floor(log2 r) - 3, 0 to 3); with v its offset from the pixel times s, as the game's, each adds
 // max(radius^2 - |v|^2, 0)^3 x max((v . n - bias) / (0.01 + |v|^2), 0); the occlusion max(0, 1 -
 // sum / (radius^5 sqrt(s)) x 5 / 11), smoothed across the quad where z barely changes, with the
 // depth's key (z x the key scale, clamped) in two 8-bit halves.
@@ -21,7 +20,6 @@ layout(location = 0) out vec4 target;
 
 const int Samples = 11;
 const float TurnAngle = 43.9600029; // 7 turns, as the game's literal 0x422fd70b.
-const int MaxLevel = 3;
 const int LevelOffset = 3;
 
 // at: a pixel's centre.
@@ -37,7 +35,7 @@ void main() {
     const vec3 face = cross(dFdyCoarse(c), dFdxCoarse(c));
     const vec3 n = face * inversesqrt(max(dot(face, face), 1e-30));
     const ivec2 grid = (pixel & 31) + 32;
-    const float spin = float(((3 * grid.x) ^ (grid.y + grid.x * grid.y)) * 10);
+    const float spin = float((3 * grid.x) ^ (grid.y + grid.x * grid.y)) * 10.0;
     float disk = -pc.scale.x * pc.sample_terms.x / z;
     const float shrink = max(1.0, disk / pc.scale.z);
     disk /= shrink;
@@ -52,14 +50,12 @@ void main() {
             const float alpha = (float(i) + 0.5) / float(Samples);
             const float angle = alpha * TurnAngle + spin;
             const float r = alpha * disk;
-            const int level = clamp(int(floor(log2(r))) - LevelOffset, 0, MaxLevel);
+            // The float's exponent is floor(log2(r)); the sampler keeps to the levels there are.
+            const float level = float((floatBitsToInt(r) >> 23) - 127 - LevelOffset);
             const vec2 at = gl_FragCoord.xy + trunc(r * vec2(cos(angle), sin(angle)));
-            // The game's load past the image reads 0, as the sampler's border.
-            const vec2 uv = at * vec2(pc.z_column[level], pc.w_column[level]);
-            float sample_z = textureLod(source, uv, float(level)).r;
-            if (sample_z == 0.0) {
-                sample_z = -1000000.0;
-            }
+            // The game's load past the image reads 0, as the sampler's border, which it moves to
+            // -1e6. At 0, the camera, it lies past the radius as well and adds nothing either.
+            const float sample_z = textureLod(source, at * pc.z_column.xy, level).r;
             const vec3 v = (Position(at, sample_z) - c) * shrink;
             const float vv = dot(v, v);
             const float f = max(pc.sample_terms.y - vv, 0.0);

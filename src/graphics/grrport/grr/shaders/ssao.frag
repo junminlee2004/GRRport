@@ -26,17 +26,18 @@ float Key(vec4 texel) {
 }
 
 // The centre's occlusion with its taps' along the axis.
-float Blur(ivec2 pixel, vec4 centre, vec2 axis, float edge_factor) {
+float Blur(vec4 centre, vec2 axis, float edge_factor) {
     const float weights[4] = float[4](0.44489, 0.42265, 0.39290, 0.36297);
     const float key = Key(centre);
     float sum = centre.r * 0.15317;
     float total = 0.15317;
     const vec2 texel = intBitsToFloat(pc.extent.zw);
+    const vec2 uv = gl_FragCoord.xy * texel;
+    const vec2 pixel_along = axis * texel;
     for (int r = 1; r <= 4; r++) {
         for (int side = -1; side <= 1; side += 2) {
-            const vec2 at = vec2(pixel) + axis * float(2 * r * side) + 0.5;
-            const vec4 tap = textureLod(source, at * texel, 0.0);
-            const float edge = min(1.0, edge_factor * abs(Key(tap) - key));
+            const vec4 tap = textureLod(source, uv + pixel_along * float(2 * r * side), 0.0);
+            const float edge = clamp(edge_factor * abs(Key(tap) - key), 0.0, 1.0);
             const float weight = weights[r - 1] * (1.0 - edge * edge);
             sum += weight * tap.r;
             total += weight;
@@ -65,17 +66,20 @@ void main() {
         target = centre;
         return;
     }
-    target = vec4(Blur(pixel, centre, pc.pass_terms.xy, pc.pass_terms.z), centre.gba);
+    target = vec4(Blur(centre, pc.pass_terms.xy, pc.pass_terms.z), centre.gba);
 #else
     if (Key(centre) > pc.scale.w) {
         discard;
     }
     // As the blur's 8-bit target would hold it.
-    float occlusion = clamp(Blur(pixel, centre, vec2(0.0, 1.0), pc.pass_terms.w), 0.0, 1.0);
+    float occlusion = clamp(Blur(centre, vec2(0.0, 1.0), pc.pass_terms.w), 0.0, 1.0);
     occlusion = round(occlusion * 255.0) / 255.0;
     const float light =
         (clamp(pc.pass_terms.x * (occlusion - 1.0) + 1.0, 0.0, 1.0) + pc.pass_terms.y) *
         pc.pass_terms.z;
+    if (light == 1.0) {
+        discard; // the blend would change nothing
+    }
     target = vec4(light, light, light, 1.0);
 #endif
 #endif

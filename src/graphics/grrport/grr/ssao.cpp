@@ -81,11 +81,11 @@ std::array<vk::Framebuffer, 2> g_occlusion_framebuffers{};
 
 // A pass that writes every pixel of one target, once the earlier passes' reads and writes of the
 // SSAO targets are done, for the later passes' shaders to read.
-vk::RenderPass CreatePass(vk::Format format) {
+vk::RenderPass CreatePass(vk::Format format, vk::AttachmentLoadOp load) {
     const vk::AttachmentDescription attachment{
         .format = format,
         .samples = vk::SampleCountFlagBits::e1,
-        .loadOp = vk::AttachmentLoadOp::eDontCare,
+        .loadOp = load,
         .storeOp = vk::AttachmentStoreOp::eStore,
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
         .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
@@ -235,6 +235,14 @@ vk::Extent2D LevelExtent(u32 level) {
     return {std::max(g_extent.width >> level, 1u), std::max(g_extent.height >> level, 1u)};
 }
 
+// The size of a level's target: every level halves the one above, as at the game's 1920 x 1080, so
+// that one scale takes a pixel into each. What LevelExtent leaves of it stays 0, past the image.
+vk::Extent2D LevelTarget(u32 level) {
+    constexpr u32 Last = 1u << (Levels - 1);
+    return {(g_extent.width + Last - 1) / Last * Last >> level,
+            (g_extent.height + Last - 1) / Last * Last >> level};
+}
+
 // The passes' shared constants for the frame: the matrix from the target's pixels and [0, 1]
 // depth to view space is the game's pixels to NDC (FUN_005fddd0: (2 x / W - 1, 1 - 2 y / H, 2 d -
 // 1)) times the inverse projection, rows first.
@@ -298,8 +306,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
     g_memory = &memory;
     g_scene_pass = scene_pass;
     const auto& dl = device.dispatch;
-    g_depth_pass = CreatePass(DepthFormat);
-    g_occlusion_pass = CreatePass(OcclusionFormat);
+    g_depth_pass = CreatePass(DepthFormat, vk::AttachmentLoadOp::eClear);
+    g_occlusion_pass = CreatePass(OcclusionFormat, vk::AttachmentLoadOp::eDontCare);
     g_sampler = device.device
                     .createSampler(
                         {
@@ -371,8 +379,8 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     const auto& dl = g_device->dispatch;
     g_extent = extent;
     const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
-    g_depth = g_memory->CreateImage(DepthFormat, extent, usage, vk::ImageAspectFlagBits::eColor, 1,
-                                    Levels);
+    g_depth = g_memory->CreateImage(DepthFormat, LevelTarget(0), usage,
+                                    vk::ImageAspectFlagBits::eColor, 1, Levels);
     for (Image& image : g_occlusion) {
         image =
             g_memory->CreateImage(OcclusionFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
@@ -393,7 +401,7 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
                     nullptr, dl)
                 .value;
         g_level_framebuffers[level] =
-            CreateFramebuffer(g_depth_pass, g_level_views[level], LevelExtent(level));
+            CreateFramebuffer(g_depth_pass, g_level_views[level], LevelTarget(level));
         if (!g_level_views[level] || !g_level_framebuffers[level]) {
             return false;
         }
@@ -442,34 +450,34 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
     }
     const auto& dl = g_device->dispatch;
     Constants constants = FrameConstants(header);
+    const vk::ClearValue clear{vk::ClearColorValue{std::array<float, 4>{}}};
     const auto pass = [&](vk::RenderPass render_pass, vk::Framebuffer framebuffer,
-                          vk::Extent2D size, vk::Pipeline pipeline, SetIndex set) {
+                          vk::Extent2D target, vk::Extent2D size, vk::Pipeline pipeline,
+                          SetIndex set) {
         cmd.beginRenderPass(
             {
                 .renderPass = render_pass,
                 .framebuffer = framebuffer,
-                .renderArea = {.extent = size},
+                .renderArea = {.extent = target},
+                .clearValueCount = 1,
+                .pClearValues = &clear,
             },
             vk::SubpassContents::eInline, dl);
         Draw(cmd, constants, size, pipeline, set);
         cmd.endRenderPass(dl);
     };
     // CreateCSZ, then each further level from the one above (FUN_00652d90).
-    pass(g_depth_pass, g_level_framebuffers[0], LevelExtent(0), g_create, SetDepth);
+    pass(g_depth_pass, g_level_framebuffers[0], LevelTarget(0), LevelExtent(0), g_create, SetDepth);
     for (u32 level = 1; level < Levels; level++) {
-        pass(g_depth_pass, g_level_framebuffers[level], LevelExtent(level), g_minify,
-             static_cast<SetIndex>(SetLevel0 + level - 1));
+        pass(g_depth_pass, g_level_framebuffers[level], LevelTarget(level), LevelExtent(level),
+             g_minify, static_cast<SetIndex>(SetLevel0 + level - 1));
     }
     const u32 blurs = 2 * header.ssao_blurs;
     // GenCSZ into the first occlusion target (FUN_006530b0).
-    for (u32 level = 0; level < Levels; level++) {
-        const vk::Extent2D size = LevelExtent(level);
-        const float texel = 1.0f / static_cast<float>(1u << level);
-        constants.z_column[level] = texel / static_cast<float>(size.width);
-        constants.w_column[level] = texel / static_cast<float>(size.height);
-    }
+    constants.z_column = {1.0f / static_cast<float>(LevelTarget(0).width),
+                          1.0f / static_cast<float>(LevelTarget(0).height)};
     constants.scale[3] = Limit(header, blurs);
-    pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_generate, SetLevels);
+    pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_extent, g_generate, SetLevels);
     // The blurs, across and down by turns, each from one target into the other (FUN_00653340), but
     // the last. The game sets one of each.
     for (u32 i = 0; i + 1 < blurs; i++) {
@@ -477,7 +485,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
         constants.scale[3] = Limit(header, blurs - 1 - i);
         constants.pass_terms = {from == 0 ? 1.0f : 0.0f, from == 0 ? 0.0f : 1.0f, header.ssao_edge,
                                 0.0f};
-        pass(g_occlusion_pass, g_occlusion_framebuffers[from ^ 1], g_extent, g_blur,
+        pass(g_occlusion_pass, g_occlusion_framebuffers[from ^ 1], g_extent, g_extent, g_blur,
              from == 0 ? SetOcclusion0 : SetOcclusion1);
     }
 }
