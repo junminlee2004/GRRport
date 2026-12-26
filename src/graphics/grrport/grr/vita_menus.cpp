@@ -962,8 +962,15 @@ void DrawPrompts(std::string row) {
 template <u64 Function>
 void PS4_SYSV_ABI TouchBox(float x, float y, u64 listener, u8 finger) {
     // The window that starts a challenge is the same with the remastered menus.
-    if (Load<u8>(MenuStyle) != 0 || ShowsRankings()) {
+    if (Load<u8>(MenuStyle) != 0) {
         return;
+    }
+    if (ShowsRankings()) {
+        if (Function != FingerUp) {
+            return;
+        }
+        // The window under the page counts its fingers. It learns of the lift, off its bubbles.
+        x = y = -1000.0f;
     }
     using Touch = void PS4_SYSV_ABI (*)(float, float, u64, u8);
     reinterpret_cast<Touch>(g_base + Function - Hooks::CodeBase)(x, y, listener + BoxTouch, finger);
@@ -1198,6 +1205,13 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     const bool free = g_free = open && Load<s32>(Questions) <= 0;
     // The options page may show the port's rows, which take the mouse themselves.
     MenuMouse::Look(free);
+    // The rankings start without a target. After them the lock is back where it was.
+    static std::optional<Lock> before_rankings;
+    if (rankings && !before_rankings) {
+        before_rankings = std::exchange(g_lock, {});
+    } else if (!rankings && before_rankings) {
+        g_lock = *std::exchange(before_rankings, std::nullopt);
+    }
     if (!open) {
         g_lock = {};
     }
