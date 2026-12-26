@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The geometry programs of the characters' contour shells (G_CH_Contour_gso,
+// G_CH_Contour_PT_gso): a triangle that faces away from its first corner's normal is left out. With
+// the draw's curve (Scene::Draw) each triangle becomes four, the new corners on the edges' middles
+// pushed out by the corners' normals where the two corners' fourth position values add up above 0;
+// without, the triangle goes through. AMD's compiler keeps the corners on the chip up to 128
+// values, those of three corners in and eight out: 12 and 8 each are 100. Above, they would go
+// through memory.
+
+layout(triangles) in;
+layout(triangle_strip, max_vertices = 8) out;
+
+// The vertex in the mesh's space comes as gl_Position, with the fourth value.
+layout(location = 0) in vec3 model_normal[];
+layout(location = 1) in vec2 vertex_uv[];
+
+layout(location = 0) out vec2 uv;
+
+#include "draw.glsl"
+#include "transform.glsl"
+
+void Emit(vec3 at, vec2 its_uv) {
+    uv = its_uv;
+    vec4 clip = Transform(draws.records[command.first_draw].world_view_proj, at);
+    // The game's depth runs from -w to w; Vulkan's from 0 to w.
+    clip.z = ViewportDepth(clip);
+    gl_Position = clip;
+    EmitVertex();
+}
+
+// The middle of the edge from corner i to corner j.
+vec3 MiddleOf(int i, int j, float curve) {
+    const vec4 a = gl_in[i].gl_Position;
+    const vec4 b = gl_in[j].gl_Position;
+    return Middle(a.xyz, model_normal[i], b.xyz, model_normal[j], a.w + b.w > 0.0 ? 1.0 : 0.0,
+                  curve);
+}
+
+void main() {
+    const vec3 a = gl_in[0].gl_Position.xyz;
+    const vec3 b = gl_in[1].gl_Position.xyz;
+    const vec3 c = gl_in[2].gl_Position.xyz;
+    if (dot(cross(b - a, c - a), model_normal[0]) < 0.0) {
+        return;
+    }
+    const float curve = uintBitsToFloat(draws.records[command.first_draw].contour.w);
+    if (curve == 0.0) {
+        Emit(a, vertex_uv[0]);
+        Emit(b, vertex_uv[1]);
+        Emit(c, vertex_uv[2]);
+        EndPrimitive();
+        return;
+    }
+    const vec3 ab = MiddleOf(0, 1, curve);
+    const vec3 bc = MiddleOf(1, 2, curve);
+    const vec3 ca = MiddleOf(2, 0, curve);
+    const vec2 ab_uv = (vertex_uv[0] + vertex_uv[1]) * 0.5;
+    const vec2 bc_uv = (vertex_uv[1] + vertex_uv[2]) * 0.5;
+    Emit(a, vertex_uv[0]);
+    Emit(ab, ab_uv);
+    Emit(ca, (vertex_uv[2] + vertex_uv[0]) * 0.5);
+    Emit(bc, bc_uv);
+    Emit(c, vertex_uv[2]);
+    EndPrimitive();
+    Emit(ab, ab_uv);
+    Emit(b, vertex_uv[1]);
+    Emit(bc, bc_uv);
+    EndPrimitive();
+}

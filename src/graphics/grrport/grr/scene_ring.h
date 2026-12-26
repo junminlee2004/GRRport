@@ -38,6 +38,8 @@ u8* Begin(Scene::Layout& layout, bool keep);
 struct Lists {
     /// The draws of one instance, for the motion vectors.
     std::vector<Scene::Mover> movers;
+    /// The first draw of each command.
+    std::vector<u32> first_draws;
     std::vector<Scene::ParticleDraw> particle_draws;
     std::vector<Scene::ScreenCall> screen_calls;
     /// The descriptors of the textures that the 2D draws need and that were queued as those were

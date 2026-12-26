@@ -51,18 +51,28 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 // The scene's colour at half its size as the frame before copied it (renderer.cpp, CopyScene).
 layout(set = 1, binding = 5) uniform texture2D scene_copy;
 #include "scene_copy.glsl"
+#include "draw.glsl"
+
+// The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
+// half floats; then the first row of the draw's pixel constants in the frame's pixel rows
+// (Scene::NoConstants without) and their count, and a contour shell's cut. A command's draws share
+// these but for what vertex programs alone read. MAIN has them from its vertex program, as its
+// thousands of commands draw at once.
+#ifdef MAIN
+layout(location = 2) flat in uvec4 material;
+layout(location = 4) flat in uvec3 pixel;
+#else
+uvec4 material = uvec4(draws.records[command.first_draw].material.xy,
+                       draws.records[command.first_draw].pixel.zw);
+uvec3 pixel = uvec3(draws.records[command.first_draw].pixel.xy,
+                    draws.records[command.first_draw].contour.z);
+#endif
 
 // The world position less the eye's.
 layout(location = 0) in vec3 from_eye;
 layout(location = 1) in vec2 uv;
-// The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
-// half floats.
-layout(location = 2) flat in uvec4 material;
 // The vertex's normal in the world, zero for a mesh without normals.
 layout(location = 3) in vec3 world_normal;
-// The first row of the draw's pixel constants in the frame's pixel rows (Scene::NoConstants
-// without) and their count, and a contour shell's cut.
-layout(location = 4) flat in uvec3 pixel;
 // The second texture coordinates, the tangent and binormal as the normal, the vertex's colour.
 #ifdef MAIN
 layout(early_fragment_tests) in;

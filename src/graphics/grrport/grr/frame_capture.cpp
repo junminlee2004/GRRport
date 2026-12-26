@@ -998,6 +998,7 @@ struct Output {
     Scene::DrawCommand* cascade_commands;
     u8* bone_rows;
     u8* pixel_rows;
+    std::vector<u32>& first_draws;
     // The solid casters, captured before the others.
     u32 solid_casters = 0;
     // The palettes copied this frame: their address and first row.
@@ -1151,6 +1152,7 @@ Scene::DrawCommand WriteCommand(Output& out, const MeshRange& range, u32 first_d
         .first_instance = first_draw,
     };
     std::memcpy(&out.commands[out.header.commands++], &command, sizeof(command));
+    out.first_draws.push_back(first_draw);
     return command;
 }
 
@@ -1187,7 +1189,9 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
         (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
         (category == GStoneCategory && !Extend(header.stones, header.commands)) ||
-        (category == ContourCategory && !Extend(header.contours, header.commands)) ||
+        // Their geometry program places a command's draws all by the first's matrix.
+        (category == ContourCategory && header.draws - first_draw == 1 &&
+         !Extend(header.contours, header.commands)) ||
         (category == EnemyCoreCategory && !Extend(header.cores, header.commands))) {
         header.scattered_commands++;
     }
@@ -3037,6 +3041,7 @@ void Capture(u64 packet, u64 renderer) {
         .cascade_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.caster_commands),
         .bone_rows = slot + layout.bones,
         .pixel_rows = slot + layout.pixels,
+        .first_draws = SceneRing::NewLists().first_draws,
         .movers = Motion::Wanted() ? &SceneRing::NewLists().movers : nullptr,
     };
     g_drawn = {};

@@ -1,0 +1,33 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+// The pixel programs of the characters' contour shells (G_CH_Contour_fso, G_CH_Contour_PT_fso):
+// the draw's colour with alpha 0, but for the pixels the texture's alpha cuts. The pipeline culls
+// the front faces.
+
+#include "textures.glsl"
+#include "draw.glsl"
+
+layout(location = 0) in vec2 uv;
+
+layout(location = 0) out vec4 colour;
+layout(location = 1) out float character;
+
+// As in mesh.frag.
+const float CharacterMask = 0.75;
+
+void main() {
+    const float cut = uintBitsToFloat(draws.records[command.first_draw].contour.z);
+    if (cut > 0.0 &&
+        texture(Map(draws.records[command.first_draw].material.y), uv).a < cut) {
+        discard;
+    }
+    // Four half floats.
+    const uvec2 halves = draws.records[command.first_draw].pixel.zw;
+    colour = vec4(unpackHalf2x16(halves.x), unpackHalf2x16(halves.y).x, 0.0);
+    character = CharacterMask;
+}

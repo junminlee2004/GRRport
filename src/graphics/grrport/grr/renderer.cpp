@@ -66,6 +66,9 @@
 #include "graphics/grrport/grr/shaders/grr_scale_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shadow_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shadow_vert.h"
+#include "graphics/grrport/grr/shaders/grr_shell_frag.h"
+#include "graphics/grrport/grr/shaders/grr_shell_geom.h"
+#include "graphics/grrport/grr/shaders/grr_shell_vert.h"
 #include "graphics/grrport/grr/shaders/grr_sky_fog_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_shaded_fog_frag.h"
@@ -241,6 +244,8 @@ struct Constants {
     std::array<float, 4> eye;
     u32 kind;
 };
+// Behind them lies the first draw of a command (draw.glsl).
+static_assert(sizeof(Constants) == 84);
 
 struct Slot {
     vk::CommandBuffer cmd;
@@ -504,6 +509,8 @@ private:
     vk::DescriptorSet gain_set;
     vk::PipelineLayout present_hdr_layout;
     vk::PipelineLayout layout;
+    // The stages that read a command's first draw.
+    vk::ShaderStageFlags command_stages;
     vk::Pipeline lines;
     vk::Pipeline meshes;
     // The characters' contour shells (Scene::Header::contours), the enemies' cores
@@ -1161,9 +1168,20 @@ void Thread::CreateLater(vk::Pipeline& pipeline, std::span<const u32> vertex_cod
 }
 
 bool Thread::CreatePipelines() {
-    const vk::PushConstantRange range{
-        .stageFlags = vk::ShaderStageFlagBits::eVertex,
-        .size = sizeof(Constants),
+    command_stages = vk::ShaderStageFlagBits::eFragment;
+    if (d.geometry_shaders) {
+        command_stages |= vk::ShaderStageFlagBits::eGeometry;
+    }
+    const std::array ranges{
+        vk::PushConstantRange{
+            .stageFlags = vk::ShaderStageFlagBits::eVertex,
+            .size = sizeof(Constants),
+        },
+        vk::PushConstantRange{
+            .stageFlags = command_stages,
+            .offset = sizeof(Constants),
+            .size = sizeof(u32),
+        },
     };
     const std::array set_layouts{Textures::SetLayout(), frame_set_layout};
     layout = d.device
@@ -1171,8 +1189,8 @@ bool Thread::CreatePipelines() {
                      {
                          .setLayoutCount = static_cast<u32>(set_layouts.size()),
                          .pSetLayouts = set_layouts.data(),
-                         .pushConstantRangeCount = 1,
-                         .pPushConstantRanges = &range,
+                         .pushConstantRangeCount = static_cast<u32>(ranges.size()),
+                         .pPushConstantRanges = ranges.data(),
                      },
                      nullptr, d.dispatch)
                  .value;
@@ -1342,17 +1360,18 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
-    const auto split = [&] {
-        return d.geometry_shaders ? CreatePipeline(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+    const auto split = [&](std::span<const u32> vertex, std::span<const u32> fragment,
+                           std::span<const u32> geometry) {
+        return d.geometry_shaders ? CreatePipeline(vertex, fragment, mesh_input,
                                                    vk::PrimitiveTopology::eTriangleList,
-                                                   Pass::Scene, &scene_states, GRR_CONTOUR_GEOM)
+                                                   Pass::Scene, &scene_states, geometry)
                                   : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                                                    vk::PrimitiveTopology::eTriangleList,
                                                    Pass::Scene, &scene_states);
     };
-    split_meshes = split();
+    split_meshes = split(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, GRR_CONTOUR_GEOM);
     scene_states.cull = vk::CullModeFlagBits::eFront;
-    split_contours = split();
+    split_contours = split(GRR_SHELL_VERT, GRR_SHELL_FRAG, GRR_SHELL_GEOM);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
@@ -1525,10 +1544,11 @@ bool Thread::CreatePipelines() {
         const auto list = [&](u32 state) -> vk::Pipeline& {
             return pipelines[EffectPipeline(state)];
         };
-        const auto split = [&](u32 state, const PipelineStates& states) {
+        const auto split = [&](u32 state, std::span<const u32> vertex,
+                               std::span<const u32> fragment, const PipelineStates& states,
+                               std::span<const u32> geometry) {
             if (d.geometry_shaders) {
-                CreateLater(list(state), GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, mesh_input, pass,
-                            states, GRR_CONTOUR_GEOM);
+                CreateLater(list(state), vertex, fragment, mesh_input, pass, states, geometry);
             } else {
                 CreateLater(list(state), GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input, pass, states);
             }
@@ -1541,8 +1561,10 @@ bool Thread::CreatePipelines() {
                 CreateLater(list(state), GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input, pass, states);
             }
         };
-        split(Scene::ListCharacterState, list_states);
-        split(Scene::ListContourState, shell_states);
+        split(Scene::ListCharacterState, GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, list_states,
+              GRR_CONTOUR_GEOM);
+        split(Scene::ListContourState, GRR_SHELL_VERT, GRR_SHELL_FRAG, shell_states,
+              GRR_SHELL_GEOM);
         enemy(Scene::ListEnemyState, list_states);
         enemy(Scene::ListEnemyContourState, shell_states);
     }
@@ -3006,7 +3028,12 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
 
 void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                           Scene::CommandRange range) {
-    DrawIndirect(cmd, packet.offset + packet.header->layout.commands, range);
+    const std::vector<u32>& first_draws = SceneRing::ListsOf(packet.slot).first_draws;
+    for (u32 i = range.first; i < range.first + range.count; i++) {
+        cmd.pushConstants(layout, command_stages, sizeof(Constants), sizeof(u32), &first_draws[i],
+                          d.dispatch);
+        DrawIndirect(cmd, packet.offset + packet.header->layout.commands, {i, 1});
+    }
 }
 
 void Thread::DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range) {
@@ -3473,7 +3500,7 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         const u64 solid_commands = packet.offset + header.layout.solid_commands;
         const u32 first_other = header.layout.size.draws - header.other_solids;
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[1], dl);
-        DrawCommands(cmd, packet, Within(header, header.occluders));
+        DrawIndirect(cmd, packet.offset + header.layout.commands, Within(header, header.occluders));
         DrawIndirect(cmd, solid_commands, {first_other, header.other_solids});
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[0], dl);
         DrawIndirect(cmd, solid_commands, {0, header.culled_solids});
@@ -3583,7 +3610,11 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             DrawCommands(cmd, packet, {next, a.range.first - next});
             if (a.pipeline) {
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, a.pipeline, dl);
-                DrawCommands(cmd, packet, a.range);
+                if (std::ranges::contains(main_solids, a.pipeline)) {
+                    DrawIndirect(cmd, packet.offset + header.layout.commands, a.range);
+                } else {
+                    DrawCommands(cmd, packet, a.range);
+                }
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
             }
             next = a.range.first + a.range.count;

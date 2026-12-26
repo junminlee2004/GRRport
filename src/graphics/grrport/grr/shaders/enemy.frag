@@ -12,6 +12,7 @@
 // (G_CH_Contour_fso, the enemies' too; Scene::DrawContour): its colour times its alpha, alpha 0.
 
 #include "textures.glsl"
+#include "draw.glsl"
 #define FRAME_SET 1
 #define FRAME_BINDING 0
 #include "frame.glsl"
@@ -23,8 +24,6 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 
 layout(location = 0) in vec3 to_eye;
 layout(location = 1) in vec3 normal;
-// The draw's flags, texture descriptor and first pixel row.
-layout(location = 2) flat in uvec3 material;
 
 layout(location = 0) out vec4 colour;
 // The scene's mask: the mark of an enemy of category 0x26, which the game draws with stencil 2 and
@@ -43,7 +42,9 @@ vec3 Unit(vec3 v) {
 }
 
 void main() {
-    const vec4 scale = pixel_rows.rows[material.z];
+    // The draw's flags and texture descriptor.
+    const uvec2 material = draws.records[command.first_draw].material.xy;
+    const vec4 scale = pixel_rows.rows[draws.records[command.first_draw].pixel.x];
     if ((material.x & DrawContour) != 0u) {
         colour = vec4(scale.rgb * scale.a, 0.0);
         mask = 0.0;

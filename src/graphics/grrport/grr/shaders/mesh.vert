@@ -9,9 +9,9 @@
 // pushed out along its normals as the game's contour vertex shaders do (G_CH_Contour_Export_vso,
 // G_CH_Contour_Export_Skin_vso). A sky or cloud draw goes at its fixed depth k, as the game's
 // G_BG_Sky_vso and G_BG_Cloud_vso do: clip z = k w, so its far plane never cuts it. A leaf may bend
-// in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a character's, its contour shell's or an enemy
-// core's geometry program (contour.geom) also takes the vertex in the mesh's space. With MAIN the
-// draws are the plain background's alone (Scene::SolidRun::main), whose pixel program reads less.
+// in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a character's or an enemy core's geometry program
+// (contour.geom) also takes the vertex in the mesh's space. With MAIN the draws are the plain
+// background's alone (Scene::SolidRun::main), whose pixel program reads less.
 
 layout(push_constant) uniform Constants {
     // Scene::Header::clip_to_world, in the game's order: rows load as columns, as the per-draw
@@ -68,12 +68,12 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 // The world position less the eye's.
 layout(location = 0) out vec3 from_eye;
 layout(location = 1) out vec2 uv;
-// The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
-// half floats.
+#ifdef MAIN
+// As in mesh.frag.
 layout(location = 2) flat out uvec4 material;
-layout(location = 3) out vec3 world_normal;
-// The first row of the draw's pixel constants and their count, and a contour shell's cut.
 layout(location = 4) flat out uvec3 pixel;
+#endif
+layout(location = 3) out vec3 world_normal;
 // The second texture coordinates, and the tangent and binormal turned as the normal is.
 #ifndef MAIN
 layout(location = 5) out vec2 uv1;
@@ -84,9 +84,9 @@ layout(location = 8) out vec4 colour;
 // The shadow's coordinates (ShadowPoint).
 layout(location = 9) out vec4 shadow_point;
 #ifdef GEOMETRY
-// The vertex pushed out, its position's fourth value as w; its normal, the draw's curve as w.
+// The vertex, its position's fourth value as w, and its normal.
 layout(location = 10) out vec4 model_position;
-layout(location = 11) out vec4 model_normal;
+layout(location = 11) out vec3 model_normal;
 // The draw, as an index into the frame's draws.
 layout(location = 12) flat out uint draw_index;
 #endif
@@ -127,7 +127,7 @@ void main() {
 #endif
 #ifdef GEOMETRY
     model_position = vec4(posed, vertex_normal.w);
-    model_normal = vec4(normal, uintBitsToFloat(contour.w));
+    model_normal = normal;
     draw_index = gl_InstanceIndex;
 #endif
     vec4 clip = Transform(world_view_proj, posed);
@@ -152,8 +152,10 @@ void main() {
     world_binormal = (pc.clip_to_world * (world_view_proj * vec4(binormal, 0.0))).xyz;
 #endif
     shadow_point = ShadowPoint(place, clip.w);
+#ifdef MAIN
     material = uvec4(draw.xy, draw_pixel.zw);
     pixel = uvec3(draw_pixel.xy, contour.z);
+#endif
     // World * ViewProj, then the way back from clip space, turns a direction as World does.
     world_normal = dot(normal, normal) > 0.0
                        ? (pc.clip_to_world * (world_view_proj * vec4(normal, 0.0))).xyz

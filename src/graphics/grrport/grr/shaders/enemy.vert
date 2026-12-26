@@ -48,16 +48,11 @@ layout(location = 13) in vec4 vertex_colour;
 const uint DrawContour = 0x80000000u;
 
 #ifdef GEOMETRY
-layout(location = 0) out vec3 model_position;
-layout(location = 1) out vec3 model_normal;
-// The draw's flags, texture descriptor and first pixel row.
-layout(location = 2) flat out uvec3 vertex_material;
-layout(location = 3) flat out mat4 vertex_world_view_proj;
+layout(location = 0) out vec3 model_normal;
 #else
 // From the vertex to the eye and the normal, in the mesh's space.
 layout(location = 0) out vec3 to_eye;
 layout(location = 1) out vec3 normal;
-layout(location = 2) flat out uvec3 material;
 #endif
 
 void main() {
@@ -95,19 +90,14 @@ void main() {
         leaned.xy = lean;
     }
     leaned = Unit(leaned);
-    const mat4 world_view_proj =
-        mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);
 #ifdef GEOMETRY
-    model_position = posed;
     model_normal = leaned;
-    vertex_material = uvec3(draw.xy, row);
-    vertex_world_view_proj = world_view_proj;
     gl_Position = vec4(posed, 1.0);
 #else
     to_eye = eye.xyz - posed;
     normal = leaned;
-    material = uvec3(draw.xy, row);
-    vec4 clip = Transform(world_view_proj, posed);
+    vec4 clip = Transform(
+        mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3), posed);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = ViewportDepth(clip);
     gl_Position = clip;

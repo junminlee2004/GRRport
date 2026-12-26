@@ -10,7 +10,8 @@
 // their normals the corners' means; without it the triangle goes through. Each corner gets its
 // place under the item's World * ViewProj, and the way from it to the eye. A contour shell's
 // (G_EN_Contour_gso, Scene::DrawContour) leaves out a triangle that faces away from its first
-// corner's normal.
+// corner's normal. AMD's compiler keeps the corners on the chip up to 128 values, those of three
+// corners in and eight out: 8 and 12 each are 120. Above, they would go through memory.
 
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 8) out;
@@ -20,16 +21,14 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
 } pixel_rows;
 
+#include "draw.glsl"
 #include "transform.glsl"
 
-layout(location = 0) in vec3 model_position[];
-layout(location = 1) in vec3 model_normal[];
-layout(location = 2) flat in uvec3 vertex_material[];
-layout(location = 3) flat in mat4 vertex_world_view_proj[];
+// The vertex in the mesh's space comes as gl_Position.
+layout(location = 0) in vec3 model_normal[];
 
 layout(location = 0) out vec3 to_eye;
 layout(location = 1) out vec3 normal;
-layout(location = 2) flat out uvec3 material;
 
 // Scene::DrawContour.
 const uint DrawContour = 0x80000000u;
@@ -37,8 +36,7 @@ const uint DrawContour = 0x80000000u;
 void Emit(vec3 at, vec3 its_normal, vec3 eye) {
     to_eye = eye - at;
     normal = its_normal;
-    material = vertex_material[0];
-    vec4 clip = Transform(vertex_world_view_proj[0], at);
+    vec4 clip = Transform(draws.records[command.first_draw].world_view_proj, at);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = ViewportDepth(clip);
     gl_Position = clip;
@@ -46,16 +44,17 @@ void Emit(vec3 at, vec3 its_normal, vec3 eye) {
 }
 
 void main() {
-    const uint row = vertex_material[0].z;
+    const uint row = draws.records[command.first_draw].pixel.x;
     const vec3 eye = pixel_rows.rows[row + 4u].xyz;
     const vec4 terms = pixel_rows.rows[row + 5u];
-    const vec3 a = model_position[0];
-    const vec3 b = model_position[1];
-    const vec3 c = model_position[2];
+    const vec3 a = gl_in[0].gl_Position.xyz;
+    const vec3 b = gl_in[1].gl_Position.xyz;
+    const vec3 c = gl_in[2].gl_Position.xyz;
     const vec3 an = model_normal[0];
     const vec3 bn = model_normal[1];
     const vec3 cn = model_normal[2];
-    if ((vertex_material[0].x & DrawContour) != 0u && dot(cross(b - a, c - a), an) < 0.0) {
+    if ((draws.records[command.first_draw].material.x & DrawContour) != 0u &&
+        dot(cross(b - a, c - a), an) < 0.0) {
         return;
     }
     if (terms.z == 0.0) {

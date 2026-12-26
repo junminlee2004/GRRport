@@ -89,6 +89,7 @@ u8* Begin(Scene::Layout& layout, bool keep) {
         g_slots[i].ring = offered;
         Lists& lists = g_slots[i].lists;
         lists.movers.clear();
+        lists.first_draws.clear();
         lists.particle_draws.clear();
         lists.screen_calls.clear();
         lists.queued_textures.clear();
