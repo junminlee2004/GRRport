@@ -163,6 +163,9 @@ constexpr u64 BubbleBack = 0x1ad4e50;
 // Warp Here, Quit Mission, Set Navi, Remove Navi, and Set Navi again for some places. A window has
 // one of them at most.
 constexpr std::array<u64, 5> BubblesRight{0x1ad51a0, 0x1ad51d8, 0x1ad5210, 0x1ad5248, 0x1ad5280};
+// A challenge's rankings, by the button that opens them from its result.
+constexpr u64 BubbleRankings = 0x1ad52b8;
+constexpr u32 SquareButton = 15;
 constexpr u64 BubbleButton = 0x28;
 // void (float x, float y, listener, u8 finger): a finger goes down on that window, and up. The game
 // left both empty; the other pages pass it on to the touch that they keep.
@@ -184,19 +187,71 @@ constexpr u64 Questions = 0x2308f50;
 // The remastered select menu, which the game makes for its own style alone. A challenge's result
 // and Kat's home call it unasked all the same, and crashed with the PS Vita's menus.
 constexpr u64 NewMenu = 0x22da858;
-// void (menu, id): opens it at the rankings, which the PS Vita's menus have no page for.
+// void (menu, mission): opens it at the rankings of a challenge. From then on the window of a
+// challenge runs the menu, until it is closed.
 constexpr Hooks::Entry OpenRankings{0x605d20, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
 constexpr u64 RankingsShow = 0x22d7540;
+// The functions of the menu that run and draw a frame, and the latter's part of a page.
+constexpr u64 MenuUpdate = 0x88;
+constexpr u64 MenuDraw = 0xb0;
+// The PS Vita's page of rankings. The game still makes it with the select menu, but nothing gives
+// it a challenge and starts it.
+constexpr u64 RankingsPage = 0x22da850;
+constexpr u64 PageExists = 0x60;
+constexpr u64 PageLoad = 0x48;
+constexpr u64 PagePlay = 0x90;
+constexpr u64 PagePlane = 0x38;
+constexpr u64 PageState = 0x40;
+constexpr s32 PageRuns = 3;
+constexpr s32 PageCloses = 4;
+// 1 while no part of it moves, less than 5 while it takes input, 3 with a list, whether it covers
+// the screen, and not 0 until it is all freed.
+constexpr u64 RankingsPhase = 0x60;
+constexpr u64 RankingsStep = 0x5c;
+constexpr s32 RankingsListed = 3;
+constexpr s32 RankingsLeaves = 5;
+constexpr u64 RankingsCover = 0x65;
+constexpr u64 RankingsKept = 0x66;
+// The list: how far it is between two rows, its speed, a row's height, and the finger on it.
+constexpr u64 RankingsScroll = 0x140;
+constexpr u64 RankingsFinger = 0x144;
+constexpr u64 RankingsSpeed = 0x14c;
+constexpr u64 RankingsRow = 0x394;
+// Whether one of its five buttons was touched, and which.
+constexpr u64 RankingsTouched = 0x150;
+constexpr u64 RankingsButton = 0x15c;
+constexpr s32 RankingsBack = 4;
+constexpr std::string_view RankingsButtons = "RankButton";
+// What it shows: the challenge's name, 1 where the least time wins and 0 where the most points do,
+// the server's board, the game's way to the server, and the player's best, -1 without one.
+constexpr u64 RankingsName = 0x22dbd80;
+constexpr u64 RankingsKind = 0x22dbd88;
+constexpr u64 RankingsBoard = 0x22dbd8c;
+constexpr u64 RankingsClient = 0x22dbd90;
+constexpr u64 RankingsBest = 0x19e8424;
+constexpr s32 BoardCount = 32;
+// const char* (mission, key, other): a text of a mission. bool (kind): whether it is a time.
+// int (mission): its number.
+constexpr u64 MissionText = 0x5996c0;
+constexpr u64 IsTime = 0x59a050;
+constexpr u64 MissionNumber = 0x59a910;
+// float (float other, mission, key, flags, bool keeps): a flag that the mission names, out of those
+// that () returns.
+constexpr u64 MissionFlag = 0x59a240;
+constexpr u64 MissionFlags = 0x599a00;
+// A best that stands for none.
+constexpr s32 NoBest = 60000;
+// The way to the server, which () returns, does one thing after another: whether it is ready, and
+// bool (client): whether it is busy.
+constexpr u64 ScoreClient = 0x41d670;
+constexpr u64 ScoreReady = 0x8;
+constexpr u64 ScoreBusy = 0x41d8b0;
 // void (menu): opens it at the map to travel by from Kat's home.
 constexpr Hooks::Entry OpenTravel{0x605c80, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
 // bool FUN_005a0ab0(name): whether a comic can open, and void FUN_005a13d0(name, 0), which opens
 // it.
 constexpr u64 IsReady = 0x5a0ab0;
 constexpr u64 OpenComic = 0x5a13d0;
-// Where a challenge's window gets its bubble for the rankings, and the jump past it.
-constexpr u64 AddRankings = 0x589f75;
-constexpr std::array<u8, 2> IfChallenge{0x74, 0x05};
-constexpr std::array<u8, 2> Never{0xeb, 0x43};
 // void (view): a frame of Kat's home.
 constexpr Hooks::Entry UpdateHome{0x1298350, 6, Hooks::FramePrologue};
 // Not 0 once a place to travel to is chosen. The view then waits for the menu to close.
@@ -251,6 +306,7 @@ constexpr char PromptConfirm = 'o';
 constexpr char PromptDrag = 'd';
 constexpr char PromptZoom = 'z';
 constexpr char PromptScroll = 'w';
+constexpr char PromptList = 'l';
 constexpr char PromptTabs = 't';
 constexpr char PromptClose = 'c';
 constexpr char WheelIcon = 'O';
@@ -354,8 +410,8 @@ struct Target {
 struct Lock {
     bool on = false;
     Target target{};
-    // Frames without the target, and those the finger still stays on it.
-    u32 missing = 0;
+    // 60 Hz ticks without the target, and the frames the finger still stays on it.
+    float missing = 0.0f;
     u32 taps = 0;
 };
 
@@ -413,6 +469,12 @@ u64 Pressed() {
     return Pad() + PadPressed;
 }
 
+template <typename Result, typename... Arguments>
+Result Call(u64 function, Arguments... arguments) {
+    using Function = Result PS4_SYSV_ABI (*)(Arguments...);
+    return reinterpret_cast<Function>(g_base + function - Hooks::CodeBase)(arguments...);
+}
+
 u32 ConfirmBit() {
     return 1u << (Load<u32>(ConfirmButton) & 31);
 }
@@ -437,6 +499,17 @@ bool HelpOpen() {
 
 bool WaitsForTab() {
     return Ask(WaitsForPowers) || Ask(WaitsForHelp);
+}
+
+// The frame's time in 60 Hz ticks. The frame rate patch makes the menus' speeds fall by it.
+float FrameTicks() {
+    const float ticks = Load<float>(Grr::Clock::FrameTicks);
+    return ticks > 0.0f ? ticks : 1.0f;
+}
+
+// Whether the PS Vita's page of rankings is over everything else.
+bool ShowsRankings() {
+    return Load<u8>(MenuStyle) == 0 && Load<u8>(RankingsShow) != 0;
 }
 
 // The direction to go in this frame, at once and then again and again while it is held.
@@ -574,8 +647,10 @@ constexpr Target HelpBubble{
 void MoveLock(bool allowed, bool pause) {
     // The way to the port's settings waits for the release: they would go on with the direction.
     static bool leaves = false;
-    // A menu that changes has no targets for a while.
-    constexpr u32 Patience = 15;
+    // A menu that changes has no targets for a while. A button of the rankings comes back once the
+    // server has answered.
+    const bool rankings = ShowsRankings();
+    const float patience = rankings ? 90.0f : 15.0f;
     // Enough for the game to see the finger down, held and lifted.
     constexpr u32 TapFrames = 4;
     constexpr u32 ProbeFrames = 4;
@@ -637,8 +712,8 @@ void MoveLock(bool allowed, bool pause) {
         const auto same =
             std::ranges::find_if(targets, [](const Target& t) { return t.Is(g_lock.target); });
         at = same != targets.end() ? &*same : nullptr;
-        g_lock.missing = at != nullptr ? 0 : g_lock.missing + 1;
-        if (g_lock.missing > Patience) {
+        g_lock.missing = at != nullptr ? 0.0f : g_lock.missing + FrameTicks();
+        if (g_lock.missing > patience) {
             at = Nearest(targets, g_lock.target);
         }
     }
@@ -675,9 +750,9 @@ void MoveLock(bool allowed, bool pause) {
     if (at != nullptr) {
         g_lock.on = true;
         g_lock.target = *at;
-        g_lock.missing = 0;
+        g_lock.missing = 0.0f;
     }
-    if (!g_lock.on || g_lock.missing > Patience) {
+    if (!g_lock.on || g_lock.missing > patience) {
         MenuMouse::Point(std::nullopt);
         return;
     }
@@ -694,8 +769,9 @@ void MoveLock(bool allowed, bool pause) {
             g_slide = {*at->slider, at->value < 0.5f ? 1 : -1};
         }
     }
-    MenuMouse::Point(at != nullptr || g_lock.taps != 0 ? std::optional{Middle(g_lock.target)}
-                                                       : std::nullopt);
+    MenuMouse::Point(at != nullptr || g_lock.taps != 0 || rankings
+                         ? std::optional{Middle(g_lock.target)}
+                         : std::nullopt);
 }
 
 // Puts the finger where the mouse's button holds it, for a frame at least after each click, or
@@ -786,6 +862,10 @@ Texts::Prompt PromptOf(char what, u32 language) {
     case PromptScroll:
         return {std::string(1, WheelIcon),
                 Texts::LabelOf("map_screen_log_nonavi_scroll_controls_cross", "B", language)};
+    case PromptList:
+        return {(PromptPacks::HasMenuKeys() ? std::string(1, WheelIcon) : "") + icon('A') +
+                    icon('B'),
+                Texts::LabelOf("map_screen_log_nonavi_scroll_controls_cross", "B", language)};
     case PromptTabs:
         return {icon('i') + icon('j'), Texts::Say("Switch Tab", language)};
     default:
@@ -847,7 +927,8 @@ const u8* FindText(std::string_view key, u32 language) {
 }
 
 // Shows what the keys or the pad's buttons do on a page of the select menu, in the empty bar above
-// it. The mouse has no prompts where the pad's show.
+// it, or in what the title of the rankings leaves of theirs. The mouse has no prompts where the
+// pad's show.
 void DrawPrompts(std::string row) {
     if (HelpOpen()) {
         return;
@@ -872,14 +953,16 @@ void DrawPrompts(std::string row) {
         const u8 lead = static_cast<u8>(c);
         width += (lead & 0xc0) == 0x80 ? 0.0f : lead < 0xe0 ? 12.7f : 24.0f;
     }
-    Texts::Draw(480.0f - Screen::OwnTextShift, 36.0f, std::min(0.9f, 900.0f / width),
-                {1.0f, 1.0f, 1.0f, 1.0f}, key);
+    const bool title = ShowsRankings();
+    const float size = title ? std::min(0.8f, 380.0f / width) : std::min(0.9f, 900.0f / width);
+    Texts::Draw((title ? 945.0f - width * size / 2 : 480.0f) - Screen::OwnTextShift,
+                title ? 25.0f : 36.0f, size, {1.0f, 1.0f, 1.0f, 1.0f}, key);
 }
 
 template <u64 Function>
 void PS4_SYSV_ABI TouchBox(float x, float y, u64 listener, u8 finger) {
     // The window that starts a challenge is the same with the remastered menus.
-    if (Load<u8>(MenuStyle) != 0) {
+    if (Load<u8>(MenuStyle) != 0 || ShowsRankings()) {
         return;
     }
     using Touch = void PS4_SYSV_ABI (*)(float, float, u64, u8);
@@ -894,25 +977,142 @@ void PS4_SYSV_ABI BeforeBox(u32, const Hooks::Registers*, u64) {
     for (const u64 bubble : BubblesRight) {
         set(bubble, Load<u32>(ConfirmButton));
     }
+    set(BubbleRankings, SquareButton);
 }
 
-u64 PS4_SYSV_ABI Nothing() {
-    return 0;
-}
-
-// Stands in for the remastered select menu, whose size it has: its functions do nothing. The game
-// asks at 0x50 whether it is open.
+// Stands in for the remastered select menu, whose size it has: its functions do nothing but run the
+// PS Vita's rankings. The game asks at 0x50 whether it is open.
 struct NoMenu {
-    const std::array<u64(PS4_SYSV_ABI*)(), 32>* functions;
+    const std::array<u64(PS4_SYSV_ABI*)(u64, u64, u64), 32>* functions;
     std::array<u64, 9> unused;
     s32 open;
     std::array<u32, 39> rest;
 };
 static_assert(offsetof(NoMenu, open) == 0x50 && sizeof(NoMenu) == 0xf0);
+extern NoMenu g_no_menu;
+
+// The challenge whose rankings show, whether their page has started, whether the menu was open
+// before, and what is left to do of a frame of them, for which Kat's home also asks.
+struct Rankings {
+    u64 mission = 0;
+    bool runs = false;
+    s32 was_open = 0;
+    bool updates = false;
+    bool draws = false;
+};
+Rankings g_rankings;
+
+u64 CallPage(u64 page, u64 function, u64 first = 0, u64 second = 0) {
+    using Function = u64 PS4_SYSV_ABI (*)(u64, u64, u64);
+    return reinterpret_cast<Function>(Read<u64>(Read<u64>(page) + function))(page, first, second);
+}
+
+template <typename T>
+void Store(u64 address, T value) {
+    Write(g_base + address - Hooks::CodeBase, value);
+}
+
+const char* TextOf(u64 mission, const char* key) {
+    return Call<const char*>(MissionText, mission, key, "");
+}
+
+// The page forgets where the scores come from when it closes.
+void StartRankings(u64 page, u64 client) {
+    const u64 mission = g_rankings.mission;
+    const float best =
+        Call<float>(MissionFlag, -1.0f, mission, "hi_score_flag", Call<u64>(MissionFlags), u8{1});
+    const s32 score = static_cast<s32>(best);
+    Store(RankingsName, TextOf(mission, "missionnametext_id_2"));
+    Store<s32>(RankingsKind, Call<u8>(IsTime, TextOf(mission, "score_type")));
+    Store<s32>(RankingsBoard, Call<s32>(MissionNumber, mission) - 1);
+    Store<s32>(RankingsBest, score > 0 && score != NoBest ? score : -1);
+    Store(RankingsClient, client);
+    CallPage(page, PageLoad);
+    CallPage(page, PagePlay, reinterpret_cast<u64>("ranking_run"));
+    g_rankings.runs = true;
+}
+
+void EndRankings() {
+    Store<u8>(RankingsShow, 0);
+    g_no_menu.open = g_rankings.was_open;
+}
+
+// Leaves as a touch on its button does.
+void LeaveRankings() {
+    if (!g_rankings.runs) {
+        EndRankings();
+        return;
+    }
+    const u64 page = Load<u64>(RankingsPage);
+    if (Read<s32>(page + RankingsPhase) == 1 && Read<s32>(page + RankingsStep) < RankingsLeaves) {
+        Write(page + RankingsFinger, TouchAsked);
+        Write(page + RankingsButton, RankingsBack);
+        Write<u8>(page + RankingsTouched, 1);
+    }
+}
+
+// R2 and L2 move the list by 15 rows a second, the wheel by three a notch.
+void ScrollRankings(u64 page) {
+    if (!g_free || Read<s32>(page + RankingsPhase) != 1 ||
+        Read<s32>(page + RankingsStep) != RankingsListed) {
+        return;
+    }
+    const float ticks = FrameTicks();
+    const float row = Read<float>(page + RankingsRow);
+    const u32 held = Read<u32>(Pad()) & (ButtonL2 | ButtonR2);
+    if (held == ButtonL2 || held == ButtonR2) {
+        const float way = (held == ButtonR2 ? 0.25f : -0.25f) * ticks * row;
+        Write(page + RankingsScroll, Read<float>(page + RankingsScroll) + way);
+        Write(page + RankingsSpeed, 0.0f);
+    } else {
+        // The page adds the speed once a frame, and keeps 0.9 of it for each tick before that.
+        const float keeps = std::pow(0.9f, ticks);
+        const float way = -3.0f * MenuMouse::Now().wheel * row;
+        Write(page + RankingsSpeed,
+              Read<float>(page + RankingsSpeed) + way * (1.0f - keeps) / keeps);
+    }
+}
+
+u64 PS4_SYSV_ABI UpdateRankings(u64, u64, u64) {
+    if (!ShowsRankings() || !std::exchange(g_rankings.updates, false)) {
+        return 0;
+    }
+    const u64 page = Load<u64>(RankingsPage);
+    if (!g_rankings.runs) {
+        // The score just made goes to the server first.
+        const u64 client = Call<u64>(ScoreClient);
+        if (Call<u8>(ScoreBusy, client) != 0) {
+            return 0;
+        }
+        StartRankings(page, client);
+    }
+    ScrollRankings(page);
+    CallPage(page, MenuUpdate);
+    const s32 state = Read<s32>(page + PageState);
+    if (state != PageRuns && (state != PageCloses || Read<u8>(page + RankingsKept) == 0)) {
+        EndRankings();
+        return 0;
+    }
+    if (g_free && Read<u8>(page + RankingsCover) != 0) {
+        DrawPrompts("solc");
+    }
+    return 0;
+}
+
+// The page also finds out what is touched as it draws.
+u64 PS4_SYSV_ABI DrawRankings(u64, u64, u64 frame) {
+    if (ShowsRankings() && g_rankings.runs && std::exchange(g_rankings.draws, false)) {
+        const u64 page = Load<u64>(RankingsPage);
+        CallPage(page, MenuDraw, Read<u64>(page + PagePlane), frame);
+    }
+    return 0;
+}
 
 constexpr auto NoFunctions = [] {
-    std::array<u64(PS4_SYSV_ABI*)(), 32> functions;
-    functions.fill(&Nothing);
+    std::array<u64(PS4_SYSV_ABI*)(u64, u64, u64), 32> functions;
+    functions.fill([](u64, u64, u64) PS4_SYSV_ABI -> u64 { return 0; });
+    functions[MenuUpdate / sizeof(u64)] = &UpdateRankings;
+    functions[MenuDraw / sizeof(u64)] = &DrawRankings;
     return functions;
 }();
 NoMenu g_no_menu{.functions = &NoFunctions};
@@ -924,12 +1124,21 @@ using MenuFunction = void PS4_SYSV_ABI (*)(NoMenu*, u64);
 MenuFunction g_open_rankings = nullptr;
 MenuFunction g_open_travel = nullptr;
 
-void PS4_SYSV_ABI OnOpenRankings(NoMenu* menu, u64 id) {
+void PS4_SYSV_ABI OnOpenRankings(NoMenu* menu, u64 mission) {
     if (menu != &g_no_menu) {
-        g_open_rankings(menu, id);
+        g_open_rankings(menu, mission);
         return;
     }
-    Write<u8>(g_base + RankingsShow - Hooks::CodeBase, 0);
+    const u64 page = Load<u64>(RankingsPage);
+    const s32 board = Call<s32>(MissionNumber, mission) - 1;
+    g_rankings = {.mission = mission, .was_open = menu->open};
+    if (page == 0 || static_cast<u8>(CallPage(page, PageExists)) == 0 || board < 0 ||
+        board >= BoardCount || Read<u8>(Call<u64>(ScoreClient) + ScoreReady) == 0) {
+        LOG_ERROR(Input, "GRRport: no page or board for the rankings of challenge {}", board + 1);
+        EndRankings();
+        return;
+    }
+    menu->open = 1;
 }
 
 // The PS Vita's map still travels where it opens from there.
@@ -948,16 +1157,10 @@ void PS4_SYSV_ABI OnOpenTravel(NoMenu* menu, u64 id) {
 }
 
 void PS4_SYSV_ABI BeforeHome(u32, const Hooks::Registers* registers, u64) {
-    if (g_no_menu.open != 0) {
+    if (g_no_menu.open != 0 && !ShowsRankings()) {
         g_no_menu.open = ComicOpen("select") || Clock::now() < g_travel_until ? 1 : 0;
         g_leaves_home = g_no_menu.open != 0 && Read<u8>(registers->rdi + HomeLeaves) != 0;
     }
-}
-
-// The frame's time in 60 Hz ticks. The frame rate patch makes the menus' speeds fall by it.
-float FrameTicks() {
-    const float ticks = Load<float>(Grr::Clock::FrameTicks);
-    return ticks > 0.0f ? ticks : 1.0f;
 }
 
 // Scrolls the text of a pin's window by the wheel, or by up and down, which its bubbles in their
@@ -987,7 +1190,9 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     }
     const bool select = ComicOpen("select");
     const bool pause = ComicOpen(PauseComic);
-    const bool open = select || pause;
+    const bool rankings = ShowsRankings();
+    g_rankings.updates = g_rankings.draws = rankings;
+    const bool open = select || pause || rankings;
     g_last_frame.store(open ? Clock::now().time_since_epoch().count() : 0,
                        std::memory_order_relaxed);
     const bool free = g_free = open && Load<s32>(Questions) <= 0;
@@ -997,7 +1202,7 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
         g_lock = {};
     }
     // The bubbles of a pin's window have buttons of their own.
-    const bool box = Load<u8>(BoxOpen) != 0;
+    const bool box = Load<u8>(BoxOpen) != 0 && !rankings;
     MoveLock(free && !box && !SettingsPage::ShowsOwnRows(), pause && !select);
     // The options page takes the same button for its reset.
     FollowDesktop(free && pause && !select && !g_sliders);
@@ -1019,6 +1224,13 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     const u64 pressed = Pressed();
     if (MenuMouse::TakeBack()) {
         Set(pressed, CancelBit());
+    }
+    if (rankings) {
+        if ((Read<u32>(pressed) & CancelBit()) != 0) {
+            Write(pressed, Read<u32>(pressed) & ~CancelBit());
+            LeaveRankings();
+        }
+        return;
     }
     // The select menu closes on the touch pad alone.
     if (select && !box && (g_leaves_home || (Read<u32>(pressed) & CancelBit()) != 0)) {
@@ -1062,6 +1274,11 @@ void PS4_SYSV_ABI OnTouchTest(u32, const Hooks::Registers* registers, u64) {
     const u64 touch = registers->rdx;
     const u32 name = Read<u32>(registers->rcx + NodeName);
     if (!g_free || Read<u32>(touch + TouchHit) > TouchAsked || name == NoName) {
+        return;
+    }
+    // What is under the rankings still asks.
+    if (ShowsRankings() &&
+        !std::string_view{Read<const char*>(touch + TouchComic)}.starts_with(RankingsButtons)) {
         return;
     }
     const auto box = Read<std::array<float, 6>>(registers->rdi);
@@ -1323,16 +1540,9 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         kept = reinterpret_cast<MenuFunction>(const_cast<void*>(original));
         return replaced;
     };
-    bool guarded = ok(Hooks::ObserveEntry(module_base, UpdateHome, c, capacity, &BeforeHome, 0)) &&
-                   replace(OpenRankings, &OnOpenRankings, g_open_rankings) &&
-                   replace(OpenTravel, &OnOpenTravel, g_open_travel);
-    if (const u64 at = module_base + AddRankings - Hooks::CodeBase;
-        Read<std::array<u8, 2>>(at) == IfChallenge) {
-        Write(at, Never);
-    } else {
-        guarded = false;
-    }
-    if (!guarded) {
+    if (!ok(Hooks::ObserveEntry(module_base, UpdateHome, c, capacity, &BeforeHome, 0)) ||
+        !replace(OpenRankings, &OnOpenRankings, g_open_rankings) ||
+        !replace(OpenTravel, &OnOpenTravel, g_open_travel)) {
         LOG_ERROR(Input, "GRRport: the select menu's calls are not the expected code");
     }
     if (!ok(Hooks::ObserveEntry(module_base, UpdateComics, c, capacity, &BeforeComics, 0)) ||
