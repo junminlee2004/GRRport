@@ -38,6 +38,7 @@
 #include "graphics/grrport/gpu_features.h"
 #include "graphics/grrport/held_space.h"
 #include "graphics/grrport/settings.h"
+#include "graphics/grrport/start_error.h"
 #include "input/input_handler.h"
 #include "input/pad_bindings.h"
 #include "input/selected_pad.h"
@@ -3150,6 +3151,16 @@ LRESULT CALLBACK PageProc(HWND page, UINT message, WPARAM wparam, LPARAM lparam)
 } // namespace
 
 bool ShowSetup(HWND owner, const Art& art) {
+    // Asked before the dialog, which lists what the GPU runs: a driver's throw through one of vk's
+    // noexcept calls reaches no catch, and would end the launcher without a word.
+    static constexpr const char* ListingGpus = "listing the GPUs";
+    StartError::Run(
+        [] {
+            DetectedGpu();
+            return true;
+        },
+        ListingGpus);
+
     const INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TAB_CLASSES | ICC_STANDARD_CLASSES |
                                                               ICC_LISTVIEW_CLASSES |
                                                               ICC_LINK_CLASS | ICC_BAR_CLASSES};
