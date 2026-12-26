@@ -1,68 +1,146 @@
+<div align="center">
+
+<a href="https://github.com/junminlee2004/GRRport/releases/latest"><img src="https://img.shields.io/github/v/release/junminlee2004/GRRport?style=for-the-badge&label=Download&color=2b2b2b" alt="Download the latest release"></a>
+<a href="https://github.com/junminlee2004/GRRport/releases"><img src="https://img.shields.io/github/downloads/junminlee2004/GRRport/total?style=for-the-badge&color=2b2b2b" alt="Downloads"></a>
+<a href="https://discord.gg/hnHRpzxGzG"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
+<a href="https://ko-fi.com/junminlee2004"><img src="https://img.shields.io/badge/Ko--fi-Support-29ABE0?style=for-the-badge&logo=kofi&logoColor=white" alt="Ko-fi"></a>
+
+</div>
+
 <!--
-SPDX-FileCopyrightText: 2026 GR2port
+SPDX-FileCopyrightText: 2026 GRRport
 SPDX-License-Identifier: GPL-2.0-or-later
 -->
-<h1 align="center">
-  <b>GR2port - a genuine native PC port for Gravity Rush 2</b>
-</h1>
+<h2 align="center">
+  <b>GRRport - a genuine native port for Gravity Rush Remastered</b>
+</h2>
 
-**No CPU emulation, No GPU emulation, No GPU command translation, No shader recompiler:** GR2port executes the x86-64 instructions in the Gravity Rush 2 game executable natively on PC. **The game's graphics were completely rewritten for PC** via a native Vulkan renderer that runs **handwritten plus recompiled GLSL shaders** that recreate visuals produced by the original GCN shaders. 
-Each frame, GR2port takes the game's scene at the start of its frame graph and draws it on its own render thread, so the per-draw PS4 GPU commands are never built or translated. **The CPU overhead of the native renderer was measured as only 0.8ms in frame time**.<b>
+**No CPU emulation, no GPU emulation, no GPU command translation, no shader recompiler, no reading and/or writing PM4:** 
+
 <b>
-**All shader pipelines are precompiled** at boot and stored on disk so there is no shader stutter during gameplay. A runtime translates the firmware libraries on the PS4's Operating System called by the game to native PC solutions (no performance overhead).
 
-<img width="1904" height="1200" alt="ep03_5_12" src="https://github.com/user-attachments/assets/39858c3f-7500-4adb-ab9b-ecb0614aa6f8" /></b>
-Screenshot © Sony Interactive Entertainment LLC. Not covered by this project's GPL 2.0 license.
+GRRport executes the x86-64 instructions in the Gravity Rush Remastered game executable natively on PC (for CPUs that don't support SSE4a, BMI1, LZCNT, F16C, MOVBE, those instructions are patched AOT with equivalent instructions compatible for that CPU by using trampolines - this is NOT CPU emulation since the executable is still x86-64 and is executed natively on your x86-64 CPU on PC.)
+
+<b>
+
+**The game's graphics were completely rewritten for PC** via a native Vulkan renderer (the game's render passes have been rebuilt as its own Vulkan code: `renderer.cpp, ssao.cpp, dof.cpp, exposure.cpp, particles.cpp, comics.cpp, screen.cpp` etc.) in `src/graphics/grrport/grr` that runs **handwritten (`src/graphics/grrport/grr/shaders`) GLSL shaders** that recreate visuals produced by the original GCN shaders. 
+
+<b>
+
+**As a disclaimer, this port does not rewrite the entire source code of the game (just the graphics source code). Since the game's executable already contains x86-64 code, a developmental shortcut was made to natively execute the code in the game's executable directly. It does, however, port the graphics by reverse engineering each graphical pass and rewriting them natively for Vulkan** (this is not static recompilation). The original game logic is patched via a runtime memory patcher for enhancements, for high frame rates and to prevent the game from wasting resources building PS4 GPU Commands (unused by the native renderer). Your game files are never changed. Thus, this project is a fully native runtime that runs Gravity Rush Remastered by natively executing original code and porting (rewriting not translating, recompiling AOT/JIT, or running via an abstraction layer) the game's graphics renderer.
+
+<b>
+  
+**All shader pipelines are precompiled** at boot and stored on disk so there is no shader stutter during gameplay. There is no AOT/JIT GCN -> SPV shader translation. This project utilizes its own original, human readable, handwritten GLSL shaders. As such, shader translation is unnecessary and is unused by this project. A runtime translates the firmware libraries the game calls on the PS4's operating system into native PC operating system solutions (little to no performance overhead like WINE).
+
+<img width="2174" height="1199" alt="Screenshot_20261225_131023" src="https://github.com/user-attachments/assets/70feb4e9-ea82-4714-b615-c198a568356e" /></b>
+
 </b>
 
 **Check out the following playlist if your dump is in .PKG format:**
-https://www.youtube.com/watch?v=O8z6QPOaGDg&list=PLOgHncbXc__M&pp=sAgC
+[https://www.youtube.com/watch?v=O8z6QPOaGDg&list=PLOgHncbXc__M&pp=sAgC](https://www.youtube.com/watch?v=rZ5jZToJVHE&list=PLOgHncbXc__M&index=9)
 
 **Join the GR2fork discord server** (new) here for extended support. Anyone who wants to lurk for general game discussion surrounding gravity rush 1 and 2 are also welcome -> https://discord.gg/hnHRpzxGzG
 
 **Support Me Here** for more features and projects in the Future: https://ko-fi.com/junminlee2004
 
 -------
-<img width="256" height="256" alt="20261025_030106_001" src="https://github.com/user-attachments/assets/5f28141c-570b-4010-9cd6-4ddb573217d6" /><img width="256" height="256![Uploading 20260525_051655_001.jpg…]()
-" alt="20261025_031040_001" src="https://github.com/user-attachments/assets/fb09aaee-6adb-415c-9206-d292dd9e8cb5" /><img width="256" height="256" alt="20260705_103536_001" src="https://github.com/user-attachments/assets/b2f5e6f9-75f1-4548-9c19-e61deb38d46f" /><br>
-Screenshots © Sony Interactive Entertainment LLC. Not covered by this project's GPL 2.0 license.
 
-**System Requirements**
+# **System Requirements**
+Generally, a GPU with **Vulkan 1.2** support is required. 
+For NVIDIA GPUs, a GPU architecture equivalent to or newer than Kepler is required. For AMD GPUs, a GPU architecture equivalent to or newer than GCN 1.0 is required. For Intel GPUs, a GPU as new as Intel HD Graphics is recommended. 
 
-| | 720p 60 (locked) LOW PRESET | 1080p 60 (locked) MEDIUM PRESET | 4K 60 (locked) PS4 ORIGINAL PRESET | 4K 120 (locked) PS4 ORIGINAL PRESET |
+<b>
+  
+**For Windows**, Windows 10 version 1809 or newer is required. 
+
+<b>
+
+**For Linux**, an x86-64 system as new as Ubuntu 24.04 is required to run the AppImage. 
+
+At least 8 GB of RAM is recommended.
+
+| | 1080p 250 PS4 ORIGINAL PRESET | 1440p 175 PS4 ORIGINAL PRESET | 4K 100 PS4 ORIGINAL PRESET | 4K 260 PS4 ORIGINAL PRESET |
 |---|---|---|---|---|
-| CPU | intel i5 3470 | intel i7 4790 | Ryzen 5 1600 | Ryzen 5 3600 |
-| GPU | GTX 1050 2 GB | RX 570 4 GB | RTX 3060 8 GB | RTX 3080 Ti 12 GB |
-| RAM | 8 GB | 12 GB | 12 GB | 12 GB |
-| Storage | HDD | HDD | HDD | HDD |
+| CPU | intel i9 9900KF | intel i9 9900KF | intel i9 9900KF | intel i9 9900KF |
+| GPU | RTX A2000 6 GB | RTX A2000 6 GB | RTX A2000 6 GB | RTX 2080 Ti 11 GB |
+| RAM | 4 GB | 8 GB | 8 GB | 8 GB |
 
-**Included Features for Gravity Rush 2 and Gravity Rush Remastered**
+> [!NOTE]
+> Upscaling and/or frame generation is NOT considered for these fps numbers but may be used to optionally improve fps further.
+> Currently, Windows and Linux are supported.
+
+# **Included Features**
+
+- Texture Streaming controls VRAM budget from 1 GB up to 32 GB
+- Support for older/weaker GPUs with fewer features (no geometry shaders, no 64-bit integers in shaders)
+- Support for Intel CPUs as old as Sandy Bridge (no AVX2, BMI1, F16C, MOVBE)
+- Support for AMD CPUs as old as Bulldozer (no AVX2, BMI1, F16C, MOVBE) 
+- Fully game region-agnostic (Asia, China, Europe, USA, Japan regions all supported)
+- The game in all 16 of its languages, regardless of the region your copy is from
+- Launcher GUI contains all 31 console region languages, fully navigable via controller input.
+- Native mouse input (controls camera, menus, the map and comics)
+- Fully bindable gamepad and keyboard bindings and button prompts
+- launcher sliders for special attack and gravity slide controller sensitivity
+- audio volume slider up to 500%
 - Fully customizable graphics presets
-- Steam deck preset
-- Impeccable performance, graphical accuracy, and stability
-- 30-360fps supported
-- 540p-8k resolution supported
-- ultrawide and 16:10 supported
-- Feature complete online modes
-- Feature complete photo mode, photo export and ingame photo gallery
-- All GR2fork patches
-- FSR 3.1 + FSR 4.1 support (Windows + Linux) + DLSS support (Windows Only)
-- Keyboard, XBOX, NINTENDO and STEAM (Steam Deck, Steam Controller) button prompts for GR2 and GRR
+- graphics settings to hide health bar, gravity meter, and crosshair
+- Exit to Desktop on the title screen and in the pause menu
+- Graphics settings in the pause menu's Settings tab, with changes applied live whenever possible
+- Menu Style: you can customize the menu UI of the game to either have the default PS4 remastered UI or the Vita UI for the classic look
+- Field of view setting: 80% to 150% of the original camera view
+- Level of detail setting (25% to 250%) and screen shake setting (0% to 100%)
+- High and Max shadows above the PS4's own
+- Right stick or mouse tilts comics and the map when the pad has no gyro (or there is no pad)
+- Trophy list in game (F1, or L3 + R3 on a pad)
+- multiple hotkeys for in game QOL features (see below for details)
+- Archives that differ from a good dump are named at start (USA version). Loose-file dumps (extracted archives) are accepted but not compared
+- Import Save under Options > Paths: takes over your saves from shadPS4 or GR2fork
+- Steam Deck preset
+- A fully native renderer built from the ground up pass by pass
+- 30-1000fps supported, with gameplay timing remaining constant at framerates lower and above 60 fps 
+- 544p-8k resolution supported
+- Ultrawide (21:10, 21:9, 2.39:1, 32:10, 32:9), 4:3, 3:2, and 16:10 supported, without stretched UI, comics or movies
+- HDR support
+- Online rankings and trophies through shadNet
+- Cheats & Extras: unlock every costume, swap Kat as Queen Alua or Raven, infinite gems, gravity and special attacks, invincibility, Skip Intro
+- SGSR 2 + FSR 1 upscaling
+- FSR 3.1 + FSR 4.1 + DLSS support (Windows + Linux) + XeSS support (Windows Only)
+- FSR 3.1 Frame Generation
+- NVIDIA Reflex Low Latency + AMD Anti-Lag 2 + generic device agnostic low latency mode
+- Keyboard, PLAYSTATION, XBOX, NINTENDO and STEAM (Steam Deck, Steam Controller) button prompts for GRR
+- Auto update on launcher startup
+
+<b>
+
+<img width="804" height="514" alt="GRR launcher" src="https://github.com/user-attachments/assets/b0fce4c5-a830-48ee-ba6c-54eb9637f2c8" />
+
+  
+> [!NOTE]
+> You can launch Gravity Rush Remastered without the launcher by using the -nolauncher launch option.
+
+
 
 # Keyboard and Mouse + Controller Mappings
 
 | Button | Function |
 |-------------|-------------|
-F10 | FPS Counter
+F10 | FPS Counter (press repeatedly to cycle through off, small, medium, large font size)
 Ctrl+F10 | Video Debug Info
+F12 | Screenshot (saved to userdata/screenshots)
 F11 | Fullscreen
+F1 | Trophy list
+F9 | Pause game
+Keypad +/- | Volume up/down
+F8 | Reload bindings
+Ctrl+Shift+End | Quit Game
 
 > [!NOTE]
-> Xbox and DualShock controllers work out of the box.
+> Xbox and DualShock controllers work out of the box. The trophy list is L3 + R3 on a pad. Keys and buttons can be changed under Options > Mouse & Keyboard > Key Bindings and Options > Controller > Button Bindings.
 
 ## Controls
 
-The mouse turns the camera (native mouse input). Keys can be changed in Options > Key Bindings.
+The mouse turns the camera (native mouse input). Keys can be changed in the launcher under Options > Mouse & Keyboard > Key Bindings, and controller buttons under Options > Controller > Button Bindings.
 
 | Game Function | Controller | Keyboard & Mouse |
 |---|---|---|
@@ -76,43 +154,50 @@ The mouse turns the camera (native mouse input). Keys can be changed in Options 
 | Stasis Field (Grab) | Circle | R |
 | Shift Gravity | R1 | Right Mouse Button |
 | Return Gravity | L1 | Q |
-| Gravity Slide (Hold) | L2 | Left Shift |
-| Evade | See below | E |
-| Lunar Style | See below | Mouse Wheel Up |
-| Jupiter Style | See below | Mouse Wheel Down |
-| Normal Style | See below | Middle Mouse Button |
-| Panther Mode (Hold) | Hold the touch pad | C |
-| Reset Camera | R3 | None |
-| Enter Photo Mode | D-pad up | 1 |
-| Display the Map | D-pad right | 2 |
-| Initiate Gesture | D-pad down | 3 |
-| First-person View | D-pad left | 4 |
+| Gravity Slide (Hold) | L2 + R2 | Left Shift |
+| Evade | R2 (with a direction held) | E |
+| First-person View | D-pad up | 1 |
+| Reset Camera | D-pad down | Middle Mouse Button |
+| D-pad left | D-pad left | Left Arrow |
+| D-pad right | D-pad right | Right Arrow |
+| Close-up | Tap the touch pad | C |
 | Pause | OPTIONS | Esc |
-| Zoom In (Photo Mode) | R2 | None |
-| Flick Up (Touch Pad) | Flick the touch pad up | None |
-| Flick Down (Touch Pad) | Flick the touch pad down | None |
-| Flick Left (Touch Pad) | Flick the touch pad left | Z |
-| Flick Right (Touch Pad) | Flick the touch pad right | X |
 
-### Controller buttons that depend on the control type (Options > Controls)
+### Pause menu
 
-Each key keeps its function in every type.
+The pause menu and maps always retain their keybindings regardless of the keybindings bound.
 
-| Game Function | Type A | Type B | Type C | Type D | Type E |
-|---|---|---|---|---|---|
-| Evade | R2 | Flick the touch pad | Flick the touch pad | Flick the touch pad | Flick the touch pad |
-| Lunar Style | Flick the touch pad up | R2 until Lunar | R2 + left stick up | R2 + right stick up | R2 + triangle |
-| Jupiter Style | Flick the touch pad down | R2 until Jupiter | R2 + left stick down | R2 + right stick down | R2 + cross |
-| Normal Style | Tap the touch pad | R2 until Normal | R2 | R2 | R2 |
+| Menu Function | Controller | Keyboard & Mouse |
+|---|---|---|
+| Previous and next tab | L1 and R1 | Q and E |
+| Move and change settings | Left stick or D-pad | WASD or the arrow keys |
+| Confirm | Cross | Space, Enter or Left Mouse Button |
+| Close or go back | Circle | Esc or Right Mouse Button |
+| View Tutorials | Square | 1 |
+| Set to Default (Settings tab) | Cross | 2 |
+| Exit to Title | Triangle | Backspace |
+| Exit to Desktop | R2 (Settings tab) | Delete |
+| Scroll a mission's text | L2 and R2 | Page Up and Page Down |
+| Go to Kat (Map) | D-pad left | Left Arrow |
+| Go to the nearest manhole (Map) | D-pad down | Down Arrow |
+
+### Pause menu with Menu Style set to Original
+
+The PS Vita version's menus have the same keybindings as the remastered menu, and the mouse can be used to tap and drag on the screen.
+
+| Menu Function | Controller | Keyboard & Mouse |
+|---|---|---|
+| Open the map from the pause menu | R1 or the touch pad | M |
+| Navigate from one button to the next | Left stick or D-pad | WASD or the arrow keys |
+| Press the button | Cross | Space, Enter or Left Mouse Button |
+| Zoom in/out on the map | L2 and R2 | Mouse Wheel |
 
 
 
 # Contributing
 
-If you want to contribute, please feel free :)
+If you want to contribute, please feel free to do so by reporting issues or submitting pull requests :)
 
 # Special Thanks
 
 - [**ShadPS4**](https://github.com/shadps4-emu/shadps4): An open source PS4 emulator written in C++. ShadPS4 along with my fork, GR2fork, provided the basic structure for this codebase, tooling necessary for research and development, and served as reference for this project's native execution of x64 code of PS4 binaries and graphical output.
-
-
