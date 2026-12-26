@@ -236,7 +236,8 @@ constexpr std::array<Settings::Quality, 6> ShadowLevels{
 constexpr std::array<std::string_view, 6> ShadowNames{"Off",          "Low",  "Medium",
                                                       "PS4 Original", "High", "Max"};
 // In MB; 0 for the memory the driver gives.
-constexpr std::array<u32, 9> StreamingSizes{0, 1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384};
+constexpr std::array<u32, 14> StreamingSizes{0,    1024,  1536,  2048,  3072,  4096,  6144,
+                                             8192, 10240, 11264, 12288, 16384, 24576, 32768};
 
 // In the order of Settings::Upscaler, UpscaleQuality, FrameGeneration and LowLatency.
 constexpr std::array<std::string_view, 7> UpscalerNames{"Off",  "FSR 3.1", "FSR 4", "DLSS",
@@ -277,9 +278,20 @@ std::vector<Row> MakeRows() {
         Row{"Preset", PresetCount + 1, static_cast<u32>(Settings::MatchPreset(Settings::Values{})),
             [](const Values& v) { return static_cast<u32>(Settings::MatchPreset(v)); },
             [](Values& v, u32 choice) {
-                if (choice < PresetCount) {
-                    v = Settings::WithPreset(v, Settings::Presets[choice]);
+                if (choice >= PresetCount) {
+                    return;
                 }
+                // The slider passes the handheld's preset, which sets more than the others do.
+                static std::optional<Values> before;
+                const size_t now = Settings::MatchPreset(v);
+                if (before && now < PresetCount && Settings::Presets[now].handheld) {
+                    v.game.aspect = before->game.aspect;
+                    v.game.render_size = before->game.render_size;
+                    v.display.vsync = before->display.vsync;
+                }
+                const Settings::Preset& preset = Settings::Presets[choice];
+                before = preset.handheld ? std::optional{v} : std::nullopt;
+                v = Settings::WithPreset(v, preset);
             },
             [](u32 choice) {
                 return Say(choice < PresetCount ? Settings::Presets[choice].name : "Custom");
@@ -493,8 +505,10 @@ std::vector<Row> MakeRows() {
             [](const Values& v) { return IndexIn(StreamingSizes, v.texture_streaming_mb); },
             [](Values& v, u32 choice) { v.texture_streaming_mb = StreamingSizes[choice]; },
             [](u32 choice) {
-                return choice == 0 ? Say("Auto")
-                                   : std::to_string(StreamingSizes[choice] / 1024) + " GB";
+                const u32 megabytes = StreamingSizes[choice];
+                return megabytes == 0 ? Say("Auto")
+                                      : std::to_string(megabytes / 1024) +
+                                            (megabytes % 1024 != 0 ? ".5 GB" : " GB");
             },
             true, "How much video memory the textures may use."},
         Row{"HDR Peak Brightness", Settings::HdrPeakLevels.size(),

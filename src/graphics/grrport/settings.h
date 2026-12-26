@@ -230,16 +230,13 @@ struct Preset {
     /// The aspect and render size the preset also sets, or empty to leave them.
     std::string_view aspect;
     std::string_view render_size;
-    /// Also sets VSync off, the gyro fixes of a device held upright and the texture streaming
-    /// budget of a Steam Deck.
+    /// The device memory for textures, in MB, as Values has it: 0 takes what there is.
+    u32 texture_streaming_mb{0};
+    /// Also sets VSync off and the gyro fixes of a device held upright.
     bool handheld{false};
 };
 
-/// The texture streaming budget of a handheld preset, in MB.
-inline constexpr u32 HandheldStreaming = 4096;
-
-/// From the cheapest to the finest; PS4 Original is the game's own. Characters and objects cost the
-/// GPU next to nothing, so that only the lowest draws them less far.
+/// PS4 Original is the game's own.
 inline constexpr std::array Presets{
     Preset{.name = "Lowest",
            .shadows = Quality::Off,
@@ -251,9 +248,10 @@ inline constexpr std::array Presets{
            .distortion = false,
            .half_resolution_particles = true,
            .anisotropic_filtering = 0,
-           .near_environment_detail = 50,
-           .character_detail = 50,
-           .object_distance = 50},
+           .near_environment_detail = 25,
+           .character_detail = 25,
+           .object_distance = 25,
+           .texture_streaming_mb = 2048},
     Preset{.name = "Low",
            .shadows = Quality::Low,
            .ambient_occlusion = false,
@@ -261,10 +259,13 @@ inline constexpr std::array Presets{
            .bloom = true,
            .antialiasing = false,
            .outlines = true,
-           .distortion = true,
+           .distortion = false,
            .half_resolution_particles = true,
            .anisotropic_filtering = 2,
-           .near_environment_detail = 75},
+           .near_environment_detail = 25,
+           .character_detail = 25,
+           .object_distance = 25,
+           .texture_streaming_mb = 2048},
     Preset{.name = "Steam Deck",
            .shadows = Quality::Low,
            .ambient_occlusion = true,
@@ -278,6 +279,7 @@ inline constexpr std::array Presets{
            .near_environment_detail = 75,
            .aspect = "16:10",
            .render_size = "720p",
+           .texture_streaming_mb = 4096,
            .handheld = true},
     Preset{.name = "Medium",
            .shadows = Quality::Medium,
@@ -344,8 +346,8 @@ struct Values {
     Game game;
     Graphics graphics;
     /// The device memory GRRport keeps its textures within, in MB; 0 takes the budget the driver
-    /// gives the process, or on an integrated GPU its share of RAM. With less, textures keep
-    /// fewer mip levels.
+    /// gives the process, or on an integrated GPU its share of RAM. With less, a discrete GPU's
+    /// textures keep fewer mip levels; an integrated GPU's keep them all.
     u32 texture_streaming_mb{0};
     Proxy proxy;
 };

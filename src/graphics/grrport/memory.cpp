@@ -144,7 +144,7 @@ bool Memory::Create() {
                  forced_budget >> 20, installed >> 20);
     }
     Refresh(0);
-    small_budget = !integrated && device_budget.budget <= SmallBudget;
+    small_budget = !integrated && device_budget.budget < SmallBudget;
     LOG_INFO(Render_Vulkan, "GRRport memory: {} of a budget of {} MB in use at the start",
              device_budget.usage >> 20, device_budget.budget >> 20);
     slow_side_heaps = side_types != 0 && AreSideHeapsSlow();

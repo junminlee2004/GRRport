@@ -319,13 +319,13 @@ Values WithPreset(Values values, const Preset& preset) {
     graphics.character_detail = preset.character_detail;
     graphics.far_environment_detail = preset.far_environment_detail;
     graphics.object_distance = preset.object_distance;
+    values.texture_streaming_mb = preset.texture_streaming_mb;
     if (!preset.aspect.empty()) {
         values.game.aspect = preset.aspect;
         values.game.render_size = preset.render_size;
     }
     if (preset.handheld) {
         values.display.vsync = VSync::Off;
-        values.texture_streaming_mb = HandheldStreaming;
     }
     return values;
 }
