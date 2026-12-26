@@ -213,9 +213,10 @@ static_assert(sizeof(DrawCommand) == 20);
 inline constexpr u32 MaxCascades = 4;
 /// The shadow map: one layer of this size per cascade, as the game's (renderer +0xf578).
 inline constexpr u32 ShadowSize = 2048;
-/// The sides of the shadow maps that hold one of size texels a side: a smaller one uses a part.
+/// The sides of the shadow maps that hold one of size texels a side: one smaller than the game's
+/// has a rim the casters never reach, so that a lookup just past it finds light.
 constexpr u32 ShadowSides(u32 size) {
-    return size > ShadowSize ? size : ShadowSize;
+    return size < ShadowSize ? size + 8 : size;
 }
 
 /// The rows of the frame's light (the game's frame pixel constants, frame packet +0x2cd0): the
