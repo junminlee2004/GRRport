@@ -46,6 +46,9 @@ GRRport executes the x86-64 instructions in the Gravity Rush Remastered game exe
 
 -------
 
+<img width="3840" height="2160" alt="rankings" src="https://github.com/user-attachments/assets/ab832f64-62b7-41f4-b03e-ad2c9825529d" />
+
+
 # **System Requirements**
 Generally, a GPU with **Vulkan 1.2** support is required. 
 For NVIDIA GPUs, a GPU architecture equivalent to or newer than Kepler is required. For AMD GPUs, a GPU architecture equivalent to or newer than GCN 1.0 is required. For Intel GPUs, a GPU as new as Intel HD Graphics is recommended. 
