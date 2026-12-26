@@ -1728,6 +1728,7 @@ u32 CascadesShowing(const Scene::Header& header, const std::array<Meshes::Positi
 struct CasterRuns {
     const Output& out;
     std::array<u32, Scene::MaxCascades>& counts;
+    std::array<u32, Scene::MaxCascades>& triangles;
     Scene::DrawCommand command;
     // Null for commands that stay as they come.
     std::array<DepthOrder, Scene::MaxCascades>* orders = nullptr;
@@ -1750,6 +1751,7 @@ struct CasterRuns {
                                 sizeof(command));
                 }
                 counts[c]++;
+                triangles[c] += command.index_count / 3 * lengths[c];
                 lengths[c] = 0;
             }
         }
@@ -1793,6 +1795,7 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
     CasterRuns runs{
         .out = out,
         .counts = header.cascade_commands,
+        .triangles = header.cascade_triangles,
         .command = {.index_count = range.index_count,
                     .first_index = range.first_index,
                     .vertex_offset = range.vertex_offset},
@@ -1863,6 +1866,7 @@ struct SolidCasters {
     u32 casters = 0;
     u32 caster_items = 0;
     std::array<u32, Scene::MaxCascades> commands{};
+    std::array<u32, Scene::MaxCascades> triangles{};
     u32 cascades_with_casters = 0;
     std::vector<u32> others;
     std::array<DepthOrder, Scene::MaxCascades> orders;
@@ -1900,6 +1904,7 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
     CasterRuns runs{
         .out = out,
         .counts = c.commands,
+        .triangles = c.triangles,
         .command = {.index_count = range.index_count,
                     .first_index = range.first_depth_index,
                     .vertex_offset = range.vertex_offset},
@@ -3363,6 +3368,7 @@ void Capture(u64 packet, u64 renderer) {
     out.solid_casters = header.casters = solid.casters;
     header.caster_items = solid.caster_items;
     header.solid_casters = header.cascade_commands = solid.commands;
+    header.cascade_triangles = solid.triangles;
     header.cascades_with_casters = solid.cascades_with_casters;
     for (size_t n = 0; n < solid.others.size(); n++) {
         if (n + 8 < solid.others.size()) {
@@ -3464,12 +3470,16 @@ void Report(u64 packet) {
         LOG_INFO(Render_Vulkan,
                  "GRRport: categories, the most keys a frame held of each since the last report:{}",
                  Largest(g_most_keys, Categories));
-        LOG_INFO(Render_Vulkan,
-                 "GRRport: shadows: {} cascades; {} caster items in {} draws, commands per cascade "
-                 "{} {} {} {}; {} of them skinned, {} without a mesh, mask or World",
-                 g_last.cascades, g_last.caster_items, g_last.casters, g_last.cascade_commands[0],
-                 g_last.cascade_commands[1], g_last.cascade_commands[2], g_last.cascade_commands[3],
-                 g_last.skinned_casters, g_last.lost_casters);
+        LOG_INFO(
+            Render_Vulkan,
+            "GRRport: shadows: {} cascades; {} caster items in {} draws, commands per cascade "
+            "{} {} {} {} with {} {} {} {} triangles; {} of them skinned, {} without a mesh, mask "
+            "or World; the scene's commands with {} triangles",
+            g_last.cascades, g_last.caster_items, g_last.casters, g_last.cascade_commands[0],
+            g_last.cascade_commands[1], g_last.cascade_commands[2], g_last.cascade_commands[3],
+            g_last.cascade_triangles[0], g_last.cascade_triangles[1], g_last.cascade_triangles[2],
+            g_last.cascade_triangles[3], g_last.skinned_casters, g_last.lost_casters,
+            g_last.queue_triangles);
         LOG_INFO(Render_Vulkan,
                  "GRRport: skinning: {} skinned draws, {} bone rows, {} items whose bones found no "
                  "room",
