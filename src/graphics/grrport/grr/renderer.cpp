@@ -112,11 +112,14 @@ constexpr u32 MaxDelayMicroseconds = 500'000;
 // PartsEvery-th frame has them all: writing one takes GPU time too.
 constexpr u32 Timestamps = static_cast<u32>(CrashCatcher::Part::Count);
 constexpr u32 PartsEvery = 32;
-// What the shadows and the scene of such a frame split into, timed from where each begins to the
-// next stamp. Count ends the last.
+// What the shadows, the depth and the scene of such a frame split into, timed from where each
+// begins to the next stamp. Count ends the last.
 enum class Step : u32 {
     FirstCascade,
-    Walls = FirstCascade + Scene::MaxCascades,
+    Occluders = FirstCascade + Scene::MaxCascades,
+    SolidDepths,
+    DepthHandover,
+    Walls,
     Solids,
     StandIns,
     Others,
@@ -126,8 +129,20 @@ enum class Step : u32 {
     Count,
 };
 constexpr std::array<std::string_view, static_cast<u32>(Step::Count)> StepNames{
-    "cascade 0",     "cascade 1", "cascade 2",  "cascade 3",      "the walls", "the other solids",
-    "the stand-ins", "the rest",  "the leaves", "the characters", "the shells"};
+    "cascade 0",
+    "cascade 1",
+    "cascade 2",
+    "cascade 3",
+    "the occluders' depth",
+    "the solids' depth",
+    "the depths' handover",
+    "the walls",
+    "the other solids",
+    "the stand-ins",
+    "the rest",
+    "the leaves",
+    "the characters",
+    "the shells"};
 constexpr u32 StepStamps = 64;
 constexpr u32 SlotStamps = Timestamps + StepStamps;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
@@ -3843,17 +3858,21 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         cmd.setViewport(0, SceneViewport(), dl);
         cmd.setScissor(0, area, dl);
         BindMeshes(cmd, packet, constants);
+        MarkStep(cmd, Step::Occluders);
         // The occluders first (FUN_00673c90), into depth alone; then the solid draws' depth, so
         // that only the pixels in front take their colours.
         const u64 solid_commands = packet.offset + header.layout.solid_commands;
         const u32 first_other = header.layout.size.draws - header.other_solids;
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[1], dl);
         DrawIndirect(cmd, packet.offset + header.layout.commands, Within(header, header.occluders));
+        MarkStep(cmd, Step::SolidDepths);
         DrawIndirect(cmd, solid_commands, {first_other, header.other_solids});
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[0], dl);
         DrawIndirect(cmd, solid_commands, {0, header.culled_solids});
     }
     cmd.endRenderPass(dl);
+    // Some drivers rewrite a whole depth image here, before a shader may read it.
+    MarkStep(cmd, Step::DepthHandover);
     for (vk::ImageMemoryBarrier& barrier : std::span{barriers}.first(count)) {
         barrier.srcAccessMask = write;
         barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
@@ -3865,6 +3884,7 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
                         vk::PipelineStageFlagBits::eFragmentShader |
                             vk::PipelineStageFlagBits::eComputeShader,
                         {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
+    MarkStep(cmd, Step::Count);
 }
 
 // The 3D frame: its shadows, the sky's target, the scene, the passes over it, the bloom and the
@@ -4788,7 +4808,8 @@ void Thread::Report() {
         parts +=
             fmt::format("{}{} {:.2f}", i != 0 ? ", " : "", StepNames[i], step_ms[i] / parts_timed);
     }
-    LOG_INFO(Render_Vulkan, "GRRport: GPU ms within the shadows and the scene: {}", parts);
+    LOG_INFO(Render_Vulkan, "GRRport: GPU ms within the shadows, the depth and the scene: {}",
+             parts);
     LOG_INFO(Render_Vulkan, "GRRport: {}", LowLatency::Report());
     // An overlay can enter the process after the renderer started.
     KeepOverlayOff();
