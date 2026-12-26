@@ -58,6 +58,19 @@ public:
         Open(path, append, size_limit);
     }
 
+    /// Flushes the file and has the system write it to the disk, where a frozen PC leaves it.
+    void Commit() {
+        std::scoped_lock lock{mutex_};
+        if (file != nullptr) {
+            std::fflush(file);
+#ifdef _WIN32
+            _commit(_fileno(file));
+#else
+            fsync(fileno(file));
+#endif
+        }
+    }
+
 protected:
     void sink_it_(const spdlog::details::log_msg& msg) override {
         spdlog::memory_buf_t formatted;

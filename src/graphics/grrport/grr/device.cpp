@@ -12,6 +12,9 @@
 #include <vector>
 #include <SDL3/SDL_vulkan.h>
 #include <fmt/format.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "common/logging/log.h"
 #include "graphics/grrport/crash_catcher.h"
@@ -29,6 +32,19 @@ namespace GrrPort::Grr {
 namespace {
 
 constexpr u32 ApiVersion = VK_API_VERSION_1_2;
+
+#ifdef _WIN32
+// A number under Windows' settings for graphics drivers, for the log.
+std::string GraphicsDriversValue(const std::wstring& key, const wchar_t* name) {
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    const LSTATUS status =
+        RegGetValueW(HKEY_LOCAL_MACHINE,
+                     (L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\" + key).c_str(), name,
+                     RRF_RT_REG_DWORD, nullptr, &value, &size);
+    return status == ERROR_SUCCESS ? std::to_string(value) : "not set";
+}
+#endif
 
 // A module's sum and words under its handle. A handle the driver gives out again takes its entry
 // over.
@@ -395,6 +411,14 @@ bool CreateDevice(SDL_Window* window, Device& d) {
              properties.deviceName.data(), VK_API_VERSION_MAJOR(properties.apiVersion),
              VK_API_VERSION_MINOR(properties.apiVersion), d.queue_family, driver.driverName.data(),
              driver.driverInfo.data());
+#ifdef _WIN32
+    if (d.driver_id == vk::DriverId::eIntelProprietaryWindows) {
+        // With Windows' GPU preemption on, Ice Lake GPUs are lost in the world.
+        LOG_INFO(Render_Vulkan, "GRRport: Windows' EnablePreemption is {}, its TdrDelay {}",
+                 GraphicsDriversValue(L"Scheduler", L"EnablePreemption"),
+                 GraphicsDriversValue(L"", L"TdrDelay"));
+    }
+#endif
     return true;
 }
 

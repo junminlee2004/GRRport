@@ -460,6 +460,7 @@ private:
     vk::Framebuffer Framebuffer(u32 image, bool direct = false);
     vk::Pipeline ScalePipeline(vk::Extent2D extent, bool direct) const;
     void KeepPicture();
+    void Await(const Slot& slot);
     bool Frame(const SceneRing::Packet& packet);
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
                 const SceneRing::Packet& packet);
@@ -5064,6 +5065,24 @@ bool Thread::Show(const Slot& slot, u32 image, std::optional<u32> generated,
 
 // Draws the packet, or without one shows the last picture again. False when the window took no
 // picture: the packet's slot is still held.
+// Waits for the slot's last frame. The log tells of a long one at once: Windows may reset the GPU
+// much later, or freeze with it.
+void Thread::Await(const Slot& slot) {
+    constexpr u64 Second = 1'000'000'000;
+    const auto start = std::chrono::steady_clock::now();
+    vk::Result result = d.device.waitForFences(slot.done, true, Second, d.dispatch);
+    if (result == vk::Result::eSuccess) {
+        return;
+    }
+    LOG_WARNING(Render_Vulkan, "GRRport: the GPU is not done with frame {} after a second: {}",
+                slot.frame, vk::to_string(result));
+    Common::Log::Flush();
+    result = d.device.waitForFences(slot.done, true, UINT64_MAX, d.dispatch);
+    const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+    LOG_WARNING(Render_Vulkan, "GRRport: the wait for frame {} took {:.1f} s: {}", slot.frame,
+                took.count(), vk::to_string(result));
+}
+
 bool Thread::Frame(const SceneRing::Packet& packet) {
     const bool again = packet.header == nullptr;
     if (again && !screen_drawn) {
@@ -5081,7 +5100,7 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
                             scene_drawn && Screen::Cover(packet) == 0))) {
         KeepPicture();
     }
-    (void)d.device.waitForFences(slot.done, true, UINT64_MAX, dl);
+    Await(slot);
     Ms waited = std::chrono::steady_clock::now() - start;
     completed = std::max(completed, slot.frame);
     if (slot.scene != SceneRing::Slots) {
@@ -5349,7 +5368,7 @@ void Thread::Run() {
     u64 seen = 0;
     while (!lost) {
         // The newest scene is taken once the GPU has room for it, not before.
-        (void)d.device.waitForFences(slots[next_slot].done, true, UINT64_MAX, d.dispatch);
+        Await(slots[next_slot]);
         SceneRing::Packet packet;
         LowLatency::BeforeTake();
         const bool taken = SceneRing::Take(seen, packet);

@@ -175,7 +175,7 @@ void Shutdown() {
 
 void Flush() {
     if (g_shad_file_sink != nullptr) {
-        g_shad_file_sink->flush();
+        g_shad_file_sink->Commit();
     }
 
     if (g_console_sink != nullptr) {
