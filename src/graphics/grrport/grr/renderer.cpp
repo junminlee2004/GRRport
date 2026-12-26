@@ -111,6 +111,23 @@ constexpr u32 MaxDelayMicroseconds = 500'000;
 // PartsEvery-th frame has them all: writing one takes GPU time too.
 constexpr u32 Timestamps = static_cast<u32>(CrashCatcher::Part::Count);
 constexpr u32 PartsEvery = 32;
+// What the shadows and the scene of such a frame split into, timed from where each begins to the
+// next stamp. Count ends the last.
+enum class Step : u32 {
+    FirstCascade,
+    Walls = FirstCascade + Scene::MaxCascades,
+    Solids,
+    StandIns,
+    Others,
+    Characters,
+    Shells,
+    Count,
+};
+constexpr std::array<std::string_view, static_cast<u32>(Step::Count)> StepNames{
+    "cascade 0",        "cascade 1",     "cascade 2", "cascade 3",      "the walls",
+    "the other solids", "the stand-ins", "the rest",  "the characters", "the shells"};
+constexpr u32 StepStamps = 64;
+constexpr u32 SlotStamps = Timestamps + StepStamps;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
 constexpr u32 GridVertices = 2 * 2 * 101 + 2 * 3;
 constexpr u32 CrossVertices = 2 * 3;
@@ -257,6 +274,8 @@ struct Slot {
     u32 scene = SceneRing::Slots;
     // The slot's timestamps hold a submitted frame's times.
     bool timed = false;
+    // The step each of its further timestamps begins.
+    std::vector<Step> steps;
     // The frame last submitted from the slot.
     u64 frame = 0;
 };
@@ -349,6 +368,7 @@ private:
     bool Show(const Slot& slot, u32 image, std::optional<u32> generated,
               const LowLatency::Frame& input);
     void Mark(vk::CommandBuffer cmd, CrashCatcher::Part part);
+    void MarkStep(vk::CommandBuffer cmd, Step step);
     void ReadTimes(u32 slot_index);
     void PublishStats();
     void KeepOverlayOff() const;
@@ -614,7 +634,10 @@ private:
     // had them all.
     u32 first_stamp = 0;
     std::array<double, Timestamps> part_ms{};
+    std::array<double, StepNames.size()> step_ms{};
     u32 parts_timed = 0;
+    // Those of the slot being recorded.
+    std::vector<Step>* steps = nullptr;
     Ms wait{};
     double capture_ms = 0.0;
     // The counts above at the last statistics published, and the game's frames.
@@ -2735,7 +2758,7 @@ bool Thread::Init() {
     if (d.timestamp_period != 0.0) {
         const vk::QueryPoolCreateInfo query_info{
             .queryType = vk::QueryType::eTimestamp,
-            .queryCount = Timestamps * slot_count,
+            .queryCount = SlotStamps * slot_count,
         };
         timestamps = d.device.createQueryPool(query_info, nullptr, dl).value;
     }
@@ -3064,9 +3087,15 @@ void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet
                first_draws[range.first + range.count] == first_draw) {
             range.count++;
         }
+        if (range.count != 1) {
+            MarkStep(cmd, Step::StandIns);
+        }
         cmd.pushConstants(layout, command_stages, sizeof(Constants), sizeof(u32), &first_draw,
                           d.dispatch);
         DrawIndirect(cmd, packet.offset + packet.header->layout.commands, range);
+        if (range.count != 1) {
+            MarkStep(cmd, Step::Others);
+        }
         range.first += range.count;
     }
 }
@@ -3344,9 +3373,11 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     const Scene::Header& header = *packet.header;
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, dl);
     queued_draws = 0;
+    steps = &slots[slot_index].steps;
+    steps->clear();
     if (timestamps) {
-        first_stamp = Timestamps * slot_index;
-        cmd.resetQueryPool(timestamps, first_stamp, Timestamps, dl);
+        first_stamp = SlotStamps * slot_index;
+        cmd.resetQueryPool(timestamps, first_stamp, SlotStamps, dl);
     }
     Mark(cmd, CrashCatcher::Part::Uploads);
     if (delay_iterations != 0) {
@@ -3467,6 +3498,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 .renderArea = area,
             },
             vk::SubpassContents::eInline, dl);
+        MarkStep(cmd, static_cast<Step>(static_cast<u32>(Step::FirstCascade) + c));
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, area, dl);
         // The game's polygon offset: an offset of 1 and the frame's scale by the slope.
@@ -3487,6 +3519,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         DrawIndirect(cmd, commands, {solid, header.cascade_commands[c] - solid});
         cmd.endRenderPass(dl);
     }
+    MarkStep(cmd, Step::Count);
 }
 
 // The depths the scene reads, the shadow maps' and that of its own solid draws: they wait together
@@ -3657,8 +3690,13 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             if (a.range.count == 0) {
                 continue;
             }
+            MarkStep(cmd, Step::Others);
             DrawCommands(cmd, packet, {next, a.range.first - next});
             if (a.pipeline) {
+                MarkStep(cmd, std::ranges::contains(main_solids, a.pipeline) ? Step::Walls
+                              : std::ranges::contains(solids, a.pipeline)    ? Step::Solids
+                              : a.pipeline == split_meshes                   ? Step::Characters
+                                                                             : Step::Shells);
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, a.pipeline, dl);
                 if (std::ranges::contains(main_solids, a.pipeline)) {
                     DrawIndirect(cmd, packet.offset + header.layout.commands, a.range);
@@ -3669,7 +3707,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             }
             next = a.range.first + a.range.count;
         }
+        MarkStep(cmd, Step::Others);
         DrawCommands(cmd, packet, {next, header.queue_commands - next});
+        MarkStep(cmd, Step::Count);
     }
     if (debug_lines) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, lines, dl);
@@ -4163,6 +4203,14 @@ void Thread::Mark(vk::CommandBuffer cmd, CrashCatcher::Part part) {
     }
 }
 
+void Thread::MarkStep(vk::CommandBuffer cmd, Step step) {
+    if (timestamps && frame % PartsEvery == 0 && steps->size() < StepStamps) {
+        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
+                           first_stamp + Timestamps + static_cast<u32>(steps->size()), d.dispatch);
+        steps->push_back(step);
+    }
+}
+
 void Thread::ReadTimes(u32 slot_index) {
     Slot& slot = slots[slot_index];
     if (!slot.timed) {
@@ -4176,7 +4224,7 @@ void Thread::ReadTimes(u32 slot_index) {
     std::array<Stamp, Timestamps> stamps{};
     // Not ready is the answer for a frame without some of its parts.
     (void)d.device.getQueryPoolResults(
-        timestamps, Timestamps * slot_index, Timestamps, sizeof(stamps), stamps.data(),
+        timestamps, SlotStamps * slot_index, Timestamps, sizeof(stamps), stamps.data(),
         sizeof(Stamp), vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability,
         d.dispatch);
     const auto ms = [&](const Stamp& from, const Stamp& to) {
@@ -4201,6 +4249,20 @@ void Thread::ReadTimes(u32 slot_index) {
         if (stamps[next].written != 0) {
             part_ms[part] += ms(stamps[part], stamps[next]);
             part = next;
+        }
+    }
+    std::array<Stamp, StepStamps> inner{};
+    if (slot.steps.empty() ||
+        d.device.getQueryPoolResults(
+            timestamps, SlotStamps * slot_index + Timestamps, static_cast<u32>(slot.steps.size()),
+            sizeof(inner), inner.data(), sizeof(Stamp),
+            vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability,
+            d.dispatch) != vk::Result::eSuccess) {
+        return;
+    }
+    for (size_t i = 0; i + 1 < slot.steps.size(); i++) {
+        if (slot.steps[i] != Step::Count) {
+            step_ms[static_cast<u32>(slot.steps[i])] += ms(inner[i], inner[i + 1]);
         }
     }
 }
@@ -4445,6 +4507,12 @@ void Thread::Report() {
                              part_ms[i] / parts_timed);
     }
     LOG_INFO(Render_Vulkan, "GRRport: GPU ms by part, in {} frames: {}", parts_timed, parts);
+    parts.clear();
+    for (size_t i = 0; i < StepNames.size() && parts_timed != 0; i++) {
+        parts +=
+            fmt::format("{}{} {:.2f}", i != 0 ? ", " : "", StepNames[i], step_ms[i] / parts_timed);
+    }
+    LOG_INFO(Render_Vulkan, "GRRport: GPU ms within the shadows and the scene: {}", parts);
     LOG_INFO(Render_Vulkan, "GRRport: {}", LowLatency::Report());
     // An overlay can enter the process after the renderer started.
     KeepOverlayOff();
@@ -4481,6 +4549,7 @@ void Thread::Report() {
     cpu = wait = {};
     gpu_ms = before_scene_ms = capture_ms = 0.0;
     part_ms = {};
+    step_ms = {};
     timed = parts_timed = 0;
     published = {.time = std::chrono::steady_clock::now(), .game_frames = DebugState.GetFrameNum()};
 }
