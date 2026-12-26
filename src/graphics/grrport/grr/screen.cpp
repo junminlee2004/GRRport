@@ -618,13 +618,16 @@ void AddDraw(const Scene::ScreenDraw& draw, const Scene::ScreenCall& call) {
 
 // Draws a box of the page's.
 void DrawRectangle(const Box& shown) {
-    const auto& [box, colour, texture, part] = shown;
+    const auto& [box, colour, texture, part, art, under] = shown;
     Scene::Header& header = *g_header;
     constexpr u32 Corners = 4;
     // A position and a colour each, as ComicDemo2DColor_vso reads them, and texture coordinates.
     std::array<std::array<float, 9>, Corners> vertices;
+    // The strength of ComicDemoMap1Bicubic_fso's picture is the fifth of its constants.
+    constexpr std::array<float, 6> ArtConstants{0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     if (header.screen_draws == header.layout.size.screen_draws ||
-        header.screen_words + sizeof(vertices) / 4 > header.layout.size.screen_words) {
+        header.screen_words + sizeof(vertices) / 4 + ArtConstants.size() >
+            header.layout.size.screen_words) {
         return;
     }
     for (u32 i = 0; i < Corners; i++) {
@@ -644,20 +647,24 @@ void DrawRectangle(const Box& shown) {
     constexpr u32 PartAt = 7;
     // BlendControls' One, 1 - SrcAlpha that keeps the target's alpha.
     constexpr u8 BlendOver = 1;
-    const u32 pixel = texture != 0 ? Scene::ScreenPixelTexture : Scene::ScreenPixelColour;
+    const u32 pixel = texture == 0 ? Scene::ScreenPixelColour
+                      : art        ? Scene::ScreenPixelMap1
+                                   : Scene::ScreenPixelTexture;
     const Scene::ScreenDraw draw{
         .programs = Scene::ScreenVertex2DColor | (pixel << 8) | Scene::ScreenStrip,
         .vertices = Append(reinterpret_cast<u64>(vertices.data()), sizeof(vertices)),
         .stride = sizeof(vertices[0]) / 4,
         .attributes = (PartAt << 8) | (ColourAt << 16),
+        .pixel_constants =
+            art ? Append(reinterpret_cast<u64>(ArtConstants.data()), sizeof(ArtConstants)) : 0,
         .texture = texture,
         .sampler = Scene::ScreenSamplerClamp,
     };
     const Scene::ScreenCall call{
         .count = 3 * (Corners - 2),
         .target = Scene::ScreenTargetBack,
-        .blend = colour[3] < 1.0f ? BlendOver : u8{Scene::ScreenBlendNone},
-        .scrolled = true,
+        .blend = art || colour[3] < 1.0f ? BlendOver : u8{Scene::ScreenBlendNone},
+        .scrolled = !under,
     };
     AddDraw(draw, call);
 }
@@ -698,7 +705,9 @@ void DrawTriangles(const std::vector<Point>& points) {
 void DrawPage() {
     g_page_drawn = true;
     for (const Box& box : g_page.boxes) {
-        DrawRectangle(box);
+        if (!box.under) {
+            DrawRectangle(box);
+        }
     }
     for (const auto& [draw, call] : g_page_texts) {
         AddDraw(draw, call);
@@ -747,13 +756,27 @@ Part Scroll(std::array<u8, MaxBlockBytes>& constants, u64 vertex_data, u32 verti
         return Part::Text;
     }
     if (g_page.menu == Menu::VitaOptions) {
-        // The name, and the panels at the bottom left with the bubbles on them.
         constexpr float NameBottom = 80.0f;
+        // The band of a question lies over the page, with all that follows it.
+        if (!g_page_drawn && left <= 1.0f && right >= 959.0f && top >= NameBottom &&
+            bottom - top < 150.0f) {
+            DrawPage();
+        }
+        if (g_page_drawn) {
+            return Part::Other;
+        }
+        // The name, and the panels at the bottom left with the bubbles on them.
         constexpr float SlidersLeft = 470.0f;
         constexpr float SwitchesBottom = 290.0f;
         if (bottom <= NameBottom || (left < SlidersLeft && bottom > SwitchesBottom)) {
             return Part::Other;
         }
+        for (Box& box : g_page.boxes) {
+            if (box.under) {
+                DrawRectangle(box);
+            }
+        }
+        std::erase_if(g_page.boxes, [](const Box& box) { return box.under; });
         // The last slider reaches a little past the page's end.
         constexpr float Past = 1.03f;
         move(0.0f, g_page.scroll * Past);

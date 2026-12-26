@@ -79,8 +79,9 @@ u32 Shown();
 std::string Say(std::string_view english, u32 language = Shown());
 
 /// Game's thread, in a page's frame: draws the text of a key on a screen of 960 x 540, about x or
-/// from it as the text's record says.
-void Draw(float x, float y, float size, const std::array<float, 4>& colour, const std::string& key);
+/// from it as the text's record says. The game's pages have their texts outlined, its comics not.
+void Draw(float x, float y, float size, const std::array<float, 4>& colour, const std::string& key,
+          bool outlined = true);
 
 /// When the executable loads, before what adds sources is put in place. False if the game's code
 /// is not the expected one: no source is asked then. Its stub goes to c, within capacity bytes.

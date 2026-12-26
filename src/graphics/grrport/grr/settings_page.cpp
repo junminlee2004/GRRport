@@ -135,8 +135,14 @@ constexpr std::string_view RestartNotice = "Some settings will require a restart
 // left end or about its middle, and the game's texts that are laid out so.
 constexpr std::string_view LeftText = "grrport:";
 constexpr std::string_view MiddleText = "grrport|";
+// Those of the PS Vita's options page: one of a switch's two words, and smaller white ones from
+// the left end and up to the right one.
+constexpr std::string_view SwitchText = "grrport#";
+constexpr std::string_view SmallText = "grrport<";
+constexpr std::string_view ValueText = "grrport>";
 constexpr char LikeLeft[] = "option_cam_ud";
 constexpr char LikeMiddle[] = "conf_title";
+constexpr char LikeSwitch[] = "option_set_normal";
 
 VAddr g_base = 0;
 
@@ -632,8 +638,9 @@ float ListHeight() {
 }
 
 void DrawText(float x, float y, float size, const Colour& colour, std::string_view prefix,
-              std::string_view text) {
-    Texts::Draw(x - Screen::OwnTextShift, y, size, colour, std::string(prefix) + std::string(text));
+              std::string_view text, bool outlined = true) {
+    Texts::Draw(x - Screen::OwnTextShift, y, size, colour, std::string(prefix) + std::string(text),
+                outlined);
 }
 
 void AddFramed(std::vector<Screen::Box>& boxes, std::array<float, 4> area, const Colour& colour) {
@@ -661,6 +668,16 @@ float Width(u32 character) {
                                    .contains(static_cast<char>(character < 0x80 ? character : 'a'))
                ? 0.32f
                : 0.58f;
+}
+
+// How wide a text is in the screen's rows, at the size it has with a height of em.
+float Measured(const std::string& text, float em) {
+    float width = 0.0f;
+    for (const char c : text) {
+        const u8 lead = static_cast<u8>(c);
+        width += (lead & 0xc0) == 0x80 ? 0.0f : Width(lead < 0xe0 ? lead : 0x3000u);
+    }
+    return width * em;
 }
 
 // Breaks a text at spaces, or between characters where the language has none, into lines of a
@@ -1140,11 +1157,7 @@ Texts::Record WithDesktop(const Texts::Record& own, u32 language) {
     const auto wide = [&] {
         float width = 0.0f;
         for (const Prompt& prompt : prompts) {
-            width += IconWidth + 3 * Width(' ');
-            for (const char c : prompt.label) {
-                const u8 lead = static_cast<u8>(c);
-                width += (lead & 0xc0) == 0x80 ? 0.0f : Width(lead < 0xe0 ? lead : 0x3000u);
-            }
+            width += IconWidth + 3 * Width(' ') + Measured(prompt.label, 1.0f);
         }
         return width > MostWidth;
     };
@@ -1175,6 +1188,24 @@ const u8* FindText(std::string_view key, u32 language) {
         return like != nullptr ? Texts::Keep(Texts::Plain(std::string(key.substr(LeftText.size())),
                                                           Texts::Decode(like)))
                                : nullptr;
+    }
+    const bool small = key.starts_with(SmallText);
+    if (const bool value = key.starts_with(ValueText);
+        small || value || key.starts_with(SwitchText)) {
+        const u8* const like = Texts::Own(LikeSwitch, language);
+        if (like == nullptr) {
+            return nullptr;
+        }
+        Texts::Record record =
+            Texts::Plain(std::string(key.substr(SwitchText.size())), Texts::Decode(like));
+        if (small || value) {
+            // From the left end or up to the right one, in white.
+            record.layout[0] = small ? 0 : 2;
+            for (Texts::Run& run : record.runs) {
+                run.look[0] = 0;
+            }
+        }
+        return Texts::Keep(record);
     }
     const bool notice = g_question == Question::Notice && (key == TitleQuestion || key == YesLabel);
     const bool question = key == TitleQuestion && g_question == Question::Desktop;
@@ -1298,6 +1329,7 @@ constexpr u64 LoadState = 0x1a8;
 constexpr s32 Loaded = 2;
 constexpr u64 Playing = 0xf8;
 constexpr u64 Pressed = 0x128;
+constexpr u64 BubblePanels = 0x118;
 constexpr u32 PressedBack = 1;
 constexpr u32 PressedReset = 2;
 
@@ -1308,16 +1340,77 @@ DrawFunction g_draw = nullptr;
 
 constexpr float Left = 503.0f;
 constexpr float Right = 903.0f;
-constexpr float Step = 62.0f;
-constexpr float Knob = 42.0f;
+// Four rows show whole. The page's own are a little further apart.
+constexpr float Step = PageHeight / 4;
+// From a row's top to the middle of its control, and from there up to its name.
+constexpr float Middle = 54.0f;
+constexpr float NameUp = 47.65f;
+// A row's plate, from the middle of its control.
+constexpr float PlateUp = 53.0f;
+constexpr float PlateDown = 27.0f;
+constexpr float PlateLeft = 470.0f;
+constexpr float PlateRight = 932.0f;
+constexpr float Knob = 44.0f;
 constexpr std::array<float, 4> Track{934.0f, PageTop + 2.0f, 943.0f, PageBottom - 2.0f};
 // The bubbles, whose place the page's file gives.
 constexpr std::array<float, 4> Back{62.0f, 336.0f, 322.0f, 394.0f};
 constexpr std::array<float, 4> Reset{64.0f, 444.0f, 360.0f, 502.0f};
-constexpr Colour Dark = Linear(0.3f, 0.3f, 0.3f);
-constexpr Colour Blue = Linear(0.17f, 0.52f, 0.73f);
-constexpr Colour Lit = Linear(0.16f, 0.16f, 0.16f);
+// What the page's comics colour the two plates with.
+constexpr Colour Plain{1.0f, 1.0f, 1.0f, 1.0f};
+constexpr Colour Dark{0.13321f, 0.13321f, 0.13321f, 1.0f};
+constexpr Colour Blue{0.078057f, 0.35865f, 0.58597f, 1.0f};
+constexpr Colour Lit = Linear(0.19f, 0.19f, 0.19f);
 constexpr Colour Light = Linear(0.92f, 0.92f, 0.92f);
+
+// Adds a plate with round corners. Its art is the right half of one, whose empty rows above and
+// below are half of each border. scale is that of the corners.
+void AddPlate(std::vector<Screen::Box>& boxes, u32 art, const std::array<float, 4>& area,
+              const Colour& colour, float scale = 1.0f) {
+    if (art == 0) {
+        boxes.push_back({area, colour});
+        return;
+    }
+    const auto& [left, top, right, bottom] = area;
+    const std::array x{left - scale, left + 11 * scale, right - 11 * scale, right + scale};
+    const std::array y{top - 6 * scale, top + 6 * scale, bottom - 6 * scale, bottom + 6 * scale};
+    constexpr std::array u{0.984f, 0.5f, 0.5f, 0.984f};
+    constexpr std::array v{0.0f, 0.5f, 0.5f, 1.0f};
+    for (u32 row = 0; row < 3; row++) {
+        for (u32 column = 0; column < 3; column++) {
+            boxes.push_back({{x[column], y[row], x[column + 1], y[row + 1]},
+                             colour,
+                             art,
+                             {u[column], v[row], u[column + 1], v[row + 1]},
+                             true});
+        }
+    }
+}
+
+// Adds a slider's bar, of which ends has the right end round too.
+void AddBar(std::vector<Screen::Box>& boxes, u32 art, float left, float right, float middle,
+            const Colour& colour, bool ends) {
+    if (art == 0) {
+        boxes.push_back({{left, middle - 6.0f, right, middle + 6.0f}, colour});
+        return;
+    }
+    constexpr float End = 22.0f;
+    const float top = middle - 12.0f;
+    const float bottom = middle + 12.0f;
+    const float body = ends ? right - End : right;
+    boxes.push_back({{left, top, left + End, bottom}, colour, art, {0.984f, 0, 0.082f, 1}, true});
+    if (body > left + End) {
+        boxes.push_back(
+            {{left + End, top, body, bottom}, colour, art, {0.066f, 0, 0.066f, 1}, true});
+    }
+    if (ends) {
+        boxes.push_back({{body, top, right, bottom}, colour, art, {0.082f, 0, 0.984f, 1}, true});
+    }
+}
+
+// The plate behind the row that is selected.
+void AddRowPlate(std::vector<Screen::Box>& boxes, u32 art, float left, float right, float middle) {
+    AddPlate(boxes, art, {left, middle - PlateUp, right, middle + PlateDown}, Lit, 1.5f);
+}
 
 float Height() {
     return static_cast<float>(OwnRows().size()) * Step;
@@ -1327,126 +1420,124 @@ bool In(const std::array<float, 4>& area, const MenuMouse::State& mouse) {
     return mouse.x >= area[0] && mouse.x <= area[2] && mouse.y >= area[1] && mouse.y <= area[3];
 }
 
-// The notice that settings need a restart, and its answer.
+// The notice that settings need a restart: the question of the PS Vita's menus with OK alone.
+constexpr u64 OkQuestion = 0x22d9a80;
 bool g_notice_shows = false;
-constexpr std::array<float, 4> NoticeArea{180.0f, 170.0f, 780.0f, 270.0f};
-constexpr std::array<float, 4> OkArea{390.0f, 350.0f, 570.0f, 410.0f};
 
-// A white bubble with a black edge, a row of the screen at a time where its corners are round.
-void AddBubble(std::vector<Screen::Box>& boxes, const std::array<float, 4>& area) {
-    const auto fill = [&](float edge, const Colour& colour) {
-        const float left = area[0] + edge;
-        const float top = area[1] + edge;
-        const float right = area[2] - edge;
-        const float bottom = area[3] - edge;
-        const float radius = std::min((bottom - top) / 2, 40.0f);
-        for (float y = 0.0f; y < radius; y += 1.0f) {
-            const float up = radius - y - 0.5f;
-            const float in = radius - std::sqrt(radius * radius - up * up);
-            boxes.push_back({{left + in, top + y, right - in, top + y + 1.0f}, colour});
-            boxes.push_back({{left + in, bottom - y - 1.0f, right - in, bottom - y}, colour});
-        }
-        boxes.push_back({{left, top + radius, right, bottom - radius}, colour});
-        // Its tail, which leans to the left as those of the page's bubbles do.
-        constexpr float TailHeight = 18.0f;
-        for (float y = 0.0f; y < TailHeight; y += 1.0f) {
-            const float tip = area[0] + 60.0f + y * 0.5f;
-            boxes.push_back({{tip + edge, top - TailHeight + y + edge, tip + y - edge,
-                              top + y - TailHeight + edge + 1.0f},
-                             colour});
-        }
-    };
-    fill(0.0f, Ink);
-    fill(3.0f, White);
-}
-
-void DrawNotice(u32 language) {
-    std::vector<Screen::Box> boxes;
-    AddBubble(boxes, NoticeArea);
-    AddBubble(boxes, OkArea);
-    constexpr float Size = 0.85f;
-    constexpr float Em = 22.5f;
-    const float middle = (NoticeArea[0] + NoticeArea[2]) / 2;
-    const std::vector<std::string> lines =
-        Lines(Say(RestartNotice, language), (NoticeArea[2] - NoticeArea[0] - 60.0f) / (Em * Size));
-    float y = (NoticeArea[1] + NoticeArea[3]) / 2 - 15.0f * static_cast<float>(lines.size() - 1);
-    for (const std::string& line : lines) {
-        DrawText(middle, y, Size, Ink, MiddleText, line);
-        y += 30.0f;
+// The plate behind the page's own slider or switch that the cursor is on.
+void AddOwnPlate(std::vector<Screen::Box>& boxes, u32 art) {
+    constexpr float First = 137.0f;
+    constexpr float Apart = 113.2f;
+    const auto cursor = MenuMouse::Pointed();
+    if (!cursor) {
+        return;
     }
-    DrawText((OkArea[0] + OkArea[2]) / 2, (OkArea[1] + OkArea[3]) / 2, Size, Ink, MiddleText,
-             Say("OK", language));
-    // Far enough for the page to be out of sight.
-    Screen::ShowBoxes(PageHeight + Height(), std::move(boxes), Screen::Menu::VitaOptions);
+    const bool switches = (*cursor)[0] < 470.0f;
+    for (u32 i = 0; i < (switches ? 2u : 4u); i++) {
+        const float middle = First + static_cast<float>(i) * Apart;
+        if ((*cursor)[1] < middle - PlateUp || (*cursor)[1] > middle + PlateDown) {
+            continue;
+        }
+        AddRowPlate(boxes, art, switches ? 44.0f : PlateLeft, switches ? 468.0f : PlateRight,
+                    middle);
+        break;
+    }
+    for (Screen::Box& box : boxes) {
+        box.under = true;
+    }
 }
 
 void DrawOwn(u32 language) {
     std::vector<Screen::Box> boxes;
+    // The notice stands alone: the page's settings go off the screen's top.
+    if (g_notice_shows) {
+        Screen::ShowBoxes(PageHeight + Height(), {}, Screen::Menu::VitaOptions);
+        return;
+    }
+    const auto [raised, sunken] = SettingsPicture::FindPlates();
     const Values values = Settings::Get();
     const std::vector<Row>& rows = OwnRows();
-    constexpr float NameSize = 0.66f;
-    constexpr float ChoiceSize = 0.56f;
+    // The heights of the page's two sizes of text.
+    constexpr float Em = 22.5f;
+    constexpr float SmallEm = 18.75f;
+    if (g_scroll == 0.0f) {
+        AddOwnPlate(boxes, raised);
+    }
     for (u32 i = 0; i < rows.size(); i++) {
         const Row& row = rows[i];
         const float top = PageBottom - g_scroll + static_cast<float>(i) * Step;
         if (top >= PageBottom || top + Step <= PageTop) {
             continue;
         }
+        const float middle = top + Middle;
         if (g_row == i) {
-            boxes.push_back({{Left - 12.0f, top, Right + 12.0f, top + Step}, Lit});
+            AddRowPlate(boxes, raised, PlateLeft, PlateRight, middle);
         }
-        DrawText(Left, top + 6.0f, NameSize, White, LeftText, Say(row.name, language));
-        const float middle = top + 43.0f;
+        const std::string name = Say(row.name, language);
         const u32 choice = row.get(values);
+        const std::string value = row.IsSwitch() ? "" : row.choice(choice);
+        const float room = Right - Left - (value.empty() ? 0.0f : Measured(value, SmallEm) + 16.0f);
+        DrawText(Left, middle - NameUp, std::min(1.0f, room / Measured(name, Em)), White, LeftText,
+                 name, false);
         if (row.IsSwitch()) {
             const float half = (Right - Left) / 2;
+            const float from = Left + half * static_cast<float>(choice);
+            AddPlate(boxes, sunken, {Left + 1.0f, middle - 16.0f, Right - 1.0f, middle + 16.0f},
+                     Dark);
+            AddPlate(boxes, raised,
+                     {from + 1.0f, middle - 16.0f, from + half - 1.0f, middle + 16.0f}, Plain);
             for (u32 side = 0; side < 2; side++) {
-                const float from = Left + half * static_cast<float>(side);
-                const bool chosen = side == choice;
-                boxes.push_back(
-                    {{from, middle - 13.0f, from + half, middle + 13.0f}, chosen ? Light : Dark});
-                DrawText(from + half / 2, middle - 0.5f, ChoiceSize, chosen ? Ink : White,
-                         MiddleText,
-                         row.choice != nullptr ? row.choice(side)
-                                               : Say(side == 0 ? "Off" : "On", language));
+                const std::string word = row.choice != nullptr
+                                             ? row.choice(side)
+                                             : Say(side == 0 ? "Off" : "On", language);
+                DrawText(Left + half * (static_cast<float>(side) + 0.5f), middle,
+                         std::min(1.0f, (half - 16.0f) / Measured(word, SmallEm)), White,
+                         SwitchText, word, false);
             }
             continue;
         }
         const float at = Left + (Right - Left - Knob) * static_cast<float>(choice) /
                                     static_cast<float>(row.count - 1);
-        boxes.push_back({{Left, middle - 4.0f, at, middle + 4.0f}, Blue});
-        boxes.push_back({{at + Knob, middle - 4.0f, Right, middle + 4.0f}, Dark});
-        boxes.push_back({{at, middle - 13.0f, at + Knob, middle + 13.0f}, Light});
-        DrawText(Right - 60.0f, top + 14.0f, ChoiceSize, White, MiddleText, row.choice(choice));
+        AddBar(boxes, sunken, Left, Right, middle, Dark, true);
+        AddBar(boxes, raised, Left, at + Knob / 2, middle, Blue, false);
+        AddPlate(boxes, raised, {at + 1.0f, middle - 16.0f, at + Knob - 1.0f, middle + 16.0f},
+                 Plain);
+        // Less and more, as at the ends of the page's own.
+        boxes.push_back({{478.0f, middle - 2.5f, 494.0f, middle + 2.5f}, White});
+        boxes.push_back({{914.0f, middle - 2.5f, 930.0f, middle + 2.5f}, White});
+        boxes.push_back({{919.5f, middle - 8.0f, 924.5f, middle + 8.0f}, White});
+        DrawText(Right, middle - NameUp + 3.0f, 1.0f, White, ValueText, value, false);
     }
     if (g_scroll > 0.0f) {
         const Row& row = rows[g_row.value_or(0)];
         constexpr float TipLeft = 57.0f;
         constexpr float TipWidth = 400.0f;
-        constexpr float TipSize = 0.56f;
-        constexpr float Em = 22.5f;
-        float y = PageTop + 10.0f + std::max(PageHeight - g_scroll, 0.0f);
-        const auto write = [&](const std::string& text, float size) {
-            for (const std::string& line : Lines(text, TipWidth / (Em * size))) {
-                DrawText(TipLeft, y, size, White, LeftText, line);
-                y += 22.0f;
+        float y = PageTop + 6.0f + std::max(PageHeight - g_scroll, 0.0f);
+        // It may reach the comic at the bottom left, before which the outline keeps it legible.
+        const auto write = [&](const std::string& text, std::string_view prefix, float em,
+                               float height) {
+            for (const std::string& line : Lines(text, TipWidth / em)) {
+                DrawText(TipLeft, y, 1.0f, White, prefix, line);
+                y += height;
             }
         };
-        write(Say(row.name, language), NameSize);
-        boxes.push_back({{TipLeft, y + 4.0f, TipLeft + TipWidth, y + 6.0f}, Light});
-        y += 16.0f;
+        write(Say(row.name, language), LeftText, Em, 30.0f);
+        boxes.push_back({{TipLeft, y + 1.0f, TipLeft + TipWidth, y + 3.0f}, Light});
+        y += 11.0f;
         const bool first = !row.first_tip.empty() && row.get(values) == 0;
-        write(Say(first ? row.first_tip : row.tip, language), TipSize);
+        write(Say(first ? row.first_tip : row.tip, language), SmallText, SmallEm, 25.0f);
         if (row.restart) {
-            y += 11.0f;
-            write(Say(RestartNote, language), TipSize);
+            y += 8.0f;
+            write(Say(RestartNote, language), SmallText, SmallEm, 25.0f);
         }
     }
     const float whole = PageHeight + Height();
     const float inside = Track[3] - Track[1];
     const float at = Track[1] + inside * g_scroll / whole;
-    boxes.push_back({Track, Dark});
-    boxes.push_back({{Track[0], at, Track[2], at + inside * PageHeight / whole}, Light});
+    constexpr float BarCorners = 0.4f;
+    AddPlate(boxes, sunken, Track, Dark, BarCorners);
+    AddPlate(boxes, raised, {Track[0], at, Track[2], at + inside * PageHeight / whole}, Plain,
+             BarCorners);
     // Its boxes also clip the page's own, so that there is always something to scroll by.
     Screen::ShowBoxes(std::max(g_scroll, 0.001f), std::move(boxes), Screen::Menu::VitaOptions);
 }
@@ -1467,12 +1558,12 @@ void TakeMouse(u64 page, const MenuMouse::State& mouse) {
         g_grabbed.reset();
         bar = false;
     }
-    bar |= mouse.pressed && mouse.x >= Track[0] - 10.0f && mouse.x <= Track[2] + 10.0f &&
+    bar |= mouse.pressed && mouse.x >= Track[0] - 2.0f && mouse.x <= Track[2] + 10.0f &&
            mouse.y >= Track[1] && mouse.y <= Track[3];
     if (mouse.wheel != 0.0f || bar) {
         const float whole = PageHeight + Height();
         const float to = bar ? (mouse.y - Track[1]) / (Track[3] - Track[1]) * whole - PageHeight / 2
-                             : g_scroll_to - mouse.wheel * 2 * Step;
+                             : g_scroll_to - mouse.wheel * Step;
         g_scroll_to = std::clamp(to, 0.0f, Height());
         // The page's own controls take the finger where they are: they show whole or not at all.
         if (g_scroll_to < PageHeight) {
@@ -1495,7 +1586,7 @@ void TakeMouse(u64 page, const MenuMouse::State& mouse) {
     }
     const float list = PageBottom - g_scroll;
     const float under = (mouse.y - list) / Step;
-    if (mouse.x >= Left - 12.0f && mouse.x <= Right + 12.0f && mouse.y >= PageTop &&
+    if (mouse.x >= PlateLeft && mouse.x <= PlateRight && mouse.y >= PageTop &&
         mouse.y < PageBottom && under >= 0.0f && under < static_cast<float>(OwnRows().size())) {
         const u32 row = static_cast<u32>(under);
         if (g_row != row) {
@@ -1503,10 +1594,19 @@ void TakeMouse(u64 page, const MenuMouse::State& mouse) {
             g_row = row;
         }
         g_stays = true;
-        if (mouse.pressed && mouse.x >= Left && mouse.x <= Right &&
-            mouse.y >= list + static_cast<float>(row) * Step + 24.0f) {
+        const Row& own = OwnRows()[row];
+        if (!mouse.pressed ||
+            std::abs(mouse.y - list - static_cast<float>(row) * Step - Middle) > 22.0f) {
+            return;
+        }
+        if (mouse.x >= Left && mouse.x <= Right) {
             g_grabbed = row;
-            SetWithMouse(OwnRows()[row], mouse.x);
+            SetWithMouse(own, mouse.x);
+        } else if (!own.IsSwitch()) {
+            // On the signs for less and more.
+            const u32 choice = own.get(Settings::Get());
+            Choose(own,
+                   mouse.x < Left ? std::max(choice, 1u) - 1 : std::min(choice + 1, own.count - 1));
         }
     } else if (mouse.pressed && (In(Back, mouse) || In(Reset, mouse))) {
         *reinterpret_cast<u32*>(page + Pressed) |= In(Back, mouse) ? PressedBack : PressedReset;
@@ -1532,14 +1632,11 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
         g_scroll_to = 0.0f;
         g_notice_shows = false;
     } else if (g_notice_shows) {
-        const MenuMouse::State mouse = MenuMouse::Now();
-        const u32 answers = 1u << (Load<u32>(Data(ConfirmButton)) & 31);
-        u32& pressed = *reinterpret_cast<u32*>(page + Pressed);
-        if (switched || (pressed & PressedBack) != 0 || (ReadPad().pressed & answers) != 0 ||
-            (mouse.pressed && In(OkArea, mouse))) {
-            PlaySelect();
+        const std::string key = std::string(MiddleText) + Say(RestartNotice, Texts::Shown());
+        const s32 answer = g_ask_vita_question(Data(OkQuestion), key.c_str());
+        if (answer == AnswerYes || answer == AnswerNo) {
             g_notice_shows = false;
-            pressed = PressedBack;
+            *reinterpret_cast<u32*>(page + Pressed) = PressedBack;
         }
     } else {
         TakeMouse(page, MenuMouse::Now());
@@ -1581,16 +1678,22 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
         g_scroll = g_scroll_to;
     }
     g_frame(page);
-    if (g_notice_shows) {
-        DrawNotice(Texts::Shown());
-    } else if (active) {
+    if (active) {
         DrawOwn(Texts::Shown());
     }
 }
 
 void PS4_SYSV_ABI OnDraw(u64 page, u8 still) {
+    // The game draws a bubble with the panel it hangs on, and none without. Its own questions take
+    // the page's bubbles away too.
+    auto& panels = *reinterpret_cast<std::array<u64, 2>*>(page + BubblePanels);
+    const std::array<u64, 2> before = panels;
+    if (g_notice_shows) {
+        panels = {};
+    }
     g_draw(page,
            still != 0 || !Active(page) || (g_scroll == 0.0f && !ShowsOwnRows()) ? still : u8{1});
+    panels = before;
 }
 
 } // namespace Vita

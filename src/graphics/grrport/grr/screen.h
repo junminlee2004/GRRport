@@ -36,6 +36,10 @@ struct Box {
     std::array<float, 4> colour;
     u32 texture = 0;
     std::array<float, 4> part{};
+    /// Shows the texture as the game's comics do: smoothly, times the colour, blended over.
+    bool art = false;
+    /// Lies under the controls of the PS Vita's options page, and stays when they scroll.
+    bool under = false;
 };
 
 /// Game's thread, each frame: moves the pause menu's page up by scroll of its 540 rows, below its
