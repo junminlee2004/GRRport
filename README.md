@@ -33,7 +33,8 @@ GRRport executes the x86-64 instructions in the Gravity Rush Remastered game exe
   
 **All shader pipelines are precompiled** at boot and stored on disk so there is no shader stutter during gameplay. There is no AOT/JIT GCN -> SPV shader translation. This project utilizes its own original, human readable, handwritten GLSL shaders. As such, shader translation is unnecessary and is unused by this project. A runtime translates the firmware libraries the game calls on the PS4's operating system into native PC operating system solutions (little to no performance overhead like WINE).
 
-<img width="2174" height="1199" alt="Screenshot_20261225_131023" src="https://github.com/user-attachments/assets/70feb4e9-ea82-4714-b615-c198a568356e" /></b>
+<img width="2174" height="1204" alt="GRR cover" src="https://github.com/user-attachments/assets/38379603-3520-48c7-8c28-f0b412956c42" /><b>
+
 
 </b>
 
