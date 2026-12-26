@@ -88,6 +88,12 @@ At least 8 GB of RAM is recommended.
 - Exit to Desktop on the title screen and in the pause menu
 - Graphics settings in the pause menu's Settings tab, with changes applied live whenever possible
 - Menu Style: you can customize the menu UI of the game to either have the default PS4 remastered UI or the Vita UI for the classic look
+
+| | |
+|---|---|
+| <img width="683" height="384" alt="GRR ps4" src="https://github.com/user-attachments/assets/fd53eb78-d888-4358-a3a6-d6e863318098" /> | In game graphics menu in the PS4 remastered style (default). |
+| <img width="683" height="384" alt="GRR vita settings" src="https://github.com/user-attachments/assets/77c8c04b-d86b-4c50-ade5-0bdddc0194a5" /> | In game graphics menu in the PS VITA original style for those who prefer the classic feel. |
+
 - Field of view setting: 80% to 150% of the original camera view
 - Level of detail setting (25% to 250%) and screen shake setting (0% to 100%)
 - High and Max shadows above the PS4's own
