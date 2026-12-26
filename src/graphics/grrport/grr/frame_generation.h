@@ -50,7 +50,7 @@ void CopyHudless(vk::CommandBuffer cmd, vk::Image picture);
 bool Record(vk::CommandBuffer cmd, u64 frame, u64 completed, vk::Image picture,
             const Upscaler::View& view);
 
-/// The generated picture, in the shader read layout, decoded from sRGB; made again by a Resize to
+/// The generated picture, in the shader read layout, the bytes of sRGB; made again by a Resize to
 /// another size, and null before the first.
 vk::ImageView GeneratedView();
 

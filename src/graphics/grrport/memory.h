@@ -83,7 +83,7 @@ public:
     void Destroy(Buffer& buffer);
 
     /// A 2D image with layers layers of levels mip levels, and a view of all of it (an array view
-    /// when there are several layers).
+    /// when there are several layers). One of mutable format is R8G8B8A8, SRGB or UNORM.
     Image CreateImage(vk::Format format, vk::Extent2D extent, vk::ImageUsageFlags usage,
                       vk::ImageAspectFlags aspect, u32 layers = 1, u32 levels = 1,
                       vk::ImageCreateFlags flags = {},

@@ -468,6 +468,8 @@ private:
     // draws over the scene in it (Screen::LoadPass), and the present pipeline reads it through its
     // set into the window.
     Image screen_target;
+    // Its bytes, which the window of an SDR picture takes.
+    vk::ImageView screen_bytes;
     // The last frame the game captured (Scene::Header::capture) as the screen's target held it
     // before the 2D pass, which the 2D pass draws from (Scene::ScreenTextureHeld), black before
     // the first; whether it is cleared.
@@ -2257,16 +2259,24 @@ bool Thread::CreateTargets() {
                                },
                                nullptr, d.dispatch)
                            .value;
-    // Frame generation reads its sRGB bytes, not decoded.
+    // Frame generation and the window read its sRGB bytes, not decoded.
     screen_target = memory->CreateImage(
         PostFormat, picture.extent, usage | vk::ImageUsageFlagBits::eTransferSrc,
-        vk::ImageAspectFlagBits::eColor, 1, 1,
-        FrameGeneration::Active() ? vk::ImageCreateFlagBits::eMutableFormat
-                                  : vk::ImageCreateFlags{});
+        vk::ImageAspectFlagBits::eColor, 1, 1, vk::ImageCreateFlagBits::eMutableFormat);
     if (!screen_target.image || (!held_frame.image && !CreateHeldFrame()) ||
         !Screen::CreateMask(output_extent)) {
         return false;
     }
+    screen_bytes = d.device
+                       .createImageView(
+                           {
+                               .image = screen_target.image,
+                               .viewType = vk::ImageViewType::e2D,
+                               .format = vk::Format::eR8G8B8A8Unorm,
+                               .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+                           },
+                           nullptr, d.dispatch)
+                       .value;
     vk::ImageView finished = screen_target.view;
     if (picture.extent != extent || Upscaler::Active()) {
         finished_target =
@@ -2338,7 +2348,7 @@ bool Thread::CreateTargets() {
     };
     const vk::DescriptorImageInfo screen_info{
         .sampler = target_sampler,
-        .imageView = screen_target.view,
+        .imageView = window_hdr ? screen_target.view : screen_bytes,
         .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
     };
     const std::array post_writes{
@@ -2863,6 +2873,7 @@ void Thread::DestroyTargets() {
     memory->Destroy(bloom_blurred);
     memory->Destroy(post_target);
     memory->Destroy(finished_target);
+    d.device.destroyImageView(std::exchange(screen_bytes, nullptr), nullptr, d.dispatch);
     memory->Destroy(screen_target);
     memory->Destroy(gain);
     gain_valid = false;

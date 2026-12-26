@@ -264,8 +264,16 @@ void Memory::Destroy(Buffer& buffer) {
 Image Memory::CreateImage(vk::Format format, vk::Extent2D extent, vk::ImageUsageFlags usage,
                           vk::ImageAspectFlags aspect, u32 layers, u32 levels,
                           vk::ImageCreateFlags flags, std::source_location where) {
+    // AMD's driver compresses an image of mutable format only when it knows the formats.
+    constexpr std::array Viewed{VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM};
+    const VkImageFormatListCreateInfo viewed{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
+        .viewFormatCount = static_cast<u32>(Viewed.size()),
+        .pViewFormats = Viewed.data(),
+    };
     const VkImageCreateInfo image_info{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = flags & vk::ImageCreateFlagBits::eMutableFormat ? &viewed : nullptr,
         .flags = static_cast<VkImageCreateFlags>(flags),
         .imageType = VK_IMAGE_TYPE_2D,
         .format = static_cast<VkFormat>(format),

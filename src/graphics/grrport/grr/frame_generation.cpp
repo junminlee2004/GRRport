@@ -76,8 +76,6 @@ Image g_depth;
 Image g_motion;
 Image g_hudless;
 Image g_output;
-// g_output decoded from sRGB, as the present reads the screen's target.
-vk::ImageView g_output_view;
 
 // The next frame recorded has no history.
 bool g_reset = true;
@@ -121,8 +119,6 @@ void Free() {
         ffxVkPortableFrameGenerationContextDestroy(g_context);
         g_context = nullptr;
     }
-    g_device->device.destroyImageView(std::exchange(g_output_view, nullptr), nullptr,
-                                      g_device->dispatch);
     g_memory->Destroy(g_depth);
     g_memory->Destroy(g_motion);
     g_memory->Destroy(g_hudless);
@@ -272,24 +268,8 @@ bool Make(vk::Extent2D render, vk::Extent2D picture) {
     g_depth = g_memory->CreateImage(DepthColourFormat, g_size, StorageUsage, Colour);
     g_motion = g_memory->CreateImage(MotionFormat, g_size, StorageUsage, Colour);
     g_hudless = g_memory->CreateImage(ColourFormat, picture, HudlessUsage, Colour);
-    g_output = g_memory->CreateImage(ColourFormat, picture, StorageUsage, Colour, 1, 1,
-                                     vk::ImageCreateFlagBits::eMutableFormat);
-    if (g_output.image) {
-        // sRGB formats take no storage usage, which a view would otherwise have from its image.
-        const vk::ImageViewUsageCreateInfo sampled{.usage = vk::ImageUsageFlagBits::eSampled};
-        g_output_view = g_device->device
-                            .createImageView(
-                                {
-                                    .pNext = &sampled,
-                                    .image = g_output.image,
-                                    .viewType = vk::ImageViewType::e2D,
-                                    .format = vk::Format::eR8G8B8A8Srgb,
-                                    .subresourceRange = {Colour, 0, 1, 0, 1},
-                                },
-                                nullptr, g_device->dispatch)
-                            .value;
-    }
-    if (!g_depth.image || !g_motion.image || !g_hudless.image || !g_output_view) {
+    g_output = g_memory->CreateImage(ColourFormat, picture, StorageUsage, Colour);
+    if (!g_depth.image || !g_motion.image || !g_hudless.image || !g_output.image) {
         LOG_ERROR(Render_Vulkan, "GRRport: frame generation: no images for a {}x{} picture",
                   picture.width, picture.height);
         Free();
@@ -747,7 +727,7 @@ bool Record(vk::CommandBuffer cmd, u64 frame, u64 completed, vk::Image picture,
 }
 
 vk::ImageView GeneratedView() {
-    return g_output_view;
+    return g_output.view;
 }
 
 void HandPresents(Swapchain& swapchain, vk::Fence done, u32 generated, u32 image,
