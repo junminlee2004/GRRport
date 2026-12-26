@@ -156,7 +156,7 @@ constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 // written; the finished scene after the anti-aliasing, the scene's depth tested; the
 // anti-aliasing's source or the finished scene (both post_pass's format), from the composite; the
 // finished scene from the anti-aliasing, or the screen's target from the finished scene; the window
-// from the screen's target; the HDR window's gain image.
+// from the screen's target, or from the finished scene; the HDR window's gain image.
 enum class Pass {
     Depth,
     Scene,
@@ -173,6 +173,7 @@ enum class Pass {
     Post,
     AntiAliasing,
     Present,
+    Window,
     Gain,
 };
 
@@ -360,7 +361,8 @@ private:
     void RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                     const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
-    void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
+    void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet,
+                     vk::Framebuffer window);
     void RecordBlank(vk::CommandBuffer cmd, bool keep);
     void ClearToBlack(vk::CommandBuffer cmd, vk::Image image);
     void ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent);
@@ -368,8 +370,8 @@ private:
     void CopyHeldFrame(vk::CommandBuffer cmd);
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
-    void RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
-                        vk::Pipeline pipeline, vk::DescriptorSet source);
+    void RecordFiltered(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer framebuffer,
+                        vk::Extent2D extent, vk::Pipeline pipeline, vk::DescriptorSet source);
     void RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
                      std::optional<u32> generated);
     void RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index);
@@ -383,7 +385,8 @@ private:
     void WriteRingDescriptors();
     Placement RingPlacement() const;
     bool GrowRing(const Scene::Capacities& wanted);
-    vk::Framebuffer Framebuffer(u32 image);
+    vk::Framebuffer Framebuffer(u32 image, bool direct = false);
+    void KeepPicture();
     bool Frame(const SceneRing::Packet& packet);
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
                 const SceneRing::Packet& packet);
@@ -419,7 +422,7 @@ private:
     vk::Extent2D output_extent = DefaultSceneExtent;
     vk::Extent2D scene_extent = DefaultSceneExtent;
     vk::Rect2D picture;
-    // Whether the screen's target holds a picture.
+    // Whether a picture was drawn, which the screen's target holds unless only_in_window.
     bool screen_drawn = false;
     // Whether the driver reset the card, after which nothing can be drawn.
     bool lost = false;
@@ -452,6 +455,8 @@ private:
     vk::RenderPass late_pass;
     vk::Framebuffer late_framebuffer;
     vk::RenderPass composite_pass;
+    // This port's windows over a window's image that already holds the picture.
+    vk::RenderPass windows_pass;
     // The sky's target, kept from frame to frame as the game's, which nothing clears; the pass
     // that draws over it, the pass that clears it once, whether it is cleared, and its
     // framebuffer; the set that reads it, the scene's depth and mask and the frame's constants for
@@ -470,7 +475,8 @@ private:
     vk::Pipeline sky_behind;
     vk::Pipeline sky_fog;
     vk::Pipeline sky_shaded_fog;
-    std::vector<vk::Framebuffer> framebuffers;
+    // By the swapchain's images: for composite_pass and windows_pass, and for Screen::WindowPass.
+    std::array<std::vector<vk::Framebuffer>, 2> framebuffers;
     // The bloom (FUN_00670e20): the scene down a quarter across, then down a quarter, and the
     // blur's other target; their pass and framebuffers; the sets that read the scene and each of
     // the three, their layout and the down-sample and blur pipelines.
@@ -511,6 +517,12 @@ private:
     vk::DescriptorSet scale_set;
     vk::DescriptorSet upscaled_set;
     vk::Pipeline scale;
+    // As scale, into the window's image itself, where the swapchain can have it
+    // (Swapchain::SrgbView); the set either last read; the last frame while the window's image
+    // alone holds its picture.
+    vk::Pipeline scale_window;
+    vk::DescriptorSet scaled_set;
+    std::optional<SceneRing::Packet> only_in_window;
     // The screen's target, of the picture's size and sRGB as the game's back buffer: the 2D pass
     // draws over the scene in it (Screen::LoadPass), and the present pipeline reads it through its
     // set into the window.
@@ -962,11 +974,11 @@ bool Thread::CreateRenderPass() {
            overlay_second_pass && overlay_resume_pass && stone_pass && late_pass;
 }
 
-// The pass into the window's images, in the format they have now.
+// The passes into the window's images, in the format they have now.
 bool Thread::CreateWindowPass() {
     // The present writes every pixel of the swapchain image once the acquire's semaphore, waited
     // at the colour stage, has signalled, reading the screen's target once it is written.
-    const vk::AttachmentDescription window{
+    vk::AttachmentDescription window{
         .format = swapchain->Format(),
         .samples = vk::SampleCountFlagBits::e1,
         .loadOp = vk::AttachmentLoadOp::eDontCare,
@@ -992,23 +1004,27 @@ bool Thread::CreateWindowPass() {
         .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput |
                         vk::PipelineStageFlagBits::eFragmentShader,
         .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
-        .dstAccessMask =
-            vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eShaderRead,
+        .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
+                         vk::AccessFlagBits::eColorAttachmentWrite |
+                         vk::AccessFlagBits::eShaderRead,
     };
-    const auto [window_result, window_pass] = d.device.createRenderPass(
-        {
-            .attachmentCount = 1,
-            .pAttachments = &window,
-            .subpassCount = 1,
-            .pSubpasses = &window_subpass,
-            .dependencyCount = 1,
-            .pDependencies = &window_dependency,
-        },
-        nullptr, d.dispatch);
+    const vk::RenderPassCreateInfo info{
+        .attachmentCount = 1,
+        .pAttachments = &window,
+        .subpassCount = 1,
+        .pSubpasses = &window_subpass,
+        .dependencyCount = 1,
+        .pDependencies = &window_dependency,
+    };
+    const auto [window_result, window_pass] = d.device.createRenderPass(info, nullptr, d.dispatch);
     composite_pass = window_pass;
+    window.loadOp = vk::AttachmentLoadOp::eLoad;
+    window.initialLayout = vk::ImageLayout::eColorAttachmentOptimal;
+    const auto [windows_result, over_window] = d.device.createRenderPass(info, nullptr, d.dispatch);
+    windows_pass = over_window;
     window_format = swapchain->Format();
     window_hdr = swapchain->Hdr();
-    return window_result == vk::Result::eSuccess;
+    return window_result == vk::Result::eSuccess && windows_result == vk::Result::eSuccess;
 }
 
 // A pass that draws one target of format, cleared, kept from the frames before (load,
@@ -1181,7 +1197,8 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .layout = target == Pass::Composite || target == Pass::Post ? composite_layout
                   : target == Pass::Gain                            ? gain_layout
                   : target == Pass::Present && window_hdr           ? present_hdr_layout
-                  : target == Pass::Bloom || target == Pass::AntiAliasing || target == Pass::Present
+                  : target == Pass::Bloom || target == Pass::AntiAliasing ||
+                          target == Pass::Present || target == Pass::Window
                       ? post_layout
                   : sky                   ? sky_layout
                   : target == Pass::Split ? split_layout
@@ -1195,6 +1212,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                       : target == Pass::SkyTarget ? sky_target_pass
                       : target == Pass::Bloom     ? bloom_pass
                       : target == Pass::Present   ? composite_pass
+                      : target == Pass::Window    ? Screen::WindowPass(true)
                       : target == Pass::Gain      ? gain_pass
                                                   : post_pass,
     };
@@ -1868,6 +1886,8 @@ bool Thread::CreateComposite() {
                                    vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
     scale = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
+    scale_window = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
+                                  vk::PrimitiveTopology::eTriangleList, Pass::Window);
     if (hdr && !CreateGain()) {
         return false;
     }
@@ -1888,7 +1908,7 @@ bool Thread::CreateComposite() {
     gain_set = sets_post[3];
     upscaled_set = sets_post[4];
     generated_set = sets_post[5];
-    return composite && composite_post && anti_aliasing && scale && present;
+    return composite && composite_post && anti_aliasing && scale && scale_window && present;
 }
 
 // The gain image's pass, pipeline and layout, and the layout of the HDR present that reads it: each
@@ -2310,6 +2330,9 @@ bool Thread::GrowRing(const Scene::Capacities& wanted) {
         return false;
     }
     const auto& dl = d.dispatch;
+    if (only_in_window) {
+        KeepPicture();
+    }
     (void)d.queue.waitIdle(dl);
     for (Slot& slot : slots) {
         if (slot.scene != SceneRing::Slots) {
@@ -3061,6 +3084,7 @@ void Thread::DestroyTargets() {
     memory->Destroy(gain);
     gain_valid = false;
     screen_drawn = false;
+    only_in_window.reset();
 }
 
 // With the GPU idle, for a swapchain of another format: the pass into the window and what draws in
@@ -3069,6 +3093,7 @@ bool Thread::RebuildWindow() {
     d.device.destroyPipeline(present, nullptr, d.dispatch);
     present = nullptr;
     d.device.destroyRenderPass(composite_pass, nullptr, d.dispatch);
+    d.device.destroyRenderPass(windows_pass, nullptr, d.dispatch);
     if (!CreateWindowPass() || !ImGuiRelay::Resize(composite_pass, window_hdr ? hdr_white : 0.0f)) {
         return false;
     }
@@ -3113,10 +3138,12 @@ bool Thread::Recreate(bool keep_picture) {
         lost = idle == vk::Result::eErrorDeviceLost;
         return false;
     }
-    for (const vk::Framebuffer framebuffer : framebuffers) {
-        d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
+    for (std::vector<vk::Framebuffer>& made : framebuffers) {
+        for (const vk::Framebuffer framebuffer : made) {
+            d.device.destroyFramebuffer(framebuffer, nullptr, d.dispatch);
+        }
+        made.clear();
     }
-    framebuffers.clear();
     if (!keep_picture) {
         DestroyTargets();
     }
@@ -3152,27 +3179,48 @@ bool Thread::Recreate(bool keep_picture) {
     return true;
 }
 
-vk::Framebuffer Thread::Framebuffer(u32 image) {
-    if (image >= framebuffers.size()) {
-        framebuffers.resize(image + 1);
+// The image's for composite_pass and windows_pass, or, direct, for Screen::WindowPass.
+vk::Framebuffer Thread::Framebuffer(u32 image, bool direct) {
+    std::vector<vk::Framebuffer>& made = framebuffers[direct];
+    if (image >= made.size()) {
+        made.resize(image + 1);
     }
-    if (!framebuffers[image]) {
-        const vk::ImageView view = swapchain->View(image);
+    if (!made[image]) {
+        const vk::ImageView view = direct ? swapchain->SrgbView(image) : swapchain->View(image);
         const vk::Extent2D extent = swapchain->Extent();
-        framebuffers[image] = d.device
-                                  .createFramebuffer(
-                                      {
-                                          .renderPass = composite_pass,
-                                          .attachmentCount = 1,
-                                          .pAttachments = &view,
-                                          .width = extent.width,
-                                          .height = extent.height,
-                                          .layers = 1,
-                                      },
-                                      nullptr, d.dispatch)
-                                  .value;
+        made[image] = d.device
+                          .createFramebuffer(
+                              {
+                                  .renderPass = direct ? Screen::WindowPass(true) : composite_pass,
+                                  .attachmentCount = 1,
+                                  .pAttachments = &view,
+                                  .width = extent.width,
+                                  .height = extent.height,
+                                  .layers = 1,
+                              },
+                              nullptr, d.dispatch)
+                          .value;
     }
-    return framebuffers[image];
+    return made[image];
+}
+
+// Draws the last frame's picture, which the window's image alone holds, into the screen's target
+// too: from the finished scene, which stays until the next frame's, and the 2D draws of its packet,
+// whose slot is still held. Waits for the GPU, as the next frame may free what they read.
+void Thread::KeepPicture() {
+    const SceneRing::Packet packet = *std::exchange(only_in_window, std::nullopt);
+    if (WaitIdle() != vk::Result::eSuccess) {
+        return;
+    }
+    const vk::CommandBuffer cmd = slots[next_slot].cmd;
+    (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, d.dispatch);
+    const vk::Extent2D extent = screen_target.extent;
+    RecordFiltered(cmd, post_pass, screen_framebuffer, extent, scale, scaled_set);
+    Screen::Record(cmd, packet, Screen::LoadPass(), screen_load_framebuffer, extent, false);
+    (void)cmd.end(d.dispatch);
+    const vk::SubmitInfo submit{.commandBufferCount = 1, .pCommandBuffers = &cmd};
+    (void)d.queue.submit(submit, nullptr, d.dispatch);
+    (void)d.queue.waitIdle(d.dispatch);
 }
 
 // The range if it lies in the frame's commands, else none.
@@ -3577,8 +3625,19 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
         ClearToBlack(cmd, scene_copy.image);
         scene_copy_cleared = true;
     }
+    // The window's image takes a scaled picture itself, unless something else reads it: a capture,
+    // a screenshot, frame generation. A frame that uses the comic's mask cannot be drawn twice.
+    const bool direct = header.screen_only == 0 && header.capture == 0 && finished_target.image &&
+                        swapchain->SrgbView(image) && picture.extent == swapchain->Extent() &&
+                        slot_count > 1 && !FrameGeneration::Active() && !Screenshot::Wanted() &&
+                        std::ranges::all_of(SceneRing::ListsOf(packet.slot).screen_calls,
+                                            [](const Scene::ScreenCall& call) {
+                                                return call.target == Scene::ScreenTargetBack;
+                                            });
+    const vk::Framebuffer window = direct ? Framebuffer(image, true) : vk::Framebuffer{};
+    only_in_window = direct ? std::optional{packet} : std::nullopt;
     if (header.screen_only == 0) {
-        RecordScene(cmd, slot_index, packet);
+        RecordScene(cmd, slot_index, packet, window);
     } else {
         RecordBlank(cmd, screen_drawn && scene_drawn && header.screen_held == 0);
     }
@@ -3593,18 +3652,34 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     } else {
         FrameGeneration::Reset();
     }
-    Screen::Record(cmd, packet, screen_load_framebuffer, picture.extent, gain_valid);
+    Screen::Record(cmd, packet, direct ? Screen::WindowPass(false) : Screen::LoadPass(),
+                   direct ? window : screen_load_framebuffer, picture.extent, gain_valid);
     // ImGui's windows (prompts, notices) over the window.
     Mark(cmd, CrashCatcher::Part::Windows);
     ImGuiRelay::Update(cmd, frame, completed);
-    RecordScreenshot(cmd, slot_index);
+    if (!direct) {
+        RecordScreenshot(cmd, slot_index);
+    }
     Mark(cmd, CrashCatcher::Part::Present);
     if (generated) {
         const bool made = interpolates && FrameGeneration::Record(cmd, frame, completed,
                                                                   screen_target.image, camera);
         RecordPresent(cmd, *generated, made);
     }
-    RecordPresent(cmd, image);
+    if (direct) {
+        const vk::Extent2D extent = swapchain->Extent();
+        cmd.beginRenderPass(
+            {
+                .renderPass = windows_pass,
+                .framebuffer = Framebuffer(image),
+                .renderArea = {.extent = extent},
+            },
+            vk::SubpassContents::eInline, dl);
+        ImGuiRelay::Record(cmd, extent);
+        cmd.endRenderPass(dl);
+    } else {
+        RecordPresent(cmd, image);
+    }
     Mark(cmd, CrashCatcher::Part::End);
     (void)cmd.end(dl);
 }
@@ -3785,8 +3860,9 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
 }
 
 // The 3D frame: its shadows, the sky's target, the scene, the passes over it, the bloom and the
-// composite, into the screen's target.
-void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet) {
+// composite, into the screen's target or, scaled, into the framebuffer of the window's image.
+void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet,
+                         vk::Framebuffer window) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
     const vk::Extent2D extent = scene_extent;
@@ -3940,8 +4016,10 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         Upscaler::Record(cmd);
     }
     if (finished_target.image) {
-        RecordFiltered(cmd, screen_framebuffer, picture.extent, scale,
-                       Upscaler::Active() ? upscaled_set : scale_set);
+        scaled_set = Upscaler::Active() ? upscaled_set : scale_set;
+        RecordFiltered(cmd, window ? Screen::WindowPass(true) : post_pass,
+                       window ? window : screen_framebuffer, picture.extent,
+                       window ? scale_window : scale, scaled_set);
     }
     if (header.capture != 0 && held_frame.extent == picture.extent) {
         CopyHeldFrame(cmd);
@@ -4311,7 +4389,8 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
     if (post) {
-        RecordFiltered(cmd, finished_framebuffer, extent, anti_aliasing, anti_aliasing_set);
+        RecordFiltered(cmd, post_pass, finished_framebuffer, extent, anti_aliasing,
+                       anti_aliasing_set);
     }
 }
 
@@ -4347,12 +4426,12 @@ void Thread::RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet) 
 }
 
 // The anti-aliasing (FUN_00650cb0) or the scale: source over a framebuffer of extent.
-void Thread::RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, vk::Extent2D extent,
-                            vk::Pipeline pipeline, vk::DescriptorSet source) {
+void Thread::RecordFiltered(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer framebuffer,
+                            vk::Extent2D extent, vk::Pipeline pipeline, vk::DescriptorSet source) {
     const auto& dl = d.dispatch;
     cmd.beginRenderPass(
         {
-            .renderPass = post_pass,
+            .renderPass = pass,
             .framebuffer = framebuffer,
             .renderArea = {.extent = extent},
         },
@@ -4486,6 +4565,12 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     const u32 slot_index = next_slot;
     next_slot = (next_slot + 1) % slot_count;
     Slot& slot = slots[slot_index];
+    // The picture goes on being shown, or stays under a frame of the 2D pass alone (Record), or its
+    // packet is about to be given back.
+    if (only_in_window && (again || slot.scene == only_in_window->slot ||
+                           (packet.header->screen_only != 0 && packet.header->screen_held == 0))) {
+        KeepPicture();
+    }
     (void)d.device.waitForFences(slot.done, true, UINT64_MAX, dl);
     Ms waited = std::chrono::steady_clock::now() - start;
     completed = std::max(completed, slot.frame);
@@ -4547,6 +4632,10 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     // game captures once, and a menu or a comic shows it for minutes.
     if (!again && packet.header->capture != 0 && held_frame.extent != picture.extent &&
         WaitIdle() == vk::Result::eSuccess) {
+        // Its 2D draws may show the held frame.
+        if (only_in_window) {
+            KeepPicture();
+        }
         CreateHeldFrame();
     }
     const auto acquiring = std::chrono::steady_clock::now();
@@ -4609,6 +4698,7 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
                   vk::to_string(result));
         // Any failed submit leaves the slot's fence unsignalled: the next wait on it never ends.
         lost = true;
+        only_in_window.reset();
         if (!again) {
             SceneRing::Release(packet.slot);
         }

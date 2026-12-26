@@ -69,6 +69,11 @@ void Rebind(vk::Buffer ring, const Scene::Layout& layout);
 /// the shader-read layout before and after.
 vk::RenderPass LoadPass();
 
+/// The passes that draw the picture into a window's image of that format instead: the first over
+/// what it held, and those that draw over the picture as LoadPass does. Both leave it in the
+/// attachment layout. A framebuffer or pipeline of one fits the other.
+vk::RenderPass WindowPass(bool first);
+
 /// Render thread, with the GPU idle: makes the mask of a back buffer of extent. False without room.
 bool CreateMask(vk::Extent2D extent);
 
@@ -77,11 +82,11 @@ bool CreateMask(vk::Extent2D extent);
 void SetHeldFrame(vk::ImageView view);
 
 /// Render thread, outside a render pass, after the screen's target holds the frame: draws the
-/// packet's 2D draws over it (framebuffer, LoadPass's, of extent) and into the mask. With
-/// over_scene the target's alpha keeps the share of the scene that the draws leave, for the HDR
-/// window's present.
-void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Framebuffer framebuffer,
-            vk::Extent2D extent, bool over_scene);
+/// packet's 2D draws over it (framebuffer, of extent, in pass: LoadPass's or WindowPass's) and into
+/// the mask. With over_scene the target's alpha keeps the share of the scene that the draws leave,
+/// for the HDR window's present.
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::RenderPass pass,
+            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene);
 
 /// Draw thread, as a draw of the device wrapper is called: its CB_BLEND0_CONTROL, with the bit for
 /// a separate alpha blend, which the wrapper only sets as it writes the draw's commands

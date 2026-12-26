@@ -31,6 +31,8 @@ struct Device {
     bool geometry_shaders = false;
     /// Swapchains take the HDR metadata of their content (VK_EXT_hdr_metadata).
     bool hdr_metadata = false;
+    /// Swapchain images take views of a second format (VK_KHR_swapchain_mutable_format).
+    bool mutable_swapchains = false;
     /// Every pipeline is made through this cache, which a file keeps between runs.
     vk::PipelineCache pipeline_cache;
 };

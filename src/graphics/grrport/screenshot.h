@@ -13,6 +13,9 @@ namespace GrrPort::Screenshot {
 /// Any thread: asks for a screenshot of the next picture.
 void Request();
 
+/// Render thread: whether one is asked for.
+bool Wanted();
+
 /// Render thread: whether one is asked for, and takes the request.
 bool Take();
 

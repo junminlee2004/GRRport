@@ -334,20 +334,22 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     std::vector<const char*> extensions{NeededExtensions.begin(), NeededExtensions.end()};
     const auto [extensions_result, available] =
         d.gpu.enumerateDeviceExtensionProperties(nullptr, d.dispatch);
-    d.memory_budget = std::ranges::any_of(available, [](const vk::ExtensionProperties& extension) {
-        return std::string_view{extension.extensionName.data()} ==
-               VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
-    });
+    const auto has = [&available](std::string_view name) {
+        return std::ranges::any_of(available, [name](const vk::ExtensionProperties& extension) {
+            return std::string_view{extension.extensionName.data()} == name;
+        });
+    };
+    d.memory_budget = has(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (d.memory_budget) {
         extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     }
-    d.hdr_metadata = Settings::Get().display.hdr &&
-                     std::ranges::any_of(available, [](const vk::ExtensionProperties& extension) {
-                         return std::string_view{extension.extensionName.data()} ==
-                                VK_EXT_HDR_METADATA_EXTENSION_NAME;
-                     });
+    d.hdr_metadata = Settings::Get().display.hdr && has(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (d.hdr_metadata) {
         extensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    }
+    d.mutable_swapchains = has(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
+    if (d.mutable_swapchains) {
+        extensions.push_back(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
     }
     CrashCatcher::Extend(d, available, extensions, features);
     LowLatency::ExtendDevice(d, extensions, features, features12);

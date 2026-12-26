@@ -16,7 +16,10 @@ namespace GrrPort {
 
 namespace {
 
-vk::SurfaceFormatKHR PickFormat(const std::vector<vk::SurfaceFormatKHR>& formats, bool hdr) {
+// With srgb_views the format of the picture's target first, whose sRGB view the picture may then be
+// drawn into.
+vk::SurfaceFormatKHR PickFormat(const std::vector<vk::SurfaceFormatKHR>& formats, bool hdr,
+                                bool srgb_views) {
     if (hdr) {
         for (const vk::SurfaceFormatKHR& f : formats) {
             if ((f.format == vk::Format::eA2B10G10R10UnormPack32 ||
@@ -26,6 +29,11 @@ vk::SurfaceFormatKHR PickFormat(const std::vector<vk::SurfaceFormatKHR>& formats
             }
         }
         LOG_WARNING(Render_Vulkan, "GRRport: the window takes no HDR10, so it shows SDR");
+    }
+    constexpr vk::SurfaceFormatKHR Target{vk::Format::eR8G8B8A8Unorm,
+                                          vk::ColorSpaceKHR::eSrgbNonlinear};
+    if (srgb_views && std::ranges::find(formats, Target) != formats.end()) {
+        return Target;
     }
     for (const vk::SurfaceFormatKHR& f : formats) {
         if ((f.format == vk::Format::eB8G8R8A8Unorm || f.format == vk::Format::eR8G8B8A8Unorm) &&
@@ -81,7 +89,8 @@ bool Swapchain::Create(u32 width, u32 height) {
     if (extent.width == 0 || extent.height == 0) {
         return false;
     }
-    const vk::SurfaceFormatKHR surface_format = PickFormat(formats, hdr_wanted);
+    const vk::SurfaceFormatKHR surface_format =
+        PickFormat(formats, hdr_wanted, d.mutable_swapchains);
     vsync = Settings::LiveVSync();
     vk::PresentModeKHR mode = PickMode(modes, vsync);
     const bool two = two_wanted && surface_format.colorSpace != vk::ColorSpaceKHR::eHdr10St2084EXT;
@@ -104,8 +113,17 @@ bool Swapchain::Create(u32 width, u32 height) {
     const vk::SwapchainKHR old = swapchain;
     Grr::LowLatency::SwapchainGone();
     const vk::SwapchainLatencyCreateInfoNV latency{.latencyModeEnable = true};
-    const vk::SwapchainCreateInfoKHR info{
+    const bool srgb = d.mutable_swapchains && surface_format.format == vk::Format::eR8G8B8A8Unorm;
+    constexpr std::array Viewed{vk::Format::eR8G8B8A8Unorm, vk::Format::eR8G8B8A8Srgb};
+    const vk::ImageFormatListCreateInfo viewed{
         .pNext = Grr::LowLatency::ReflexSwapchain() ? &latency : nullptr,
+        .viewFormatCount = static_cast<u32>(Viewed.size()),
+        .pViewFormats = Viewed.data(),
+    };
+    const vk::SwapchainCreateInfoKHR info{
+        .pNext = srgb ? &viewed : viewed.pNext,
+        .flags =
+            srgb ? vk::SwapchainCreateFlagBitsKHR::eMutableFormat : vk::SwapchainCreateFlagsKHR{},
         .surface = d.surface,
         .minImageCount = image_count,
         .imageFormat = surface_format.format,
@@ -156,17 +174,27 @@ bool Swapchain::Create(u32 width, u32 height) {
     fifo = mode == vk::PresentModeKHR::eFifo;
     outdated = false;
     for (const vk::Image image : images) {
-        const vk::ImageViewCreateInfo view_info{
+        vk::ImageViewCreateInfo view_info{
             .image = image,
             .viewType = vk::ImageViewType::e2D,
             .format = format,
             .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
         };
         views.push_back(d.device.createImageView(view_info, nullptr, dl).value);
+        if (srgb) {
+            // An overlay's layer may add usages to the images that an sRGB view cannot have.
+            constexpr vk::ImageViewUsageCreateInfo drawn{
+                .usage = vk::ImageUsageFlagBits::eColorAttachment,
+            };
+            view_info.pNext = &drawn;
+            view_info.format = vk::Format::eR8G8B8A8Srgb;
+            srgb_views.push_back(d.device.createImageView(view_info, nullptr, dl).value);
+        }
         rendered.push_back(d.device.createSemaphore({}, nullptr, dl).value);
     }
-    LOG_INFO(Render_Vulkan, "GRRport: swapchain {}x{}, {} images, {}{}", extent.width,
-             extent.height, images.size(), vk::to_string(mode), hdr ? ", HDR10" : "");
+    LOG_INFO(Render_Vulkan, "GRRport: swapchain {}x{}, {} images, {}{}{}", extent.width,
+             extent.height, images.size(), vk::to_string(mode), hdr ? ", HDR10" : "",
+             srgb ? ", takes a scaled picture directly" : "");
     Vblank::SetSynced(mode != vk::PresentModeKHR::eImmediate);
     return true;
 }
@@ -180,10 +208,14 @@ void Swapchain::Destroy() {
     for (const vk::ImageView view : views) {
         d.device.destroyImageView(view, nullptr, dl);
     }
+    for (const vk::ImageView view : srgb_views) {
+        d.device.destroyImageView(view, nullptr, dl);
+    }
     for (const vk::Semaphore semaphore : rendered) {
         d.device.destroySemaphore(semaphore, nullptr, dl);
     }
     views.clear();
+    srgb_views.clear();
     rendered.clear();
     images.clear();
 }

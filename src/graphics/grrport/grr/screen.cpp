@@ -1125,6 +1125,7 @@ Image g_mask_target;
 bool g_mask_cleared = false;
 vk::RenderPass g_load_pass;
 vk::RenderPass g_mask_pass;
+std::array<vk::RenderPass, 2> g_window_passes;
 vk::Framebuffer g_mask_framebuffer;
 vk::Sampler g_mask_sampler;
 std::array<vk::Sampler, 4> g_samplers{};
@@ -1144,19 +1145,22 @@ struct PushConstants {
     u32 draw;
 };
 
-// A pass that draws over a target and keeps it, from and to the shader-read layout, after the
+// A pass that draws over a target and keeps it, unless its layout before is undefined, after the
 // earlier passes' writes and reads of the 2D targets, before the later ones'.
-vk::RenderPass CreatePass(vk::Format format) {
+vk::RenderPass CreatePass(vk::Format format,
+                          vk::ImageLayout before = vk::ImageLayout::eShaderReadOnlyOptimal,
+                          vk::ImageLayout after = vk::ImageLayout::eShaderReadOnlyOptimal) {
     const auto& dl = g_device->dispatch;
     const vk::AttachmentDescription attachment{
         .format = format,
         .samples = vk::SampleCountFlagBits::e1,
-        .loadOp = vk::AttachmentLoadOp::eLoad,
+        .loadOp = before == vk::ImageLayout::eUndefined ? vk::AttachmentLoadOp::eDontCare
+                                                        : vk::AttachmentLoadOp::eLoad,
         .storeOp = vk::AttachmentStoreOp::eStore,
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
         .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
-        .initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-        .finalLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        .initialLayout = before,
+        .finalLayout = after,
     };
     const vk::AttachmentReference reference{
         .attachment = 0,
@@ -1287,8 +1291,9 @@ vk::PipelineColorBlendAttachmentState BlendState(u32 blend) {
         .srcAlphaBlendFactor = BlendFactor(alpha & FactorMask),
         .dstAlphaBlendFactor = BlendFactor((alpha >> 8) & FactorMask),
         .alphaBlendOp = vk::BlendOp::eAdd,
+        // The window's image keeps its alpha of 1, which programs that record it may read.
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+                          vk::ColorComponentFlagBits::eB,
     };
 }
 
@@ -1297,6 +1302,7 @@ vk::PipelineColorBlendAttachmentState BlendState(u32 blend) {
 // multiplies the scene keeps the share, as the colour it leaves caps what the present brightens.
 vk::PipelineColorBlendAttachmentState SceneBlendState(u32 blend) {
     vk::PipelineColorBlendAttachmentState state = BlendState(blend);
+    state.colorWriteMask |= vk::ColorComponentFlagBits::eA;
     if (!state.blendEnable) {
         state.blendEnable = true;
         state.srcColorBlendFactor = vk::BlendFactor::eOne;
@@ -1556,6 +1562,10 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
     const auto& dl = device.dispatch;
     g_load_pass = CreatePass(vk::Format::eR8G8B8A8Srgb);
     g_mask_pass = CreatePass(vk::Format::eR8Unorm);
+    constexpr auto Attachment = vk::ImageLayout::eColorAttachmentOptimal;
+    g_window_passes = {
+        CreatePass(vk::Format::eR8G8B8A8Srgb, Attachment, Attachment),
+        CreatePass(vk::Format::eR8G8B8A8Srgb, vk::ImageLayout::eUndefined, Attachment)};
     // The game reads the mask by point (S# XY filters 0) and clamps it.
     g_mask_sampler = CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToEdge);
     // By Scene::ScreenSampler bits: repeated or clamped, filtered or by point.
@@ -1565,8 +1575,8 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
         CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eRepeat),
         g_mask_sampler,
     };
-    if (!g_load_pass || !g_mask_pass || !g_mask_sampler || !g_samplers[0] || !g_samplers[1] ||
-        !g_samplers[2] || !CreateSet()) {
+    if (!g_load_pass || !g_mask_pass || !g_window_passes[0] || !g_window_passes[1] ||
+        !g_mask_sampler || !g_samplers[0] || !g_samplers[1] || !g_samplers[2] || !CreateSet()) {
         return false;
     }
     const std::array set_layouts{Textures::SetLayout(), g_set_layout};
@@ -1613,6 +1623,10 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
 
 vk::RenderPass LoadPass() {
     return g_load_pass;
+}
+
+vk::RenderPass WindowPass(bool first) {
+    return g_window_passes[first];
 }
 
 bool CreateMask(vk::Extent2D extent) {
@@ -1673,8 +1687,8 @@ void SetHeldFrame(vk::ImageView view) {
         {}, g_device->dispatch);
 }
 
-void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Framebuffer framebuffer,
-            vk::Extent2D extent, bool over_scene) {
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::RenderPass pass,
+            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene) {
     const Scene::Header& header = *packet.header;
     const auto& dl = g_device->dispatch;
     if (!g_mask_cleared) {
@@ -1703,7 +1717,7 @@ void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Framebuf
         const vk::Extent2D size = back ? extent : g_mask_target.extent;
         cmd.beginRenderPass(
             {
-                .renderPass = back ? g_load_pass : g_mask_pass,
+                .renderPass = back ? pass : g_mask_pass,
                 .framebuffer = back ? framebuffer : g_mask_framebuffer,
                 .renderArea = {.extent = size},
             },

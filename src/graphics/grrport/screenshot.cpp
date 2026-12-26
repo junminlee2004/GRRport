@@ -47,6 +47,10 @@ void Request() {
     g_asked = true;
 }
 
+bool Wanted() {
+    return g_asked;
+}
+
 bool Take() {
     return g_asked.exchange(false);
 }

@@ -82,6 +82,11 @@ public:
     vk::ImageView View(u32 index) const {
         return views[index];
     }
+    /// The image as R8G8B8A8_SRGB, the format of the picture's target; null where the swapchain
+    /// cannot have it.
+    vk::ImageView SrgbView(u32 index) const {
+        return srgb_views.empty() ? vk::ImageView{} : srgb_views[index];
+    }
     vk::Semaphore Rendered(u32 index) const {
         return rendered[index];
     }
@@ -107,6 +112,7 @@ private:
     vk::Extent2D extent;
     std::vector<vk::Image> images;
     std::vector<vk::ImageView> views;
+    std::vector<vk::ImageView> srgb_views;
     std::vector<vk::Semaphore> rendered;
 };
 
