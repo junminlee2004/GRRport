@@ -1528,6 +1528,12 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
 // The pipeline of a draw into the screen's target.
 vk::Pipeline BackPipeline(const Scene::ScreenCall& call, bool over_scene) {
     const u32 blend = std::min<u32>(call.blend, Scene::ScreenBlends - 1);
+    const vk::Pipeline general = (over_scene ? g_scene_pipelines : g_back_pipelines)[blend];
+    // Not on Intel's Windows driver: an Ice Lake GPU froze in a build that first made pipelines
+    // while it drew frames.
+    if (g_device->driver_id == vk::DriverId::eIntelProprietaryWindows) {
+        return general;
+    }
     const OwnProgram own{
         .program = call.program,
         .source = call.luma != 0                             ? SourceMovie
@@ -1549,7 +1555,7 @@ vk::Pipeline BackPipeline(const Scene::ScreenCall& call, bool over_scene) {
     if (const VkPipeline ready = pipeline; ready != nullptr) {
         return ready;
     }
-    return (over_scene ? g_scene_pipelines : g_back_pipelines)[blend];
+    return general;
 }
 
 // How far from a pixel Map1's two samples lie, in texture coordinates: with 1 / sqrt(6) texels they
