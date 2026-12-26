@@ -23,11 +23,28 @@ namespace {
 // FUN_00498b90(camera r13, ...) turns the camera on foot. It smooths the stick into two speeds, up
 // and to the side (camera + 0x220, + 0x224), and here keeps copies of them (xmm5 to rbp - 0x40,
 // xmm3 to rbp - 0x64), by which it turns the camera in this frame: speed * TurnRate degrees a
-// second. The game's own limits for looking up and down come after it. No other code jumps past
-// the first of the two instructions, and the next call drops every register the stub changes.
+// second, less up and down in a narrow view. The game's own limits for looking up and down come
+// after it. No other code jumps past the first of the two instructions, and the next call drops
+// every register the stub changes.
 constexpr Hooks::Entry TurnSpeeds{
     0x498fef, 10, {0xc5, 0xfa, 0x11, 0x6d, 0xc0, 0xc5, 0xfa, 0x11, 0x5d, 0x9c}};
 constexpr u64 SideSpeed = 0x224;
+
+// FUN_00499c00(camera) then puts the eye behind Kat by the turned orientation. So that stairs do
+// not shake the view, it takes the eye's step from its last place along the view's up axis over a
+// fifth of a second (FUN_0049d610), by which a turn up or down would trail the mouse.
+constexpr Hooks::Entry FootEye{0x499c00, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
+constexpr u64 FootOrientation = 0x1e0;
+constexpr u64 FootLastEye = 0x40;
+constexpr u64 FootDistance = 0x368;
+// How far down (below 0) and up it may look, which scripts change.
+constexpr u64 FootLowest = 0x218;
+constexpr u64 FootHighest = 0x21c;
+
+// The game's own field of view, in radians. Below FullTurnView it turns the camera on foot less up
+// and down but not to the side, which the mouse's part makes up for.
+constexpr u64 FieldOfView = 0x22d53b0 + 0x158;
+constexpr float FullTurnView = std::numbers::pi_v<float> / 4.0f;
 
 constexpr u64 TurnRate = 0x22d58e4;
 constexpr u64 FrameSeconds = 0x19e8434;
@@ -66,6 +83,9 @@ constexpr u64 AttackTurnScale = 0x142c3cc;
 constexpr Hooks::Entry ViewCamera{0x48dff0, 6, Hooks::FramePrologue};
 constexpr Hooks::Entry ViewTurn{0x48eaa1, 8, {0xc5, 0xfa, 0x11, 0x85, 0xb0, 0xfe, 0xff, 0xff}};
 constexpr u64 ViewSpeedUp = 0x140;
+constexpr u64 ViewOrientation = 0xa0;
+// The orientation shown. While the motion sensor may turn the view, it trails the other one.
+constexpr u64 ViewShown = 0xc0;
 
 // FUN_0049f4e0, the camera of a slide, tilts by how far the stick is held and comes back with it.
 // It has no turn for the mouse to add to, so the mouse moves the stick.
@@ -103,16 +123,14 @@ constexpr float MaxBlendPitch = 1.48f;
 
 constexpr float DegreesPerCount = 0.023f;
 constexpr float Radians = std::numbers::pi_v<float> / 180.0f;
-// The game checks its limits before it turns: a flick must not go far past them in one frame.
-constexpr float MaxDegreesUp = 5.0f;
-// The most of a flick that waits for the next frames.
-constexpr float MaxRestUp = 90.0f;
+// The widest limit up or down that the game's cameras take.
+constexpr float MaxLimit = std::numbers::pi_v<float> / 2.0f;
 
 VAddr g_base = 0;
 // The first-person view's own speed up, while the mouse's is added to it.
 std::optional<float> g_view_speed;
-// The turn up or down, in degrees, that MaxDegreesUp left for the next frames.
-float g_rest_up = 0.0f;
+// The orientation on foot from which the mouse turns the camera in this frame.
+std::optional<std::array<float, 4>> g_turned_from;
 
 struct Degrees {
     float up;
@@ -145,30 +163,14 @@ float FrameDegrees() {
 // while the game holds its cameras still: the mouse then moves the stick for whatever else reads
 // it.
 std::optional<Degrees> TakeTurn(const Degrees& speeds) {
-    if (!Input::MouseLook::Taken()) {
-        g_rest_up = 0.0f;
-    }
     const auto [dx, dy] = Input::MouseLook::Take();
     if (!(FrameDegrees() > 0.0f) || ((At<u8>(StickLocks) | At<u8>(StickLocks + 4)) & 0x1f) != 0) {
         Input::MouseLook::LeaveToStick();
-        g_rest_up = 0.0f;
         return std::nullopt;
     }
     const float scale = DegreesPerCount * At<float>(Sensitivity);
     return Degrees{dy * scale * speeds.up * (At<u8>(InvertUp) != 0 ? -1.0f : 1.0f),
                    dx * scale * speeds.side * (At<u8>(InvertSide) != 0 ? -1.0f : 1.0f)};
-}
-
-// This frame's part of the turn up or down. What waits ends as the mouse goes the other way, or
-// the view would stick to the game's limit after a push against it.
-float LimitUp(float degrees) {
-    if (degrees * g_rest_up < 0.0f) {
-        g_rest_up = 0.0f;
-    }
-    degrees += g_rest_up;
-    const float now = std::clamp(degrees, -MaxDegreesUp, MaxDegreesUp);
-    g_rest_up = std::clamp(degrees - now, -MaxRestUp, MaxRestUp);
-    return now;
 }
 
 float Dot(const Vector& a, const Vector& b) {
@@ -194,9 +196,40 @@ Vector Turned(const Vector& v, const Vector& axis, float angle) {
                Scaled(axis, Dot(axis, v) * (1.0f - cosine)));
 }
 
+// The z axis of an orientation, from the point looked at to the eye.
+Vector Back(const std::array<float, 4>& orientation) {
+    const auto& [x, y, z, w] = orientation;
+    return {2.0f * (x * z + w * y), 2.0f * (y * z - w * x), 1.0f - 2.0f * (x * x + y * y)};
+}
+
+// The turn by b, then by a.
+std::array<float, 4> Product(const std::array<float, 4>& a, const std::array<float, 4>& b) {
+    return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+            a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+            a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+
+// The turn about an axis of length 1.
+std::array<float, 4> About(const Vector& axis, float angle) {
+    const Vector v = Scaled(axis, std::sin(angle / 2.0f));
+    return {v.x, v.y, v.z, std::cos(angle / 2.0f)};
+}
+
 Vector GroundUp() {
     const auto& [x, y, z, w] = At<std::array<float, 4>>(GroundFrame);
     return {2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x)};
+}
+
+// The part of a turn down, in degrees, that ends within the game's limits. The game checks them
+// only before it turns: 1 - cos(angle from the horizon) up to sin(limit / 2), with lowest below 0.
+float LimitDown(float degrees, const std::array<float, 4>& orientation, float lowest,
+                float highest) {
+    const float now = std::asin(std::clamp(Dot(Back(orientation), GroundUp()), -1.0f, 1.0f));
+    const float down = std::acos(1.0f + std::sin(std::clamp(lowest, -MaxLimit, 0.0f) / 2.0f));
+    const float up = std::acos(1.0f - std::sin(std::clamp(highest, 0.0f, MaxLimit) / 2.0f));
+    return std::clamp(degrees, std::min(-up - now, 0.0f) / Radians,
+                      std::max(down - now, 0.0f) / Radians);
 }
 
 // Turns the pose a blend starts from by yaw about ground_up, or without one about its own up
@@ -241,15 +274,23 @@ void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
     if (!turn) {
         return;
     }
-    const float turn_up = LimitUp(turn->up);
-    if (turn_up == 0.0f && turn->side == 0.0f) {
+    const auto field = [camera](u64 offset) {
+        return *reinterpret_cast<const float*>(camera + offset);
+    };
+    const auto& orientation =
+        *reinterpret_cast<const std::array<float, 4>*>(camera + FootOrientation);
+    const float turn_up = LimitDown(turn->up, orientation, field(FootLowest), field(FootHighest));
+    if (turn->up == 0.0f && turn->side == 0.0f) {
         return;
     }
-    *side += turn->side / FrameDegrees();
-    *up += turn_up / FrameDegrees();
+    const float narrow = std::clamp(At<float>(FieldOfView) / FullTurnView, 0.1f, 1.0f);
+    // The game's own turns wait for a push against a limit too, as they do for the stick's.
+    *side += turn->side / FrameDegrees() + Touched;
+    *up += turn_up / (FrameDegrees() * narrow);
     if (*reinterpret_cast<const u32*>(camera + FootHeld) == 0) {
         const float radians = At<u8>(KeepSide) != 0 ? Radians : -Radians;
         TurnBlendStart(GroundUp(), turn->side * radians, turn_up * radians);
+        g_turned_from = orientation;
     }
     // The game's own turns of the camera wait while the stick's speed is not 0.
     float& stick = *reinterpret_cast<float*>(camera + SideSpeed);
@@ -258,20 +299,33 @@ void PS4_SYSV_ABI OnTurn(float* up, float* side, u64 camera) {
     }
 }
 
+// The last eye takes the whole turn of a frame in which the mouse moved, which leaves Kat's own
+// steps to smooth.
+void PS4_SYSV_ABI OnFootEye(u32, const Hooks::Registers* registers, u64) {
+    if (!g_turned_from) {
+        return;
+    }
+    const u64 camera = registers->rdi;
+    const Vector before = Back(*g_turned_from);
+    const Vector now =
+        Back(*reinterpret_cast<const std::array<float, 4>*>(camera + FootOrientation));
+    auto& eye = *reinterpret_cast<Vector*>(camera + FootLastEye);
+    eye = Sum(eye, Scaled(Sum(now, Scaled(before, -1.0f)),
+                          *reinterpret_cast<const float*>(camera + FootDistance)));
+    g_turned_from.reset();
+}
+
 // Multiplies the orientation by the mouse's turn, as the game does by the stick's. Returns whether
 // the mouse moved.
 bool TurnOrientation(u64 address, const Degrees& speeds) {
     const std::optional<Degrees> turn = TakeTurn(speeds);
-    g_rest_up = 0.0f;
     if (!turn || (turn->up == 0.0f && turn->side == 0.0f)) {
         return false;
     }
     const float x = turn->up * Radians / 2.0f * (At<u8>(KeepUp) != 0 ? 1.0f : -1.0f);
     const float y = turn->side * Radians / 2.0f * (At<u8>(KeepSide) != 0 ? 1.0f : -1.0f);
     auto& q = *reinterpret_cast<std::array<float, 4>*>(address);
-    // q * (x, y, 0, 1), scaled to length 1.
-    const std::array turned{q[0] + q[3] * x - q[2] * y, q[1] + q[3] * y + q[2] * x,
-                            q[2] + q[0] * y - q[1] * x, q[3] - q[0] * x - q[1] * y};
+    const std::array turned = Product(q, {x, y, 0.0f, 1.0f});
     const float length = std::sqrt(turned[0] * turned[0] + turned[1] * turned[1] +
                                    turned[2] * turned[2] + turned[3] * turned[3]);
     if (!(length > 0.0f)) {
@@ -313,10 +367,22 @@ float PS4_SYSV_ABI OnViewTurn(float* half_side, u64 camera, float rate, float na
     }
     float& up = *reinterpret_cast<float*>(camera + ViewSpeedUp);
     g_view_speed = up;
-    const float turn_up = LimitUp(turn->up);
-    up += turn_up / FrameDegrees();
     const float radians = Radians * rate / At<float>(TurnRate) * narrow;
+    // The share of a turn that a narrow view leaves.
+    const float share = std::abs(radians) / Radians;
+    const auto& orientation =
+        *reinterpret_cast<const std::array<float, 4>*>(camera + ViewOrientation);
+    const float turn_up =
+        share != 0.0f ? LimitDown(turn->up * share, orientation, -MaxLimit, MaxLimit) / share
+                      : 0.0f;
+    up += turn_up / FrameDegrees();
     *half_side += turn->side * radians / 2.0f;
+    auto& shown = *reinterpret_cast<std::array<float, 4>*>(camera + ViewShown);
+    const auto& [x, y, z, w] = orientation;
+    const Vector right{1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y + w * z),
+                       2.0f * (x * z - w * y)};
+    shown = Product(About(GroundUp(), turn->side * radians),
+                    Product(About(right, turn_up * radians), shown));
     TurnBlendStart(GroundUp(), turn->side * radians, turn_up * radians);
     return *half_side;
 }
@@ -344,7 +410,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_shift = {speed(PortSettings.GetMouseShiftVertical()),
                speed(PortSettings.GetMouseShiftHorizontal())};
     constexpr size_t StubBytes = 256;
-    constexpr size_t Stubs = 8;
+    constexpr size_t Stubs = 9;
     if (capacity - c.getSize() < Stubs * StubBytes) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the mouse's camera");
         return;
@@ -395,6 +461,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
                   Hooks::ObserveReturn(module_base, ViewCamera, c, capacity, &OnViewEnd, 0))) {
         return;
     }
+    at_entry(FootEye, &OnFootEye);
     // Calls the function, then goes on after the instructions that turn replaces.
     const auto replace = [&](const Hooks::Entry& turn, const u8* stub, u64 function) {
         c.mov(rax, function);
