@@ -43,13 +43,20 @@ constexpr u64 BlockSize = 32_MB;
 // Device-local allocations at least this large are logged with the code that made them.
 constexpr u64 LoggedBytes = 8_MB;
 
-void LogLarge(const std::source_location& where, u64 bytes, std::string_view what) {
+void LogLarge(const std::source_location& where, u64 bytes, std::string_view what,
+              VmaAllocator allocator, VmaAllocation allocation) {
     if (bytes < LoggedBytes) {
         return;
     }
-    LOG_INFO(Render_Vulkan, "GRRport memory: {:.1f} MB for {} at {}:{}",
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(allocator, allocation, &info);
+    const VkPhysicalDeviceMemoryProperties* properties = nullptr;
+    vmaGetMemoryProperties(allocator, &properties);
+    LOG_INFO(Render_Vulkan, "GRRport memory: {:.1f} MB for {} at {}:{}, in the heap of {} MB",
              static_cast<double>(bytes) / (1 << 20), what,
-             std::filesystem::path{where.file_name()}.filename().string(), where.line());
+             std::filesystem::path{where.file_name()}.filename().string(), where.line(),
+             properties->memoryHeaps[properties->memoryTypes[info.memoryType].heapIndex].size >>
+                 20);
 }
 
 // The machine's RAM: on Windows the installed modules', which include what firmware keeps for an
@@ -184,7 +191,7 @@ Buffer Memory::CreateBuffer(u64 size, vk::BufferUsageFlags usage, Placement plac
     }
     buffer.buffer = handle;
     if (placement == Placement::Device) {
-        LogLarge(where, result.size, "a buffer");
+        LogLarge(where, result.size, "a buffer", allocator, buffer.allocation);
     }
     buffer.mapped = static_cast<u8*>(result.pMappedData);
     buffer.address = d.device.getBufferAddress({.buffer = buffer.buffer}, d.dispatch);
@@ -277,7 +284,8 @@ Image Memory::CreateImage(vk::Format format, vk::Extent2D extent, vk::ImageUsage
         return {};
     }
     LogLarge(where, image.size,
-             fmt::format("a {}x{} {} image", extent.width, extent.height, vk::to_string(format)));
+             fmt::format("a {}x{} {} image", extent.width, extent.height, vk::to_string(format)),
+             allocator, image.allocation);
     const vk::ImageViewCreateInfo view_info{
         .image = image.image,
         .viewType = layers > 1 ? vk::ImageViewType::e2DArray : vk::ImageViewType::e2D,
