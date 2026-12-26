@@ -38,6 +38,7 @@ public:
         u64 result = 0;
 
         bool ready = false;
+        bool leaving = false;
         bool canceled = false;
         bool deleted = false;
         bool timed_out = false;
@@ -150,19 +151,19 @@ public:
             woken = waiter.cv.wait_for(own, std::chrono::microseconds(timeout), wake);
         }
         const bool ready = waiter.ready;
+        // Set leaves such a waiter on the list, and the flag is not deleted before that is empty.
+        waiter.leaving = !ready;
         own.unlock();
 
-        if (!woken || !ready) {
+        if (!ready) {
             lock.lock();
-            if (!waiter.ready) {
-                RemoveWaiter(waiter);
-                if (!woken) {
-                    if (result)
-                        *result = m_bits;
+            RemoveWaiter(waiter);
+            if (!woken) {
+                if (result)
+                    *result = m_bits;
 
-                    *ptr_micros = 0;
-                    return ORBIS_KERNEL_ERROR_ETIMEDOUT;
-                }
+                *ptr_micros = 0;
+                return ORBIS_KERNEL_ERROR_ETIMEDOUT;
             }
         }
 
@@ -194,13 +195,15 @@ public:
                 continue;
             }
 
-            const u64 result = m_bits;
+            std::scoped_lock own{waiter->mutex};
+            if (waiter->leaving) {
+                ++it;
+                continue;
+            }
+            waiter->result = m_bits;
+            waiter->ready = true;
             ApplyClear(*waiter);
             it = m_waiters.erase(it);
-
-            std::scoped_lock own{waiter->mutex};
-            waiter->result = result;
-            waiter->ready = true;
             waiter->cv.notify_one();
         }
         if (m_deleted && m_waiters.empty()) {
