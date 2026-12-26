@@ -133,20 +133,23 @@ bool ThrownByIntelGraphics() {
     return path.find(L"\\iigd_") != std::wstring::npos;
 }
 
-// Intel's drivers before 31.0.101.5379 can fail to start a program whose file name holds a
-// character outside ASCII, as the game's does. IntelDriverPage finds the newest driver for the GPU.
+// Intel's drivers after 31.0.101.4575 and before 31.0.101.5379 can fail to start a program whose
+// file name holds a character outside ASCII, as the game's does. The newest drivers for GPUs of the
+// 6th to 10th generation have lower numbers, so their players are not sent to the fixed version.
+// IntelDriverPage finds the newest driver for the GPU.
+constexpr std::array<u16, 4> IntelFaultyVersion{31, 0, 101, 4576};
 constexpr std::array<u16, 4> IntelFixedVersion{31, 0, 101, 5379};
 constexpr const char* IntelDriverPage =
     "https://www.intel.com/content/www/us/en/support/detect.html";
 
-// The dialog for a throw in Intel's graphics driver: out of date when older than the fix, and a
+// The dialog for a throw in Intel's graphics driver: out of date when it has the fault, and a
 // button that opens Intel's driver page.
 void TellIntel(const std::string& doing, const std::string& error) {
     const std::array<u16, 4> version = ThrowerVersion();
     const std::array<std::string, 3> values{
         version[0] != 0 ? Dotted(version) : Language::Text("unknown"), doing, error};
     const std::string text = Language::Text(
-        version[0] != 0 && version < IntelFixedVersion
+        version >= IntelFaultyVersion && version < IntelFixedVersion
             ? "Your Intel graphics driver is out of date: version {0} raised an error while {1}: "
               "{2}. Update it to version 31.0.101.5379 or newer, then start Gravity Rush "
               "Remastered again."
