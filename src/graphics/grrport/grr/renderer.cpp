@@ -632,6 +632,7 @@ private:
     // filtered), its layout and pipeline.
     vk::Sampler bloom_sampler;
     vk::Sampler target_sampler;
+    vk::Sampler blur_sampler;
     vk::DescriptorSetLayout composite_set_layout;
     vk::DescriptorPool composite_pool;
     vk::DescriptorSet composite_set;
@@ -2060,9 +2061,9 @@ bool Thread::CreateHalfTargets() {
     const std::array infos{
         vk::DescriptorImageInfo{target_sampler, depth.view,
                                 vk::ImageLayout::eDepthStencilReadOnlyOptimal},
-        vk::DescriptorImageInfo{target_sampler, half_colour.view,
+        vk::DescriptorImageInfo{bloom_sampler, half_colour.view,
                                 vk::ImageLayout::eShaderReadOnlyOptimal},
-        vk::DescriptorImageInfo{target_sampler, half_ink.view,
+        vk::DescriptorImageInfo{bloom_sampler, half_ink.view,
                                 vk::ImageLayout::eShaderReadOnlyOptimal},
     };
     std::array<vk::WriteDescriptorSet, 3> writes{};
@@ -2180,19 +2181,18 @@ bool Thread::CreateBloom() {
 bool Thread::CreateComposite() {
     const auto& dl = d.dispatch;
     // Only the bloom's blurs read past their image, 0 there.
-    target_sampler = d.device
-                         .createSampler(
-                             {
-                                 .magFilter = vk::Filter::eNearest,
-                                 .minFilter = vk::Filter::eNearest,
-                                 .mipmapMode = vk::SamplerMipmapMode::eNearest,
-                                 .addressModeU = vk::SamplerAddressMode::eClampToBorder,
-                                 .addressModeV = vk::SamplerAddressMode::eClampToBorder,
-                                 .addressModeW = vk::SamplerAddressMode::eClampToBorder,
-                                 .borderColor = vk::BorderColor::eFloatTransparentBlack,
-                             },
-                             nullptr, dl)
-                         .value;
+    vk::SamplerCreateInfo sampler{
+        .magFilter = vk::Filter::eNearest,
+        .minFilter = vk::Filter::eNearest,
+        .mipmapMode = vk::SamplerMipmapMode::eNearest,
+        .addressModeU = vk::SamplerAddressMode::eClampToBorder,
+        .addressModeV = vk::SamplerAddressMode::eClampToBorder,
+        .addressModeW = vk::SamplerAddressMode::eClampToBorder,
+        .borderColor = vk::BorderColor::eFloatTransparentBlack,
+    };
+    target_sampler = d.device.createSampler(sampler, nullptr, dl).value;
+    sampler.magFilter = sampler.minFilter = vk::Filter::eLinear;
+    blur_sampler = d.device.createSampler(sampler, nullptr, dl).value;
     const auto image_binding = [](u32 binding) {
         return vk::DescriptorSetLayoutBinding{
             .binding = binding,
@@ -2228,7 +2228,7 @@ bool Thread::CreateComposite() {
                                                 .pPoolSizes = sizes.data()},
                                                nullptr, dl)
                          .value;
-    if (!target_sampler || !composite_set_layout || !composite_pool) {
+    if (!target_sampler || !blur_sampler || !composite_set_layout || !composite_pool) {
         return false;
     }
     const auto [result, sets] =
@@ -3064,7 +3064,7 @@ bool Thread::CreateTargets() {
     std::array<vk::WriteDescriptorSet, 4> source_writes{};
     for (size_t i = 0; i < sources.size(); i++) {
         source_infos[i] = {
-            .sampler = target_sampler,
+            .sampler = i < 2 ? target_sampler : blur_sampler,
             .imageView = sources[i]->view,
             .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
         };
@@ -3901,9 +3901,11 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const bool dof = header.dof != 0;
     begin(dof ? overlay_first_pass : overlay_pass, overlay_framebuffer);
     // Whether the pass that is open leaves the depth to be read; whether the half target is the
-    // one drawn into, how often it was, and whether its depth is the scene's.
+    // one drawn into, whether something there covers the ink contours' source, how often it was,
+    // and whether its depth is the scene's.
     bool leaves_depth_read = dof;
     bool at_half = false;
+    bool half_inked = false;
     u32 half_times = 0;
     bool half_depth_made = false;
     const auto depth_from = [&](vk::ImageLayout from, vk::ImageLayout to) {
@@ -3933,6 +3935,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             return false;
         }
         at_half = true;
+        half_inked = false;
         half_times++;
         cmd.endRenderPass(dl);
         if (!half_depth_made) {
@@ -3984,7 +3987,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, half_sets[1], {},
                                dl);
         cmd.draw(3, 1, 0, 0, dl);
-        if ((header.composite & Scene::CompositeContour) != 0) {
+        if (half_inked && (header.composite & Scene::CompositeContour) != 0) {
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, half_ink_apply, dl);
             cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, half_sets[2],
                                    {}, dl);
@@ -4026,6 +4029,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             if (!half) {
                 to_full();
             }
+            half_inked = true;
             Particles::Record(cmd, packet, Scene::ParticlePlain, half);
             if (header.effects[l].count != 0) {
                 BindMeshes(cmd, packet, constants);
@@ -4113,6 +4117,8 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 to_full();
                 half_depth_made = half_depth_made && !WritesDepth(state);
             }
+            half_inked = half_inked ||
+                         (half && HalfEffects[state / Scene::EffectDepthModes]->ink_share != 0.0f);
             const u32 pipeline = EffectPipeline(state);
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
                              half ? half_effects[pipeline] : effects[pipeline], dl);

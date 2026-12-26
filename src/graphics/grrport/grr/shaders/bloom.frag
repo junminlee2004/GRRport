@@ -37,8 +37,9 @@ vec3 Load(float steps) {
 
 void main() {
 #if PASS == 2
-    const vec3 sum = 0.2 * Load(0.0) + 0.15 * (Load(1.0) + Load(-1.0)) +
-                     0.13 * (Load(2.0) + Load(-2.0)) + 0.12 * (Load(3.0) + Load(-3.0));
+    // The sampler filters two neighbours in one load, between them by their weights.
+    const vec3 sum = 0.25 * Load(-2.0 - 0.12 / 0.25) + 0.35 * Load(-0.15 / 0.35) +
+                     0.28 * Load(1.0 + 0.13 / 0.28) + 0.12 * Load(3.0);
     target = vec4(sum, 1.0);
 #else
     const float start = floor(gl_FragCoord.AXIS) * pc.span;

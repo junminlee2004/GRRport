@@ -23,22 +23,13 @@ void main() {
 #else
 layout(location = 0) out vec4 target;
 
-// Filtered by hand from the four texels around the pixel. Where all four still hold the clear
-// value the scene keeps its pixel.
+// Filtered by the sampler. Where the texels around the pixel still hold the clear value the scene
+// keeps its pixel.
 void main() {
-    const ivec2 last = textureSize(source, 0) - 1;
-    const vec2 at = 0.5 * gl_FragCoord.xy - 0.5;
-    const ivec2 base = ivec2(floor(at));
-    const vec2 weight = at - vec2(base);
-    const vec4 c00 = texelFetch(source, clamp(base, ivec2(0), last), 0);
-    const vec4 c10 = texelFetch(source, clamp(base + ivec2(1, 0), ivec2(0), last), 0);
-    const vec4 c01 = texelFetch(source, clamp(base + ivec2(0, 1), ivec2(0), last), 0);
-    const vec4 c11 = texelFetch(source, clamp(base + ivec2(1, 1), ivec2(0), last), 0);
-    const vec4 empty = vec4(0.0, 0.0, 0.0, 1.0);
-    if (c00 == empty && c10 == empty && c01 == empty && c11 == empty) {
+    target = textureLod(source, 0.5 * gl_FragCoord.xy / vec2(textureSize(source, 0)), 0.0);
+    if (target == vec4(0.0, 0.0, 0.0, 1.0)) {
         discard;
     }
-    target = mix(mix(c00, c10, weight.x), mix(c01, c11, weight.x), weight.y);
 #ifdef INK
     target.a = 1.0 - target.a;
 #endif
