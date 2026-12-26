@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright 2026 GRRport
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+# The program shares no symbol with its libraries. A linker otherwise exports the functions of its
+# own zlib, FreeType and zstd that Qt's libraries name, but not the others they use: libpng then
+# starts a picture with one zlib and resets it with the other, which fails for every PNG.
+{ local: *; };

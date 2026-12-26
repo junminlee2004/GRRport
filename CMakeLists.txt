@@ -858,6 +858,13 @@ if (WIN32)
     endif()
 endif()
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(grrport PRIVATE
+        LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/dist/exports.map)
+    set_property(TARGET grrport APPEND PROPERTY
+        LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/dist/exports.map)
+endif()
+
 if (WIN32)
     target_sources(grrport PRIVATE src/dist/grrport.rc)
 endif()

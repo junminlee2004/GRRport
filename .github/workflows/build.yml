@@ -160,6 +160,10 @@ jobs:
     - name: Build
       run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $(nproc)
 
+    # Qt's libraries must find their own zlib, FreeType and zstd: see src/dist/exports.map.
+    - name: Check that the program shares no symbol
+      run: "! nm -D --defined-only build/grrport | grep -wE 'inflate|FT_Init_FreeType|ZSTD_decompress'"
+
     - name: Run AppImage packaging script
       run: ./.github/workflows/scripts/linux-appimage-sdl.sh
 
