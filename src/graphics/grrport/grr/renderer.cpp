@@ -767,6 +767,10 @@ private:
     Ms cpu{};
     double gpu_ms = 0.0;
     double before_scene_ms = 0.0;
+    // The time from a frame's end to the start of the next, and that end while the next is
+    // measured.
+    double between_ms = 0.0;
+    s64 last_ticks = 0;
     u32 timed = 0;
     // The first timestamp of the frame being recorded, the time of each part and the frames that
     // had them all.
@@ -4943,6 +4947,7 @@ void Thread::MarkStep(vk::CommandBuffer cmd, Step step) {
 
 void Thread::ReadTimes(u32 slot_index) {
     Slot& slot = slots[slot_index];
+    const s64 before = std::exchange(last_ticks, 0);
     if (!slot.timed) {
         return;
     }
@@ -4967,6 +4972,10 @@ void Thread::ReadTimes(u32 slot_index) {
     }
     gpu_ms += ms(stamps.front(), stamps.back());
     timed++;
+    last_ticks = stamps.back().ticks;
+    if (before != 0 && stamps.front().ticks > before) {
+        between_ms += ms(Stamp{before, 1}, stamps.front());
+    }
     if (const Stamp& sky = stamps[static_cast<u32>(CrashCatcher::Part::Sky)]; sky.written != 0) {
         before_scene_ms += ms(stamps.front(), sky);
     }
@@ -5237,11 +5246,12 @@ void Thread::Report() {
     LOG_INFO(Render_Vulkan,
              "GRRport: renderer: {} frames drawn, {} captured frames not drawn, {} captures "
              "skipped for want of a slot; render thread {:.3f} ms, GPU {:.3f} ms per frame, "
-             "{:.3f} ms of it before the scene; {} mesh draws by {} commands in 1 indirect "
+             "{:.3f} ms of it before the scene, and {:.3f} ms without our work up to the next "
+             "frame's; {} mesh draws by {} commands in 1 indirect "
              "draw, {} item crosses",
              frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
-             timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0, draws,
-             commands, markers);
+             timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0,
+             timed != 0 ? between_ms / timed : 0.0, draws, commands, markers);
     std::string parts;
     for (u32 i = 0; i + 1 < Timestamps && parts_timed != 0; i++) {
         parts += fmt::format("{}{} {:.2f}", i != 0 ? ", " : "",
@@ -5290,7 +5300,7 @@ void Thread::Report() {
     frames = 0;
     not_drawn = 0;
     cpu = wait = {};
-    gpu_ms = before_scene_ms = capture_ms = 0.0;
+    gpu_ms = before_scene_ms = between_ms = capture_ms = 0.0;
     part_ms = {};
     step_ms = {};
     timed = parts_timed = 0;
