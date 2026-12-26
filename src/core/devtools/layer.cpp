@@ -105,6 +105,14 @@ void L::DrawAdvanced() {
     if (gpu_memory.open) {
         gpu_memory.Draw();
     }
+
+    // ImGui writes its settings after a change, and cannot see that these changed.
+    const std::array open{frame_graph.is_open, memory_map.open, module_list.open, gpu_memory.open};
+    static std::array saved = open;
+    if (saved != open) {
+        saved = open;
+        MarkIniSettingsDirty();
+    }
 }
 
 void L::DrawSimple() {
