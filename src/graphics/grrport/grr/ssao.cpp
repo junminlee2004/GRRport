@@ -20,8 +20,9 @@ namespace GrrPort::Grr::Ssao {
 
 namespace {
 
-// The game's targets (FUN_00652360): the camera-space depth in 4 levels, and the occlusion with its
-// depth key in two 8-bit halves, twice for the blur's turns.
+// The game's targets (FUN_00652360): the camera-space depth in 4 levels, the first of which the
+// scene's own depth stands for, and the occlusion with its depth key in two 8-bit halves, twice for
+// the blur's turns.
 constexpr vk::Format DepthFormat = vk::Format::eR32Sfloat;
 constexpr vk::Format OcclusionFormat = vk::Format::eR8G8B8A8Unorm;
 constexpr u32 Levels = 4;
@@ -44,11 +45,10 @@ struct Constants {
 };
 static_assert(sizeof(Constants) <= 128);
 
-// The sets each pass reads: the scene's depth; each of the first three levels, which the next
-// minifies; every level; each occlusion target.
+// The sets each pass reads: the scene's depth and the two levels after it, each of which the next
+// minifies; every level after it; each occlusion target.
 enum SetIndex : u32 {
     SetDepth,
-    SetLevel0,
     SetLevel1,
     SetLevel2,
     SetLevels,
@@ -74,8 +74,8 @@ vk::Pipeline g_blur;
 vk::Pipeline g_blur_apply;
 vk::Extent2D g_extent{};
 Image g_depth;
-std::array<vk::ImageView, Levels> g_level_views{};
-std::array<vk::Framebuffer, Levels> g_level_framebuffers{};
+std::array<vk::ImageView, Levels - 1> g_level_views{};
+std::array<vk::Framebuffer, Levels - 1> g_level_framebuffers{};
 std::array<Image, 2> g_occlusion{};
 std::array<vk::Framebuffer, 2> g_occlusion_framebuffers{};
 
@@ -359,8 +359,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
     std::ranges::copy(sets, g_sets.begin());
     const vk::PushConstantRange range = PushRange();
     g_layout = device.device
-                   .createPipelineLayout({.setLayoutCount = 1,
-                                          .pSetLayouts = &g_set_layout,
+                   .createPipelineLayout({.setLayoutCount = 2,
+                                          .pSetLayouts = layouts.data(),
                                           .pushConstantRangeCount = 1,
                                           .pPushConstantRanges = &range},
                                          nullptr, dl)
@@ -384,8 +384,8 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     const auto& dl = g_device->dispatch;
     g_extent = extent;
     const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
-    g_depth = g_memory->CreateImage(DepthFormat, LevelTarget(0), usage,
-                                    vk::ImageAspectFlagBits::eColor, 1, Levels);
+    g_depth = g_memory->CreateImage(DepthFormat, LevelTarget(1), usage,
+                                    vk::ImageAspectFlagBits::eColor, 1, Levels - 1);
     for (Image& image : g_occlusion) {
         image =
             g_memory->CreateImage(OcclusionFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
@@ -393,7 +393,7 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     if (!g_depth.image || !g_occlusion[0].image || !g_occlusion[1].image) {
         return false;
     }
-    for (u32 level = 0; level < Levels; level++) {
+    for (u32 level = 0; level < g_level_views.size(); level++) {
         g_level_views[level] =
             g_device->device
                 .createImageView(
@@ -406,7 +406,7 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
                     nullptr, dl)
                 .value;
         g_level_framebuffers[level] =
-            CreateFramebuffer(g_depth_pass, g_level_views[level], LevelTarget(level));
+            CreateFramebuffer(g_depth_pass, g_level_views[level], LevelTarget(level + 1));
         if (!g_level_views[level] || !g_level_framebuffers[level]) {
             return false;
         }
@@ -420,9 +420,8 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     }
     const auto read = vk::ImageLayout::eShaderReadOnlyOptimal;
     WriteSet(SetDepth, depth, vk::ImageLayout::eDepthStencilReadOnlyOptimal);
-    WriteSet(SetLevel0, g_level_views[0], read);
-    WriteSet(SetLevel1, g_level_views[1], read);
-    WriteSet(SetLevel2, g_level_views[2], read);
+    WriteSet(SetLevel1, g_level_views[0], read);
+    WriteSet(SetLevel2, g_level_views[1], read);
     WriteSet(SetLevels, g_depth.view, read);
     WriteSet(SetOcclusion0, g_occlusion[0].view, read);
     WriteSet(SetOcclusion1, g_occlusion[1].view, read);
@@ -431,7 +430,7 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
 
 void DestroyTargets() {
     const auto& dl = g_device->dispatch;
-    for (u32 level = 0; level < Levels; level++) {
+    for (u32 level = 0; level < g_level_views.size(); level++) {
         g_device->device.destroyFramebuffer(g_level_framebuffers[level], nullptr, dl);
         g_device->device.destroyImageView(g_level_views[level], nullptr, dl);
         g_level_framebuffers[level] = vk::Framebuffer{};
@@ -471,17 +470,17 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
         Draw(cmd, constants, size, pipeline, set);
         cmd.endRenderPass(dl);
     };
-    // CreateCSZ, then each further level from the one above (FUN_00652d90).
-    pass(g_depth_pass, g_level_framebuffers[0], LevelTarget(0), LevelExtent(0), g_create, SetDepth);
+    // Each further level from the one above, the first from the scene's depth (FUN_00652d90).
     for (u32 level = 1; level < Levels; level++) {
-        pass(g_depth_pass, g_level_framebuffers[level], LevelTarget(level), LevelExtent(level),
-             g_minify, static_cast<SetIndex>(SetLevel0 + level - 1));
+        pass(g_depth_pass, g_level_framebuffers[level - 1], LevelTarget(level), LevelExtent(level),
+             level == 1 ? g_create : g_minify, static_cast<SetIndex>(SetDepth + level - 1));
     }
     const u32 blurs = 2 * header.ssao_blurs;
     // GenCSZ into the first occlusion target (FUN_006530b0).
-    constants.z_column = {1.0f / static_cast<float>(LevelTarget(0).width),
-                          1.0f / static_cast<float>(LevelTarget(0).height)};
+    constants.z_column[0] = 1.0f / static_cast<float>(LevelTarget(0).width);
+    constants.z_column[1] = 1.0f / static_cast<float>(LevelTarget(0).height);
     constants.scale[3] = Limit(header, blurs);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 1, g_sets[SetDepth], {}, dl);
     pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_extent, g_generate, SetLevels);
     // The blurs, across and down by turns, each from one target into the other (FUN_00653340), but
     // the last. The game sets one of each.

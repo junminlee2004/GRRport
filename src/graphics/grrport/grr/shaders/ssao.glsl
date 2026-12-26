@@ -3,7 +3,8 @@
 
 // SSAO's passes (FUN_00652800): the texture each reads at set 0, binding 0, by texel, and their
 // constants (Ssao::Constants): the third and fourth columns of the matrix from pixels and depth to
-// view space, or for GenCSZ the x and y scales from pixels to every level's texture coordinates;
+// view space, whose x and y are 0 under any perspective: GenCSZ has in the third's the scales from
+// pixels to every level's texture coordinates;
 // SAO's projInfo; the radius, its square, 1 / radius^5 and the bias; the scale from view space to
 // pixels (projScale), the depth's key scale, the samples' radius cap in pixels and the key past
 // which the fog leaves nothing of the pass's work;
@@ -29,11 +30,9 @@ layout(push_constant) uniform Constants {
 
 // The camera-space z of a pixel from its depth. A driver that rounds this one way now and another
 // way later makes far walls flicker.
-float CameraZ(vec2 at, float depth) {
-    precise float up = at.x * pc.z_column.x + at.y * pc.z_column.y + depth * pc.z_column.z +
-                       pc.z_column.w;
-    precise float below = at.x * pc.w_column.x + at.y * pc.w_column.y + depth * pc.w_column.z +
-                          pc.w_column.w;
+float CameraZ(float depth) {
+    precise float up = depth * pc.z_column.z + pc.z_column.w;
+    precise float below = depth * pc.w_column.z + pc.w_column.w;
     precise float z = up / below;
     return z;
 }

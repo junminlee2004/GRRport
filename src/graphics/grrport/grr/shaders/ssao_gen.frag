@@ -16,6 +16,9 @@
 
 #include "ssao.glsl"
 
+// The scene's depth, which stands for the first level; source holds the others.
+layout(set = 1, binding = 0) uniform sampler2D depth;
+
 layout(location = 0) out vec4 target;
 
 const int Samples = 11;
@@ -29,7 +32,7 @@ vec3 Position(vec2 at, float z) {
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
-    const float z = texelFetch(source, pixel, 0).r;
+    const float z = CameraZ(texelFetch(depth, pixel, 0).r);
     const float depth_key = clamp(z * pc.scale.y, 0.0, 1.0);
     const vec3 c = Position(gl_FragCoord.xy, z);
     const vec3 face = cross(dFdyCoarse(c), dFdxCoarse(c));
@@ -53,11 +56,17 @@ void main() {
             // The float's exponent is floor(log2(r)). Eight steps up, as GPUs whose divisions round
             // down leave r just below the power of two it is at the cap. The sampler keeps to the
             // levels there are.
-            const float level = float((floatBitsToInt(r) + 8 >> 23) - 127 - LevelOffset);
+            const int level = (floatBitsToInt(r) + 8 >> 23) - 127 - LevelOffset;
             const vec2 at = gl_FragCoord.xy + trunc(r * vec2(cos(angle), sin(angle)));
             // The game's load past the image reads 0, as the sampler's border, which it moves to
             // -1e6. At 0, the camera, it lies past the radius as well and adds nothing either.
-            const float sample_z = textureLod(source, at * pc.z_column.xy, level).r;
+            float sample_z;
+            if (level < 1) {
+                sample_z = textureLod(depth, at * intBitsToFloat(pc.extent.zw), 0.0).r;
+                sample_z = sample_z == 0.0 ? 0.0 : CameraZ(sample_z);
+            } else {
+                sample_z = textureLod(source, at * pc.z_column.xy, float(level - 1)).r;
+            }
             const vec3 v = (Position(at, sample_z) - c) * shrink;
             const float vv = dot(v, v);
             const float f = max(pc.sample_terms.y - vv, 0.0);

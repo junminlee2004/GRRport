@@ -4,12 +4,13 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// SSAO's small passes, by PASS: 0 CreateCSZ_fso (the camera-space z of each pixel from the scene's
-// depth: (x, y, d, 1) through the matrix's third and fourth columns, x and y the pixel's centre);
-// 1 Minify_fso (a level from the one above, at SAO's rotated grid 2 p + ((p.y & 1) ^ 1, (p.x & 1) ^
-// 1)); 2 Blur_fso (taps 2, 4, 6 and 8 pixels along the axis either side, weighed by distance and by
-// how far their depth key lies from the centre's; the key kept); 3 the last of those, down, and
-// Apply_fso in one (the occlusion's strength and offset, multiplied into the scene by the blend).
+// SSAO's small passes, by PASS: 1 Minify_fso (a level from the one above, at SAO's rotated grid 2 p
+// + ((p.y & 1) ^ 1, (p.x & 1) ^ 1)); 0 the first of them, from the scene's depth, with
+// CreateCSZ_fso (the camera-space z of a depth: (x, y, d, 1) through the matrix's third and fourth
+// columns); 2 Blur_fso (taps 2, 4, 6 and 8 pixels along the axis either side, weighed by distance
+// and by how far their depth key lies from the centre's; the key kept); 3 the last of those, down,
+// and Apply_fso in one (the occlusion's strength and offset, multiplied into the scene by the
+// blend).
 // The game's loads past an image read 0, as the sampler's border.
 
 #include "ssao_blur.glsl"
@@ -22,10 +23,11 @@ layout(location = 0) out vec4 target;
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
-#if PASS == 0
-    target = CameraZ(gl_FragCoord.xy, texelFetch(source, pixel, 0).r);
-#elif PASS == 1
+#if PASS < 2
     target = texelFetch(source, pixel * 2 + ivec2((pixel.y & 1) ^ 1, (pixel.x & 1) ^ 1), 0).r;
+#if PASS == 0
+    target = CameraZ(target);
+#endif
 #else
     const vec4 centre = texelFetch(source, pixel, 0);
 #if PASS == 2

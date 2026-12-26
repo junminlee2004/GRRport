@@ -46,7 +46,7 @@ float Light(vec4 centre) {
 // Whether something was drawn over the pixel since the occlusion was made: its depth's key is not
 // the one centre keeps (ssao_gen.frag), by more than the targets round it.
 bool Covered(vec4 centre, float depth) {
-    const float key = clamp(CameraZ(gl_FragCoord.xy, depth) * pc.scale.y, 0.0, 1.0) * 256.0;
+    const float key = clamp(CameraZ(depth) * pc.scale.y, 0.0, 1.0) * 256.0;
     const vec2 halves = vec2(floor(key) / 256.0, key - floor(key));
     return any(greaterThan(abs(centre.gb - halves), vec2(0.75 / 255.0)));
 }
