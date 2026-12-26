@@ -336,6 +336,7 @@ private:
     void DestroyTargets();
     bool CreateHeldFrame();
     bool RebuildWindow();
+    void PointPresent();
     vk::Result WaitIdle();
     bool Recreate(bool keep_picture);
     void WriteRingDescriptors();
@@ -2376,11 +2377,6 @@ bool Thread::CreateTargets() {
         .imageView = finished,
         .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
     };
-    const vk::DescriptorImageInfo screen_info{
-        .sampler = target_sampler,
-        .imageView = window_hdr ? screen_target.view : screen_bytes,
-        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-    };
     const std::array post_writes{
         vk::WriteDescriptorSet{
             .dstSet = anti_aliasing_set,
@@ -2396,15 +2392,9 @@ bool Thread::CreateTargets() {
             .descriptorType = vk::DescriptorType::eCombinedImageSampler,
             .pImageInfo = &finished_info,
         },
-        vk::WriteDescriptorSet{
-            .dstSet = present_set,
-            .dstBinding = 0,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-            .pImageInfo = &screen_info,
-        },
     };
     d.device.updateDescriptorSets(post_writes, {}, d.dispatch);
+    PointPresent();
     if (FrameGeneration::Active()) {
         FrameGeneration::Resize(extent, picture.extent, depth.image, depth.view, Motion::Target(),
                                 Motion::TargetView());
@@ -2923,6 +2913,25 @@ bool Thread::RebuildWindow() {
     return static_cast<bool>(present);
 }
 
+// With the GPU idle: the pass into the window reads the picture decoded for an HDR window, else its
+// bytes.
+void Thread::PointPresent() {
+    const vk::DescriptorImageInfo info{
+        .sampler = target_sampler,
+        .imageView = window_hdr ? screen_target.view : screen_bytes,
+        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    };
+    d.device.updateDescriptorSets(
+        vk::WriteDescriptorSet{
+            .dstSet = present_set,
+            .dstBinding = 0,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .pImageInfo = &info,
+        },
+        {}, d.dispatch);
+}
+
 // Waits for the GPU, and first for the thread of the paced presents: no queue may be in use.
 vk::Result Thread::WaitIdle() {
     FrameGeneration::WaitPresents();
@@ -2957,6 +2966,9 @@ bool Thread::Recreate(bool keep_picture) {
         return false;
     }
     if (keep_picture) {
+        if (screen_target.image) {
+            PointPresent();
+        }
         picture = FitPicture(output_extent, swapchain->Extent());
         return true;
     }
@@ -4132,7 +4144,9 @@ void Thread::ReadTimes(u32 slot_index) {
     const auto ms = [&](const Stamp& from, const Stamp& to) {
         return static_cast<double>(to.ticks - from.ticks) * d.timestamp_period * 1e-6;
     };
-    if (stamps.front().written == 0 || stamps.back().written == 0) {
+    // The GPU's counter may start over within a frame.
+    if (stamps.front().written == 0 || stamps.back().written == 0 ||
+        stamps.back().ticks < stamps.front().ticks) {
         return;
     }
     gpu_ms += ms(stamps.front(), stamps.back());
