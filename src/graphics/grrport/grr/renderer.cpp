@@ -272,7 +272,7 @@ static_assert(sizeof(Constants) == 84);
 struct SplitConstants {
     u32 first_index;
     s32 first_vertex;
-    u32 attributes;
+    u32 surfaces;
 };
 // Where draw.glsl has a command's first draw.
 constexpr u32 CommandOffset = sizeof(Constants) + sizeof(SplitConstants);
@@ -1404,6 +1404,11 @@ bool Thread::CreatePipelines() {
             .stride = sizeof(Meshes::Vertex),
             .inputRate = vk::VertexInputRate::eVertex,
         },
+        vk::VertexInputBindingDescription{
+            .binding = 3,
+            .stride = sizeof(Meshes::Surface),
+            .inputRate = vk::VertexInputRate::eVertex,
+        },
     };
     // The position and texture coordinates; World * ViewProj as four rows, then the category, the
     // texture and the bones; the bones and weights of the vertex; a contour shell's plane, then its
@@ -1436,9 +1441,9 @@ bool Thread::CreatePipelines() {
         // Both texture coordinates in one attribute: a device has 16 locations for certain.
         vk::VertexInputAttributeDescription{
             .location = 6,
-            .binding = 2,
+            .binding = 3,
             .format = vk::Format::eR32G32B32A32Sfloat,
-            .offset = offsetof(Meshes::Vertex, texcoord),
+            .offset = offsetof(Meshes::Surface, texcoord),
         },
         vk::VertexInputAttributeDescription{
             .location = 7,
@@ -1466,9 +1471,9 @@ bool Thread::CreatePipelines() {
         },
         vk::VertexInputAttributeDescription{
             .location = 11,
-            .binding = 2,
+            .binding = 3,
             .format = vk::Format::eR16G16B16A16Sfloat,
-            .offset = offsetof(Meshes::Vertex, normal),
+            .offset = offsetof(Meshes::Surface, normal),
         },
         vk::VertexInputAttributeDescription{
             .location = 12,
@@ -1495,8 +1500,8 @@ bool Thread::CreatePipelines() {
             .offset = offsetof(Meshes::Vertex, binormal),
         },
     };
-    static_assert(offsetof(Meshes::Vertex, texcoord1) ==
-                  offsetof(Meshes::Vertex, texcoord) + 2 * sizeof(float));
+    static_assert(offsetof(Meshes::Surface, texcoord1) ==
+                  offsetof(Meshes::Surface, texcoord) + 2 * sizeof(float));
     const vk::PipelineVertexInputStateCreateInfo mesh_input{
         .vertexBindingDescriptionCount = static_cast<u32>(mesh_bindings.size()),
         .pVertexBindingDescriptions = mesh_bindings.data(),
@@ -3240,9 +3245,10 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                                            static_cast<u32>(packet.offset + where.pixels),
                                            static_cast<u32>(packet.offset + where.draws)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets, dl);
-    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
-    const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.draws,
-                                                Meshes::AttributesOffset()};
+    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer(),
+                             Meshes::VertexBuffer()};
+    const std::array<vk::DeviceSize, 4> offsets{
+        0, packet.offset + where.draws, Meshes::AttributesOffset(), Meshes::SurfacesOffset()};
     cmd.bindVertexBuffers(0, buffers, offsets, dl);
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
     cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants), &constants,
@@ -3316,7 +3322,7 @@ void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_dra
         const SplitConstants constants{
             .first_index = split.first_index,
             .first_vertex = split.vertex_offset,
-            .attributes = static_cast<u32>(Meshes::AttributesOffset() / sizeof(u32)),
+            .surfaces = static_cast<u32>(Meshes::SurfacesOffset() / sizeof(u32)),
         };
         const u32& first_draw = first_draws[split.command];
         cmd.pushConstants(split_layout, vk::ShaderStageFlagBits::eVertex, sizeof(Constants),
@@ -3713,9 +3719,11 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const vk::Rect2D layer{.extent = shadow_map.extent};
     const vk::Rect2D area{.extent = {size, size}};
     const Scene::Layout& where = header.layout;
-    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer()};
-    const std::array<vk::DeviceSize, 3> offsets{0, packet.offset + where.caster_draws,
-                                                Meshes::AttributesOffset()};
+    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer(),
+                             Meshes::VertexBuffer()};
+    const std::array<vk::DeviceSize, 4> offsets{0, packet.offset + where.caster_draws,
+                                                Meshes::AttributesOffset(),
+                                                Meshes::SurfacesOffset()};
     const std::array sets{Textures::Set(), frame_set};
     const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
                                            static_cast<u32>(packet.offset + where.bones),

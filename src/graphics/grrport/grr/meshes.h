@@ -26,27 +26,31 @@ namespace GrrPort::Grr::Meshes {
 inline constexpr u64 VertexBytes = 128_MB;
 inline constexpr u64 IndexBytes = 64_MB;
 
-/// A vertex in the renderer's buffer: the position, and apart from it, as a solid draw's depth
-/// needs nothing else, the four bones a skinned mesh's vertex follows and their weights (zeros for
-/// other meshes), the first texture coordinates and the second (the first again for a mesh without
-/// them), the normal in half floats (zeros for a mesh without normals) and the position's fourth
-/// value (1 where its format has three; the characters' contour shells split a triangle's edge only
-/// where it is above 0), the colour in 255ths (white for a mesh without colours, or with colours in
-/// a format other than 8_8_8_8 UNORM), and the tangent and binormal in half floats (zeros for a
-/// mesh without them). Indices are 16 bits each; a mesh's follow twice, the second time with one
-/// vertex for all in the same place, for the draws that write depth alone.
+/// A vertex in the renderer's buffer, in three parts that lie apart. The position, all a solid
+/// draw's depth needs. The first texture coordinates and the second (the first again for a mesh
+/// without them), the normal in half floats (zeros for a mesh without normals) and the position's
+/// fourth value (1 where its format has three; the characters' contour shells split a triangle's
+/// edge only where it is above 0): all the walls' colours need besides, most of the picture. Then
+/// the four bones a skinned mesh's vertex follows and their weights (zeros for other meshes), the
+/// colour in 255ths (white for a mesh without colours, or with colours in a format other than
+/// 8_8_8_8 UNORM), and the tangent and binormal in half floats (zeros for a mesh without them).
+/// Indices are 16 bits each; a mesh's follow twice, the second time with one vertex for all in the
+/// same place, for the draws that write depth alone. Those vertices come first in the mesh.
 using Position = std::array<float, 3>;
-struct Vertex {
-    std::array<u8, 4> bones;
+struct Surface {
     std::array<float, 2> texcoord;
     std::array<float, 2> texcoord1;
-    std::array<float, 4> weights;
     std::array<u16, 4> normal;
+};
+static_assert(sizeof(Surface) == 24);
+struct Vertex {
+    std::array<u8, 4> bones;
+    std::array<float, 4> weights;
     std::array<u8, 4> colour;
     std::array<u16, 4> tangent;
     std::array<u16, 4> binormal;
 };
-static_assert(sizeof(Vertex) == 64);
+static_assert(sizeof(Vertex) == 40);
 
 /// A float as a half float, rounded half up; too small for one, zero; too large, infinity.
 u16 ToHalf(float value);
@@ -87,9 +91,10 @@ bool Create(const Device& device, Memory& memory, u32 slots);
 /// frame draws the scene it took before this call.
 void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed);
 
-/// The buffer of the vertices, every position first, and where the rest of each begins in it. The
-/// two positions before a mesh's first vertex are its box.
+/// The buffer of the vertices, every position first, and where the surfaces and the rest of each
+/// begin in it. The two positions before a mesh's first vertex are its box.
 vk::Buffer VertexBuffer();
+vk::DeviceSize SurfacesOffset();
 vk::DeviceSize AttributesOffset();
 vk::Buffer IndexBuffer();
 /// The larger one's size.

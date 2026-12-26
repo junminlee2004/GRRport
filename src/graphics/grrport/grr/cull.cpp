@@ -169,7 +169,7 @@ bool FarthestWritten() {
 
 void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Buffer ring,
             u64 offset) {
-    const u64 positions = Meshes::AttributesOffset();
+    const u64 positions = Meshes::SurfacesOffset();
     g_culled = header.queue_triangles >= LeastTriangles && positions <= g_max_range;
     if (!g_culled) {
         return;

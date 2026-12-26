@@ -15,11 +15,11 @@ layout(push_constant) uniform Constants {
     mat4 clip_to_world;
     vec4 eye;
     uint kind;
-    // The draw's first index and vertex, and where the vertices' values but their positions begin
-    // in the buffer, in words.
+    // The draw's first index and vertex, and where the vertices' surfaces begin in the buffer, in
+    // words: behind the positions, 3 words each, and before the rest.
     uint first_index;
     int first_vertex;
-    uint attributes;
+    uint surfaces;
 } pc;
 
 // As in mesh.vert.
@@ -81,22 +81,23 @@ vec4 Floats(uint at) {
                                  vertices.words[at + 2u], vertices.words[at + 3u]));
 }
 
-// The vertex at an index of the draw, a Meshes::Position and a Meshes::Vertex.
+// The vertex at an index of the draw, a Meshes::Position, a Meshes::Surface and a Meshes::Vertex.
 Corner Load(uint index, mat4 world_view_proj) {
     index += pc.first_index;
     const uint vertex = uint(pc.first_vertex) +
                         bitfieldExtract(indices.words[index >> 1], int(index & 1u) * 16, 16);
     const uint place = vertex * 3u;
-    const uint values = pc.attributes + vertex * 16u;
+    const uint surface = pc.surfaces + vertex * 6u;
+    const uint values = pc.surfaces * 3u + vertex * 10u;
     vec3 posed = uintBitsToFloat(uvec3(vertices.words[place], vertices.words[place + 1u],
                                        vertices.words[place + 2u]));
     const uvec4 four_bones = (uvec4(vertices.words[values]) >> uvec4(0, 8, 16, 24)) & 0xffu;
-    const vec4 vertex_normal = Halves(values + 9u);
+    const vec4 vertex_normal = Halves(surface + 4u);
     vec3 normal = vertex_normal.xyz;
-    vec3 tangent = Halves(values + 12u).xyz;
-    vec3 binormal = Halves(values + 14u).xyz;
+    vec3 tangent = Halves(values + 6u).xyz;
+    vec3 binormal = Halves(values + 8u).xyz;
     if (draw.z != 0xffffffffu) {
-        SkinWithFrame(posed, normal, tangent, binormal, four_bones, Floats(values + 5u), draw.z,
+        SkinWithFrame(posed, normal, tangent, binormal, four_bones, Floats(values + 1u), draw.z,
                       draw.w);
     }
     if ((draw.x & DrawOpaque) != 0u) {
@@ -107,8 +108,8 @@ Corner Load(uint index, mat4 world_view_proj) {
     c.normal = normal;
     c.clip = Transform(world_view_proj, posed);
     c.from_eye = (pc.clip_to_world * c.clip).xyz;
-    c.uvs = Floats(values + 1u);
-    c.colour = unpackUnorm4x8(vertices.words[values + 11u]);
+    c.uvs = Floats(surface);
+    c.colour = unpackUnorm4x8(vertices.words[values + 5u]);
     c.world_normal = dot(normal, normal) > 0.0
                          ? (pc.clip_to_world * (world_view_proj * vec4(normal, 0.0))).xyz
                          : vec3(0.0);

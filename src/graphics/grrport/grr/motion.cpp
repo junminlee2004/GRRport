@@ -315,13 +315,14 @@ vk::Pipeline CreateMovingPipeline() {
                                           vk::VertexInputRate::eVertex},
         vk::VertexInputBindingDescription{1, sizeof(Instance), vk::VertexInputRate::eInstance},
         vk::VertexInputBindingDescription{2, sizeof(Meshes::Vertex), vk::VertexInputRate::eVertex},
+        vk::VertexInputBindingDescription{3, sizeof(Meshes::Surface), vk::VertexInputRate::eVertex},
     };
     using Format = vk::Format;
     std::array<vk::VertexInputAttributeDescription, 15> attributes{{
         {0, 0, Format::eR32G32B32Sfloat, 0},
         {1, 2, Format::eR8G8B8A8Uint, offsetof(Meshes::Vertex, bones)},
         {2, 2, Format::eR32G32B32A32Sfloat, offsetof(Meshes::Vertex, weights)},
-        {3, 2, Format::eR16G16B16A16Sfloat, offsetof(Meshes::Vertex, normal)},
+        {3, 3, Format::eR16G16B16A16Sfloat, offsetof(Meshes::Surface, normal)},
         {12, 1, Format::eR32G32B32A32Sfloat, offsetof(Instance, contour_plane)},
         {13, 1, Format::eR32G32Sfloat, offsetof(Instance, contour_width)},
         {14, 1, Format::eR32G32B32Uint, offsetof(Instance, bones)},
@@ -579,8 +580,9 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, vk
                     dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_moving, dl);
     const std::array buffers{Meshes::VertexBuffer(), g_instances[slot].buffer,
-                             Meshes::VertexBuffer()};
-    const std::array<vk::DeviceSize, 3> offsets{0, 0, Meshes::AttributesOffset()};
+                             Meshes::VertexBuffer(), Meshes::VertexBuffer()};
+    const std::array<vk::DeviceSize, 4> offsets{0, 0, Meshes::AttributesOffset(),
+                                                Meshes::SurfacesOffset()};
     cmd.bindVertexBuffers(0, buffers, offsets, dl);
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
     IndexLast();

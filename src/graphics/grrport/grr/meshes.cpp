@@ -366,8 +366,8 @@ struct Pool {
     vk::BufferUsageFlags usage;
     u64 unit_bytes;
     u64 alignment;
-    // The part of a unit that lies apart: the buffer holds every unit's, then the rest of each.
-    u64 head_bytes = 0;
+    // The parts of a unit that lie apart: the buffer holds every unit's first, then every second.
+    std::array<u64, 3> parts{1};
     Buffer buffer;
     std::vector<Region> regions;
     u64 units = 0;
@@ -394,10 +394,12 @@ struct Retiring {
 };
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
-constexpr u64 VertexSize = sizeof(Position) + sizeof(Vertex);
+constexpr u64 VertexSize = sizeof(Position) + sizeof(Surface) + sizeof(Vertex);
 Pool g_vertices{"vertex",
                 vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eStorageBuffer,
-                VertexSize, 1, sizeof(Position)};
+                VertexSize,
+                1,
+                {sizeof(Position), sizeof(Surface), sizeof(Vertex)}};
 Pool g_indices{
     "index", vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eStorageBuffer, 1, 4};
 // The device's largest buffer, and largest single allocation.
@@ -502,6 +504,31 @@ void MergePlaces(std::span<const Position> positions, std::span<const u16> indic
     std::ranges::transform(indices, merged, [&](u16 v) { return first[v]; });
 }
 
+// Moves the first vertex of each place before the others, in the order the lists' second half
+// (MergePlaces) names them, so that a draw for depth alone fetches few positions it does not read.
+void PlacesFirst(std::span<Position> positions, std::span<Surface> surfaces,
+                 std::span<Vertex> vertices, std::span<u16> lists) {
+    constexpr u32 None = ~0u;
+    std::vector<u32> to(positions.size(), None);
+    u32 count = 0;
+    for (const u16 v : lists.last(lists.size() / 2)) {
+        to[v] = to[v] == None ? count++ : to[v];
+    }
+    for (u32& v : to) {
+        v = v == None ? count++ : v;
+    }
+    const auto move = [&](auto part) {
+        const std::vector old(part.begin(), part.end());
+        for (size_t v = 0; v < to.size(); v++) {
+            part[to[v]] = old[v];
+        }
+    };
+    move(positions);
+    move(surfaces);
+    move(vertices);
+    std::ranges::transform(lists, lists.begin(), [&](u16 v) { return static_cast<u16>(to[v]); });
+}
+
 // Copies the positions and indices of the mesh the game just built into a job.
 void Register(u64 mesh) {
     const u64 index_record = Read<u64>(mesh + MeshIndexBuffer);
@@ -569,19 +596,23 @@ void Register(u64 mesh) {
     // Vertices whose skin names no bone; the mesh keeps its skin unless a drawn index names one.
     std::vector<u8> no_skin(skinned ? position.records : 0, 0);
     auto* const positions = reinterpret_cast<Position*>(job.data.data());
-    u8* out = job.data.data() + job.vertices * sizeof(Position) + BoxVertices * sizeof(Vertex);
+    auto* const surfaces = reinterpret_cast<Surface*>(positions + job.vertices);
+    u8* out = reinterpret_cast<u8*>(surfaces + job.vertices) + BoxVertices * sizeof(Vertex);
     for (u32 v = 0; v < position.records; v++) {
         positions[BoxVertices + v] = ReadPosition(position, v);
-        Vertex vertex{
+        Surface surface{
             .texcoord = has_texcoord ? ReadTexcoord(texcoord, v, scale) : std::array<float, 2>{},
             .normal = has_normal ? ReadNormal(normal, v) : std::array<u16, 4>{},
+        };
+        surface.texcoord1 = has_texcoord1 ? ReadTexcoord(texcoord1, v, scale1) : surface.texcoord;
+        surface.normal[3] = ToHalf(ReadPositionW(position, v));
+        surfaces[BoxVertices + v] = surface;
+        Vertex vertex{
             .colour = has_colour ? Read<std::array<u8, 4>>(colour.base + u64{v} * colour.stride)
                                  : std::array<u8, 4>{255, 255, 255, 255},
             .tangent = has_tangents ? ReadNormal(tangent, v) : std::array<u16, 4>{},
             .binormal = has_tangents ? ReadNormal(binormal, v) : std::array<u16, 4>{},
         };
-        vertex.texcoord1 = has_texcoord1 ? ReadTexcoord(texcoord1, v, scale1) : vertex.texcoord;
-        vertex.normal[3] = ToHalf(ReadPositionW(position, v));
         if (skinned && !ReadVertexSkin(skin, v, vertex.bones, vertex.weights)) {
             no_skin[v] = 1;
             vertex.bones = {};
@@ -618,6 +649,10 @@ void Register(u64 mesh) {
         DropNowhere(mesh, skin, list);
     }
     MergePlaces({positions + BoxVertices, position.records}, list, list.data() + indices);
+    PlacesFirst(
+        {positions + BoxVertices, position.records}, {surfaces + BoxVertices, position.records},
+        {reinterpret_cast<Vertex*>(surfaces + job.vertices) + BoxVertices, position.records},
+        {list.data(), u64{indices} * 2});
     if (bad != 0 && g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
         LogMesh("not taken (indices)", mesh, serial, position, indices, wide);
         LOG_INFO(Render_Vulkan, "GRRport: {} drawn indices past the vertices, {} padding", bad,
@@ -752,16 +787,19 @@ bool Grow(Pool& pool, u64 units, vk::CommandBuffer cmd, u64 frame) {
     };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
                         {}, before, nullptr, nullptr, dl);
-    const u64 heads = pool.units * pool.head_bytes;
-    const std::array copies{
-        vk::BufferCopy{
-            .srcOffset = heads,
-            .dstOffset = heads + added * pool.head_bytes,
-            .size = pool.units * pool.unit_bytes - heads,
-        },
-        vk::BufferCopy{.size = heads},
-    };
-    cmd.copyBuffer(pool.buffer.buffer, bigger.buffer, heads != 0 ? 2 : 1, copies.data(), dl);
+    std::array<vk::BufferCopy, 3> copies;
+    u32 count = 0;
+    for (u64 start = 0; const u64 part : pool.parts) {
+        if (part != 0) {
+            copies[count++] = {
+                .srcOffset = pool.units * start,
+                .dstOffset = (pool.units + added) * start,
+                .size = pool.units * part,
+            };
+        }
+        start += part;
+    }
+    cmd.copyBuffer(pool.buffer.buffer, bigger.buffer, count, copies.data(), dl);
     const vk::MemoryBarrier after{
         .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
         .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
@@ -993,6 +1031,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         }
         const u32 vertex_bytes = job.vertices * static_cast<u32>(VertexSize);
         const u32 position_bytes = job.vertices * static_cast<u32>(sizeof(Position));
+        const u32 surface_bytes = job.vertices * static_cast<u32>(sizeof(Surface));
         const u32 index_bytes = job.indices * 2 * static_cast<u32>(sizeof(u16));
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
         u64 vertex_offset = 0;
@@ -1022,8 +1061,13 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
             },
             vk::BufferCopy{
                 .srcOffset = offset + position_bytes,
+                .dstOffset = SurfacesOffset() + vertex_offset * sizeof(Surface),
+                .size = surface_bytes,
+            },
+            vk::BufferCopy{
+                .srcOffset = offset + position_bytes + surface_bytes,
                 .dstOffset = AttributesOffset() + vertex_offset * sizeof(Vertex),
-                .size = vertex_bytes - position_bytes,
+                .size = vertex_bytes - position_bytes - surface_bytes,
             },
         };
         cmd.copyBuffer(staging.buffer, g_vertices.buffer.buffer, vertex_copies, dl);
@@ -1082,8 +1126,12 @@ vk::Buffer VertexBuffer() {
     return g_vertices.buffer.buffer;
 }
 
+vk::DeviceSize SurfacesOffset() {
+    return g_vertices.units * sizeof(Position);
+}
+
 vk::DeviceSize AttributesOffset() {
-    return g_vertices.units * g_vertices.head_bytes;
+    return g_vertices.units * (sizeof(Position) + sizeof(Surface));
 }
 
 vk::Buffer IndexBuffer() {
