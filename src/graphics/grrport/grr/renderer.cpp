@@ -38,6 +38,7 @@
 #include "graphics/grrport/grr/scene.h"
 #include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/grr/screen.h"
+#include "graphics/grrport/grr/shaders/grr_bloom_across_frag.h"
 #include "graphics/grrport/grr/shaders/grr_bloom_blur_frag.h"
 #include "graphics/grrport/grr/shaders/grr_bloom_down_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_frag.h"
@@ -314,11 +315,12 @@ struct PipelineStates {
     const Particles::HalfBlend* half{};
 };
 
-// The push constants of bloom.frag: the down-sample's scale, the step between its texels, and the
-// source's texels each of its pixels covers.
+// The push constants of bloom.frag: the blur's texel and the step between those it reads, as parts
+// of the source; the down-sample's scale and the source's texels each of its pixels covers.
 struct BloomConstants {
-    std::array<float, 4> scale;
-    std::array<s32, 2> step;
+    std::array<float, 2> texel;
+    std::array<float, 2> step;
+    float scale;
     float span;
 };
 
@@ -453,6 +455,7 @@ private:
     Placement RingPlacement() const;
     bool GrowRing(const Scene::Capacities& wanted);
     vk::Framebuffer Framebuffer(u32 image, bool direct = false);
+    vk::Pipeline ScalePipeline(vk::Extent2D extent, bool direct) const;
     void KeepPicture();
     bool Frame(const SceneRing::Packet& packet);
     void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
@@ -546,7 +549,7 @@ private:
     std::array<std::vector<vk::Framebuffer>, 2> framebuffers;
     // The bloom (FUN_00670e20): the scene down a quarter across, then down a quarter, and the
     // blur's other target; their pass and framebuffers; the sets that read the scene and each of
-    // the three, their layout and the down-sample and blur pipelines.
+    // the three, their layout and the pipelines of the down-sample across and down and the blur.
     Image bloom_across;
     Image bloom;
     Image bloom_blurred;
@@ -556,6 +559,7 @@ private:
     vk::DescriptorPool post_pool;
     std::array<vk::DescriptorSet, 4> post_sets{};
     vk::PipelineLayout post_layout;
+    vk::Pipeline bloom_down_across;
     vk::Pipeline bloom_down;
     vk::Pipeline bloom_blur;
     // The composite's set (the scene's targets, read by texel, the frame's constants and the bloom,
@@ -585,10 +589,14 @@ private:
     vk::DescriptorSet upscaled_set;
     vk::Pipeline scale;
     // As scale, into the window's image itself, where the swapchain can have it
-    // (Swapchain::SrgbView); the set either last read; the last frame while the window's image
-    // alone holds its picture.
+    // (Swapchain::SrgbView); the two by one filtered read, for a source of up to twice the
+    // picture's size; the set they last read and its image's size; the last frame while the
+    // window's image alone holds its picture.
     vk::Pipeline scale_window;
+    vk::Pipeline scale_once;
+    vk::Pipeline scale_window_once;
     vk::DescriptorSet scaled_set;
+    vk::Extent2D scaled_extent;
     std::optional<SceneRing::Packet> only_in_window;
     // The screen's target, of the picture's size and sRGB as the game's back buffer: the 2D pass
     // draws over the scene in it (Screen::LoadPass), and the present pipeline reads it through its
@@ -2040,6 +2048,8 @@ bool Thread::CreateBloom() {
                                             nullptr, dl)
                       .value;
     const vk::PipelineVertexInputStateCreateInfo no_input{};
+    bloom_down_across = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_ACROSS_FRAG, no_input,
+                                       vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     bloom_down = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_DOWN_FRAG, no_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     bloom_blur = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_BLUR_FRAG, no_input,
@@ -2075,20 +2085,23 @@ bool Thread::CreateBloom() {
     half_ink_apply =
         CreatePipeline(GRR_COMPOSITE_VERT, GRR_HALF_INK_FRAG, no_input,
                        vk::PrimitiveTopology::eTriangleList, Pass::HalfApply, &half_apply_states);
-    return bloom_down && bloom_blur && half_depths && half_apply && half_ink_apply;
+    return bloom_down_across && bloom_down && bloom_blur && half_depths && half_apply &&
+           half_ink_apply;
 }
 
 bool Thread::CreateComposite() {
     const auto& dl = d.dispatch;
+    // Only the bloom's blurs read past their image, 0 there.
     target_sampler = d.device
                          .createSampler(
                              {
                                  .magFilter = vk::Filter::eNearest,
                                  .minFilter = vk::Filter::eNearest,
                                  .mipmapMode = vk::SamplerMipmapMode::eNearest,
-                                 .addressModeU = vk::SamplerAddressMode::eClampToEdge,
-                                 .addressModeV = vk::SamplerAddressMode::eClampToEdge,
-                                 .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+                                 .addressModeU = vk::SamplerAddressMode::eClampToBorder,
+                                 .addressModeV = vk::SamplerAddressMode::eClampToBorder,
+                                 .addressModeW = vk::SamplerAddressMode::eClampToBorder,
+                                 .borderColor = vk::BorderColor::eFloatTransparentBlack,
                              },
                              nullptr, dl)
                          .value;
@@ -2156,6 +2169,10 @@ bool Thread::CreateComposite() {
                            vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
     scale_window = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
                                   vk::PrimitiveTopology::eTriangleList, Pass::Window);
+    scale_once = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_FRAG, no_input,
+                                vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
+    scale_window_once = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_FRAG, no_input,
+                                       vk::PrimitiveTopology::eTriangleList, Pass::Window);
     if (hdr && !CreateGain()) {
         return false;
     }
@@ -2176,7 +2193,8 @@ bool Thread::CreateComposite() {
     gain_set = sets_post[3];
     upscaled_set = sets_post[4];
     generated_set = sets_post[5];
-    return composite && composite_post && anti_aliasing && scale && scale_window && present;
+    return composite && composite_post && anti_aliasing && scale && scale_window && scale_once &&
+           scale_window_once && present;
 }
 
 // The gain image's pass, pipeline and layout, and the layout of the HDR present that reads it: each
@@ -3482,6 +3500,17 @@ vk::Framebuffer Thread::Framebuffer(u32 image, bool direct) {
     return made[image];
 }
 
+// The pipeline that scales scaled_set's image to extent, into the window's image itself if direct.
+vk::Pipeline Thread::ScalePipeline(vk::Extent2D extent, bool direct) const {
+    // Where present.frag's SCALE takes one tap.
+    const bool once =
+        scaled_extent.width <= 2 * extent.width && scaled_extent.height <= 2 * extent.height;
+    if (direct) {
+        return once ? scale_window_once : scale_window;
+    }
+    return once ? scale_once : scale;
+}
+
 // Draws the last frame's picture, which the window's image alone holds, into the screen's target
 // too: from the finished scene, which stays until the next frame's, if it shows, and the 2D draws
 // of its packet, whose slot is still held. Waits for the GPU, as the next frame may free what they
@@ -4460,9 +4489,10 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     }
     if (finished_target.image) {
         scaled_set = Upscaler::Active() ? upscaled_set : scale_set;
+        scaled_extent = Upscaler::Active() ? output_extent : scene_extent;
         RecordFiltered(cmd, window ? Screen::WindowPass(true) : post_pass,
                        window ? window : screen_framebuffer, picture.extent,
-                       window ? scale_window : scale, scaled_set);
+                       ScalePipeline(picture.extent, static_cast<bool>(window)), scaled_set);
     }
     if (header.capture != 0 && held_frame.extent == picture.extent) {
         CopyHeldFrame(cmd);
@@ -4789,19 +4819,18 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         cmd.endRenderPass(dl);
     };
     const float exposure = header.exposure[1];
-    pass(0, bloom_across, bloom_down, 0,
-         {.scale = {exposure, exposure, exposure, exposure},
-          .step = {1, 0},
+    pass(0, bloom_across, bloom_down_across, 0,
+         {.scale = exposure,
           .span = static_cast<float>(scene_colour.extent.width) / bloom.extent.width});
     pass(1, bloom, bloom_down, 1,
-         {.scale = {1.0f, 1.0f, 1.0f, 1.0f},
-          .step = {0, 1},
+         {.scale = 1.0f,
           .span = static_cast<float>(scene_colour.extent.height) / bloom.extent.height});
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
     Exposure::Record(cmd, slot_index, header.exposure_result, packet.frame, header.exposure[0]);
+    const std::array<float, 2> texel{1.0f / bloom.extent.width, 1.0f / bloom.extent.height};
     for (u32 i = 0; i < header.bloom_blurs; i++) {
-        pass(2, bloom_blurred, bloom_blur, 2, {.step = {1, 0}});
-        pass(1, bloom, bloom_blur, 3, {.step = {0, 1}});
+        pass(2, bloom_blurred, bloom_blur, 2, {.texel = texel, .step = {texel[0], 0.0f}});
+        pass(1, bloom, bloom_blur, 3, {.texel = texel, .step = {0.0f, texel[1]}});
     }
 }
 

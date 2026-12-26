@@ -3,49 +3,52 @@
 
 #version 450
 
-// The game's bloom passes (FUN_00670e20). BLUR 0: a down-sample (GfxRenderPassBloomNew_DownHz_fso,
-// _DownVt_fso), the average of the texels under the pixel along step (four at the game's 1920 x
-// 1080, span at ours), each by the share the pixel covers, times scale. BLUR 1: a blur
-// (GfxRenderPassBloomNew_Blur_fso) of seven texels along step, weighted 0.2 at the middle and
-// 0.15, 0.13 and 0.12 out on both sides. Texels outside the source read as 0, as the game's loads
-// do.
+// The game's bloom passes (FUN_00670e20), by PASS: 0 and 1 the down-sample across and down
+// (GfxRenderPassBloomNew_DownHz_fso, _DownVt_fso), the average of the texels under the pixel along
+// that axis (four at the game's 1920 x 1080, span at ours), each by the share the pixel covers,
+// times scale; 2 a blur (GfxRenderPassBloomNew_Blur_fso) of seven texels along step, weighted 0.2
+// at the middle and 0.15, 0.13 and 0.12 out on both sides. Texels outside the source read as 0, as
+// the game's loads do, by the sampler's border. Nothing reads the alpha.
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 
+// The blur's texel and the step between those it reads, as parts of the source; the down-sample's
+// scale and the source's texels each of its pixels covers.
 layout(push_constant) uniform Constants {
-    vec4 scale;
-    ivec2 step;
+    vec2 texel;
+    vec2 step;
+    float scale;
     float span;
 } pc;
 
 layout(location = 0) out vec4 target;
 
-vec4 Load(ivec2 texel) {
-    const ivec2 size = textureSize(source, 0);
-    return all(greaterThanEqual(texel, ivec2(0))) && all(lessThan(texel, size))
-               ? texelFetch(source, texel, 0)
-               : vec4(0.0);
+#if PASS == 2
+vec3 Load(float steps) {
+    return textureLod(source, gl_FragCoord.xy * pc.texel + steps * pc.step, 0.0).rgb;
 }
+#elif PASS == 0
+#define AXIS x
+#define TEXEL(t) ivec2(t, gl_FragCoord.y)
+#else
+#define AXIS y
+#define TEXEL(t) ivec2(gl_FragCoord.x, t)
+#endif
 
 void main() {
-    const ivec2 pixel = ivec2(gl_FragCoord.xy);
-#if BLUR
-    const ivec2 step = pc.step;
-    target = 0.2 * Load(pixel) + 0.15 * (Load(pixel + step) + Load(pixel - step)) +
-             0.13 * (Load(pixel + 2 * step) + Load(pixel - 2 * step)) +
-             0.12 * (Load(pixel + 3 * step) + Load(pixel - 3 * step));
+#if PASS == 2
+    const vec3 sum = 0.2 * Load(0.0) + 0.15 * (Load(1.0) + Load(-1.0)) +
+                     0.13 * (Load(2.0) + Load(-2.0)) + 0.12 * (Load(3.0) + Load(-3.0));
+    target = vec4(sum, 1.0);
 #else
-    const bool across = pc.step.x != 0;
-    const ivec2 size = textureSize(source, 0);
-    const float start = float(across ? pixel.x : pixel.y) * pc.span;
+    const float start = floor(gl_FragCoord.AXIS) * pc.span;
     const float end = start + pc.span;
-    // 128 texels pass the largest image side over the bloom's 270 lines.
-    const int last = min(min(int(ceil(end)), int(start) + 128), across ? size.x : size.y);
-    vec4 sum = vec4(0.0);
-    for (int t = int(start); t < last; t++) {
-        sum += (min(float(t + 1), end) - max(float(t), start)) *
-               texelFetch(source, across ? ivec2(t, pixel.y) : ivec2(pixel.x, t), 0);
+    const float last = min(end, float(textureSize(source, 0).AXIS));
+    vec3 sum = vec3(0.0);
+    // The texels' numbers stay floats, which hold them exactly.
+    for (float t = floor(start); t < last; t++) {
+        sum += (min(t + 1.0, end) - max(t, start)) * texelFetch(source, TEXEL(t), 0).rgb;
     }
-    target = pc.scale * sum / pc.span;
+    target = vec4(pc.scale * sum / pc.span, 1.0);
 #endif
 }

@@ -2104,7 +2104,7 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     frame.composite = variant;
     header.composite = variant;
     // The exposure measures the bloom's down-sample, which stays without the blurs.
-    header.bloom_blurs = g_graphics.bloom ? Read<u32>(g_module_base + BloomBlurs - ImageBase) : 0;
+    header.bloom_blurs = bloom_on ? Read<u32>(g_module_base + BloomBlurs - ImageBase) : 0;
     header.post_aa = g_graphics.antialiasing && Read<u32>(g_module_base + PostAntiAliasing -
                                                           ImageBase) == PostAntiAliasingOn
                          ? 1

@@ -5,7 +5,8 @@
 
 // SCALE 0: the screen's target, of the same size, into the window, both the bytes of sRGB. SCALE 1:
 // the finished scene in linear light, filtered, into the screen's sRGB target or the window's image,
-// of another size, the mean of enough taps of 2 x 2 texels to cover the pixel.
+// of another size, the mean of enough taps of 2 x 2 texels to cover the pixel. One is enough up to
+// twice the target's size, where SCALE 0 does the same for less.
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 

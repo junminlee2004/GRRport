@@ -10,15 +10,16 @@
 // at our scene's size the mean of the span texels under the pixel, each by the share it covers;
 // 3 Blur_fso (taps 0, +-1, +-2, +-3 steps weighted 0.382, 0.242, 0.061, 0.006); 4 Apply_fso (with a
 // the CoC and b the blurred quarter target, filtered: rgb = b.rgb a^2 (b.a + 1 - a), alpha = 1 -
-// a (b.a + 1 - a)(1 - a + a^2), blended One, SrcAlpha into the scene). Loads past an image read 0,
-// as the game's. dof.vert says which pixels passes 0 to 3 draw.
+// a (b.a + 1 - a)(1 - a + a^2), blended One, SrcAlpha into the scene). The blur's reads past its
+// image give 0, as the game's loads do, by the sampler's border. dof.vert says which pixels passes
+// 0 to 3 draw.
 
 layout(set = 0, binding = 0) uniform sampler2D first;
 layout(set = 0, binding = 1) uniform sampler2D second;
 
-// The matrix's third and fourth columns; the focus distance and 1 / the range; the blur's step
-// in pixels and 1 / the scene's size; the scene's texels a quarter pixel covers across and down.
-// The rest is dof.vert's.
+// The matrix's third and fourth columns; the focus distance and 1 / the range; the blur's step as
+// a part of its image, and 1 / that image's size, or in PASS 4 1 / the scene's; the scene's texels
+// a quarter pixel covers across and down. The rest is dof.vert's.
 layout(push_constant) uniform Constants {
     vec4 z_column;
     vec4 w_column;
@@ -28,14 +29,6 @@ layout(push_constant) uniform Constants {
 } pc;
 
 layout(location = 0) out vec4 target;
-
-vec4 Load(sampler2D source, ivec2 at) {
-    const ivec2 size = textureSize(source, 0);
-    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size))) {
-        return vec4(0.0);
-    }
-    return texelFetch(source, at, 0);
-}
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -71,10 +64,12 @@ void main() {
     target = sum / pc.span.y;
 #elif PASS == 3
     const float weights[4] = float[4](0.382, 0.242, 0.061, 0.006);
-    const ivec2 step = ivec2(pc.step_size.xy);
-    vec4 sum = Load(first, pixel) * weights[0];
+    const vec2 at = gl_FragCoord.xy * pc.step_size.zw;
+    vec4 sum = textureLod(first, at, 0.0) * weights[0];
     for (int i = 1; i < 4; i++) {
-        sum += (Load(first, pixel + step * i) + Load(first, pixel - step * i)) * weights[i];
+        const vec2 away = pc.step_size.xy * float(i);
+        sum += (textureLod(first, at + away, 0.0) + textureLod(first, at - away, 0.0)) *
+               weights[i];
     }
     target = sum;
 #else

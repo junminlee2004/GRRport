@@ -293,22 +293,23 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass overlay_pass) {
     const auto& dl = device.dispatch;
     g_coc_pass = CreatePass(CocFormat);
     g_colour_pass = CreatePass(ColourFormat);
-    const auto sampler = [&](vk::Filter filter) {
+    const auto sampler = [&](vk::Filter filter, vk::SamplerAddressMode past) {
         return device.device
             .createSampler(
                 {
                     .magFilter = filter,
                     .minFilter = filter,
                     .mipmapMode = vk::SamplerMipmapMode::eNearest,
-                    .addressModeU = vk::SamplerAddressMode::eClampToEdge,
-                    .addressModeV = vk::SamplerAddressMode::eClampToEdge,
-                    .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+                    .addressModeU = past,
+                    .addressModeV = past,
+                    .addressModeW = past,
+                    .borderColor = vk::BorderColor::eFloatTransparentBlack,
                 },
                 nullptr, dl)
             .value;
     };
-    g_point = sampler(vk::Filter::eNearest);
-    g_linear = sampler(vk::Filter::eLinear);
+    g_point = sampler(vk::Filter::eNearest, vk::SamplerAddressMode::eClampToBorder);
+    g_linear = sampler(vk::Filter::eLinear, vk::SamplerAddressMode::eClampToEdge);
     const std::array bindings{
         vk::DescriptorSetLayoutBinding{0, vk::DescriptorType::eCombinedImageSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
@@ -464,10 +465,11 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, bool farthest_wr
     pass(g_coc_pass, 0, g_extent, g_coc, SetCoc);
     pass(g_colour_pass, 1, AcrossExtent(), g_across, SetAcross);
     pass(g_colour_pass, 2, QuarterExtent(), g_down, SetDown);
-    constants.step_size[0] = 1.0f;
+    const float across = 1.0f / QuarterExtent().width;
+    const float down = 1.0f / QuarterExtent().height;
+    constants.step_size = {across, 0.0f, across, down};
     pass(g_colour_pass, 3, QuarterExtent(), g_blur, SetBlurAcross);
-    constants.step_size[0] = 0.0f;
-    constants.step_size[1] = 1.0f;
+    constants.step_size = {0.0f, down, across, down};
     pass(g_colour_pass, 2, QuarterExtent(), g_blur, SetBlurDown);
 }
 
