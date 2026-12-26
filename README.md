@@ -93,6 +93,8 @@ At least 8 GB of RAM is recommended.
 |---|---|
 | <img width="683" height="384" alt="GRR ps4" src="https://github.com/user-attachments/assets/fd53eb78-d888-4358-a3a6-d6e863318098" /> | In game graphics menu in the PS4 remastered style (default). |
 | <img width="683" height="384" alt="GRR vita settings" src="https://github.com/user-attachments/assets/77c8c04b-d86b-4c50-ade5-0bdddc0194a5" /> | In game graphics menu in the PS VITA original style for those who prefer the classic feel. |
+| <img width="3810" height="2141" alt="GRR map" src="https://github.com/user-attachments/assets/18e46c51-ae6b-40ba-93d6-f0e70643354a" /> | menu ui in the PS4 remastered style (default). |
+| <img width="3840" height="2160" alt="GRR vita menu" src="https://github.com/user-attachments/assets/7b4f0524-dbc4-484c-8ee9-06fb7b42fa7a" /> | menu ui in the PS VITA original style (default). |
 
 - Field of view setting: 80% to 150% of the original camera view
 - Level of detail setting (25% to 250%) and screen shake setting (0% to 100%)
