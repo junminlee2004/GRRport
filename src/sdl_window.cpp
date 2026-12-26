@@ -243,8 +243,11 @@ void WindowSDL::WaitEvent() {
         // camera while they are on.
         const bool swipe = !Input::IsTouchpadSwipeEnabled();
         Input::EnableTouchpadSwipe(swipe);
-        Input::SetMouseMode(swipe ? Input::MouseMode::Off : Input::MouseMode::Joystick);
-        SDL_SetWindowRelativeMouseMode(this->GetSDLWindow(), !swipe);
+        // A menu that has the cursor free sees to it when it closes.
+        if (!GrrPort::Window::IsCursorFree()) {
+            Input::SetMouseMode(swipe ? Input::MouseMode::Off : Input::MouseMode::Joystick);
+            SDL_SetWindowRelativeMouseMode(this->GetSDLWindow(), !swipe);
+        }
         break;
     }
     default:
