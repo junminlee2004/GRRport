@@ -124,6 +124,7 @@ size_t SetupSaveMemory(Libraries::UserService::OrbisUserServiceUserId user_id, u
     }
 
     if (!data.sfo.Open(param_sfo_path) || fs::exists(save_dir / CorruptFileName)) {
+        const SaveInstance::Writing writing;
         if (!Backup::Restore(save_dir)) { // Could not restore the backup
             return 0;
         }

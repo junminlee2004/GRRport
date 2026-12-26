@@ -163,6 +163,8 @@ void SaveInstance::SetupAndMount(bool read_only, bool copy_icon, bool ignore_cor
     if (mounted) {
         UNREACHABLE_MSG("Save instance is already mounted");
     }
+    // Making the save's files and restoring its backup count as writing too.
+    const Writing writing;
     this->exists = fs::exists(param_sfo_path); // check again just in case
     if (!exists) {
         CreateFiles();
