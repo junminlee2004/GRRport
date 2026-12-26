@@ -43,6 +43,7 @@ u64 g_max_range = 0;
 vk::Extent2D g_extent{};
 vk::ImageView g_depth;
 Buffer g_tiles;
+bool g_culled = false;
 
 // farthest.comp reads the extent alone.
 struct Constants {
@@ -158,10 +159,19 @@ void DestroyTargets() {
     g_memory->Destroy(g_tiles);
 }
 
+vk::Buffer Farthest() {
+    return g_tiles.buffer;
+}
+
+bool FarthestWritten() {
+    return g_culled;
+}
+
 void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Buffer ring,
             u64 offset) {
     const u64 positions = Meshes::AttributesOffset();
-    if (header.queue_triangles < LeastTriangles || positions > g_max_range) {
+    g_culled = header.queue_triangles >= LeastTriangles && positions <= g_max_range;
+    if (!g_culled) {
         return;
     }
     const auto& dl = g_device->dispatch;
@@ -201,17 +211,18 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants), &constants,
                       dl);
     // The tiles once the frame before has read them, then their readers, then the draws.
-    const auto wait = [&](vk::PipelineStageFlags next, vk::AccessFlags reads) {
+    const auto wait = [&](vk::PipelineStageFlags next, vk::AccessFlags reads,
+                          vk::PipelineStageFlags last = vk::PipelineStageFlagBits::eComputeShader) {
         const vk::MemoryBarrier barrier{
             .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
             .dstAccessMask = reads,
         };
-        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, next, {}, barrier, {}, {},
-                            dl);
+        cmd.pipelineBarrier(last, next, {}, barrier, {}, {}, dl);
     };
     constexpr vk::AccessFlags shader =
         vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite;
-    wait(vk::PipelineStageFlagBits::eComputeShader, shader);
+    wait(vk::PipelineStageFlagBits::eComputeShader, shader,
+         vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eVertexShader);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_farthest, dl);
     cmd.dispatch((g_extent.width + LastTileSize - 1) / LastTileSize,
                  (g_extent.height + LastTileSize - 1) / LastTileSize, 1, dl);

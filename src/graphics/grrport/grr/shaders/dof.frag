@@ -11,13 +11,14 @@
 // 3 Blur_fso (taps 0, +-1, +-2, +-3 steps weighted 0.382, 0.242, 0.061, 0.006); 4 Apply_fso (with a
 // the CoC and b the blurred quarter target, filtered: rgb = b.rgb a^2 (b.a + 1 - a), alpha = 1 -
 // a (b.a + 1 - a)(1 - a + a^2), blended One, SrcAlpha into the scene). Loads past an image read 0,
-// as the game's.
+// as the game's. dof.vert says which pixels passes 0 to 3 draw.
 
 layout(set = 0, binding = 0) uniform sampler2D first;
 layout(set = 0, binding = 1) uniform sampler2D second;
 
 // The matrix's third and fourth columns; the focus distance and 1 / the range; the blur's step
 // in pixels and 1 / the scene's size; the scene's texels a quarter pixel covers across and down.
+// The rest is dof.vert's.
 layout(push_constant) uniform Constants {
     vec4 z_column;
     vec4 w_column;

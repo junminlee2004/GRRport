@@ -2461,7 +2461,7 @@ bool Thread::CreateTargets() {
     post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
     if (!post_target.image || !Cull::CreateTargets(extent, depth.view) ||
         !Ssao::CreateTargets(extent, depth.view) ||
-        !Dof::CreateTargets(extent, depth.view, scene_colour.view)) {
+        !Dof::CreateTargets(extent, depth.view, scene_colour.view, Cull::Farthest())) {
         return false;
     }
     post_framebuffer = d.device
@@ -3516,7 +3516,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         // The depth of field after the effects drawn after the clouds (FUN_00428de0's order).
         if (l == 1 && dof) {
             cmd.endRenderPass(dl);
-            Dof::Record(cmd, header);
+            Dof::Record(cmd, header, Cull::FarthestWritten());
             begin(overlay_second_pass, overlay_framebuffer);
             Dof::RecordApply(cmd, header);
             cmd.setViewport(0, viewport, dl);

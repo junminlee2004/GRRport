@@ -17,6 +17,11 @@ bool Create(const Device& device, Memory& memory, u32 slots);
 bool CreateTargets(vk::Extent2D extent, vk::ImageView depth);
 void DestroyTargets();
 
+/// Render thread: the farthest depths of the tiles (farthest.glsl), and whether the last Record
+/// wrote its frame's. The frame's depth only gets nearer after that.
+vk::Buffer Farthest();
+bool FarthestWritten();
+
 /// Render thread, outside a render pass, once the solid draws' depth is written: lowers the counts
 /// of the frame's commands, which lie in ring from offset on, and moves their draws together.
 void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Buffer ring,

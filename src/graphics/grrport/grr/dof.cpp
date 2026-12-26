@@ -14,6 +14,7 @@
 #include "graphics/grrport/grr/shaders/grr_dof_blur_frag.h"
 #include "graphics/grrport/grr/shaders/grr_dof_coc_frag.h"
 #include "graphics/grrport/grr/shaders/grr_dof_down_frag.h"
+#include "graphics/grrport/grr/shaders/grr_dof_vert.h"
 
 namespace GrrPort::Grr::Dof {
 
@@ -24,7 +25,7 @@ namespace {
 constexpr vk::Format CocFormat = vk::Format::eR16Sfloat;
 constexpr vk::Format ColourFormat = vk::Format::eR16G16B16A16Sfloat;
 
-// dof.frag's push constants.
+// dof.frag's and dof.vert's push constants.
 struct Constants {
     std::array<float, 4> z_column;
     std::array<float, 4> w_column;
@@ -33,6 +34,10 @@ struct Constants {
     std::array<float, 4> span;
 };
 static_assert(sizeof(Constants) <= 128);
+constexpr vk::ShaderStageFlags ConstantStages =
+    vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
+// The tiles dof.vert draws: the last level's of farthest.glsl.
+constexpr u32 TileSize = 64;
 
 // What each pass reads at bindings 0 and 1.
 enum SetIndex : u32 {
@@ -67,12 +72,12 @@ Image g_quarter;
 Image g_blurred;
 std::array<vk::Framebuffer, 4> g_framebuffers{};
 
-// As Ssao's: a pass that writes every pixel of one target for the later passes' shaders.
+// As Ssao's: a pass that writes one target, 0 where nothing draws, for the later passes' shaders.
 vk::RenderPass CreatePass(vk::Format format) {
     const vk::AttachmentDescription attachment{
         .format = format,
         .samples = vk::SampleCountFlagBits::e1,
-        .loadOp = vk::AttachmentLoadOp::eDontCare,
+        .loadOp = vk::AttachmentLoadOp::eClear,
         .storeOp = vk::AttachmentStoreOp::eStore,
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
         .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
@@ -121,11 +126,12 @@ vk::RenderPass CreatePass(vk::Format format) {
         .value;
 }
 
-// apply: over the scene behind the triangle's depth, blended.
+// apply: over the scene behind the triangle's depth, blended; else dof.vert's tiles.
 vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass pass, bool apply) {
     const auto& d = *g_device;
     const auto& dl = d.dispatch;
-    const vk::ShaderModule vertex = CreateModule(d, GRR_COMPOSITE_VERT);
+    const vk::ShaderModule vertex =
+        apply ? CreateModule(d, GRR_COMPOSITE_VERT) : CreateModule(d, GRR_DOF_VERT);
     const vk::ShaderModule fragment = CreateModule(d, fragment_code);
     const BuildNote note{vertex, fragment};
     const std::array stages{
@@ -136,7 +142,8 @@ vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass p
     };
     const vk::PipelineVertexInputStateCreateInfo vertex_input{};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{
-        .topology = vk::PrimitiveTopology::eTriangleList};
+        .topology =
+            apply ? vk::PrimitiveTopology::eTriangleList : vk::PrimitiveTopology::eTriangleStrip};
     const vk::PipelineViewportStateCreateInfo viewport{.viewportCount = 1, .scissorCount = 1};
     const vk::PipelineRasterizationStateCreateInfo raster{
         .polygonMode = vk::PolygonMode::eFill,
@@ -263,7 +270,7 @@ Constants FrameConstants(const Scene::Header& header) {
         .w_column = {m[0][3], m[1][3], m[2][3], m[3][3]},
         .focus = {header.dof_focus, header.dof_inverse_range, 0.0f, 0.0f},
         .step_size = {0.0f, 0.0f, 1.0f / w, 1.0f / h},
-        .span = {w / QuarterExtent().width, h / QuarterExtent().height, 0.0f, 0.0f},
+        .span = {w / QuarterExtent().width, h / QuarterExtent().height, w, h},
     };
 }
 
@@ -307,6 +314,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass overlay_pass) {
                                        vk::ShaderStageFlagBits::eFragment},
         vk::DescriptorSetLayoutBinding{1, vk::DescriptorType::eCombinedImageSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
+        vk::DescriptorSetLayoutBinding{2, vk::DescriptorType::eStorageBuffer, 1,
+                                       vk::ShaderStageFlagBits::eVertex},
     };
     g_set_layout =
         device.device
@@ -314,10 +323,15 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass overlay_pass) {
                 {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
                 nullptr, dl)
             .value;
-    const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler, 2 * SetCount};
+    const std::array sizes{
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 2 * SetCount},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, SetCount},
+    };
     g_pool = device.device
-                 .createDescriptorPool(
-                     {.maxSets = SetCount, .poolSizeCount = 1, .pPoolSizes = &size}, nullptr, dl)
+                 .createDescriptorPool({.maxSets = SetCount,
+                                        .poolSizeCount = static_cast<u32>(sizes.size()),
+                                        .pPoolSizes = sizes.data()},
+                                       nullptr, dl)
                  .value;
     if (!g_coc_pass || !g_colour_pass || !g_point || !g_linear || !g_set_layout || !g_pool) {
         return false;
@@ -332,7 +346,7 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass overlay_pass) {
     }
     std::ranges::copy(sets, g_sets.begin());
     const vk::PushConstantRange range{
-        .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        .stageFlags = ConstantStages,
         .size = sizeof(Constants),
     };
     g_layout = device.device
@@ -357,7 +371,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass overlay_pass) {
     return true;
 }
 
-bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, vk::ImageView colour) {
+bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, vk::ImageView colour,
+                   vk::Buffer farthest) {
     g_extent = extent;
     const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
     const auto aspect = vk::ImageAspectFlagBits::eColor;
@@ -387,6 +402,16 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, vk::ImageView colou
     WriteSet(SetBlurAcross, g_quarter.view, read, g_quarter.view, read, g_point);
     WriteSet(SetBlurDown, g_blurred.view, read, g_blurred.view, read, g_point);
     WriteSet(SetApply, g_coc_target.view, read, g_quarter.view, read, g_linear);
+    const vk::DescriptorBufferInfo tiles{farthest, 0, vk::WholeSize};
+    for (const vk::DescriptorSet set : g_sets) {
+        g_device->device.updateDescriptorSets(
+            vk::WriteDescriptorSet{.dstSet = set,
+                                   .dstBinding = 2,
+                                   .descriptorCount = 1,
+                                   .descriptorType = vk::DescriptorType::eStorageBuffer,
+                                   .pBufferInfo = &tiles},
+            {}, g_device->dispatch);
+    }
     return true;
 }
 
@@ -401,12 +426,18 @@ void DestroyTargets() {
     g_memory->Destroy(g_blurred);
 }
 
-void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, bool farthest_written) {
     if (header.dof == 0 || !g_coc_target.image) {
         return;
     }
     const auto& dl = g_device->dispatch;
     Constants constants = FrameConstants(header);
+    // A blur reaches 3 quarter pixels past its own, which a tile holds up to a scene of 4320 lines.
+    constants.focus[2] =
+        farthest_written && constants.span[1] <= 16.0f ? DepthBeforeFocus(constants) : -1.0f;
+    const vk::ClearValue clear{vk::ClearColorValue{std::array<float, 4>{}}};
+    const u32 tiles = ((g_extent.width + TileSize - 1) / TileSize) *
+                      ((g_extent.height + TileSize - 1) / TileSize);
     const auto pass = [&](vk::RenderPass render_pass, u32 target, vk::Extent2D size,
                           vk::Pipeline pipeline, SetIndex set) {
         cmd.beginRenderPass(
@@ -414,6 +445,8 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
                 .renderPass = render_pass,
                 .framebuffer = g_framebuffers[target],
                 .renderArea = {.extent = size},
+                .clearValueCount = 1,
+                .pClearValues = &clear,
             },
             vk::SubpassContents::eInline, dl);
         cmd.setViewport(0,
@@ -424,9 +457,8 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
         cmd.setScissor(0, vk::Rect2D{.extent = size}, dl);
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, g_sets[set], {}, dl);
-        cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
-                          &constants, dl);
-        cmd.draw(3, 1, 0, 0, dl);
+        cmd.pushConstants(g_layout, ConstantStages, 0, sizeof(constants), &constants, dl);
+        cmd.draw(4, tiles, 0, 0, dl);
         cmd.endRenderPass(dl);
     };
     pass(g_coc_pass, 0, g_extent, g_coc, SetCoc);
@@ -455,8 +487,7 @@ void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header) {
                     dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_apply, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, g_sets[SetApply], {}, dl);
-    cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
-                      &constants, dl);
+    cmd.pushConstants(g_layout, ConstantStages, 0, sizeof(constants), &constants, dl);
     cmd.draw(3, 1, 0, 0, dl);
 }
 

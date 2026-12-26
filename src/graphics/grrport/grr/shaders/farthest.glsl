@@ -3,12 +3,17 @@
 
 // The farthest depth in square tiles of the scene's: levels of them one after another, row by row,
 // each level's tiles twice as wide as the one's before. Their count is a multiple of the last
-// level's, so that every level halves it.
+// level's, so that every level halves it. A stage that may only read them says so.
+
+#ifndef FARTHEST_BINDING
+#define FARTHEST_BINDING 1
+#define FARTHEST_ACCESS
+#endif
 
 const int TileSize = 8;
 const int Levels = 4;
 
-layout(std430, set = 0, binding = 1) buffer Farthest {
+layout(std430, set = 0, binding = FARTHEST_BINDING) FARTHEST_ACCESS buffer Farthest {
     float tiles_farthest[];
 };
 
