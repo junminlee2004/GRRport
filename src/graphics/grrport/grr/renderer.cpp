@@ -48,6 +48,7 @@
 #include "graphics/grrport/grr/shaders/grr_debug_vert.h"
 #include "graphics/grrport/grr/shaders/grr_delay_comp.h"
 #include "graphics/grrport/grr/shaders/grr_effect_frag.h"
+#include "graphics/grrport/grr/shaders/grr_effect_half_frag.h"
 #include "graphics/grrport/grr/shaders/grr_effect_vert.h"
 #include "graphics/grrport/grr/shaders/grr_enemy_frag.h"
 #include "graphics/grrport/grr/shaders/grr_enemy_geom.h"
@@ -55,6 +56,9 @@
 #include "graphics/grrport/grr/shaders/grr_enemy_vert.h"
 #include "graphics/grrport/grr/shaders/grr_fxaa_frag.h"
 #include "graphics/grrport/grr/shaders/grr_gain_frag.h"
+#include "graphics/grrport/grr/shaders/grr_half_apply_frag.h"
+#include "graphics/grrport/grr/shaders/grr_half_depth_frag.h"
+#include "graphics/grrport/grr/shaders/grr_half_ink_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_lit_frag.h"
@@ -159,6 +163,9 @@ using Scene::ShadowSize;
 // signal; the characters' mask, which stands for the game's stencil value 0x80.
 constexpr vk::Format SceneFormat = vk::Format::eR16G16B16A16Sfloat;
 constexpr vk::Format MaskFormat = vk::Format::eR8Unorm;
+// What the effects at half the scene's size take from that signal, in alpha: both of their targets
+// blend by it (Particles::HalfAttachment).
+constexpr vk::Format HalfInkFormat = vk::Format::eR8G8B8A8Unorm;
 // The anti-aliasing's source, as the game's (format 2 of `0x22a9c90`, 8_8_8_8 sRGB,
 // `FUN_00650a40`): the composite's colour, stored in sRGB, read in linear light, and its luma.
 constexpr vk::Format PostFormat = vk::Format::eR8G8B8A8Srgb;
@@ -192,6 +199,11 @@ enum class Pass {
     SkyBehind,
     SkyFog,
     Over,
+    // The effects' targets at half the scene's size: the effects, their depth, and the targets over
+    // the scene.
+    Half,
+    HalfDepth,
+    HalfApply,
     Late,
     Post,
     AntiAliasing,
@@ -254,8 +266,37 @@ constexpr u32 IntelQueueLimit = 1364;
 constexpr u32 IntelQueueSafe = 1360 - 64;
 constexpr u32 IntelEmptyDraws = IntelQueueLimit - IntelQueueSafe;
 
+// shortcut: past this many turns to the half target in a frame, between draws only the full size
+// takes, the rest draws at full size; raise it if a scene's effects alternate more.
+constexpr u32 MaxHalfTimes = 4;
+
+// Whether an effect of the state writes the depth.
+bool WritesDepth(u32 state) {
+    state &= ~u32{Scene::EffectReadsScene};
+    return state >= Scene::ListCharacterState || state % Scene::EffectDepthModes >= 6;
+}
+
+// EffectBlends' at half the scene's size, none for those that multiply the scene's colour; the ink
+// contours' source as particles.cpp's HalfBlends take it.
+constexpr std::array<std::optional<Particles::HalfBlend>, Scene::EffectBlendModes> HalfEffects{
+    Particles::HalfBlend{Op::eAdd, 1.0f, 0.0f},
+    std::nullopt,
+    Particles::HalfBlend{Op::eReverseSubtract, 0.0f, 0.0f},
+    Particles::HalfBlend{Op::eAdd, 0.0f, 0.0f},
+    Particles::HalfBlend{Op::eAdd, 1.0f, 1.0f},
+    std::nullopt,
+    Particles::HalfBlend{Op::eReverseSubtract, 0.0f, 2.0f}};
+
+// Whether an effect of the state can draw at half the scene's size: not when it reads the scene's
+// copy or writes the depth.
+bool FitsHalf(u32 state) {
+    return (state & Scene::EffectReadsScene) == 0 && !WritesDepth(state) &&
+           HalfEffects[state / Scene::EffectDepthModes].has_value();
+}
+
 // The pipeline of an effect's state (Scene::Header::effect_states).
 u32 EffectPipeline(u32 state) {
+    state &= ~u32{Scene::EffectReadsScene};
     if (state >= Scene::ListCharacterState) {
         return EffectPipelines + state - Scene::ListCharacterState;
     }
@@ -270,6 +311,7 @@ struct PipelineStates {
     vk::CullModeFlags cull;
     bool depth_test;
     bool depth_write;
+    const Particles::HalfBlend* half{};
 };
 
 // The push constants of bloom.frag: the down-sample's scale, the step between its texels, and the
@@ -355,6 +397,7 @@ private:
     bool CreatePipelines();
     bool CreateSplit(std::span<const vk::PushConstantRange> ranges);
     void PointSplit(u32 slot);
+    bool CreateHalfTargets();
     bool CreateBloom();
     bool CreateComposite();
     bool CreateGain();
@@ -629,6 +672,23 @@ private:
     // frame's first items.
     std::array<vk::Pipeline, 2 * EffectTests> distortions{};
     vk::RenderPass overlay_resume_pass;
+    // The effects at half the scene's size (Scene::Header::half_effects): their depth, their colour
+    // and what they take from the ink contours' source, made when a frame first needs them, their
+    // passes and pipelines, and the draws that make the depth from the scene's and blend the two
+    // targets over the scene, with what each reads.
+    vk::Extent2D half_extent{};
+    Image half_depth;
+    Image half_colour;
+    Image half_ink;
+    vk::RenderPass half_depth_pass;
+    vk::RenderPass half_pass;
+    vk::Framebuffer half_depth_framebuffer;
+    vk::Framebuffer half_framebuffer;
+    std::array<vk::DescriptorSet, 3> half_sets{};
+    std::array<vk::Pipeline, EffectPipelines> half_effects{};
+    vk::Pipeline half_depths;
+    vk::Pipeline half_apply;
+    vk::Pipeline half_ink_apply;
     // The gravity stones (Scene::Header::stones), over the scene before its fog, and their pass.
     vk::RenderPass stone_pass;
     vk::Pipeline stones;
@@ -931,6 +991,50 @@ bool Thread::CreateRenderPass() {
     split[0].initialLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
     overlay_resume_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
+    // The effects at half the scene's size, their two targets read by the draws over the scene, and
+    // their depth, made anew from the scene's.
+    split = overlay_attachments;
+    split[0].loadOp = vk::AttachmentLoadOp::eClear;
+    split[0].initialLayout = vk::ImageLayout::eUndefined;
+    split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    std::array half_attachments{split[0], split[1], split[0]};
+    half_attachments[2].format = HalfInkFormat;
+    const std::array half_references{
+        overlay_colour,
+        vk::AttachmentReference{2, vk::ImageLayout::eColorAttachmentOptimal},
+    };
+    const vk::SubpassDescription half_subpass{
+        .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
+        .colorAttachmentCount = static_cast<u32>(half_references.size()),
+        .pColorAttachments = half_references.data(),
+        .pDepthStencilAttachment = &overlay_depth,
+    };
+    half_pass = d.device
+                    .createRenderPass(
+                        {
+                            .attachmentCount = static_cast<u32>(half_attachments.size()),
+                            .pAttachments = half_attachments.data(),
+                            .subpassCount = 1,
+                            .pSubpasses = &half_subpass,
+                            .dependencyCount = static_cast<u32>(dependencies.size()),
+                            .pDependencies = dependencies.data(),
+                        },
+                        nullptr, d.dispatch)
+                    .value;
+    split[1].loadOp = vk::AttachmentLoadOp::eDontCare;
+    split[1].initialLayout = vk::ImageLayout::eUndefined;
+    half_depth_pass = d.device
+                          .createRenderPass(
+                              {
+                                  .attachmentCount = 1,
+                                  .pAttachments = &split[1],
+                                  .subpassCount = 1,
+                                  .pSubpasses = &depth_subpass,
+                                  .dependencyCount = static_cast<u32>(dependencies.size()),
+                                  .pDependencies = dependencies.data(),
+                              },
+                              nullptr, d.dispatch)
+                          .value;
     // The gravity stones, into the colour and the depth the fog's pass takes next.
     split = overlay_attachments;
     split[0].finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
@@ -999,7 +1103,8 @@ bool Thread::CreateRenderPass() {
     return result == vk::Result::eSuccess && depth_result == vk::Result::eSuccess &&
            fog_result == vk::Result::eSuccess && overlay_result == vk::Result::eSuccess &&
            CreateWindowPass() && post_result == vk::Result::eSuccess && overlay_first_pass &&
-           overlay_second_pass && overlay_resume_pass && stone_pass && late_pass;
+           overlay_second_pass && overlay_resume_pass && half_pass && half_depth_pass &&
+           stone_pass && late_pass;
 }
 
 // The passes into the window's images, in the format they have now.
@@ -1130,6 +1235,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const vk::ShaderModule geometry =
         geometry_code.empty() ? vk::ShaderModule{} : CreateModule(d, geometry_code);
     const BuildNote note{vertex, fragment, geometry};
+    const Particles::HalfBlend* const half = states != nullptr ? states->half : nullptr;
+    const vk::SpecializationInfo constants =
+        half ? Particles::HalfConstants(*half) : vk::SpecializationInfo{};
     // The geometry stage last: without one the pipeline takes the first two.
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
@@ -1141,6 +1249,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
             .stage = vk::ShaderStageFlagBits::eFragment,
             .module = fragment,
             .pName = "main",
+            .pSpecializationInfo = half ? &constants : nullptr,
         },
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eGeometry,
@@ -1174,7 +1283,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                              : shadow || scene || target == Pass::SkyBehind ||
                                                    target == Pass::Over,
         .depthWriteEnable = states != nullptr ? states->depth_write : shadow || scene,
-        .depthCompareOp = vk::CompareOp::eLessOrEqual,
+        // The half depth is written whole over what was there.
+        .depthCompareOp =
+            target == Pass::HalfDepth ? vk::CompareOp::eAlways : vk::CompareOp::eLessOrEqual,
     };
     const vk::PipelineColorBlendAttachmentState write_all{
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
@@ -1193,14 +1304,17 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .alphaBlendOp = vk::BlendOp::eAdd,
         .colorWriteMask = write_all.colorWriteMask,
     };
-    // Without the independentBlend feature both of the scene's targets take the same state.
+    // Without the independentBlend feature both of a pass's targets take the same state.
     const bool over = target == Pass::SkyFog || target == Pass::Over;
     const vk::PipelineColorBlendAttachmentState first = states != nullptr ? states->blend
                                                         : over            ? blend_over
                                                                           : write_all;
-    const std::array blends{first, scene ? first : write_none};
+    const bool two = scene || target == Pass::Half;
+    const std::array blends{first, two ? first : write_none};
     const vk::PipelineColorBlendStateCreateInfo blend_state{
-        .attachmentCount = shadow || depth_only ? 0u : (scene ? 2u : 1u),
+        .attachmentCount = shadow || depth_only || target == Pass::HalfDepth ? 0u
+                           : two                                             ? 2u
+                                                                             : 1u,
         .pAttachments = blends.data(),
     };
     const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor,
@@ -1226,23 +1340,26 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                   : target == Pass::Gain                            ? gain_layout
                   : target == Pass::Present && window_hdr           ? present_hdr_layout
                   : target == Pass::Bloom || target == Pass::AntiAliasing ||
-                          target == Pass::Present || target == Pass::Window
+                          target == Pass::Present || target == Pass::Window ||
+                          target == Pass::HalfDepth || target == Pass::HalfApply
                       ? post_layout
                   : sky                   ? sky_layout
                   : target == Pass::Split ? split_layout
                                           : layout,
-        .renderPass = shadow                      ? shadow_passes[target == Pass::HalfShadow]
-                      : depth_only                ? depth_pass
-                      : scene                     ? render_pass
-                      : fog                       ? fog_pass
-                      : overlay                   ? overlay_pass
-                      : target == Pass::Late      ? late_pass
-                      : target == Pass::SkyTarget ? sky_target_pass
-                      : target == Pass::Bloom     ? bloom_pass
-                      : target == Pass::Present   ? composite_pass
-                      : target == Pass::Window    ? Screen::WindowPass(true)
-                      : target == Pass::Gain      ? gain_pass
-                                                  : post_pass,
+        .renderPass = shadow       ? shadow_passes[target == Pass::HalfShadow]
+                      : depth_only ? depth_pass
+                      : scene      ? render_pass
+                      : fog        ? fog_pass
+                      : overlay || target == Pass::HalfApply ? overlay_pass
+                      : target == Pass::Half                 ? half_pass
+                      : target == Pass::HalfDepth            ? half_depth_pass
+                      : target == Pass::Late                 ? late_pass
+                      : target == Pass::SkyTarget            ? sky_target_pass
+                      : target == Pass::Bloom                ? bloom_pass
+                      : target == Pass::Present              ? composite_pass
+                      : target == Pass::Window               ? Screen::WindowPass(true)
+                      : target == Pass::Gain                 ? gain_pass
+                                                             : post_pass,
     };
     const auto [result, pipeline] =
         d.device.createGraphicsPipeline(d.pipeline_cache, info, nullptr, dl);
@@ -1723,6 +1840,15 @@ bool Thread::CreatePipelines() {
         CreateLater(effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Over, states);
         CreateLater(late_effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Late,
                     states);
+        if (const auto& half = HalfEffects[i / (2 * EffectTests)]; half && !states.depth_write) {
+            CreateLater(half_effects[i], GRR_EFFECT_VERT, GRR_EFFECT_HALF_FRAG, mesh_input,
+                        Pass::Half,
+                        {.blend = Particles::HalfAttachment(*half),
+                         .cull = states.cull,
+                         .depth_test = states.depth_test,
+                         .depth_write = false,
+                         .half = &*half});
+        }
     }
     // The distortion items: over the scene by their alpha, the scene's alpha kept
     // (FUN_00673a30's blend 4, 5, 0, 1).
@@ -1785,8 +1911,73 @@ bool Thread::CreatePipelines() {
     }
     Pipelines::Wait();
     const auto made = [](vk::Pipeline pipeline) { return static_cast<bool>(pipeline); };
+    for (u32 state = 0; state < Scene::ListCharacterState; state++) {
+        if (FitsHalf(state) && !half_effects[EffectPipeline(state)]) {
+            return false;
+        }
+    }
     return std::ranges::all_of(effects, made) && std::ranges::all_of(late_effects, made) &&
            std::ranges::all_of(distortions, made);
+}
+
+// The targets of the effects at half the scene's size, unless there are some.
+bool Thread::CreateHalfTargets() {
+    if (half_framebuffer) {
+        return true;
+    }
+    half_extent = vk::Extent2D{(scene_extent.width + 1) / 2, (scene_extent.height + 1) / 2};
+    half_depth = memory->CreateImage(DepthFormat, half_extent,
+                                     vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                                     vk::ImageAspectFlagBits::eDepth);
+    half_colour = memory->CreateImage(SceneFormat, half_extent,
+                                      vk::ImageUsageFlagBits::eColorAttachment |
+                                          vk::ImageUsageFlagBits::eSampled,
+                                      vk::ImageAspectFlagBits::eColor);
+    half_ink = memory->CreateImage(HalfInkFormat, half_extent,
+                                   vk::ImageUsageFlagBits::eColorAttachment |
+                                       vk::ImageUsageFlagBits::eSampled,
+                                   vk::ImageAspectFlagBits::eColor);
+    if (!half_depth.image || !half_colour.image || !half_ink.image) {
+        memory->Destroy(half_depth);
+        memory->Destroy(half_colour);
+        memory->Destroy(half_ink);
+        return false;
+    }
+    const auto framebuffer = [&](vk::RenderPass pass, std::span<const vk::ImageView> views) {
+        return d.device
+            .createFramebuffer(
+                {
+                    .renderPass = pass,
+                    .attachmentCount = static_cast<u32>(views.size()),
+                    .pAttachments = views.data(),
+                    .width = half_extent.width,
+                    .height = half_extent.height,
+                    .layers = 1,
+                },
+                nullptr, d.dispatch)
+            .value;
+    };
+    const std::array views{half_colour.view, half_depth.view, half_ink.view};
+    half_depth_framebuffer = framebuffer(half_depth_pass, std::span{views}.subspan(1, 1));
+    half_framebuffer = framebuffer(half_pass, views);
+    const std::array infos{
+        vk::DescriptorImageInfo{target_sampler, depth.view,
+                                vk::ImageLayout::eDepthStencilReadOnlyOptimal},
+        vk::DescriptorImageInfo{target_sampler, half_colour.view,
+                                vk::ImageLayout::eShaderReadOnlyOptimal},
+        vk::DescriptorImageInfo{target_sampler, half_ink.view,
+                                vk::ImageLayout::eShaderReadOnlyOptimal},
+    };
+    std::array<vk::WriteDescriptorSet, 3> writes{};
+    for (u32 i = 0; i < writes.size(); i++) {
+        writes[i] = {.dstSet = half_sets[i],
+                     .dstBinding = 0,
+                     .descriptorCount = 1,
+                     .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                     .pImageInfo = &infos[i]};
+    }
+    d.device.updateDescriptorSets(writes, {}, d.dispatch);
+    return half_depth_framebuffer && half_framebuffer;
 }
 
 bool Thread::CreateBloom() {
@@ -1815,18 +2006,17 @@ bool Thread::CreateBloom() {
         d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
             .value;
     const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler,
-                                      static_cast<u32>(post_sets.size()) + 6};
+                                      static_cast<u32>(post_sets.size() + half_sets.size()) + 6};
     post_pool = d.device
-                    .createDescriptorPool({.maxSets = static_cast<u32>(post_sets.size()) + 6,
-                                           .poolSizeCount = 1,
-                                           .pPoolSizes = &size},
-                                          nullptr, dl)
+                    .createDescriptorPool(
+                        {.maxSets = size.descriptorCount, .poolSizeCount = 1, .pPoolSizes = &size},
+                        nullptr, dl)
                     .value;
     if (!bloom_pass || !bloom_sampler || !post_set_layout || !post_pool) {
         return false;
     }
-    const std::array<vk::DescriptorSetLayout, 4> layouts{post_set_layout, post_set_layout,
-                                                         post_set_layout, post_set_layout};
+    const std::vector<vk::DescriptorSetLayout> layouts(post_sets.size() + half_sets.size(),
+                                                       post_set_layout);
     const auto [result, sets] =
         d.device.allocateDescriptorSets({.descriptorPool = post_pool,
                                          .descriptorSetCount = static_cast<u32>(layouts.size()),
@@ -1835,7 +2025,8 @@ bool Thread::CreateBloom() {
     if (result != vk::Result::eSuccess) {
         return false;
     }
-    std::ranges::copy(sets, post_sets.begin());
+    std::ranges::copy_n(sets.begin(), post_sets.size(), post_sets.begin());
+    std::ranges::copy_n(sets.begin() + post_sets.size(), half_sets.size(), half_sets.begin());
     const vk::PushConstantRange range{
         .stageFlags = vk::ShaderStageFlagBits::eFragment,
         .size = sizeof(BloomConstants),
@@ -1852,7 +2043,38 @@ bool Thread::CreateBloom() {
                                 vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     bloom_blur = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_BLUR_FRAG, no_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
-    return bloom_down && bloom_blur;
+    constexpr auto All = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                         vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    const PipelineStates half_depth_states{
+        .cull = vk::CullModeFlagBits::eNone, .depth_test = true, .depth_write = true};
+    half_depths =
+        CreatePipeline(GRR_COMPOSITE_VERT, GRR_HALF_DEPTH_FRAG, no_input,
+                       vk::PrimitiveTopology::eTriangleList, Pass::HalfDepth, &half_depth_states);
+    // The scene, its alpha too, by the share of it that shows through; then what its alpha loses.
+    PipelineStates half_apply_states{
+        .blend = {.blendEnable = VK_TRUE,
+                  .srcColorBlendFactor = vk::BlendFactor::eOne,
+                  .dstColorBlendFactor = vk::BlendFactor::eSrcAlpha,
+                  .colorBlendOp = vk::BlendOp::eAdd,
+                  .srcAlphaBlendFactor = vk::BlendFactor::eZero,
+                  .dstAlphaBlendFactor = vk::BlendFactor::eSrcAlpha,
+                  .alphaBlendOp = vk::BlendOp::eAdd,
+                  .colorWriteMask = All},
+        .cull = vk::CullModeFlagBits::eNone,
+        .depth_test = false,
+        .depth_write = false,
+    };
+    half_apply =
+        CreatePipeline(GRR_COMPOSITE_VERT, GRR_HALF_APPLY_FRAG, no_input,
+                       vk::PrimitiveTopology::eTriangleList, Pass::HalfApply, &half_apply_states);
+    half_apply_states.blend.srcAlphaBlendFactor = vk::BlendFactor::eOne;
+    half_apply_states.blend.dstAlphaBlendFactor = vk::BlendFactor::eOne;
+    half_apply_states.blend.alphaBlendOp = vk::BlendOp::eReverseSubtract;
+    half_apply_states.blend.colorWriteMask = vk::ColorComponentFlagBits::eA;
+    half_ink_apply =
+        CreatePipeline(GRR_COMPOSITE_VERT, GRR_HALF_INK_FRAG, no_input,
+                       vk::PrimitiveTopology::eTriangleList, Pass::HalfApply, &half_apply_states);
+    return bloom_down && bloom_blur && half_depths && half_apply && half_ink_apply;
 }
 
 bool Thread::CreateComposite() {
@@ -2930,7 +3152,7 @@ bool Thread::Init() {
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
         (Motion::Wanted() && !Motion::Create(d, *memory, slot_count)) ||
         !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
-        !Particles::Create(d, overlay_pass) ||
+        !Particles::Create(d, overlay_pass, half_pass) ||
         !ImGuiRelay::Start(d, *memory, composite_pass, window_hdr ? hdr_white : 0.0f) ||
         !CreatePipelines() || !CreateTargets()) {
         return false;
@@ -3112,7 +3334,8 @@ void Thread::DestroyTargets() {
          {&depth_framebuffer, &scene_framebuffer, &fog_framebuffer, &overlay_framebuffer,
           &late_framebuffer, &sky_framebuffer, &post_framebuffer, &finished_framebuffer,
           &screen_framebuffer, &screen_load_framebuffer, &gain_framebuffer, &bloom_framebuffers[0],
-          &bloom_framebuffers[1], &bloom_framebuffers[2]}) {
+          &bloom_framebuffers[1], &bloom_framebuffers[2], &half_depth_framebuffer,
+          &half_framebuffer}) {
         d.device.destroyFramebuffer(*framebuffer, nullptr, d.dispatch);
         *framebuffer = nullptr;
     }
@@ -3123,6 +3346,9 @@ void Thread::DestroyTargets() {
     memory->Destroy(depth);
     memory->Destroy(scene_colour);
     memory->Destroy(scene_copy);
+    memory->Destroy(half_depth);
+    memory->Destroy(half_colour);
+    memory->Destroy(half_ink);
     memory->Destroy(scene_mask);
     memory->Destroy(sky_target);
     memory->Destroy(bloom_across);
@@ -3509,6 +3735,99 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     }
     const bool dof = header.dof != 0;
     begin(dof ? overlay_first_pass : overlay_pass, overlay_framebuffer);
+    // Whether the pass that is open leaves the depth to be read; whether the half target is the
+    // one drawn into, how often it was, and whether its depth is the scene's.
+    bool leaves_depth_read = dof;
+    bool at_half = false;
+    u32 half_times = 0;
+    bool half_depth_made = false;
+    const auto depth_from = [&](vk::ImageLayout from, vk::ImageLayout to) {
+        constexpr vk::PipelineStageFlags stages = vk::PipelineStageFlagBits::eFragmentShader |
+                                                  vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                                                  vk::PipelineStageFlagBits::eLateFragmentTests;
+        const vk::ImageMemoryBarrier barrier{
+            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead |
+                             vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                             vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+            .oldLayout = from,
+            .newLayout = to,
+            .image = depth.image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
+        };
+        cmd.pipelineBarrier(stages, stages, {}, {}, {}, barrier, dl);
+    };
+    constexpr auto depth_read = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+    constexpr auto depth_drawn = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    // Goes on at half the scene's size, if it can.
+    const auto to_half = [&] {
+        if (at_half) {
+            return true;
+        }
+        if (header.half_effects == 0 || half_times == MaxHalfTimes || !CreateHalfTargets()) {
+            return false;
+        }
+        at_half = true;
+        half_times++;
+        cmd.endRenderPass(dl);
+        if (!half_depth_made) {
+            half_depth_made = true;
+            if (!std::exchange(leaves_depth_read, true)) {
+                depth_from(depth_drawn, depth_read);
+            }
+            RecordFiltered(cmd, half_depth_pass, half_depth_framebuffer, half_extent, half_depths,
+                           half_sets[0]);
+        }
+        if (std::exchange(leaves_depth_read, false)) {
+            depth_from(depth_read, depth_drawn);
+        }
+        const std::array clear{
+            vk::ClearValue{vk::ClearColorValue{std::array{0.0f, 0.0f, 0.0f, 1.0f}}},
+            vk::ClearValue{},
+            vk::ClearValue{vk::ClearColorValue{std::array{0.0f, 0.0f, 0.0f, 1.0f}}},
+        };
+        cmd.beginRenderPass(
+            {
+                .renderPass = half_pass,
+                .framebuffer = half_framebuffer,
+                .renderArea = {.extent = half_extent},
+                .clearValueCount = static_cast<u32>(clear.size()),
+                .pClearValues = clear.data(),
+            },
+            vk::SubpassContents::eInline, dl);
+        cmd.setViewport(0,
+                        vk::Viewport{viewport.x * 0.5f, viewport.y * 0.5f, viewport.width * 0.5f,
+                                     viewport.height * 0.5f, viewport.minDepth, viewport.maxDepth},
+                        dl);
+        cmd.setScissor(0, vk::Rect2D{.extent = half_extent}, dl);
+        BindMeshes(cmd, packet, constants);
+        return true;
+    };
+    // Blends what drew at half the scene's size over it and goes on there.
+    const auto to_full = [&] {
+        if (!std::exchange(at_half, false)) {
+            return;
+        }
+        cmd.endRenderPass(dl);
+        begin(overlay_resume_pass, overlay_framebuffer);
+        cmd.setViewport(0,
+                        vk::Viewport{.width = static_cast<float>(extent.width),
+                                     .height = static_cast<float>(extent.height),
+                                     .maxDepth = 1.0f},
+                        dl);
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, half_apply, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, half_sets[1], {},
+                               dl);
+        cmd.draw(3, 1, 0, 0, dl);
+        if ((header.composite & Scene::CompositeContour) != 0) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, half_ink_apply, dl);
+            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0, half_sets[2],
+                                   {}, dl);
+            cmd.draw(3, 1, 0, 0, dl);
+        }
+        cmd.setViewport(0, viewport, dl);
+        BindMeshes(cmd, packet, constants);
+    };
     if (sky && !fog) {
         draw_sky(sky_behind);
     }
@@ -3525,6 +3844,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         for (u32 mode = 0; mode < Scene::EffectDepthModes; mode++) {
             const Scene::CommandRange range = Within(header, header.distortions[part][mode]);
             if (range.count != 0) {
+                half_depth_made = half_depth_made && !WritesDepth(mode);
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
                                  distortions[EffectPipeline(mode)], dl);
                 DrawCommands(cmd, packet, range);
@@ -3537,7 +3857,11 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     for (u32 l = 0; l < Scene::LateEffects; l++) {
         // The particles after the effects drawn after the transparents (FUN_00428de0's order).
         if (l == 2 && header.particle_draws != 0) {
-            Particles::Record(cmd, packet, Scene::ParticlePlain);
+            const bool half = Particles::FitHalf(packet) && to_half();
+            if (!half) {
+                to_full();
+            }
+            Particles::Record(cmd, packet, Scene::ParticlePlain, half);
             if (header.effects[l].count != 0) {
                 BindMeshes(cmd, packet, constants);
             }
@@ -3547,6 +3871,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         // this frame's. A frame that needs none makes no copy.
         if (l == 2) {
             if (header.scene_copy != 0) {
+                to_full();
                 BindMeshes(cmd, packet, constants);
                 for (u32 i = 0; scene_copy_valid && i < header.first_distortion_draws; i++) {
                     distort(0);
@@ -3567,7 +3892,11 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         }
         // The depth of field after the effects drawn after the clouds (FUN_00428de0's order).
         if (l == 1 && dof) {
+            to_full();
             cmd.endRenderPass(dl);
+            if (!std::exchange(leaves_depth_read, false)) {
+                depth_from(depth_drawn, depth_read);
+            }
             Dof::Record(cmd, header, Cull::FarthestWritten());
             begin(overlay_second_pass, overlay_framebuffer);
             Dof::RecordApply(cmd, header);
@@ -3575,6 +3904,10 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             if (effect_draws) {
                 BindMeshes(cmd, packet, constants);
             }
+        }
+        if (l == 1 && (header.blended.count != 0 || header.glasses.count != 0 ||
+                       header.veins.count != 0 || header.enemy_veins.count != 0)) {
+            to_full();
         }
         // The blended background items, the transparents' first draws.
         if (l == 1 && header.blended.count != 0) {
@@ -3600,8 +3933,29 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 dl);
             DrawCommands(cmd, packet, Within(header, header.enemy_veins));
         }
-        DrawEffects(cmd, packet, Within(header, header.effects[l]), effects);
+        const Scene::CommandRange list = Within(header, header.effects[l]);
+        for (u32 run = 0; run < list.count;) {
+            const u8* const states =
+                header.effect_states.data() + (list.first - header.queue_commands);
+            const u32 state = states[run];
+            u32 end = run + 1;
+            while (end < list.count && EffectPipeline(states[end]) == EffectPipeline(state) &&
+                   FitsHalf(states[end]) == FitsHalf(state)) {
+                end++;
+            }
+            const bool half = FitsHalf(state) && to_half();
+            if (!half) {
+                to_full();
+                half_depth_made = half_depth_made && !WritesDepth(state);
+            }
+            const u32 pipeline = EffectPipeline(state);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                             half ? half_effects[pipeline] : effects[pipeline], dl);
+            DrawCommands(cmd, packet, {list.first + run, end - run});
+            run = end;
+        }
     }
+    to_full();
     cmd.endRenderPass(dl);
 }
 

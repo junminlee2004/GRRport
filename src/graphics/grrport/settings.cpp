@@ -123,6 +123,10 @@ void ReadGraphics(const json& section, Graphics& graphics) {
     graphics.depth_of_field = ReadBool(section, "depth_of_field", graphics.depth_of_field);
     graphics.bloom = ReadBool(section, "bloom", graphics.bloom);
     graphics.antialiasing = ReadBool(section, "antialiasing", graphics.antialiasing);
+    graphics.outlines = ReadBool(section, "outlines", graphics.outlines);
+    graphics.distortion = ReadBool(section, "distortion", graphics.distortion);
+    graphics.half_resolution_particles =
+        ReadBool(section, "half_resolution_particles", graphics.half_resolution_particles);
     const auto choice = [&](const char* key, std::span<const u32> choices, u32& value) {
         const u32 stored = ReadU32(section, key, value);
         if (std::ranges::contains(choices, stored)) {
@@ -130,7 +134,13 @@ void ReadGraphics(const json& section, Graphics& graphics) {
         }
     };
     choice("anisotropic_filtering", AnisotropyLevels, graphics.anisotropic_filtering);
-    choice("detail_distance", DetailLevels, graphics.detail_distance);
+    // Older configs hold one distance for both.
+    choice("detail_distance", DetailLevels, graphics.near_environment_detail);
+    choice("detail_distance", DetailLevels, graphics.character_detail);
+    choice("near_environment_detail", DetailLevels, graphics.near_environment_detail);
+    choice("character_detail", DetailLevels, graphics.character_detail);
+    choice("far_environment_detail", FarDetailLevels, graphics.far_environment_detail);
+    choice("object_distance", DetailLevels, graphics.object_distance);
     choice("field_of_view", FieldOfViewLevels, graphics.field_of_view);
     choice("screen_shake", ScreenShakeLevels, graphics.screen_shake);
     ReadName(section, "upscaler", UpscalerNames, graphics.upscaler);
@@ -255,8 +265,14 @@ json ToJson(const Values& values) {
         {"depth_of_field", graphics.depth_of_field},
         {"bloom", graphics.bloom},
         {"antialiasing", graphics.antialiasing},
+        {"outlines", graphics.outlines},
+        {"distortion", graphics.distortion},
+        {"half_resolution_particles", graphics.half_resolution_particles},
         {"anisotropic_filtering", graphics.anisotropic_filtering},
-        {"detail_distance", graphics.detail_distance},
+        {"near_environment_detail", graphics.near_environment_detail},
+        {"character_detail", graphics.character_detail},
+        {"far_environment_detail", graphics.far_environment_detail},
+        {"object_distance", graphics.object_distance},
         {"field_of_view", graphics.field_of_view},
         {"screen_shake", graphics.screen_shake},
         {"upscaler", NameOf(UpscalerNames, graphics.upscaler)},
@@ -295,7 +311,14 @@ Values WithPreset(Values values, const Preset& preset) {
     graphics.depth_of_field = preset.depth_of_field;
     graphics.bloom = preset.bloom;
     graphics.antialiasing = preset.antialiasing;
+    graphics.outlines = preset.outlines;
+    graphics.distortion = preset.distortion;
+    graphics.half_resolution_particles = preset.half_resolution_particles;
     graphics.anisotropic_filtering = preset.anisotropic_filtering;
+    graphics.near_environment_detail = preset.near_environment_detail;
+    graphics.character_detail = preset.character_detail;
+    graphics.far_environment_detail = preset.far_environment_detail;
+    graphics.object_distance = preset.object_distance;
     if (!preset.aspect.empty()) {
         values.game.aspect = preset.aspect;
         values.game.render_size = preset.render_size;

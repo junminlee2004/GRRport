@@ -19,6 +19,7 @@
 #include "common/logging/log.h"
 #include "graphics/grrport/grr/game_work.h"
 #include "graphics/grrport/hooks.h"
+#include "graphics/grrport/settings.h"
 
 namespace GrrPort::Grr::GameWork {
 
@@ -152,6 +153,33 @@ constexpr Hooks::Entry TaskWalk{
     0x54cfdd, 10, {0x48, 0x8b, 0x41, 0x10, 0x41, 0xbf, 0x00, 0x00, 0x00, 0x00}};
 constexpr Hooks::Entry NearWalk{0x5ea67d, 5, {0xc5, 0xf9, 0x6f, 0x43, 0x10}};
 constexpr Hooks::Entry FreeWalk{0x8ca4a0, 6, {0x48, 0x8b, 0x32, 0x48, 0x85, 0xf6}};
+// FUN_0066d010 squares the multiplier of the level of detail distances at rcx for the model at rbx,
+// whose byte at +0xe4 is set when it takes the characters' distances.
+constexpr Hooks::Entry DetailMultiplier{
+    0x66d2b0, 8, {0xc5, 0xfa, 0x10, 0x09, 0xc5, 0xf2, 0x59, 0xc9}};
+constexpr u32 ModelIsCharacter = 0xe4;
+// The game's own multiplier ("LODMultiplier" of its debug menu), and those of the world's models
+// and the characters in place of it.
+constexpr float OwnDetail = 2.0f;
+float g_world_detail = OwnDetail;
+float g_character_detail = OwnDetail;
+
+// FUN_004fe000 registers the box, at r14, in which the player sees a district's detailed models:
+// its models' bounds, larger on each side by half their size and a metre.
+constexpr Hooks::Entry DistrictBox{0x4fe70f, 8, {0x4a, 0x8d, 0xb4, 0x2b, 0xd0, 0x00, 0x00, 0x00}};
+
+// Loading threads: moves the sides of a district's box out to the player's setting.
+void PS4_SYSV_ABI OnDistrictBox(std::array<std::array<float, 4>, 2>* box) {
+    const float more =
+        static_cast<float>(Settings::LiveGraphics().far_environment_detail) / 100.0f - 1.0f;
+    auto& [least, most] = *box;
+    for (u32 axis = 0; axis < 3; axis++) {
+        const float margin = (most[axis] - least[axis]) / 4.0f + 0.5f;
+        least[axis] -= margin * more;
+        most[axis] += margin * more;
+    }
+}
+
 // Before the loops of FUN_00436a60 over a model's parts (r12) and of FUN_00423b10 over a
 // skeleton's bones (r14, their number in ebx).
 constexpr Hooks::Entry PartBoxes{0x437221, 5, {0x41, 0x8b, 0x44, 0x24, 0x18}};
@@ -387,6 +415,62 @@ T& At(u64 address) {
 
 u64 Image(u64 address) {
     return g_module_base + address - ImageBase;
+}
+
+// The distances the game shows objects within, each read by the code of its kind alone.
+struct Distance {
+    u64 address;
+    float metres;
+    bool squared = false;
+    // Never less than the game's: gems, which the player looks for from afar.
+    bool only_farther = false;
+};
+constexpr std::array Distances{
+    // FUN_00739cc0 and FUN_0073b940: the places people stand in, from the player and, the plane
+    // that ends the view, from the camera.
+    Distance{0x1458304, 50.0f, true},
+    Distance{0x1458410, -50.0f},
+    Distance{0x1458414, -50.0f},
+    Distance{0x14583e8, -50.0f},
+    // FUN_0054e8e0 and FUN_00554310: the boxes around props and around effects, x and y, then z.
+    Distance{0x14377f0, -80.0f},
+    Distance{0x14377f4, -80.0f},
+    Distance{0x14377d0, -80.0f},
+    Distance{0x1437800, 80.0f},
+    Distance{0x1437804, 80.0f},
+    Distance{0x14377d4, 80.0f},
+    Distance{0x1437c30, -80.0f},
+    Distance{0x1437c34, -80.0f},
+    Distance{0x1437c18, -80.0f},
+    Distance{0x1437c40, 80.0f},
+    Distance{0x1437c44, 80.0f},
+    Distance{0x1437c1c, 80.0f},
+    // FUN_00713020 and FUN_00712c10: elevators.
+    Distance{0x14566ac, 100.0f, true},
+    Distance{0x1456698, 100.0f, true},
+    // FUN_00553050: gems, in its instructions.
+    Distance{0x553321, 100.0f, false, true},
+    Distance{0x55332b, 100.0f, false, true},
+    Distance{0x553335, 100.0f, false, true},
+};
+
+// shortcut: objects that scripts create keep their 100 m, past which the game also stops their
+// work; scale those of FUN_005184e0 too once missions are known to stand it.
+void ScaleDistances(u32 percent) {
+    const auto stock = [](const Distance& distance) {
+        return distance.squared ? distance.metres * distance.metres : distance.metres;
+    };
+    if (std::ranges::any_of(Distances, [&](const Distance& distance) {
+            return At<float>(Image(distance.address)) != stock(distance);
+        })) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the game's distances are not the expected ones");
+        return;
+    }
+    for (const Distance& distance : Distances) {
+        const float scale =
+            static_cast<float>(distance.only_farther ? std::max(percent, 100u) : percent) / 100.0f;
+        At<float>(Image(distance.address)) *= distance.squared ? scale * scale : scale;
+    }
 }
 
 template <typename... Args>
@@ -1234,6 +1318,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     replace(BoxInPlanes, &OnBoxInPlanes);
     replace(PartInPlanes, &OnPartInPlanes);
     std::ranges::for_each(Cuts, &Apply);
+    ScaleDistances(Settings::Get().graphics.object_distance);
     if (capacity - c.getSize() < 2048) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the game's drawing");
         return;
@@ -1301,6 +1386,19 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         c.mov(rax, reinterpret_cast<u64>(&OnPartBoxes));
         c.call(rax);
     });
+    before(DetailMultiplier, [&] {
+        Xbyak::Label world;
+        c.mov(rcx, reinterpret_cast<u64>(&g_world_detail));
+        c.cmp(byte[rbx + ModelIsCharacter], 0);
+        c.je(world);
+        c.mov(rcx, reinterpret_cast<u64>(&g_character_detail));
+        c.L(world);
+    });
+    before(DistrictBox, [&] {
+        c.mov(rdi, r14);
+        c.mov(rax, reinterpret_cast<u64>(&OnDistrictBox));
+        c.call(rax);
+    });
     before(SceneWalk, [&] { WriteWalk(c, g_walks[0], r15, {0x148, 0x190, 0x1c0}); });
     before(TaskWalk, [&] { WriteWalk(c, g_walks[1], rcx, {-0x48, -0x2c, 0x10, 0x20}); });
     before(NearWalk, [&] { WriteWalk(c, g_walks[2], rbx, {0x10, 0x30}); });
@@ -1316,6 +1414,11 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         c.cmp(r9d, ebx);
         c.jb(next);
     });
+}
+
+void SetDetail(u32 world, u32 characters) {
+    g_world_detail = OwnDetail * static_cast<float>(world) / 100.0f;
+    g_character_detail = OwnDetail * static_cast<float>(characters) / 100.0f;
 }
 
 } // namespace GrrPort::Grr::GameWork

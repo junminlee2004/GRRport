@@ -21,7 +21,11 @@ layout(location = 2) in float added;
 layout(location = 3) flat in uint draw_index;
 layout(location = 4) flat in float corner_alpha;
 
+#ifdef HALF
+#include "half_target.glsl"
+#else
 layout(location = 0) out vec4 target;
+#endif
 
 void main() {
     const Draw d = draws[draw_index];
@@ -32,5 +36,10 @@ void main() {
     const float reference = abs(colour.a - corner_alpha) < 1e-5 ? corner_alpha : colour.a;
     const float alpha =
         d.program == 1u ? (texel.a >= reference ? 1.0 : 0.0) : texel.a * colour.a;
-    target = vec4((texel.rgb * colour.rgb + added) * d.scale, alpha);
+    const vec3 rgb = (texel.rgb * colour.rgb + added) * d.scale;
+#ifdef HALF
+    WriteHalf(vec4(rgb * alpha, alpha));
+#else
+    target = vec4(rgb, alpha);
+#endif
 }

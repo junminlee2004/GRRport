@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -13,9 +14,11 @@
 #include "graphics/grrport/grr/screen.h"
 #include "graphics/grrport/grr/shaders/grr_particle_distortion_frag.h"
 #include "graphics/grrport/grr/shaders/grr_particle_frag.h"
+#include "graphics/grrport/grr/shaders/grr_particle_half_frag.h"
 #include "graphics/grrport/grr/shaders/grr_particle_vert.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/hooks.h"
+#include "graphics/grrport/settings.h"
 
 namespace GrrPort::Grr::Particles {
 
@@ -82,6 +85,12 @@ constexpr u32 BlendAlpha = (1u << 16) | (4u << 21) | (5u << 24) | (1u << 29) | (
 constexpr std::array<u32, Scene::ParticleBlends> BlendControls{
     BlendAlpha | 4 | (5 << 8), BlendAlpha | 4 | (1 << 8), BlendAlpha | 4 | (4 << 5) | (1 << 8),
     BlendAlpha | 8 | (4 << 8), BlendAlpha | 0 | (4 << 8)};
+// The same at half the scene's size; none for those that multiply the scene's colour.
+// shortcut: the two that leave the scene's colour take twice their alpha from the ink contours'
+// source, which is right where that is 0 or 1; give the source a factor of its own if it shows.
+constexpr std::array<std::optional<HalfBlend>, Scene::ParticleBlends> HalfBlends{
+    HalfBlend{vk::BlendOp::eAdd, 1.0f, 1.0f}, HalfBlend{vk::BlendOp::eAdd, 0.0f, 2.0f},
+    HalfBlend{vk::BlendOp::eReverseSubtract, 0.0f, 2.0f}, std::nullopt, std::nullopt};
 constexpr u32 ReportFrames = 600;
 
 // Why a draw is left out.
@@ -282,7 +291,7 @@ void PS4_SYSV_ABI OnDistortionPass(u32, const Hooks::Registers* registers, u64) 
     g_distortion = list == DistortionList         ? Scene::ParticleDistortion
                    : list == DistortionListBefore ? Scene::ParticleDistortionBefore
                                                   : 0;
-    g_active = g_slot != nullptr && g_distortion != 0;
+    g_active = g_slot != nullptr && g_distortion != 0 && Settings::LiveGraphics().distortion;
 }
 
 void PS4_SYSV_ABI OnDistortionPassEnd(u32, const Hooks::Arguments*, u64) {
@@ -340,6 +349,7 @@ vk::DescriptorSet g_set;
 vk::PipelineLayout g_layout;
 std::array<vk::Sampler, 4> g_samplers{};
 std::array<vk::Pipeline, Scene::ParticleBlends> g_pipelines{};
+std::array<vk::Pipeline, Scene::ParticleBlends> g_half_pipelines{};
 vk::Pipeline g_distortion_pipeline;
 
 // The game's blend functions (CB_BLEND0_CONTROL's) as Vulkan's.
@@ -366,13 +376,16 @@ vk::PipelineColorBlendAttachmentState Attachment(u32 control) {
 
 vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
                             const vk::PipelineColorBlendAttachmentState& attachment,
-                            vk::RenderPass pass) {
+                            vk::RenderPass pass, const HalfBlend* half = nullptr) {
     const auto& dl = g_device->dispatch;
+    const vk::SpecializationInfo constants = half ? HalfConstants(*half) : vk::SpecializationInfo{};
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eVertex, .module = vertex, .pName = "main"},
-        vk::PipelineShaderStageCreateInfo{
-            .stage = vk::ShaderStageFlagBits::eFragment, .module = fragment, .pName = "main"},
+        vk::PipelineShaderStageCreateInfo{.stage = vk::ShaderStageFlagBits::eFragment,
+                                          .module = fragment,
+                                          .pName = "main",
+                                          .pSpecializationInfo = half ? &constants : nullptr},
     };
     const vk::PipelineVertexInputStateCreateInfo vertex_input{};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{
@@ -391,8 +404,9 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
         .depthWriteEnable = VK_FALSE,
         .depthCompareOp = vk::CompareOp::eLessOrEqual,
     };
-    const vk::PipelineColorBlendStateCreateInfo blend_state{.attachmentCount = 1,
-                                                            .pAttachments = &attachment};
+    const std::array attachments{attachment, attachment};
+    const vk::PipelineColorBlendStateCreateInfo blend_state{.attachmentCount = half ? 2u : 1u,
+                                                            .pAttachments = attachments.data()};
     const std::array dynamic{vk::DynamicState::eViewport, vk::DynamicState::eScissor};
     const vk::PipelineDynamicStateCreateInfo dynamic_state{
         .dynamicStateCount = static_cast<u32>(dynamic.size()), .pDynamicStates = dynamic.data()};
@@ -532,7 +546,7 @@ void BindCopy(vk::ImageView copy) {
     g_device->device.updateDescriptorSets(write, {}, g_device->dispatch);
 }
 
-bool Create(const Device& device, vk::RenderPass overlay_pass) {
+bool Create(const Device& device, vk::RenderPass overlay_pass, vk::RenderPass half_pass) {
     g_device = &device;
     const auto& dl = device.dispatch;
     // The game's filter: it keeps the lines of a streak, a long thin square, and their ends.
@@ -578,12 +592,18 @@ bool Create(const Device& device, vk::RenderPass overlay_pass) {
     }
     const vk::ShaderModule vertex = CreateModule(*g_device, GRR_PARTICLE_VERT);
     const vk::ShaderModule fragment = CreateModule(*g_device, GRR_PARTICLE_FRAG);
+    const vk::ShaderModule half_fragment = CreateModule(*g_device, GRR_PARTICLE_HALF_FRAG);
     const vk::ShaderModule distortion = CreateModule(*g_device, GRR_PARTICLE_DISTORTION_FRAG);
-    bool built = vertex && fragment && distortion;
+    bool built = vertex && fragment && half_fragment && distortion;
     for (u32 blend = 0; built && blend < Scene::ParticleBlends; blend++) {
         g_pipelines[blend] =
             CreatePipeline(vertex, fragment, Attachment(BlendControls[blend]), overlay_pass);
         built = static_cast<bool>(g_pipelines[blend]);
+        if (const auto& half = HalfBlends[blend]; built && half) {
+            g_half_pipelines[blend] =
+                CreatePipeline(vertex, half_fragment, HalfAttachment(*half), half_pass, &*half);
+            built = static_cast<bool>(g_half_pipelines[blend]);
+        }
     }
     // Over the scene by the alpha, the scene's alpha kept (FUN_00672ea0's blend 4, 5, 0, 1).
     if (built) {
@@ -605,6 +625,7 @@ bool Create(const Device& device, vk::RenderPass overlay_pass) {
     }
     device.device.destroyShaderModule(vertex, nullptr, dl);
     device.device.destroyShaderModule(fragment, nullptr, dl);
+    device.device.destroyShaderModule(half_fragment, nullptr, dl);
     device.device.destroyShaderModule(distortion, nullptr, dl);
     if (!built) {
         LOG_ERROR(Render_Vulkan, "GRRport: no pipelines for the particles");
@@ -612,7 +633,45 @@ bool Create(const Device& device, vk::RenderPass overlay_pass) {
     return built;
 }
 
-void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, u32 program) {
+vk::PipelineColorBlendAttachmentState HalfAttachment(const HalfBlend& blend) {
+    return {
+        .blendEnable = VK_TRUE,
+        .srcColorBlendFactor = vk::BlendFactor::eOne,
+        .dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+        .colorBlendOp = blend.colour,
+        .srcAlphaBlendFactor = vk::BlendFactor::eZero,
+        .dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha,
+        .alphaBlendOp = vk::BlendOp::eAdd,
+        .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+    };
+}
+
+vk::SpecializationInfo HalfConstants(const HalfBlend& blend) {
+    static constexpr std::array entries{
+        vk::SpecializationMapEntry{0, offsetof(HalfBlend, scene_share), sizeof(float)},
+        vk::SpecializationMapEntry{1, offsetof(HalfBlend, ink_share), sizeof(float)},
+    };
+    return {.mapEntryCount = static_cast<u32>(entries.size()),
+            .pMapEntries = entries.data(),
+            .dataSize = sizeof(blend),
+            .pData = &blend};
+}
+
+bool FitHalf(const SceneRing::Packet& packet) {
+    bool any = false;
+    for (const Scene::ParticleDraw& draw : SceneRing::ListsOf(packet.slot).particle_draws) {
+        if (draw.program <= Scene::ParticleAlphaStep && draw.blend < Scene::ParticleBlends) {
+            if (!HalfBlends[draw.blend]) {
+                return false;
+            }
+            any = true;
+        }
+    }
+    return any;
+}
+
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, u32 program, bool half) {
     const Scene::Header& header = *packet.header;
     if (header.particle_draws == 0) {
         return;
@@ -635,7 +694,8 @@ void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, u32 program)
             continue;
         }
         if (!distortion && draw.blend != bound) {
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, g_pipelines[draw.blend], dl);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                             (half ? g_half_pipelines : g_pipelines)[draw.blend], dl);
             bound = draw.blend;
         }
         cmd.draw(draw.quads * QuadIndexCount, 1, 0, i, dl);

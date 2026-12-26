@@ -235,6 +235,8 @@ enum Control : int {
     IdDepthOfField,
     IdBloom,
     IdAntialias,
+    IdOutlines,
+    IdDistortion,
     IdHudBox,
     IdHudGravityMeter,
     IdHudHealthBar,
@@ -243,8 +245,16 @@ enum Control : int {
     IdAnisotropy,
     IdTextureStreamingLabel,
     IdTextureStreaming,
-    IdDetailLabel,
-    IdDetail,
+    IdParticlesLabel,
+    IdParticles,
+    IdNearDetailLabel,
+    IdNearDetail,
+    IdFarDetailLabel,
+    IdFarDetail,
+    IdCharacterDetailLabel,
+    IdCharacterDetail,
+    IdObjectDistanceLabel,
+    IdObjectDistance,
     IdFieldOfViewLabel,
     IdFieldOfView,
     IdScreenShakeLabel,
@@ -513,9 +523,13 @@ constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x",
                                                           L"16x (PS4)"};
+constexpr std::array<const wchar_t*, 2> ParticleChoices{L"Full Resolution", L"Half Resolution"};
 // Settings::DetailLevels from the finest.
 constexpr std::array<const wchar_t*, 7> DetailChoices{L"250%", L"200%", L"150%", L"PS4 Original",
                                                       L"75%",  L"50%",  L"25%"};
+// Settings::FarDetailLevels from the farthest.
+constexpr std::array<const wchar_t*, 4> FarDetailChoices{L"400%", L"200%", L"150%",
+                                                         L"PS4 Original"};
 // In the order of Settings::FieldOfViewLevels.
 constexpr std::array<const wchar_t*, 15> FieldOfViewChoices{
     L"80%",  L"85%",  L"90%",  L"95%",  L"PS4 Original", L"105%", L"110%", L"115%",
@@ -572,13 +586,48 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.texture_streaming_mb = TextureStreamingSizes[choice];
                 }},
-    GraphicsRow{IdDetailLabel, IdDetail, L"Level of Detail", DetailChoices,
+    GraphicsRow{IdParticlesLabel, IdParticles, L"Particles", ParticleChoices,
                 [](const Settings::Values& values) {
-                    return static_cast<int>(DetailChoices.size()) - 1 -
-                           IndexOf(Settings::DetailLevels, values.graphics.detail_distance);
+                    return values.graphics.half_resolution_particles ? 1 : 0;
                 },
                 [](Settings::Values& values, int choice) {
-                    values.graphics.detail_distance =
+                    values.graphics.half_resolution_particles = choice == 1;
+                }},
+    GraphicsRow{IdNearDetailLabel, IdNearDetail, L"Near Environment LOD Quality", DetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(DetailChoices.size()) - 1 -
+                           IndexOf(Settings::DetailLevels, values.graphics.near_environment_detail);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.near_environment_detail =
+                        Settings::DetailLevels[DetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{IdFarDetailLabel, IdFarDetail, L"Far Environment LOD Quality", FarDetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(FarDetailChoices.size()) - 1 -
+                           IndexOf(Settings::FarDetailLevels,
+                                   values.graphics.far_environment_detail);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.far_environment_detail =
+                        Settings::FarDetailLevels[FarDetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{IdCharacterDetailLabel, IdCharacterDetail, L"Character Detail", DetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(DetailChoices.size()) - 1 -
+                           IndexOf(Settings::DetailLevels, values.graphics.character_detail);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.character_detail =
+                        Settings::DetailLevels[DetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{IdObjectDistanceLabel, IdObjectDistance, L"Object Draw Distance", DetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(DetailChoices.size()) - 1 -
+                           IndexOf(Settings::DetailLevels, values.graphics.object_distance);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.object_distance =
                         Settings::DetailLevels[DetailChoices.size() - 1 - choice];
                 }},
     GraphicsRow{IdFieldOfViewLabel, IdFieldOfView, L"Field of View", FieldOfViewChoices,
@@ -608,6 +657,8 @@ constexpr std::array GraphicsSwitches{
     GraphicsSwitch{IdDepthOfField, L"Depth of Field", &Settings::Graphics::depth_of_field},
     GraphicsSwitch{IdBloom, L"Bloom", &Settings::Graphics::bloom},
     GraphicsSwitch{IdAntialias, L"Anti-Aliasing", &Settings::Graphics::antialiasing},
+    GraphicsSwitch{IdOutlines, L"Outlines", &Settings::Graphics::outlines},
+    GraphicsSwitch{IdDistortion, L"Distortion", &Settings::Graphics::distortion},
 };
 
 // The extras with a check box of their own, by their names, which are its texts: the HUD's in the
@@ -2642,7 +2693,9 @@ void Build(HWND window, Dialog& dialog) {
         dialog.pages[i] = CreateWindowExW(
             WS_EX_CONTROLPARENT, PageClass, L"",
             WS_CHILD | (i == DisplayPage ? WS_VISIBLE : 0) |
-                (i == DisplayPage || i == ControllerPage || i == MousePage ? WS_VSCROLL : 0),
+                (i == DisplayPage || i == GraphicsPage || i == ControllerPage || i == MousePage
+                     ? WS_VSCROLL
+                     : 0),
             page_area.left, page_area.top, page_area.right - page_area.left,
             page_area.bottom - page_area.top, tab, nullptr, instance, nullptr);
     }
@@ -2668,6 +2721,7 @@ void Build(HWND window, Dialog& dialog) {
     BuildDisplay(dialog, page_origin);
     set_scroll(dialog.pages[DisplayPage], DisplayPageBottom);
     BuildGraphics(dialog, page_origin);
+    set_scroll(dialog.pages[GraphicsPage], GraphicsPageBottom);
     BuildController(dialog, page_origin);
     set_scroll(dialog.pages[ControllerPage], ControllerPageBottom);
     BuildMouse(dialog, page_origin);

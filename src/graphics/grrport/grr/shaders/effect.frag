@@ -46,7 +46,12 @@ layout(location = 2) flat in uvec4 material;
 layout(location = 3) in vec3 mesh_normal;
 layout(location = 4) in vec4 colour;
 
+#ifdef HALF
+#include "half_target.glsl"
+vec4 target;
+#else
 layout(location = 0) out vec4 target;
+#endif
 
 // The pixel program's bits in the programs' byte (Scene::DrawEffect).
 const uint Tex = 2u;
@@ -158,7 +163,7 @@ void DrawDistortion(uint first) {
     target = vec4(0.5 * (Copy(once) + Copy(Pushed(once, push))) * c.rgb, map.a * c.a);
 }
 
-void main() {
+void DrawItem() {
     const uint programs = material.x;
     if ((programs & Distortion) != 0u) {
         DrawDistortion(material.z);
@@ -203,4 +208,11 @@ void main() {
         discard;
     }
     target = vec4(c.rgb * constants.w * alpha, alpha);
+}
+
+void main() {
+    DrawItem();
+#ifdef HALF
+    WriteHalf(target);
+#endif
 }

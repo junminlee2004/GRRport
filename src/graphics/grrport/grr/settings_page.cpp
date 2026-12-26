@@ -274,7 +274,7 @@ std::vector<Row> MakeRows() {
             [](u32 choice) { return Say(choice == 0 ? "Original" : "Remastered"); }, true,
             "Selects the menu UI style of the remastered version on PS4.",
             "Selects the menu UI style of the original version on PS Vita."},
-        Row{"Preset", PresetCount + 1, PresetCount - 1,
+        Row{"Preset", PresetCount + 1, static_cast<u32>(Settings::MatchPreset(Settings::Values{})),
             [](const Values& v) { return static_cast<u32>(Settings::MatchPreset(v)); },
             [](Values& v, u32 choice) {
                 if (choice < PresetCount) {
@@ -300,6 +300,16 @@ std::vector<Row> MakeRows() {
         GraphicsSwitch<&Settings::Graphics::bloom>(
             "Bloom", "Lets bright lights glow into what is around them."),
         GraphicsSwitch<&Settings::Graphics::antialiasing>("Anti-Aliasing", "Smooths jagged edges."),
+        GraphicsSwitch<&Settings::Graphics::outlines>(
+            "Outlines", "Draws dark lines around characters and buildings."),
+        GraphicsSwitch<&Settings::Graphics::distortion>(
+            "Distortion", "Bends the picture behind heat, shock waves and gravity fields."),
+        Row{"Particles", 2, 1,
+            [](const Values& v) -> u32 { return v.graphics.half_resolution_particles ? 0 : 1; },
+            [](Values& v, u32 choice) { v.graphics.half_resolution_particles = choice == 0; },
+            [](u32 choice) { return Say(choice == 0 ? "Half Resolution" : "Full Resolution"); },
+            false,
+            "Half resolution runs faster when many effects are on screen, but looks softer."},
         Row{"Anisotropic Filtering", Settings::AnisotropyLevels.size(),
             IndexIn(Settings::AnisotropyLevels, Settings::Graphics{}.anisotropic_filtering),
             [](const Values& v) {
@@ -313,15 +323,46 @@ std::vector<Row> MakeRows() {
                 return level == 0 ? Say("Off") : std::to_string(level) + "x";
             },
             false, "Keeps textures sharp when seen at a slant."},
-        Row{"Level of Detail", Settings::DetailLevels.size(), IndexIn(Settings::DetailLevels, 100u),
+        Row{"Near Environment LOD Quality", Settings::DetailLevels.size(),
+            IndexIn(Settings::DetailLevels, 100u),
             [](const Values& v) {
-                return IndexIn(Settings::DetailLevels, v.graphics.detail_distance);
+                return IndexIn(Settings::DetailLevels, v.graphics.near_environment_detail);
             },
             [](Values& v, u32 choice) {
-                v.graphics.detail_distance = Settings::DetailLevels[choice];
+                v.graphics.near_environment_detail = Settings::DetailLevels[choice];
             },
             [](u32 choice) { return Percent(Settings::DetailLevels[choice]); }, false,
             "How far away the detailed models are used. Lower settings run faster."},
+        Row{"Far Environment LOD Quality", Settings::FarDetailLevels.size(),
+            IndexIn(Settings::FarDetailLevels, 100u),
+            [](const Values& v) {
+                return IndexIn(Settings::FarDetailLevels, v.graphics.far_environment_detail);
+            },
+            [](Values& v, u32 choice) {
+                v.graphics.far_environment_detail = Settings::FarDetailLevels[choice];
+            },
+            [](u32 choice) { return Percent(Settings::FarDetailLevels[choice]); }, true,
+            "How far away distant districts show their detailed models in place of simple ones."},
+        Row{"Character Detail", Settings::DetailLevels.size(),
+            IndexIn(Settings::DetailLevels, 100u),
+            [](const Values& v) {
+                return IndexIn(Settings::DetailLevels, v.graphics.character_detail);
+            },
+            [](Values& v, u32 choice) {
+                v.graphics.character_detail = Settings::DetailLevels[choice];
+            },
+            [](u32 choice) { return Percent(Settings::DetailLevels[choice]); }, false,
+            "How far away the detailed models are used. Lower settings run faster."},
+        Row{"Object Draw Distance", Settings::DetailLevels.size(),
+            IndexIn(Settings::DetailLevels, 100u),
+            [](const Values& v) {
+                return IndexIn(Settings::DetailLevels, v.graphics.object_distance);
+            },
+            [](Values& v, u32 choice) {
+                v.graphics.object_distance = Settings::DetailLevels[choice];
+            },
+            [](u32 choice) { return Percent(Settings::DetailLevels[choice]); }, true,
+            "How far away people, props, gems and elevators are drawn."},
         Row{"Upscaler", static_cast<u32>(Upscalers().size()), 0,
             [](const Values& v) { return IndexIn(Upscalers(), v.graphics.upscaler); },
             [](Values& v, u32 choice) { v.graphics.upscaler = Upscalers()[choice]; },
@@ -726,6 +767,9 @@ void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool se
              const Colour& band, const Values& values, u32 language) {
     constexpr float NameSize = 0.62f;
     constexpr float ChoiceSize = 0.52f;
+    // A word's room in a switch, and a text's height in the screen's rows at size 1.
+    constexpr float Em = 22.5f;
+    constexpr float ChoiceRoom = SwitchSides[1] - SwitchSides[0] - 2 * Border - 4.0f;
     const float middle = top + RowHeight / 2;
     if (selected) {
         boxes.push_back({{PanelLeft + Border, top, PanelRight - Border, top + RowHeight}, band});
@@ -737,9 +781,11 @@ void DrawRow(std::vector<Screen::Box>& boxes, const Row& row, float top, bool se
             const bool chosen = i == choice;
             AddFramed(boxes, {SwitchSides[i], middle - 12.0f, SwitchSides[i + 1], middle + 12.0f},
                       chosen ? White : Grey);
-            DrawText((SwitchSides[i] + SwitchSides[i + 1]) / 2, middle - 0.5f, ChoiceSize, Ink,
-                     MiddleText,
-                     row.choice != nullptr ? row.choice(i) : Say(i == 0 ? "Off" : "On", language));
+            const std::string word =
+                row.choice != nullptr ? row.choice(i) : Say(i == 0 ? "Off" : "On", language);
+            DrawText((SwitchSides[i] + SwitchSides[i + 1]) / 2, middle - 0.5f,
+                     ChoiceSize * std::min(1.0f, ChoiceRoom / Measured(word, Em * ChoiceSize)), Ink,
+                     MiddleText, word);
         }
         return;
     }

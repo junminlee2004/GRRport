@@ -101,7 +101,9 @@ At least 8 GB of RAM is recommended.
 | <img width="3840" height="2160" alt="GRR vita menu" src="https://github.com/user-attachments/assets/7b4f0524-dbc4-484c-8ee9-06fb7b42fa7a" /> | menu ui in the PS VITA original style (default). |
 
 - Field of view setting: 80% to 150% of the original camera view
-- Level of detail setting (25% to 250%) and screen shake setting (0% to 100%)
+- Level of detail settings for the near environment and characters (25% to 250%) and for far districts (100% to 400%)
+- Object draw distance setting (25% to 250%) and screen shake setting (0% to 100%)
+- Outlines, distortion and half resolution particles settings
 - High and Max shadows above the PS4's own
 - Right stick or mouse tilts comics and the map when the pad has no gyro (or there is no pad)
 - Trophy list in game (F1, or L3 + R3 on a pad)

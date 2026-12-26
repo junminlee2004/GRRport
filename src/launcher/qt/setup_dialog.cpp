@@ -242,9 +242,12 @@ constexpr std::array<std::string_view, 6> QualityChoices{"Max",    "High", "PS4 
 constexpr std::array<std::string_view, 2> SwitchChoices{"On", "Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<std::string_view, 5> AnisotropyChoices{"Off", "2x", "4x", "8x", "16x (PS4)"};
+constexpr std::array<std::string_view, 2> ParticleChoices{"Full Resolution", "Half Resolution"};
 // Settings::DetailLevels from the finest.
 constexpr std::array<std::string_view, 7> DetailChoices{"250%", "200%", "150%", "PS4 Original",
                                                         "75%",  "50%",  "25%"};
+// Settings::FarDetailLevels from the farthest.
+constexpr std::array<std::string_view, 4> FarDetailChoices{"400%", "200%", "150%", "PS4 Original"};
 // In the order of Settings::FieldOfViewLevels.
 constexpr std::array<std::string_view, 15> FieldOfViewChoices{
     "80%",  "85%",  "90%",  "95%",  "PS4 Original", "105%", "110%", "115%",
@@ -297,13 +300,48 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.texture_streaming_mb = TextureStreamingSizes[choice];
                 }},
-    GraphicsRow{"Level of Detail", DetailChoices,
+    GraphicsRow{"Particles", ParticleChoices,
                 [](const Settings::Values& values) {
-                    return static_cast<int>(DetailChoices.size()) - 1 -
-                           IndexOf(Settings::DetailLevels, values.graphics.detail_distance);
+                    return values.graphics.half_resolution_particles ? 1 : 0;
                 },
                 [](Settings::Values& values, int choice) {
-                    values.graphics.detail_distance =
+                    values.graphics.half_resolution_particles = choice == 1;
+                }},
+    GraphicsRow{"Near Environment LOD Quality", DetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(DetailChoices.size()) - 1 -
+                           IndexOf(Settings::DetailLevels, values.graphics.near_environment_detail);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.near_environment_detail =
+                        Settings::DetailLevels[DetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{"Far Environment LOD Quality", FarDetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(FarDetailChoices.size()) - 1 -
+                           IndexOf(Settings::FarDetailLevels,
+                                   values.graphics.far_environment_detail);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.far_environment_detail =
+                        Settings::FarDetailLevels[FarDetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{"Character Detail", DetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(DetailChoices.size()) - 1 -
+                           IndexOf(Settings::DetailLevels, values.graphics.character_detail);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.character_detail =
+                        Settings::DetailLevels[DetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{"Object Draw Distance", DetailChoices,
+                [](const Settings::Values& values) {
+                    return static_cast<int>(DetailChoices.size()) - 1 -
+                           IndexOf(Settings::DetailLevels, values.graphics.object_distance);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.object_distance =
                         Settings::DetailLevels[DetailChoices.size() - 1 - choice];
                 }},
     GraphicsRow{"Field of View", FieldOfViewChoices,
@@ -332,6 +370,8 @@ constexpr std::array GraphicsSwitches{
     GraphicsSwitch{"Depth of Field", &Settings::Graphics::depth_of_field},
     GraphicsSwitch{"Bloom", &Settings::Graphics::bloom},
     GraphicsSwitch{"Anti-Aliasing", &Settings::Graphics::antialiasing},
+    GraphicsSwitch{"Outlines", &Settings::Graphics::outlines},
+    GraphicsSwitch{"Distortion", &Settings::Graphics::distortion},
 };
 // The index of Anti-Aliasing, which an upscaler replaces.
 constexpr size_t AntialiasSwitch = 3;
@@ -2158,6 +2198,7 @@ void Build(Dialog& dialog) {
     BuildDisplay(dialog, dialog.pages[DisplayPage]);
     scroll(DisplayPage, DisplayPageBottom);
     BuildGraphics(dialog, dialog.pages[GraphicsPage]);
+    scroll(GraphicsPage, GraphicsPageBottom);
     BuildController(dialog, dialog.pages[ControllerPage]);
     scroll(ControllerPage, ControllerPageBottom);
     BuildMouse(dialog, dialog.pages[MousePage]);

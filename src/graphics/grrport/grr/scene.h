@@ -198,6 +198,8 @@ inline constexpr u32 ListEnemyState = ListCharacterState + 2;
 /// A blended enemy's contour shell (FUN_01256e10): as the character's.
 inline constexpr u32 ListEnemyContourState = ListCharacterState + 3;
 inline constexpr u32 ListStates = 4;
+/// Set in the state of an effect that reads the scene's copy by its place on the screen.
+inline constexpr u8 EffectReadsScene = 0x80;
 
 /// VkDrawIndexedIndirectCommand.
 struct DrawCommand {
@@ -690,6 +692,8 @@ struct Header {
     u32 queue_commands = 0;
     std::array<CommandRange, EffectLists> effects{};
     std::array<u8, MaxEffects> effect_states{};
+    /// The effects and particles draw at half the scene's size where they can.
+    u32 half_effects = 0;
     u32 lost_effects = 0;
     /// The particles' draws and data words in the slot (ParticleDraw), and draws left out.
     u32 particle_draws = 0;

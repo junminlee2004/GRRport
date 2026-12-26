@@ -147,8 +147,11 @@ inline constexpr std::array<u32, 21> UpscaleSharpeningLevels{
 
 /// The choices of Graphics::anisotropic_filtering.
 inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
-/// The choices of Graphics::detail_distance, within the range the game's own debug menu gives it.
+/// The choices of Graphics::near_environment_detail and character_detail, within the range the
+/// game's own debug menu gives them, and of object_distance.
 inline constexpr std::array<u32, 7> DetailLevels{25, 50, 75, 100, 150, 200, 250};
+/// The choices of Graphics::far_environment_detail: the game's own range first.
+inline constexpr std::array<u32, 4> FarDetailLevels{100, 150, 200, 400};
 /// The choices of Graphics::field_of_view, from the narrowest.
 inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 105, 110, 115,
                                                        120, 125, 130, 135, 140, 145, 150};
@@ -156,7 +159,7 @@ inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 
 inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 
 /// What the renderer draws and how finely. Every one takes effect while the game runs, but for the
-/// upscaler, the frame generation and the low latency.
+/// object distance, the upscaler, the frame generation and the low latency.
 struct Graphics {
     /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024, High 4096 and Max
     /// 6144; Off draws none.
@@ -165,12 +168,26 @@ struct Graphics {
     bool depth_of_field{true};
     bool bloom{true};
     bool antialiasing{true};
+    /// The world's ink lines and the contours of the characters and enemies.
+    bool outlines{true};
+    /// What bends the picture behind it: heat, shock waves and gravity fields. Without it their
+    /// draws are left out.
+    bool distortion{true};
+    /// Particles and effects draw at half the scene's size and blend into it.
+    bool half_resolution_particles{false};
     /// The scene's textures' anisotropic filtering, an AnisotropyLevels entry: 0 off, else the
     /// most samples.
     u32 anisotropic_filtering{16};
-    /// How far the models keep their finer levels of detail, in percent of the game's distances, a
-    /// DetailLevels entry. Presets leave it.
-    u32 detail_distance{100};
+    /// How far the world's models and the characters keep their finer levels of detail, in percent
+    /// of the game's distances, DetailLevels entries.
+    u32 near_environment_detail{100};
+    u32 character_detail{100};
+    /// How far from a district its detailed models take over from the simple ones, in percent of
+    /// the game's range, a FarDetailLevels entry. Districts take it as they load.
+    u32 far_environment_detail{100};
+    /// How far away the game shows people, props, their effects, gems and elevators, in percent of
+    /// its distances, a DetailLevels entry. It takes effect at the next start.
+    u32 object_distance{100};
     /// The field of view of the player's cameras, in percent of the game's own, a
     /// FieldOfViewLevels entry. Presets leave it.
     u32 field_of_view{100};
@@ -201,7 +218,15 @@ struct Preset {
     bool depth_of_field;
     bool bloom;
     bool antialiasing;
+    bool outlines;
+    bool distortion;
+    bool half_resolution_particles;
     u32 anisotropic_filtering;
+    /// The distances, in percent of the game's.
+    u32 near_environment_detail{100};
+    u32 character_detail{100};
+    u32 far_environment_detail{100};
+    u32 object_distance{100};
     /// The aspect and render size the preset also sets, or empty to leave them.
     std::string_view aspect;
     std::string_view render_size;
@@ -213,7 +238,8 @@ struct Preset {
 /// The texture streaming budget of a handheld preset, in MB.
 inline constexpr u32 HandheldStreaming = 4096;
 
-/// From the cheapest to the game's own.
+/// From the cheapest to the finest; PS4 Original is the game's own. Characters and objects cost the
+/// GPU next to nothing, so that only the lowest draws them less far.
 inline constexpr std::array Presets{
     Preset{.name = "Lowest",
            .shadows = Quality::Off,
@@ -221,21 +247,35 @@ inline constexpr std::array Presets{
            .depth_of_field = false,
            .bloom = false,
            .antialiasing = false,
-           .anisotropic_filtering = 0},
+           .outlines = false,
+           .distortion = false,
+           .half_resolution_particles = true,
+           .anisotropic_filtering = 0,
+           .near_environment_detail = 50,
+           .character_detail = 50,
+           .object_distance = 50},
     Preset{.name = "Low",
            .shadows = Quality::Low,
            .ambient_occlusion = false,
            .depth_of_field = false,
            .bloom = true,
            .antialiasing = false,
-           .anisotropic_filtering = 2},
+           .outlines = true,
+           .distortion = true,
+           .half_resolution_particles = true,
+           .anisotropic_filtering = 2,
+           .near_environment_detail = 75},
     Preset{.name = "Steam Deck",
            .shadows = Quality::Low,
            .ambient_occlusion = true,
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = false,
+           .outlines = true,
+           .distortion = true,
+           .half_resolution_particles = true,
            .anisotropic_filtering = 4,
+           .near_environment_detail = 75,
            .aspect = "16:10",
            .render_size = "720p",
            .handheld = true},
@@ -245,6 +285,9 @@ inline constexpr std::array Presets{
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = true,
+           .outlines = true,
+           .distortion = true,
+           .half_resolution_particles = false,
            .anisotropic_filtering = 8},
     Preset{.name = "PS4 Original",
            .shadows = Quality::Original,
@@ -252,7 +295,24 @@ inline constexpr std::array Presets{
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = true,
+           .outlines = true,
+           .distortion = true,
+           .half_resolution_particles = false,
            .anisotropic_filtering = 16},
+    Preset{.name = "Max",
+           .shadows = Quality::Max,
+           .ambient_occlusion = true,
+           .depth_of_field = true,
+           .bloom = true,
+           .antialiasing = true,
+           .outlines = true,
+           .distortion = true,
+           .half_resolution_particles = false,
+           .anisotropic_filtering = 16,
+           .near_environment_detail = DetailLevels.back(),
+           .character_detail = DetailLevels.back(),
+           .far_environment_detail = FarDetailLevels.back(),
+           .object_distance = DetailLevels.back()},
 };
 
 inline constexpr u32 ProxyPortDefault = 1080;

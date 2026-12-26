@@ -82,7 +82,8 @@ constexpr int PadSpeakerDeviceTop = 808;
 constexpr int DisplayPageBottom = 838;
 
 // The Graphics tab: the preset, the lists' rows PassStep apart, the switches right of them with the
-// HUD's in a grey box, then the note. Labels fit their longest translation.
+// HUD's in a grey box, then the note. The page scrolls down to GraphicsPageBottom. Labels fit their
+// longest translation.
 constexpr int ChoiceLabelWidth = 170;
 constexpr int ChoiceLeft = 194;
 constexpr int ChoiceWidth = 150;
@@ -92,9 +93,10 @@ constexpr int PassStep = 26;
 constexpr int SwitchLeft = 372;
 constexpr int SwitchWidth = 197;
 constexpr int SwitchStep = 20;
-constexpr Area HudBox{364, 220, 577, 292};
+constexpr Area HudBox{364, 250, 577, 322};
 constexpr int HudInset = 8;
-constexpr int GraphicsNoteTop = 310;
+constexpr int GraphicsNoteTop = 388;
+constexpr int GraphicsPageBottom = 500;
 // The Texture Streaming list is wider than its combo box, to show the GPU's name.
 constexpr int TextureStreamingListWidth = 330;
 

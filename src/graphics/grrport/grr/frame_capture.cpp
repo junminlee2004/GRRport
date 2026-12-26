@@ -145,10 +145,6 @@ constexpr u64 PostAntiAliasing = 0x19e832c;
 constexpr u32 PostAntiAliasingOn = 2;
 // The bloom's blurs across and down (FUN_00670e20), a game global.
 constexpr u64 BloomBlurs = 0x19e8344;
-// "LODMultiplier" of the game's debug menu, 0.5 to 5 there: how many times the scene's level of
-// detail distances the models change their level at (FUN_0066d010).
-constexpr u64 LodMultiplier = 0x19e82e0;
-constexpr float OwnLodMultiplier = 2.0f;
 // SSAO's globals (FUN_00652800 and its passes): its switch and its camera-space depth's (bytes);
 // the blur's passes across and down; the radius, the bias, Apply's strength and offset (floats);
 // the blur's edge divisor (an integer); and the projection it inverts (frame packet +0xb0).
@@ -465,7 +461,7 @@ constexpr u64 MblendSecondSpecularMap = 0xa0;
 // 0x23, gravity stones (0x30) or distortion particles (their two lists' ends in the packet).
 constexpr std::array<u32, 3> DistortionCategories{0x21, 0x20, 0x22};
 constexpr u32 RefractionCategory = 0x23;
-constexpr std::array<u32, 5> SceneCopyCategories{0x20, 0x21, 0x22, 0x23, 0x30};
+constexpr std::array<u32, 4> SceneCopyCategories{0x20, 0x21, 0x22, 0x23};
 constexpr std::array<u64, 2> DistortionParticles{0x49b8, 0x49d8};
 constexpr std::array<u64, 2> DistortionClasses{0x1ac7340, 0x1ac7370};
 constexpr std::array<u32, 3> DistortionVertexRows{4, 5, 6};
@@ -1962,8 +1958,12 @@ void CaptureSolidCasters() {
 // game's frame asks for.
 Settings::Graphics g_graphics;
 
-// Whether the game's level of detail multiplier is the one LodMultiplier names.
-bool g_lod_known = false;
+// Whether the player's settings leave out a category's items.
+bool IsTurnedOff(u32 category) {
+    return (!g_graphics.outlines &&
+            (category == ContourCategory || category == EnemyContourCategory)) ||
+           (!g_graphics.distortion && Holds(DistortionCategories, category));
+}
 
 // The frame's constants, and the light's view-projection and crops of its shadow pass.
 Scene::FrameConstants CaptureCascades(u64 packet, Scene::Header& header) {
@@ -2097,7 +2097,7 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
         }
         variant |= Scene::CompositeCorrection;
     }
-    variant |= Read<u8>(packet + InkOn) != 0 ? Scene::CompositeContour : 0;
+    variant |= g_graphics.outlines && Read<u8>(packet + InkOn) != 0 ? Scene::CompositeContour : 0;
     const bool bloom_on = Read<u8>(packet + BloomOn) != 0 && g_graphics.bloom;
     variant |= bloom_on ? Scene::CompositeBloom : 0;
     variant |= Read<u8>(packet + ExposureOn) != 0 ? Scene::CompositeExposure : 0;
@@ -2996,6 +2996,10 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
             if (const auto mesh = std::ranges::find(ListClasses, vtable, &ListClass::vtable);
                 mesh != ListClasses.end()) {
                 blend = 0;
+                if (!g_graphics.outlines && (mesh->state == Scene::ListContourState ||
+                                             mesh->state == Scene::ListEnemyContourState)) {
+                    continue;
+                }
                 const u32 category = Read<u16>(item + ItemVariant) >> 8;
                 if (FindEnemyLayout(item) != nullptr
                         ? CaptureEnemy(out, item, category, header.effects[l], inverse, block,
@@ -3010,11 +3014,15 @@ void CaptureEffects(Output& out, u64 packet, u64 items, u64 keys, u32 first_blen
             }
             // A refraction item: an effect with the blend mode the list is in.
             if (vtable == RefractionListClass) {
+                if (!g_graphics.distortion) {
+                    continue;
+                }
                 if (CaptureDistortion(out, item, RefractionCategory, header.effects[l], inverse,
                                       block, overflow)) {
                     header.effect_states[command - header.queue_commands] =
                         static_cast<u8>(blend * Scene::EffectDepthModes +
-                                        DistortionMode(Read<u8>(item + RefractionMode)));
+                                        DistortionMode(Read<u8>(item + RefractionMode))) |
+                        Scene::EffectReadsScene;
                 } else {
                     header.lost_effects++;
                 }
@@ -3086,12 +3094,7 @@ void Capture(u64 packet, u64 renderer) {
         return;
     }
     g_graphics = Settings::LiveGraphics();
-    if (g_lod_known) {
-        const float multiplier =
-            OwnLodMultiplier * static_cast<float>(g_graphics.detail_distance) / 100.0f;
-        std::memcpy(reinterpret_cast<void*>(g_module_base + LodMultiplier - ImageBase), &multiplier,
-                    sizeof(multiplier));
-    }
+    GameWork::SetDetail(g_graphics.near_environment_detail, g_graphics.character_detail);
     Scene::Header header{};
     header.layout = layout;
     header.view_proj = Read<Matrix>(packet + ViewProj);
@@ -3143,11 +3146,15 @@ void Capture(u64 packet, u64 renderer) {
     CapturePointLights(out, packet, block, overflow, frame);
     header.first_distortion_draws =
         Read<u32>(packet + CategoryCounts + RefractionCategory * 4) != 0 ? 2 : 1;
-    for (const u32 category : SceneCopyCategories) {
-        header.scene_copy |= Read<u32>(packet + CategoryCounts + category * 4);
-    }
-    for (const u64 particles : DistortionParticles) {
-        header.scene_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
+    header.half_effects = g_graphics.half_resolution_particles;
+    header.scene_copy = Read<u32>(packet + CategoryCounts + GStoneCategory * 4);
+    if (g_graphics.distortion) {
+        for (const u32 category : SceneCopyCategories) {
+            header.scene_copy |= Read<u32>(packet + CategoryCounts + category * 4);
+        }
+        for (const u64 particles : DistortionParticles) {
+            header.scene_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
+        }
     }
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
     const float last_turned = std::exchange(g_turned, 0.0f);
@@ -3184,7 +3191,7 @@ void Capture(u64 packet, u64 renderer) {
             header.clouds_off++;
             continue;
         }
-        if (Holds(UndrawnCategories, category)) {
+        if (Holds(UndrawnCategories, category) || IsTurnedOff(category)) {
             header.undrawn++;
             continue;
         }
@@ -3660,11 +3667,6 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         !Screen::Install(module_base, c, capacity) ||
         !Particles::Install(module_base, c, capacity)) {
         return false;
-    }
-    g_lod_known = Read<float>(module_base + LodMultiplier - ImageBase) == OwnLodMultiplier;
-    if (!g_lod_known) {
-        LOG_WARNING(Render_Vulkan, "GRRport: the level of detail multiplier is not the expected "
-                                   "one, its setting does nothing");
     }
     g_render = true;
     Renderer::Start();

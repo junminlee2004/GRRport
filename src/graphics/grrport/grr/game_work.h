@@ -18,4 +18,8 @@ namespace GrrPort::Grr::GameWork {
 /// port still reads of that work in its place. The stubs go to c, within capacity bytes.
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
+/// Render thread: how far away the world's models and the characters change their level of detail,
+/// in percent of the game's own distances.
+void SetDetail(u32 world, u32 characters);
+
 } // namespace GrrPort::Grr::GameWork
