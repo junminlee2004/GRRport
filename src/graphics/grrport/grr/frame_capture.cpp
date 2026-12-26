@@ -940,6 +940,8 @@ struct MeshRange {
     // The same triangles for depth alone.
     u32 first_depth_index;
     s32 vertex_offset;
+    // All its mesh's.
+    u32 vertex_count;
     bool skinned;
     std::array<Meshes::Position, 2> box;
 };
@@ -971,6 +973,7 @@ Found FindMeshRange(u64 item, MeshRange& range) {
         .first_depth_index =
             resident.first_index + resident.index_count + static_cast<u32>(first_index),
         .vertex_offset = static_cast<s32>(resident.first_vertex),
+        .vertex_count = resident.vertex_count,
         .skinned = resident.skinned,
         .box = resident.box,
     };
@@ -1178,6 +1181,37 @@ bool IsSolid(u32 category, u32 flags) {
     default:
         return false;
     }
+}
+
+// The rows of its material that a character's toon ramp reads.
+constexpr u32 CharacterRows = 9;
+
+// Has split.vert draw range by the next command, whose draw is draw.
+void AddSplit(Output& out, const MeshRange& range, const Scene::Draw& draw) {
+    const bool normal_map = (draw.category >> Scene::DrawVariantShift & CharacterNormal) != 0;
+    Scene::Split split{
+        .command = out.header.commands,
+        .index_count = range.index_count,
+        .first_index = range.first_index,
+        .vertex_offset = range.vertex_offset,
+        .vertex_count = range.vertex_count,
+        .bones = draw.bones,
+        .bone_count = draw.bone_count,
+        .posed_words = normal_map ? Scene::PosedFrameWords : Scene::PosedWords,
+        .first_posed = out.header.posed_words,
+        .plain = (draw.category & Scene::DrawOpaque) != 0 && !normal_map &&
+                 draw.contour_cut == 0.0f && draw.pixel_rows >= CharacterRows,
+    };
+    const auto same = std::ranges::find_if(out.splits, [&](const Scene::Split& other) {
+        return other.vertex_offset == split.vertex_offset && other.bones == split.bones &&
+               other.bone_count == split.bone_count && other.posed_words == split.posed_words;
+    });
+    if (same != out.splits.end()) {
+        split.first_posed = same->first_posed;
+    } else {
+        out.header.posed_words += split.vertex_count * split.posed_words;
+    }
+    out.splits.push_back(split);
 }
 
 // The rows of its material that G_BG_Main's plain and PL programs read.
@@ -3356,8 +3390,7 @@ void Capture(u64 packet, u64 renderer) {
                 AddMover(out, item, range, draw);
                 if (Holds(SplitCategories, category) && extra.fixed_depth != 0.0f &&
                     range.index_count <= Scene::MaxSplitTriangles * 3) {
-                    out.splits.push_back({header.commands, range.index_count, range.first_index,
-                                          range.vertex_offset});
+                    AddSplit(out, range, draw);
                 }
                 AddCommand(out, range, first_draw, draw);
                 continue;

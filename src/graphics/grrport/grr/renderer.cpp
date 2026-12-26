@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -60,6 +61,7 @@
 #include "graphics/grrport/grr/shaders/grr_half_apply_frag.h"
 #include "graphics/grrport/grr/shaders/grr_half_depth_frag.h"
 #include "graphics/grrport/grr/shaders/grr_half_ink_frag.h"
+#include "graphics/grrport/grr/shaders/grr_mesh_character_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_lit_frag.h"
@@ -67,6 +69,7 @@
 #include "graphics/grrport/grr/shaders/grr_mesh_split_vert.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_vert.h"
 #include "graphics/grrport/grr/shaders/grr_picture_vert.h"
+#include "graphics/grrport/grr/shaders/grr_pose_comp.h"
 #include "graphics/grrport/grr/shaders/grr_present_frag.h"
 #include "graphics/grrport/grr/shaders/grr_present_hdr_frag.h"
 #include "graphics/grrport/grr/shaders/grr_scale_frag.h"
@@ -340,8 +343,8 @@ static_assert(sizeof(Constants) == 84);
 // Behind them in split.vert.
 struct SplitConstants {
     u32 first_index;
-    s32 first_vertex;
-    u32 surfaces;
+    u32 first_posed;
+    u32 posed_words;
 };
 // Where draw.glsl has a command's first draw.
 constexpr u32 CommandOffset = sizeof(Constants) + sizeof(SplitConstants);
@@ -349,6 +352,17 @@ constexpr u32 CommandOffset = sizeof(Constants) + sizeof(SplitConstants);
 // the game's geometry programs make of it, in the order of their strips.
 constexpr std::array<u32, 12> SplitPattern{0, 3, 5, 3, 4, 5, 5, 4, 2, 3, 1, 4};
 constexpr u32 SplitVertices = 6;
+// The push constants of pose.comp, and its lanes a group.
+struct PoseConstants {
+    u32 first_vertex;
+    u32 vertex_count;
+    u32 surfaces;
+    u32 first_bone;
+    u32 bone_count;
+    u32 first_posed;
+    u32 posed_words;
+};
+constexpr u32 PoseLanes = 64;
 
 struct Slot {
     vk::CommandBuffer cmd;
@@ -400,7 +414,7 @@ private:
                       const Constants& constants);
     bool CreatePipelines();
     bool CreateSplit(std::span<const vk::PushConstantRange> ranges);
-    void PointSplit(u32 slot);
+    void PoseSplits(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet);
     bool CreateHalfTargets();
     bool CreateBloom();
     bool CreateComposite();
@@ -650,13 +664,17 @@ private:
     // The meshes of no other pipeline: all their faces, and without the back ones.
     std::array<vk::Pipeline, 2> meshes{};
     // The characters and the enemies' cores that the game splits (Scene::Split), with split.vert:
-    // its pipeline, its indices, and for each frame slot the set of the meshes' buffers. None where
-    // a stage may not read that many buffers: they go unsplit.
+    // its pipelines (the second for Split::plain), its indices, and for each frame slot the
+    // vertices pose.comp makes for it, which grow with the frames' need, and the set of these and
+    // the meshes' buffers. None where a stage may not read that many buffers: they go unsplit.
     vk::PipelineLayout split_layout;
-    vk::Pipeline split_meshes;
+    std::array<vk::Pipeline, 2> split_meshes{};
+    vk::PipelineLayout pose_layout;
+    vk::Pipeline pose;
     Buffer split_indices;
+    std::array<Buffer, MaxSlots> posed{};
     std::vector<vk::DescriptorSet> split_sets;
-    // The set of the frame being recorded, null when the meshes' buffers are too large for one.
+    // The set of the frame being recorded, null when a buffer is too large for one or missing.
     vk::DescriptorSet split_set;
     // The characters' contour shells (Scene::Header::contours): with a geometry stage where the
     // device has one, which leaves out and splits their triangles as the game's does.
@@ -1407,9 +1425,9 @@ void Thread::CreateLater(vk::Pipeline& pipeline, std::span<const u32> vertex_cod
     });
 }
 
-// What split.vert reads besides the scene's: the buffers of the meshes, and its indices. True
-// without them where a vertex stage may not read as many buffers (it reads two, the frame set
-// three).
+// What split.vert reads besides the scene's: the meshes' indices, the vertices pose.comp makes of
+// theirs, and its own indices. True without them where a vertex stage may not read as many buffers
+// (it reads two, the frame set three).
 bool Thread::CreateSplit(std::span<const vk::PushConstantRange> ranges) {
     const auto& dl = d.dispatch;
     if (d.gpu.getProperties(dl).limits.maxPerStageDescriptorStorageBuffers < 5) {
@@ -1428,8 +1446,10 @@ bool Thread::CreateSplit(std::span<const vk::PushConstantRange> ranges) {
     }
     constexpr auto Type = vk::DescriptorType::eStorageBuffer;
     const std::array bindings{
-        vk::DescriptorSetLayoutBinding{0, Type, 1, vk::ShaderStageFlagBits::eVertex},
+        vk::DescriptorSetLayoutBinding{0, Type, 1, vk::ShaderStageFlagBits::eCompute},
         vk::DescriptorSetLayoutBinding{1, Type, 1, vk::ShaderStageFlagBits::eVertex},
+        vk::DescriptorSetLayoutBinding{
+            2, Type, 1, vk::ShaderStageFlagBits::eCompute | vk::ShaderStageFlagBits::eVertex},
     };
     const vk::DescriptorSetLayout set_layout =
         d.device
@@ -1466,28 +1486,118 @@ bool Thread::CreateSplit(std::span<const vk::PushConstantRange> ranges) {
                            },
                            nullptr, dl)
                        .value;
-    return static_cast<bool>(split_layout);
+    const vk::PushConstantRange range{
+        .stageFlags = vk::ShaderStageFlagBits::eCompute,
+        .size = sizeof(PoseConstants),
+    };
+    pose_layout = d.device
+                      .createPipelineLayout(
+                          {
+                              .setLayoutCount = static_cast<u32>(set_layouts.size()),
+                              .pSetLayouts = set_layouts.data(),
+                              .pushConstantRangeCount = 1,
+                              .pPushConstantRanges = &range,
+                          },
+                          nullptr, dl)
+                      .value;
+    if (!split_layout || !pose_layout) {
+        return false;
+    }
+    const vk::ShaderModule module = CreateModule(d, GRR_POSE_COMP);
+    const BuildNote note{module};
+    const auto [built, pipeline] =
+        d.device.createComputePipeline(d.pipeline_cache,
+                                       {
+                                           .stage =
+                                               {
+                                                   .stage = vk::ShaderStageFlagBits::eCompute,
+                                                   .module = module,
+                                                   .pName = "main",
+                                               },
+                                           .layout = pose_layout,
+                                       },
+                                       nullptr, dl);
+    d.device.destroyShaderModule(module, nullptr, dl);
+    if (built != vk::Result::eSuccess) {
+        LogNoPipeline(built);
+        return false;
+    }
+    pose = pipeline;
+    return true;
 }
 
-// Points the slot's set at the meshes' buffers, which a grown pool replaces.
-void Thread::PointSplit(u32 slot) {
+// Poses the vertices of the frame's split draws into the slot's buffer, and points its set at it
+// and at the meshes' buffers, which a grown pool replaces.
+void Thread::PoseSplits(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet) {
     split_set = nullptr;
-    if (split_sets.empty() || Meshes::LargestBuffer() > max_storage_range) {
+    const u64 bytes = u64{packet.header->posed_words} * sizeof(u32);
+    if (split_sets.empty() || bytes == 0 ||
+        std::max(Meshes::LargestBuffer(), bytes) > max_storage_range) {
         return;
+    }
+    if (posed[slot].size < bytes) {
+        // No frame in flight reads the slot's.
+        memory->Destroy(posed[slot]);
+        posed[slot] = memory->CreateBuffer(
+            std::bit_ceil(bytes), vk::BufferUsageFlagBits::eStorageBuffer, Placement::Device);
+        if (!posed[slot].buffer) {
+            return;
+        }
     }
     split_set = split_sets[slot];
     const std::array buffers{
         vk::DescriptorBufferInfo{Meshes::VertexBuffer(), 0, vk::WholeSize},
         vk::DescriptorBufferInfo{Meshes::IndexBuffer(), 0, vk::WholeSize},
+        vk::DescriptorBufferInfo{posed[slot].buffer, 0, bytes},
     };
-    const vk::WriteDescriptorSet write{
-        .dstSet = split_set,
-        .dstBinding = 0,
-        .descriptorCount = static_cast<u32>(buffers.size()),
-        .descriptorType = vk::DescriptorType::eStorageBuffer,
-        .pBufferInfo = buffers.data(),
+    // One write takes only bindings of the same stages.
+    std::array<vk::WriteDescriptorSet, 3> writes{};
+    for (u32 b = 0; b < writes.size(); b++) {
+        writes[b] = {
+            .dstSet = split_set,
+            .dstBinding = b,
+            .descriptorCount = 1,
+            .descriptorType = vk::DescriptorType::eStorageBuffer,
+            .pBufferInfo = &buffers[b],
+        };
+    }
+    const auto& dl = d.dispatch;
+    d.device.updateDescriptorSets(writes, {}, dl);
+    const Scene::Layout& where = packet.header->layout;
+    const std::array sets{frame_set, split_set};
+    const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
+                                           static_cast<u32>(packet.offset + where.bones),
+                                           static_cast<u32>(packet.offset + where.pixels),
+                                           static_cast<u32>(packet.offset + where.draws)};
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, pose, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, pose_layout, 1, sets, frame_offsets,
+                           dl);
+    u32 next = 0;
+    for (const Scene::Split& split : SceneRing::ListsOf(packet.slot).splits) {
+        if (split.first_posed != next) {
+            // An earlier draw's.
+            continue;
+        }
+        next += split.vertex_count * split.posed_words;
+        const PoseConstants constants{
+            .first_vertex = static_cast<u32>(split.vertex_offset),
+            .vertex_count = split.vertex_count,
+            .surfaces = static_cast<u32>(Meshes::SurfacesOffset() / sizeof(u32)),
+            .first_bone = split.bones,
+            .bone_count = split.bone_count,
+            .first_posed = split.first_posed,
+            .posed_words = split.posed_words,
+        };
+        cmd.pushConstants(pose_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants),
+                          &constants, dl);
+        cmd.dispatch((split.vertex_count + PoseLanes - 1) / PoseLanes, 1, 1, dl);
+    }
+    const vk::MemoryBarrier barrier{
+        .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+        .dstAccessMask = vk::AccessFlagBits::eShaderRead,
     };
-    d.device.updateDescriptorSets(write, {}, d.dispatch);
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                        vk::PipelineStageFlagBits::eVertexShader, {}, barrier, {}, {}, dl);
 }
 
 bool Thread::CreatePipelines() {
@@ -1703,10 +1813,12 @@ bool Thread::CreatePipelines() {
                                                    Pass::Scene, &scene_states);
     };
     if (split_layout) {
-        split_meshes =
+        split_meshes = {
             CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
-                           vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states);
-        if (!split_meshes) {
+                           vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states),
+            CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_CHARACTER_FRAG, mesh_input,
+                           vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states)};
+        if (!split_meshes[0] || !split_meshes[1]) {
             return false;
         }
     }
@@ -2404,7 +2516,7 @@ bool Thread::CreateShadows() {
             .binding = 2,
             .descriptorType = vk::DescriptorType::eStorageBufferDynamic,
             .descriptorCount = 1,
-            .stageFlags = vk::ShaderStageFlagBits::eVertex,
+            .stageFlags = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eCompute,
         },
         // The enemies' vertex and geometry programs read their rows too.
         vk::DescriptorSetLayoutBinding{
@@ -3642,14 +3754,18 @@ void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_dra
                         std::span<const Scene::Split> splits) {
     const auto& dl = d.dispatch;
     MarkStep(cmd, Step::Characters);
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, split_meshes, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, split_layout, 2, split_set, {}, dl);
     cmd.bindIndexBuffer(split_indices.buffer, 0, vk::IndexType::eUint32, dl);
+    vk::Pipeline bound;
     for (const Scene::Split& split : splits) {
+        if (const vk::Pipeline pipeline = split_meshes[split.plain]; pipeline != bound) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
+            bound = pipeline;
+        }
         const SplitConstants constants{
             .first_index = split.first_index,
-            .first_vertex = split.vertex_offset,
-            .surfaces = static_cast<u32>(Meshes::SurfacesOffset() / sizeof(u32)),
+            .first_posed = split.first_posed,
+            .posed_words = split.posed_words,
         };
         const u32& first_draw = first_draws[split.command];
         cmd.pushConstants(split_layout, vk::ShaderStageFlagBits::eVertex, sizeof(Constants),
@@ -4379,7 +4495,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     RecordDepths(cmd, packet, constants);
     Mark(cmd, CrashCatcher::Part::Culling);
     Cull::Record(cmd, slot_index, header, ring.buffer, packet.offset);
-    PointSplit(slot_index);
+    PoseSplits(cmd, slot_index, packet);
     Mark(cmd, CrashCatcher::Part::Sky);
     if (!sky_cleared) {
         RecordSkyTarget(cmd, packet, constants);
