@@ -3090,7 +3090,19 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     };
     const Scene::CommandRange stone_commands = Within(header, header.stones);
     // None after a frame that made no copy of the scene, as the game.
-    if (stone_commands.count != 0 && scene_copy_valid) {
+    const bool stones_shown = stone_commands.count != 0 && scene_copy_valid;
+    // The occlusion, the fog and the ink fade in one pass when nothing draws between them: a GPU
+    // that draws by tiles takes the colour through its caches once.
+    const bool occlusion = Ssao::Runs(header);
+    if (occlusion) {
+        begin(fog_pass, fog_framebuffer);
+        Ssao::RecordApply(cmd, header);
+        cmd.setViewport(0, viewport, dl);
+        if (stones_shown || !fog) {
+            cmd.endRenderPass(dl);
+        }
+    }
+    if (stones_shown) {
         begin(stone_pass, overlay_framebuffer);
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, stones, dl);
         BindMeshes(cmd, packet, constants);
@@ -3098,7 +3110,9 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.endRenderPass(dl);
     }
     if (fog) {
-        begin(fog_pass, fog_framebuffer);
+        if (!occlusion || stones_shown) {
+            begin(fog_pass, fog_framebuffer);
+        }
         draw_sky(sky_fog);
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, sky_contour, dl);
         cmd.draw(3, 1, 0, 0, dl);
@@ -3576,7 +3590,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     }
     cmd.endRenderPass(dl);
     Mark(cmd, CrashCatcher::Part::Occlusion);
-    Ssao::Record(cmd, header, fog_framebuffer);
+    Ssao::Record(cmd, header);
     Mark(cmd, CrashCatcher::Part::Overlay);
     RecordOverlay(cmd, packet, constants);
     RecordSkyTarget(cmd, packet, constants);

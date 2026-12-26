@@ -20,8 +20,12 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass);
 bool CreateTargets(vk::Extent2D extent, vk::ImageView depth);
 void DestroyTargets();
 
-/// Render thread, outside a render pass, after the scene's opaque pass: SSAO, when the frame runs
-/// it, Apply into the scene's colour through scene_framebuffer (scene_pass's).
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer scene_framebuffer);
+/// Whether the frame runs SSAO.
+bool Runs(const Scene::Header& header);
+
+/// Render thread, outside a render pass, after the scene's opaque pass, when the frame runs SSAO:
+/// all of it but its last blur, which RecordApply draws with Apply in scene_pass.
+void Record(vk::CommandBuffer cmd, const Scene::Header& header);
+void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header);
 
 } // namespace GrrPort::Grr::Ssao

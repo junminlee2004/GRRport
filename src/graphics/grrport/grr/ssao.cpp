@@ -268,6 +268,29 @@ Constants FrameConstants(const Scene::Header& header) {
     };
 }
 
+// A pass leaves out what lies past the fog's end by more than the later blurs' taps can tell.
+float Limit(const Scene::Header& header, u32 later) {
+    return header.fog_covers * -KeyScale + KeySlack +
+           static_cast<float>(later) * (1.0f / header.ssao_edge + KeySlack);
+}
+
+// Draws a pipeline over size inside a render pass.
+void Draw(vk::CommandBuffer cmd, const Constants& constants, vk::Extent2D size,
+          vk::Pipeline pipeline, SetIndex set) {
+    const auto& dl = g_device->dispatch;
+    cmd.setViewport(0,
+                    vk::Viewport{.width = static_cast<float>(size.width),
+                                 .height = static_cast<float>(size.height),
+                                 .maxDepth = 1.0f},
+                    dl);
+    cmd.setScissor(0, vk::Rect2D{.extent = size}, dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, g_sets[set], {}, dl);
+    cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
+                      &constants, dl);
+    cmd.draw(3, 1, 0, 0, dl);
+}
+
 } // namespace
 
 bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
@@ -409,8 +432,12 @@ void DestroyTargets() {
     g_memory->Destroy(g_depth);
 }
 
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer scene_framebuffer) {
-    if (header.ssao == 0 || !g_depth.image) {
+bool Runs(const Scene::Header& header) {
+    return header.ssao != 0 && g_depth.image;
+}
+
+void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
+    if (!Runs(header)) {
         return;
     }
     const auto& dl = g_device->dispatch;
@@ -424,17 +451,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer 
                 .renderArea = {.extent = size},
             },
             vk::SubpassContents::eInline, dl);
-        cmd.setViewport(0,
-                        vk::Viewport{.width = static_cast<float>(size.width),
-                                     .height = static_cast<float>(size.height),
-                                     .maxDepth = 1.0f},
-                        dl);
-        cmd.setScissor(0, vk::Rect2D{.extent = size}, dl);
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, g_sets[set], {}, dl);
-        cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
-                          &constants, dl);
-        cmd.draw(3, 1, 0, 0, dl);
+        Draw(cmd, constants, size, pipeline, set);
         cmd.endRenderPass(dl);
     };
     // CreateCSZ, then each further level from the one above (FUN_00652d90).
@@ -443,11 +460,6 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer 
         pass(g_depth_pass, g_level_framebuffers[level], LevelExtent(level), g_minify,
              static_cast<SetIndex>(SetLevel0 + level - 1));
     }
-    // A pass leaves out what lies past the fog's end by more than the later blurs' taps can tell.
-    const auto limit = [&](u32 later) {
-        return header.fog_covers * -KeyScale + KeySlack +
-               static_cast<float>(later) * (1.0f / header.ssao_edge + KeySlack);
-    };
     const u32 blurs = 2 * header.ssao_blurs;
     // GenCSZ into the first occlusion target (FUN_006530b0).
     for (u32 level = 0; level < Levels; level++) {
@@ -456,23 +468,27 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, vk::Framebuffer 
         constants.z_column[level] = texel / static_cast<float>(size.width);
         constants.w_column[level] = texel / static_cast<float>(size.height);
     }
-    constants.scale[3] = limit(blurs);
+    constants.scale[3] = Limit(header, blurs);
     pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_generate, SetLevels);
     // The blurs, across and down by turns, each from one target into the other (FUN_00653340), but
     // the last. The game sets one of each.
     for (u32 i = 0; i + 1 < blurs; i++) {
         const u32 from = i & 1;
-        constants.scale[3] = limit(blurs - 1 - i);
+        constants.scale[3] = Limit(header, blurs - 1 - i);
         constants.pass_terms = {from == 0 ? 1.0f : 0.0f, from == 0 ? 0.0f : 1.0f, header.ssao_edge,
                                 0.0f};
         pass(g_occlusion_pass, g_occlusion_framebuffers[from ^ 1], g_extent, g_blur,
              from == 0 ? SetOcclusion0 : SetOcclusion1);
     }
-    // The last and Apply, multiplied into the scene's colour (FUN_006534c0).
+}
+
+// The last blur and Apply, multiplied into the scene's colour (FUN_006534c0).
+void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header) {
+    Constants constants = FrameConstants(header);
     constants.pass_terms = {header.ssao_strength, header.ssao_offset,
                             1.0f / (header.ssao_offset + 1.0f), header.ssao_edge};
-    constants.scale[3] = limit(0);
-    pass(g_scene_pass, scene_framebuffer, g_extent, g_blur_apply, SetOcclusion1);
+    constants.scale[3] = Limit(header, 0);
+    Draw(cmd, constants, g_extent, g_blur_apply, SetOcclusion1);
 }
 
 } // namespace GrrPort::Grr::Ssao
