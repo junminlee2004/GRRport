@@ -49,8 +49,8 @@ void FrameGraph::DrawFrameGraph() {
             std::min(std::log2(BAR_HEIGHT_MULT / dt_factor) / 3.0f, 1.0f) * FRAME_GRAPH_HEIGHT;
 
         ImU32 color;
-        if (dt_factor >= 0.95f) { // BLUE
-            color = IM_COL32(0x33, 0x33, 0xFF, 0xFF);
+        if (dt_factor >= 0.95f) { // WHITE
+            color = IM_COL32(0xFF, 0xFF, 0xFF, 0xFF);
         } else if (dt_factor >= 0.5f) { // GREEN <> YELLOW
             float t = 1.0f - (dt_factor - 0.5f) * 2.0f;
             int r = (int)(0xFF * t);

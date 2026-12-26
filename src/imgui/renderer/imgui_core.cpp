@@ -45,6 +45,31 @@ namespace ImGui {
 
 namespace Core {
 
+// ImGui's dark style with greys and white for its blue, amber and yellow.
+static void StyleColorsBlackAndWhite() {
+    StyleColorsDark();
+    auto& colors = GetStyle().Colors;
+    for (ImVec4& color : colors) {
+        const auto [low, high] = std::minmax({color.x, color.y, color.z});
+        // White text stands on the coloured ones, so their greys are dark.
+        const float grey = high - low > 0.1f ? high * 0.4f : high;
+        color = {grey, grey, grey, color.w};
+    }
+    for (const ImGuiCol mark :
+         {ImGuiCol_CheckMark, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive,
+          ImGuiCol_SeparatorHovered, ImGuiCol_SeparatorActive, ImGuiCol_TabSelectedOverline,
+          ImGuiCol_TextLink, ImGuiCol_DragDropTarget, ImGuiCol_NavCursor}) {
+        colors[mark] = {1.0f, 1.0f, 1.0f, colors[mark].w};
+    }
+    // Without a hue, these need greys of their own to stand out.
+    colors[ImGuiCol_TextDisabled] = {0.7f, 0.7f, 0.7f, 1.0f};
+    colors[ImGuiCol_ButtonActive] = {0.3f, 0.3f, 0.3f, 1.0f};
+    colors[ImGuiCol_Header].w = 0.6f;
+    colors[ImGuiCol_PlotHistogram] = {0.46f, 0.46f, 0.46f, 1.0f};
+    // Outlines every box and button: an empty checkbox is hard to see in grey on black.
+    GetStyle().FrameBorderSize = 1.0f;
+}
+
 void AcquireGamepadInputCapture() {
     force_gamepad_input_capture_count.fetch_add(1, std::memory_order_relaxed);
 }
@@ -108,7 +133,7 @@ void Initialize(const Frontend::WindowSDL& window) {
 
     io.FontGlobalScale = 0.5f;
 
-    StyleColorsDark();
+    StyleColorsBlackAndWhite();
 
     ::Core::Devtools::Layer::SetupSettings();
     Sdl::Init(window.GetSDLWindow());

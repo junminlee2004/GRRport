@@ -32,18 +32,10 @@ void ModuleList::Draw() {
             TextUnformatted(module.name.c_str());
 
             TableSetColumnIndex(1);
-            if (module.is_sys_module) {
-                TextColored({0.2f, 0.6f, 0.8f, 1.0f}, "System Module");
-            } else {
-                TextColored({0.8f, 0.4f, 0.2f, 1.0f}, "Game Module");
-            }
+            TextUnformatted(module.is_sys_module ? "System Module" : "Game Module");
 
             TableSetColumnIndex(2);
-            if (module.is_lle) {
-                TextColored({0.4f, 0.7f, 0.4f, 1.0f}, "LLE");
-            } else {
-                TextColored({0.7f, 0.4f, 0.5f, 1.0f}, "HLE");
-            }
+            TextUnformatted(module.is_lle ? "LLE" : "HLE");
         }
         EndTable();
     }

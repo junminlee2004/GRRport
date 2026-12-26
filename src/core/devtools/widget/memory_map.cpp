@@ -75,7 +75,7 @@ void MemoryMapViewer::Draw() {
     {
         bool next_showing_vma = showing_vma;
         if (showing_vma) {
-            PushStyleColor(ImGuiCol_Button, ImVec4{1.0f, 0.7f, 0.7f, 1.0f});
+            PushStyleColor(ImGuiCol_Button, GetStyleColorVec4(ImGuiCol_ButtonHovered));
         }
         if (Button("VMem")) {
             next_showing_vma = true;
@@ -85,7 +85,7 @@ void MemoryMapViewer::Draw() {
         }
         SameLine();
         if (!showing_vma) {
-            PushStyleColor(ImGuiCol_Button, ImVec4{1.0f, 0.7f, 0.7f, 1.0f});
+            PushStyleColor(ImGuiCol_Button, GetStyleColorVec4(ImGuiCol_ButtonHovered));
         }
         if (Button("DMem")) {
             next_showing_vma = false;

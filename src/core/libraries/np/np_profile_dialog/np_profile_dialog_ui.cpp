@@ -17,18 +17,18 @@ namespace Libraries::Np::NpProfileDialog {
 
 // PS4 color palette
 static constexpr ImVec4 COL_OVERLAY = {0.00f, 0.00f, 0.00f, 0.65f};
-static constexpr ImVec4 COL_HEADER_TOP = {0.00f, 0.34f, 0.62f, 1.00f};
-static constexpr ImVec4 COL_HEADER_BOT = {0.00f, 0.22f, 0.42f, 1.00f};
-static constexpr ImVec4 COL_CARD_BG = {0.11f, 0.11f, 0.12f, 1.00f};
-static constexpr ImVec4 COL_SEPARATOR = {0.22f, 0.22f, 0.24f, 1.00f};
-static constexpr ImVec4 COL_AVATAR_BG = {0.18f, 0.18f, 0.20f, 1.00f};
-static constexpr ImVec4 COL_AVATAR_OUTLINE = {0.00f, 0.44f, 0.75f, 1.00f};
+static constexpr ImVec4 COL_HEADER_TOP = {0.20f, 0.20f, 0.20f, 1.00f};
+static constexpr ImVec4 COL_HEADER_BOT = {0.05f, 0.05f, 0.05f, 1.00f};
+static constexpr ImVec4 COL_CARD_BG = {0.11f, 0.11f, 0.11f, 1.00f};
+static constexpr ImVec4 COL_SEPARATOR = {0.22f, 0.22f, 0.22f, 1.00f};
+static constexpr ImVec4 COL_AVATAR_BG = {0.18f, 0.18f, 0.18f, 1.00f};
+static constexpr ImVec4 COL_AVATAR_OUTLINE = {1.00f, 1.00f, 1.00f, 1.00f};
 static constexpr ImVec4 COL_TEXT_PRIMARY = {1.00f, 1.00f, 1.00f, 1.00f};
-static constexpr ImVec4 COL_TEXT_SECONDARY = {0.65f, 0.65f, 0.68f, 1.00f};
-static constexpr ImVec4 COL_BUTTON_NORMAL = {0.18f, 0.18f, 0.20f, 1.00f};
-static constexpr ImVec4 COL_BUTTON_HOVERED = {0.00f, 0.44f, 0.75f, 1.00f};
-static constexpr ImVec4 COL_BUTTON_ACTIVE = {0.00f, 0.33f, 0.60f, 1.00f};
-static constexpr ImVec4 COL_BUTTON_BORDER = {0.32f, 0.32f, 0.35f, 1.00f};
+static constexpr ImVec4 COL_TEXT_SECONDARY = {0.65f, 0.65f, 0.65f, 1.00f};
+static constexpr ImVec4 COL_BUTTON_NORMAL = {0.18f, 0.18f, 0.18f, 1.00f};
+static constexpr ImVec4 COL_BUTTON_HOVERED = {0.39f, 0.39f, 0.39f, 1.00f};
+static constexpr ImVec4 COL_BUTTON_ACTIVE = {0.30f, 0.30f, 0.30f, 1.00f};
+static constexpr ImVec4 COL_BUTTON_BORDER = {0.32f, 0.32f, 0.32f, 1.00f};
 
 static constexpr float CARD_WIDTH = 480.0f;
 static constexpr float CARD_HEIGHT = 330.0f;
@@ -59,7 +59,7 @@ static void DrawCardShadow(ImDrawList* dl, ImVec2 min, ImVec2 max, float alpha) 
 static void DrawAvatarPlaceholder(ImDrawList* dl, ImVec2 center, float radius, float alpha) {
     const ImU32 bg_col = AlphaScale(COL_AVATAR_BG, alpha);
     const ImU32 outline_col = AlphaScale(COL_AVATAR_OUTLINE, alpha);
-    const ImU32 silhouette = IM_COL32(90, 90, 96, (int)(alpha * 255.0f));
+    const ImU32 silhouette = IM_COL32(90, 90, 90, (int)(alpha * 255.0f));
 
     dl->AddCircleFilled(center, radius, bg_col, 64);
 
