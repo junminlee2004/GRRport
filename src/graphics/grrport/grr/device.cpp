@@ -387,6 +387,7 @@ bool CreateDevice(SDL_Window* window, Device& d) {
             .getProperties2<vk::PhysicalDeviceProperties2, vk::PhysicalDeviceDriverProperties>(
                 d.dispatch)
             .get<vk::PhysicalDeviceDriverProperties>();
+    d.driver_id = driver.driverID;
     LOG_INFO(Render_Vulkan,
              "GRRport: renderer device {} with Vulkan {}.{} (queue family {}), driver {} {}",
              properties.deviceName.data(), VK_API_VERSION_MAJOR(properties.apiVersion),

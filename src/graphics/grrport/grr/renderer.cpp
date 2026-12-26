@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <span>
@@ -195,6 +196,14 @@ constexpr vk::BufferUsageFlags RingUsage =
     vk::BufferUsageFlagBits::eUniformBuffer | vk::BufferUsageFlagBits::eStorageBuffer |
     vk::BufferUsageFlagBits::eTransferSrc;
 
+// Intel's Windows driver queues a command buffer's indirect draws and dispatches. It writes the
+// queue to a block of 64 KiB before a call that would take it to the limit, but more than 1360
+// overrun the block. DrawIndirect leaves at most the safe number queued, which keeps room for 64
+// indirect dispatches of an upscaler.
+constexpr u32 IntelQueueLimit = 1364;
+constexpr u32 IntelQueueSafe = 1360 - 64;
+constexpr u32 IntelEmptyDraws = IntelQueueLimit - IntelQueueSafe;
+
 // The pipeline of an effect's state (Scene::Header::effect_states).
 u32 EffectPipeline(u32 state) {
     if (state >= Scene::ListCharacterState) {
@@ -341,6 +350,10 @@ private:
     Device d;
     std::unique_ptr<Memory> memory;
     Buffer ring;
+    // On Intel's Windows driver, draws of no indices for DrawIndirect, and the indirect draws its
+    // queue holds of the command buffer being recorded.
+    Buffer empty_draws;
+    u32 queued_draws = 0;
     // The ring's layout; the ring it replaced, freed once the draw thread no longer writes it; the
     // device's largest storage buffer range.
     Scene::Layout ring_layout = Scene::MakeLayout({});
@@ -2597,6 +2610,16 @@ bool Thread::Init() {
         LOG_ERROR(Render_Vulkan, "GRRport: no scene ring");
         return false;
     }
+    if (d.driver_id == vk::DriverId::eIntelProprietaryWindows) {
+        empty_draws =
+            memory->CreateBuffer(IntelEmptyDraws * sizeof(Scene::DrawCommand),
+                                 vk::BufferUsageFlagBits::eIndirectBuffer, Placement::Upload);
+        if (empty_draws.mapped == nullptr) {
+            LOG_ERROR(Render_Vulkan, "GRRport: no draws for Intel's queue");
+            return false;
+        }
+        std::memset(empty_draws.mapped, 0, empty_draws.size);
+    }
     slot_count = FramesInFlight();
     serial = std::getenv("GRRPORT_SERIAL") != nullptr;
     debug_lines = std::getenv("GRRPORT_DEBUG_LINES") != nullptr;
@@ -2959,9 +2982,31 @@ void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet
 }
 
 void Thread::DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range) {
-    if (range.count != 0) {
-        cmd.drawIndexedIndirect(ring.buffer, commands + range.first * sizeof(Scene::DrawCommand),
-                                range.count, sizeof(Scene::DrawCommand), d.dispatch);
+    const auto draw = [&](vk::Buffer buffer, u64 offset, u32 count) {
+        cmd.drawIndexedIndirect(buffer, offset, count, sizeof(Scene::DrawCommand), d.dispatch);
+    };
+    u64 offset = commands + range.first * sizeof(Scene::DrawCommand);
+    if (!empty_draws.buffer) {
+        if (range.count != 0) {
+            draw(ring.buffer, offset, range.count);
+        }
+        return;
+    }
+    while (range.count != 0) {
+        u32 count = std::min(range.count, IntelQueueSafe);
+        if (queued_draws + count > IntelQueueSafe && queued_draws + count < IntelQueueLimit) {
+            count = IntelQueueSafe - queued_draws;
+        }
+        if (count == 0) {
+            // The driver empties the full queue before draws of no indices that reach its limit.
+            draw(empty_draws.buffer, 0, IntelEmptyDraws);
+            queued_draws = IntelEmptyDraws;
+            continue;
+        }
+        draw(ring.buffer, offset, count);
+        queued_draws = queued_draws + count < IntelQueueLimit ? queued_draws + count : count;
+        offset += u64{count} * sizeof(Scene::DrawCommand);
+        range.count -= count;
     }
 }
 
@@ -3197,6 +3242,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, dl);
+    queued_draws = 0;
     if (timestamps) {
         cmd.resetQueryPool(timestamps, Timestamps * slot_index, Timestamps, dl);
         cmd.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, timestamps,

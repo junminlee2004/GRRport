@@ -23,6 +23,7 @@ struct Device {
     /// or none.
     vk::Queue present_queue;
     u32 present_family = 0;
+    vk::DriverId driver_id{};
     /// Nanoseconds per timestamp tick, or 0 when the queue has no timestamps.
     double timestamp_period = 0.0;
     /// The device reports the process's memory use and budget (VK_EXT_memory_budget).
