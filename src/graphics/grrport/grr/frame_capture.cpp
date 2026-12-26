@@ -940,6 +940,7 @@ struct MeshRange {
     u32 first_index;
     s32 vertex_offset;
     bool skinned;
+    std::array<Meshes::Position, 2> box;
 };
 
 enum class Found {
@@ -968,6 +969,7 @@ Found FindMeshRange(u64 item, MeshRange& range) {
         .first_index = resident.first_index + static_cast<u32>(first_index),
         .vertex_offset = static_cast<s32>(resident.first_vertex),
         .skinned = resident.skinned,
+        .box = resident.box,
     };
     return Found::Range;
 }
@@ -1584,16 +1586,88 @@ void FetchAhead(Ahead& ahead, u64 keys, u64 items, u32 i, u32 count,
     }
 }
 
-// Adds a caster's command to the cascades its mask names, which hold counts each.
-void AddCasterCommand(const Output& out, const Scene::DrawCommand& command, u32 mask,
-                      std::array<u32, Scene::MaxCascades>& counts) {
-    for (u32 c = 0; c < Scene::MaxCascades; c++) {
-        if (((mask >> c) & 1) != 0) {
-            std::memcpy(&out.cascade_commands[c * out.room.casters + counts[c]++], &command,
-                        sizeof(command));
+// The cascades a mesh with no bones and no wind can cast into where world puts it. One whose box
+// lies past a side or the depth range of a cascade draws nothing there: no depth is clamped.
+u32 CascadesShowing(const Scene::Header& header, const std::array<Meshes::Position, 2>& box,
+                    const Matrix& world) {
+    const Matrix& light = header.light_view_proj;
+    if (light[3] != 0.0f || light[7] != 0.0f || light[11] != 0.0f || light[15] != 1.0f) {
+        return ~0u;
+    }
+    const auto absolute = [](__m256d v) { return _mm256_andnot_pd(_mm256_set1_pd(-0.0), v); };
+    const auto times = [](double a, __m256d v) { return _mm256_mul_pd(_mm256_set1_pd(a), v); };
+    const auto row = [](const Matrix& m, u32 r) {
+        return _mm256_cvtps_pd(_mm_loadu_ps(m.data() + r * 4));
+    };
+    const std::array lights{row(light, 0), row(light, 1), row(light, 2)};
+    // In the light's clip space the box's middle, its reach, and the terms summed, which the
+    // vertex program's rounding goes by.
+    __m256d middle = row(light, 3);
+    __m256d reach = _mm256_setzero_pd();
+    __m256d terms = absolute(middle);
+    for (u32 r = 0; r < 4; r++) {
+        const double at = r < 3 ? 0.5 * (double{box[0][r]} + double{box[1][r]}) : 1.0;
+        const double half = r < 3 ? 0.5 * (double{box[1][r]} - double{box[0][r]}) : 0.0;
+        __m256d axis = _mm256_setzero_pd();
+        __m256d axis_terms = _mm256_setzero_pd();
+        for (u32 k = 0; k < 3; k++) {
+            const __m256d term = times(world[r * 4 + k], lights[k]);
+            axis = _mm256_add_pd(axis, term);
+            axis_terms = _mm256_add_pd(axis_terms, absolute(term));
+        }
+        middle = _mm256_add_pd(middle, times(at, axis));
+        reach = _mm256_add_pd(reach, times(half, absolute(axis)));
+        terms = _mm256_add_pd(terms, times(std::abs(at) + half, axis_terms));
+    }
+    alignas(32) std::array<double, 4> m;
+    alignas(32) std::array<double, 4> e;
+    alignas(32) std::array<double, 4> t;
+    _mm256_store_pd(m.data(), middle);
+    _mm256_store_pd(e.data(), reach);
+    _mm256_store_pd(t.data(), terms);
+    // A box that is not a number, or turned inside out, compares false and shows.
+    constexpr double Rounding = 0x1p-16;
+    const auto past = [&](u32 axis, double scale, double offset) {
+        const double size = std::abs(scale);
+        return std::abs(m[axis] * scale + offset) - e[axis] * size >
+               1.0 + Rounding * (t[axis] * size + std::abs(offset) + 1.0);
+    };
+    if (!(box[0][0] <= box[1][0])) {
+        return ~0u;
+    }
+    if (past(2, 1.0, 0.0)) {
+        return 0;
+    }
+    u32 showing = 0;
+    for (u32 c = 0; c < header.cascades; c++) {
+        const std::array<float, 4>& crop = header.cascade_crops[c];
+        showing |= past(0, crop[0], crop[2]) || past(1, crop[1], crop[3]) ? 0 : 1u << c;
+    }
+    return showing;
+}
+
+// Writes the commands of a caster's instances: in each cascade one for each run that shows there.
+struct CasterRuns {
+    const Output& out;
+    std::array<u32, Scene::MaxCascades>& counts;
+    Scene::DrawCommand command;
+    std::array<u32, Scene::MaxCascades> lengths{};
+
+    // The next caster, instance, shows in the cascades of showing; none ends all runs before it.
+    void Add(u32 instance, u32 showing) {
+        for (u32 c = 0; c < Scene::MaxCascades; c++) {
+            if (((showing >> c) & 1) != 0) {
+                lengths[c]++;
+            } else if (lengths[c] != 0) {
+                command.instance_count = lengths[c];
+                command.first_instance = instance - lengths[c];
+                std::memcpy(&out.cascade_commands[c * out.room.casters + counts[c]++], &command,
+                            sizeof(command));
+                lengths[c] = 0;
+            }
         }
     }
-}
+};
 
 // Draws a shadow caster item into the cascades its mask names, each instance with its World; an
 // enemy's with its World * LightViewProj.
@@ -1626,9 +1700,16 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
         vegetation && ReadPixelConstants(item, ItemPixelConstants, block, overflow, cut);
     const Bones bones = vegetation ? Bones{} : CaptureBones(out, item, range);
     header.skinned_casters += bones.first != Scene::NoBones ? 1 : 0;
-    const u32 first_caster = header.casters;
+    bool placed = false;
     // Their draws lie behind the solid casters' matrices.
     const u32 behind = out.solid_casters - Scene::DrawsOfMatrices(out.solid_casters);
+    CasterRuns runs{
+        .out = out,
+        .counts = header.cascade_commands,
+        .command = {.index_count = range.index_count,
+                    .first_index = range.first_index,
+                    .vertex_offset = range.vertex_offset},
+    };
     for (u32 n = 0; n < instances; n++) {
         if (header.casters == out.room.casters) {
             header.full |= Scene::FullCasters;
@@ -1639,6 +1720,13 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
         }
         const Matrix world = Read<Matrix>(address + first + n * stride);
         if (!IsAffine(world)) {
+            continue;
+        }
+        placed = true;
+        const bool wind = vegetation && Read<u8>(item + VegetationWind) != 0;
+        const bool rigid = category != EnemyCasters && bones.first == Scene::NoBones && !wind;
+        const u32 showing = mask & (rigid ? CascadesShowing(header, range.box, world) : ~0u);
+        if (showing == 0) {
             continue;
         }
         Scene::Draw draw{
@@ -1658,25 +1746,19 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
             draw.contour_cut = Read<float>(address + 8 * 16 + 12);
             draw.contour_colour[1] = FindTextureAt(item, EnemyCasterMap, Textures::Use::Whole);
         }
-        if (vegetation && Read<u8>(item + VegetationWind) != 0) {
+        if (wind) {
             const u64 record = address + VegetationHeader + n * stride;
             draw.category |= Scene::DrawWind;
             ReadWind(record, record + VegetationWorld, draw);
         }
+        runs.Add(header.casters - behind, showing);
         std::memcpy(&out.casters[header.casters++ - behind], &draw, sizeof(draw));
     }
-    if (header.casters == first_caster) {
+    runs.Add(header.casters - behind, 0);
+    if (!placed) {
         header.lost_casters++;
         return;
     }
-    const Scene::DrawCommand command{
-        .index_count = range.index_count,
-        .instance_count = header.casters - first_caster,
-        .first_index = range.first_index,
-        .vertex_offset = range.vertex_offset,
-        .first_instance = first_caster - behind,
-    };
-    AddCasterCommand(out, command, mask, header.cascade_commands);
     header.caster_items++;
 }
 
@@ -1724,26 +1806,31 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
         }
     }
     const u64 address = Read<u64>(constants) + Read<s32>(item + ItemConstants + 8);
-    const u32 first = c.casters;
+    bool placed = false;
+    CasterRuns runs{
+        .out = out,
+        .counts = c.commands,
+        .command = {.index_count = range.index_count,
+                    .first_index = range.first_index,
+                    .vertex_offset = range.vertex_offset},
+    };
     for (u32 n = 0; n < instances; n++) {
         const Matrix world = Read<Matrix>(address + n * sizeof(Matrix));
-        if (IsAffine(world)) {
+        if (!IsAffine(world)) {
+            continue;
+        }
+        placed = true;
+        if (const u32 showing = mask & CascadesShowing(out.header, range.box, world);
+            showing != 0) {
+            runs.Add(c.casters, showing);
             std::memcpy(reinterpret_cast<Matrix*>(out.casters) + c.casters++, &world,
                         sizeof(world));
         }
     }
-    if (c.casters == first) {
+    runs.Add(c.casters, 0);
+    if (!placed) {
         return false;
     }
-    AddCasterCommand(out,
-                     {
-                         .index_count = range.index_count,
-                         .instance_count = c.casters - first,
-                         .first_index = range.first_index,
-                         .vertex_offset = range.vertex_offset,
-                         .first_instance = first,
-                     },
-                     mask, c.commands);
     c.caster_items++;
     return true;
 }

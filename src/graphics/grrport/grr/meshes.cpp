@@ -1017,6 +1017,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
             .index_count = job.indices,
             .skinned = job.skinned,
         };
+        std::memcpy(&ResidentAt(job.handle).box, job.data.data(), sizeof(Resident::box));
         g_resident_count++;
         g_vertex_used += vertex_bytes;
         g_index_used += index_bytes;

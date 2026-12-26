@@ -57,6 +57,9 @@ struct Resident {
     u32 index_count;
     /// Its vertices hold the bones and weights of its skin.
     bool skinned;
+    /// The least and the greatest of the positions its indices draw, the first above the second
+    /// when they draw none.
+    std::array<Position, 2> box;
 };
 
 /// Where a mesh of the game holds its serial, by which Find finds it.
