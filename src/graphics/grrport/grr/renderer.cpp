@@ -783,6 +783,9 @@ private:
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
     Image shadow_map;
+    // The far cascades' where they take turns (KeepCascade), else empty: AMD's driver clears a
+    // whole image at once, but one layer of an image by writing all its texels.
+    std::array<Image, 2> far_shadow_maps;
     // Its sides as they were asked for.
     u32 shadow_sides = 0;
     // Whether its texels are of HalfDepthFormat: maps smaller than the game's.
@@ -1324,8 +1327,12 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         geometry_code.empty() ? vk::ShaderModule{} : CreateModule(d, geometry_code);
     const BuildNote note{vertex, fragment, geometry};
     const Particles::HalfBlend* const half = states != nullptr ? states->half : nullptr;
+    // Whether mesh.frag finds the far cascades in images of their own: the same for all of a run.
+    const vk::Bool32 far_apart = SceneRing::far_cascades_kept;
+    const vk::SpecializationMapEntry far_entry{2, 0, sizeof(far_apart)};
     const vk::SpecializationInfo constants =
-        half ? Particles::HalfConstants(*half) : vk::SpecializationInfo{};
+        half ? Particles::HalfConstants(*half)
+             : vk::SpecializationInfo{1, &far_entry, sizeof(far_apart), &far_apart};
     // The geometry stage last: without one the pipeline takes the first two.
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
@@ -1337,7 +1344,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
             .stage = vk::ShaderStageFlagBits::eFragment,
             .module = fragment,
             .pName = "main",
-            .pSpecializationInfo = half ? &constants : nullptr,
+            .pSpecializationInfo = &constants,
         },
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eGeometry,
@@ -2509,6 +2516,13 @@ bool Thread::CreateShadows() {
             .descriptorCount = 1,
             .stageFlags = every_stage,
         },
+        // The far cascades' shadow maps.
+        vk::DescriptorSetLayoutBinding{
+            .binding = 7,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .descriptorCount = 2,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
     };
     frame_set_layout =
         d.device
@@ -2518,7 +2532,7 @@ bool Thread::CreateShadows() {
             .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 1},
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 3},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 3},
         vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 2},
     };
@@ -2552,34 +2566,50 @@ bool Thread::SizeShadows(u32 sides) {
         d.device.destroyFramebuffer(std::exchange(shadow_framebuffers[c], nullptr), nullptr, dl);
         d.device.destroyImageView(std::exchange(shadow_layers[c], nullptr), nullptr, dl);
     }
-    memory->Destroy(shadow_map);
+    const auto destroy = [this] {
+        memory->Destroy(shadow_map);
+        memory->Destroy(far_shadow_maps[0]);
+        memory->Destroy(far_shadow_maps[1]);
+    };
+    destroy();
     shadow_layout_set = false;
     drawn_cascades = {};
     half_shadows = sides < ShadowSize;
     const vk::Format format = half_shadows ? HalfDepthFormat : DepthFormat;
     const u32 most = d.gpu.getProperties(dl).limits.maxImageDimension2D;
+    const bool apart = SceneRing::far_cascades_kept;
+    const u32 layers = apart ? 2 : Scene::MaxCascades;
     for (const u32 size : {std::min(sides, most), ShadowSize}) {
-        shadow_map = memory->CreateImage(format, {size, size},
-                                         vk::ImageUsageFlagBits::eDepthStencilAttachment |
-                                             vk::ImageUsageFlagBits::eSampled,
-                                         vk::ImageAspectFlagBits::eDepth, Scene::MaxCascades);
-        if (shadow_map.image) {
+        const auto image = [&](u32 count) {
+            return memory->CreateImage(format, {size, size},
+                                       vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                                           vk::ImageUsageFlagBits::eSampled,
+                                       vk::ImageAspectFlagBits::eDepth, count);
+        };
+        shadow_map = image(layers);
+        if (apart) {
+            far_shadow_maps = {image(1), image(1)};
+        }
+        if (shadow_map.image &&
+            (!apart || (far_shadow_maps[0].image && far_shadow_maps[1].image))) {
             break;
         }
+        destroy();
     }
     shadow_sides = shadow_map.image ? sides : 0;
     if (!shadow_map.image) {
         return false;
     }
     for (u32 c = 0; c < Scene::MaxCascades; c++) {
+        const bool own = c >= layers;
         shadow_layers[c] =
             d.device
                 .createImageView(
                     {
-                        .image = shadow_map.image,
+                        .image = own ? far_shadow_maps[c - layers].image : shadow_map.image,
                         .viewType = vk::ImageViewType::e2D,
                         .format = format,
-                        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, c, 1},
+                        .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, own ? 0 : c, 1},
                     },
                     nullptr, dl)
                 .value;
@@ -2604,23 +2634,27 @@ bool Thread::SizeShadows(u32 sides) {
                                            .pAttachments = &shadow_map.view,
                                            .width = shadow_map.extent.width,
                                            .height = shadow_map.extent.height,
-                                           .layers = Scene::MaxCascades,
+                                           .layers = layers,
                                        },
                                        nullptr, dl)
                                    .value;
-    const vk::DescriptorImageInfo shadow_info{
-        .sampler = shadow_sampler,
-        .imageView = shadow_map.view,
-        .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    const auto info = [this](vk::ImageView view) {
+        return vk::DescriptorImageInfo{shadow_sampler, view,
+                                       vk::ImageLayout::eShaderReadOnlyOptimal};
     };
-    const vk::WriteDescriptorSet write{
+    const std::array infos{info(shadow_map.view), info(shadow_layers[2]), info(shadow_layers[3])};
+    vk::WriteDescriptorSet first{
         .dstSet = frame_set,
         .dstBinding = 1,
         .descriptorCount = 1,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-        .pImageInfo = &shadow_info,
+        .pImageInfo = &infos[0],
     };
-    d.device.updateDescriptorSets(write, {}, dl);
+    vk::WriteDescriptorSet others = first;
+    others.dstBinding = 7;
+    others.descriptorCount = 2;
+    others.pImageInfo = &infos[1];
+    d.device.updateDescriptorSets({first, others}, {}, dl);
     return true;
 }
 
@@ -4321,9 +4355,9 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                            static_cast<u32>(packet.offset + where.bones),
                                            static_cast<u32>(packet.offset + where.pixels),
                                            static_cast<u32>(packet.offset + where.draws)};
-    if (header.cascades_with_casters != 0 && !kept) {
+    if (header.cascades_with_casters != 0) {
         // Whole layers: a lookup just past the part in use finds light. All at once: AMD's driver
-        // clears single layers of an image by drawing over them.
+        // clears single layers of an image by writing all their texels.
         cmd.beginRenderPass(
             {
                 .renderPass = shadow_clear_passes[half_shadows],
@@ -4349,11 +4383,13 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             continue;
         }
         MarkStep(cmd, static_cast<Step>(static_cast<u32>(Step::FirstCascade) + c));
+        // An image of its own is not cleared yet.
+        const bool own = c >= 2 && far_shadow_maps[c - 2].image;
         cmd.beginRenderPass(
             {
-                .renderPass = (kept ? shadow_clear_passes : shadow_passes)[half_shadows],
+                .renderPass = (own ? shadow_clear_passes : shadow_passes)[half_shadows],
                 .framebuffer = shadow_framebuffers[c],
-                .renderArea = kept ? layer : area,
+                .renderArea = own ? layer : area,
                 .clearValueCount = 1,
                 .pClearValues = &clear,
             },
@@ -4387,23 +4423,31 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
                           const Constants& constants) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
+    const std::array maps{shadow_map.image, far_shadow_maps[0].image, far_shadow_maps[1].image};
     if (!shadow_layout_set) {
         // Layers no frame drew stay readable by the mesh pass.
         shadow_layout_set = true;
-        const vk::ImageMemoryBarrier barrier{
-            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
-            .oldLayout = vk::ImageLayout::eUndefined,
-            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-            .image = shadow_map.image,
-            .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, Scene::MaxCascades},
-        };
-        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
-                            vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier, dl);
+        for (const vk::Image map : maps) {
+            if (!map) {
+                continue;
+            }
+            const vk::ImageMemoryBarrier barrier{
+                .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+                .oldLayout = vk::ImageLayout::eUndefined,
+                .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                .image = map,
+                .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0,
+                                     vk::RemainingArrayLayers},
+            };
+            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
+                                vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier,
+                                dl);
+        }
     }
     constexpr vk::PipelineStageFlags tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
                                              vk::PipelineStageFlagBits::eLateFragmentTests;
     constexpr auto write = vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-    std::array<vk::ImageMemoryBarrier, 3> barriers;
+    std::array<vk::ImageMemoryBarrier, 1 + maps.size()> barriers;
     barriers[0] = {
         .srcAccessMask = write,
         .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead | write,
@@ -4412,17 +4456,16 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         .image = depth.image,
         .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
     };
-    // The layers before the one kept, which stays readable, and those behind it.
+    // The map kept, a far cascade's, stays readable.
     const std::optional<u32> kept = KeepCascade(packet);
-    const u32 before = kept.value_or(Scene::MaxCascades);
-    const u32 behind = kept ? Scene::MaxCascades - before - 1 : 0;
-    const u32 count = header.cascades_with_casters == 0 ? 1 : behind == 0 ? 2 : 3;
-    barriers[1] = barriers[0];
-    barriers[1].image = shadow_map.image;
-    barriers[1].subresourceRange.layerCount = before;
-    barriers[2] = barriers[1];
-    barriers[2].subresourceRange.baseArrayLayer = before + 1;
-    barriers[2].subresourceRange.layerCount = behind;
+    u32 count = 1;
+    for (u32 i = 0; i < maps.size() && header.cascades_with_casters != 0; i++) {
+        if (maps[i] && (i == 0 || i + 1 != kept)) {
+            barriers[count] = barriers[0];
+            barriers[count].image = maps[i];
+            barriers[count++].subresourceRange.layerCount = vk::RemainingArrayLayers;
+        }
+    }
     cmd.pipelineBarrier(tests | vk::PipelineStageFlagBits::eFragmentShader |
                             vk::PipelineStageFlagBits::eComputeShader,
                         tests, {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);

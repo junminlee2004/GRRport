@@ -46,6 +46,9 @@
 #include "frame.glsl"
 #include "ink.glsl"
 layout(set = 1, binding = 1) uniform sampler2DArrayShadow shadow_map;
+// The two far cascades', where they have images of their own (Thread::SizeShadows).
+layout(set = 1, binding = 7) uniform sampler2DShadow far_shadow_maps[2];
+layout(constant_id = 2) const bool FarApart = false;
 // The pixel constants of the frame's items (Scene::PixelOffset).
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
@@ -179,6 +182,19 @@ float ShadowTap(vec4 at) {
     return textureLod(shadow_map, at, 0.0);
 }
 
+// A far cascade's taps in its own image, as CascadeTaps' in a layer.
+float FarTaps(sampler2DShadow map, vec2 at, vec2 x, vec2 y, float depth, bool one) {
+    if (one) {
+        return textureLod(map, vec3(at, depth), 0.0);
+    }
+    float lit = 0.0;
+    for (int i = 0; i < 4; i++) {
+        const vec2 offset = vec2(x[i & 1], y[i >> 1]) * frame.cascade_texel;
+        lit += textureLod(map, vec3(at + offset, depth), 0.0);
+    }
+    return 0.25 * lit;
+}
+
 // A cascade's four taps of the shadow at its coordinates s (Shadow): its
 // texture coordinates by its scale and offset, the depth s.z on its layer; around them four
 // texels apart by half and one and a half texels, a pattern that moves with each pixel's parity;
@@ -196,14 +212,21 @@ float CascadeTaps(float layer, vec4 s, bool one) {
         // Past the depths of the frame that drew the layer, but within this one's, is light.
         depth = min(s.z * frame.kept_turn.z + frame.kept_turn.w, max(s.z, 0.9999));
     }
-    if (one) {
-        return ShadowTap(vec4(at, layer, depth));
-    }
     const bvec2 odd = greaterThan(fract(gl_FragCoord.xy * 0.5), vec2(0.35));
     float k = float(odd.x) + float(odd.y);
     k = k > 1.1 ? 0.0 : k;
     const vec2 x = odd.x ? vec2(-0.5, 1.5) : vec2(-1.5, 0.5);
     const vec2 y = vec2(k - 1.5, k + 0.5);
+    // A branch for each image: AMD's GPUs would loop over an index into them.
+    if (FarApart && c == 2u) {
+        return FarTaps(far_shadow_maps[0], at, x, y, depth, one);
+    }
+    if (FarApart && c == 3u) {
+        return FarTaps(far_shadow_maps[1], at, x, y, depth, one);
+    }
+    if (one) {
+        return ShadowTap(vec4(at, layer, depth));
+    }
     float lit = 0.0;
     for (int i = 0; i < 4; i++) {
         const vec2 offset = vec2(x[i & 1], y[i >> 1]) * frame.cascade_texel;
