@@ -23,14 +23,8 @@ vk::Buffer Farthest();
 bool FarthestWritten();
 
 /// Render thread, outside a render pass, once the solid draws' depth is written: lowers the counts
-/// of the frame's commands, which lie in ring from offset on, and moves their draws together. The
-/// solid commands, whose depth it reads, then make room for those of the multi-draws' runs that
-/// still draw.
+/// of the frame's commands, which lie in ring from offset on, and moves their draws together.
 void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Buffer ring,
             u64 offset);
-
-/// Render thread: whether the last Record moved those of the multi-draw's run. They lie at its
-/// place among the solid commands, and their number at the start of the run itself.
-bool Compacted(Scene::CommandRange run);
 
 } // namespace GrrPort::Grr::Cull

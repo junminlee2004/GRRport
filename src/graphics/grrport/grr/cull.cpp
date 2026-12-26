@@ -11,7 +11,6 @@
 #include "graphics/grrport/grr/cull.h"
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/meshes.h"
-#include "graphics/grrport/grr/shaders/grr_compact_comp.h"
 #include "graphics/grrport/grr/shaders/grr_cull_comp.h"
 #include "graphics/grrport/grr/shaders/grr_cull_few_comp.h"
 #include "graphics/grrport/grr/shaders/grr_farthest_comp.h"
@@ -29,8 +28,6 @@ constexpr u32 GroupLanes = 32;
 constexpr u32 MaxGroups = 65535;
 // Below this many triangles in a frame, finding the hidden draws costs more than drawing them.
 constexpr u64 LeastTriangles = 250'000;
-// Fewer commands cost less to walk through than a dispatch.
-constexpr u32 LeastCompacted = 32;
 
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
@@ -42,7 +39,6 @@ vk::PipelineLayout g_layout;
 vk::Pipeline g_farthest;
 vk::Pipeline g_cull;
 vk::Pipeline g_cull_few;
-vk::Pipeline g_compact;
 u64 g_max_range = 0;
 vk::Extent2D g_extent{};
 vk::ImageView g_depth;
@@ -95,7 +91,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
                         },
                         nullptr, dl)
                     .value;
-    std::array<vk::DescriptorSetLayoutBinding, 6> bindings;
+    std::array<vk::DescriptorSetLayoutBinding, 5> bindings;
     for (u32 b = 0; b < bindings.size(); b++) {
         bindings[b] = {b,
                        b == 0 ? vk::DescriptorType::eCombinedImageSampler
@@ -110,7 +106,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
             .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, slots},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, slots * 5},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, slots * 4},
     };
     g_pool = device.device
                  .createDescriptorPool({.maxSets = slots,
@@ -145,7 +141,6 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     g_farthest = CreatePipeline(GRR_FARTHEST_COMP);
     g_cull = CreatePipeline(GRR_CULL_COMP);
     g_cull_few = CreatePipeline(GRR_CULL_FEW_COMP);
-    g_compact = device.draw_indirect_count ? CreatePipeline(GRR_COMPACT_COMP) : vk::Pipeline{};
     return g_farthest && g_cull && g_cull_few;
 }
 
@@ -191,8 +186,6 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
         vk::DescriptorBufferInfo{Meshes::VertexBuffer(), 0, positions},
         vk::DescriptorBufferInfo{ring, offset + where.draws, header.draws * sizeof(Scene::Draw)},
         vk::DescriptorBufferInfo{ring, offset + where.commands,
-                                 header.commands * sizeof(Scene::DrawCommand)},
-        vk::DescriptorBufferInfo{ring, offset + where.solid_commands,
                                  header.commands * sizeof(Scene::DrawCommand)},
     };
     const vk::DescriptorSet set = g_sets[slot];
@@ -240,31 +233,10 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     wait(vk::PipelineStageFlagBits::eComputeShader, shader);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_cull, dl);
     cmd.dispatch(std::min(header.queue_commands, MaxGroups), 1, 1, dl);
-    if (g_compact) {
-        wait(vk::PipelineStageFlagBits::eComputeShader, shader);
-        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_compact, dl);
-        const auto compact = [&](Scene::CommandRange run) {
-            if (Compacted(run) && run.first + run.count <= header.commands) {
-                cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(run), &run,
-                                  dl);
-                cmd.dispatch(1, 1, 1, dl);
-            }
-        };
-        for (const Scene::SolidRun& run : std::span{header.solids}.first(header.solid_runs)) {
-            if (run.main) {
-                compact(run.range);
-            }
-        }
-        compact(header.stand_ins);
-    }
     // The host writes the slot again for a later frame.
     wait(vk::PipelineStageFlagBits::eAllGraphics | vk::PipelineStageFlagBits::eHost,
          vk::AccessFlagBits::eIndirectCommandRead | vk::AccessFlagBits::eVertexAttributeRead |
              vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eHostWrite);
-}
-
-bool Compacted(Scene::CommandRange run) {
-    return g_culled && g_compact && run.count >= LeastCompacted;
 }
 
 } // namespace GrrPort::Grr::Cull

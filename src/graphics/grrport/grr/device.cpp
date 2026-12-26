@@ -300,15 +300,6 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     // game splits them; without, they are drawn as the meshes hold them.
     d.geometry_shaders = d.gpu.getFeatures(d.dispatch).geometryShader != VK_FALSE;
     features.features.geometryShader = d.geometry_shaders;
-    // For AMD's GPUs alone, whose command processor walks through every empty draw: NVIDIA's skip
-    // them faster than a shader moves the others together, and Intel's Windows driver has to know
-    // the number of indirect draws (Thread::DrawIndirect).
-    constexpr u32 AmdVendor = 0x1002;
-    d.draw_indirect_count = d.gpu.getProperties(d.dispatch).vendorID == AmdVendor &&
-                            d.gpu.getFeatures2<vk::PhysicalDeviceFeatures2, Features12>(d.dispatch)
-                                    .get<Features12>()
-                                    .drawIndirectCount != VK_FALSE;
-    features12.drawIndirectCount = d.draw_indirect_count;
 
     const auto families = d.gpu.getQueueFamilyProperties(d.dispatch);
     // A present waits for the work submitted to its queue before it, so the paced presents of frame

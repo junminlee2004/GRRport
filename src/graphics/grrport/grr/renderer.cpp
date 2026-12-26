@@ -4444,14 +4444,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                               : a.pipeline == stand_ins                      ? Step::StandIns
                                                                              : Step::Shells);
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, a.pipeline, dl);
-                const bool multi_draw =
-                    a.pipeline == stand_ins || std::ranges::contains(main_solids, a.pipeline);
-                if (multi_draw && Cull::Compacted(a.range)) {
-                    const u64 run = packet.offset + a.range.first * sizeof(Scene::DrawCommand);
-                    cmd.drawIndexedIndirectCount(ring.buffer, run + header.layout.solid_commands,
-                                                 ring.buffer, run + header.layout.commands,
-                                                 a.range.count, sizeof(Scene::DrawCommand), dl);
-                } else if (multi_draw) {
+                if (a.pipeline == stand_ins || std::ranges::contains(main_solids, a.pipeline)) {
                     DrawIndirect(cmd, packet.offset + header.layout.commands, a.range);
                 } else {
                     DrawCommands(cmd, packet, a.range);
