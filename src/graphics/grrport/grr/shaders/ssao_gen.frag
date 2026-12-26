@@ -50,8 +50,10 @@ void main() {
             const float alpha = (float(i) + 0.5) / float(Samples);
             const float angle = alpha * TurnAngle + spin;
             const float r = alpha * disk;
-            // The float's exponent is floor(log2(r)); the sampler keeps to the levels there are.
-            const float level = float((floatBitsToInt(r) >> 23) - 127 - LevelOffset);
+            // The float's exponent is floor(log2(r)). Eight steps up, as GPUs whose divisions round
+            // down leave r just below the power of two it is at the cap. The sampler keeps to the
+            // levels there are.
+            const float level = float((floatBitsToInt(r) + 8 >> 23) - 127 - LevelOffset);
             const vec2 at = gl_FragCoord.xy + trunc(r * vec2(cos(angle), sin(angle)));
             // The game's load past the image reads 0, as the sampler's border, which it moves to
             // -1e6. At 0, the camera, it lies past the radius as well and adds nothing either.
