@@ -32,7 +32,11 @@ layout(location = 0) out vec4 target;
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
+#if SKY == 2
+    const vec2 uv = gl_FragCoord.xy / vec2(pc.extent.xy);
+#else
     const vec2 uv = gl_FragCoord.xy / vec2(textureSize(character_mask, 0));
+#endif
     // Rows: the starts and the near plane; the reciprocal lengths and 1 - near / far; the fog's
     // colour; the sky's brightness, the characters' tone factor and the fog curve.
     const vec4 starts = frame.sky_constants[0];

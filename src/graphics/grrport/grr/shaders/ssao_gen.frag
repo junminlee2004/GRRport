@@ -16,7 +16,8 @@
 
 #include "ssao.glsl"
 
-// The scene's depth, which stands for the first level; source holds the others.
+// The scene's depth, which stands for the first level; source holds the others. Past the image it
+// reads 1, the far plane.
 layout(set = 1, binding = 0) uniform sampler2D depth;
 
 layout(location = 0) out vec4 target;
@@ -24,59 +25,75 @@ layout(location = 0) out vec4 target;
 const int Samples = 11;
 const float TurnAngle = 43.9600029; // 7 turns, as the game's literal 0x422fd70b.
 const int LevelOffset = 3;
-
-// at: a pixel's centre.
-vec3 Position(vec2 at, float z) {
-    return vec3((at * pc.proj_info.xy + pc.proj_info.zw) * z, z);
-}
+// Eight of a float's steps below 16, from where on a sample reads a further level.
+const float FirstLevelEnd = 15.9999924;
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
     const float z = CameraZ(texelFetch(depth, pixel, 0).r);
     const float depth_key = clamp(z * pc.scale.y, 0.0, 1.0);
-    const vec3 c = Position(gl_FragCoord.xy, z);
+    // A position in units of the radius: its pixel's slope times its z.
+    const vec2 slope = gl_FragCoord.xy * pc.proj_info.xy + pc.proj_info.zw;
+    const vec3 c = vec3(slope * z, z * pc.sample_terms.z);
     const vec3 face = cross(dFdyCoarse(c), dFdxCoarse(c));
-    const vec3 n = face * inversesqrt(max(dot(face, face), 1e-30));
-    const ivec2 grid = (pixel & 31) + 32;
-    const float spin = float((3 * grid.x) ^ (grid.y + grid.x * grid.y)) * 10.0;
-    float disk = -pc.scale.x * pc.sample_terms.x / z;
-    const float shrink = max(1.0, disk / pc.scale.z);
-    disk /= shrink;
-    float sum = 0.0;
+    float disk = -pc.scale.x / z;
     // Only whole quads are left out: the filter below lends each pixel the others' occlusion.
     float past = float(depth_key > pc.scale.w);
     past *= 1.0 - abs(dFdxFine(past));
     past *= 1.0 - abs(dFdyFine(past));
+    float occlusion = 1.0;
     // Under a pixel every sample is the pixel itself, which adds nothing.
     if (disk >= 1.0 && past == 0.0) {
+        const vec3 n = face * inversesqrt(max(dot(face, face), 1e-30));
+        const ivec2 grid = (pixel & 31) + 32;
+        const float spin = float((3 * grid.x) ^ (grid.y + grid.x * grid.y)) * 10.0;
+        const float shrink = max(1.0, disk / pc.scale.z);
+        disk /= shrink;
+        const vec2 texel = intBitsToFloat(pc.extent.zw);
+        const vec2 uv = gl_FragCoord.xy * texel;
+        const vec2 level_uv = gl_FragCoord.xy * pc.depth_terms.xy;
+        // Each v stays without its s, which the lengths it meets are divided by instead. The
+        // samples' fractions are added as one, with a single division after the last.
+        const float square = shrink * shrink;
+        const float inverse = 1.0 / shrink;
+        const float reach = inverse * inverse;
+        const float bias = pc.sample_terms.x * inverse;
+        float sum = 0.0;
+        float divisor = 1.0;
         for (int i = 0; i < Samples; i++) {
             const float alpha = (float(i) + 0.5) / float(Samples);
             const float angle = alpha * TurnAngle + spin;
             const float r = alpha * disk;
-            // The float's exponent is floor(log2(r)). Eight steps up, as GPUs whose divisions round
-            // down leave r just below the power of two it is at the cap. The sampler keeps to the
-            // levels there are.
-            const int level = (floatBitsToInt(r) + 8 >> 23) - 127 - LevelOffset;
-            const vec2 at = gl_FragCoord.xy + trunc(r * vec2(cos(angle), sin(angle)));
-            // The game's load past the image reads 0, as the sampler's border, which it moves to
-            // -1e6. At 0, the camera, it lies past the radius as well and adds nothing either.
+            const vec2 offset = trunc(r * vec2(cos(angle), sin(angle)));
+            // The game's load past the image reads 0, which it moves to -1e6. The far plane lies
+            // past the radius as well and adds nothing either, nor does the further levels' 0, the
+            // camera.
             float sample_z;
-            if (level < 1) {
-                sample_z = textureLod(depth, at * intBitsToFloat(pc.extent.zw), 0.0).r;
-                sample_z = sample_z == 0.0 ? 0.0 : CameraZ(sample_z);
+            if (r < FirstLevelEnd) {
+                sample_z = CameraZ(textureLod(depth, fma(offset, texel, uv), 0.0).r);
             } else {
-                sample_z = textureLod(source, at * pc.z_column.xy, float(level - 1)).r;
+                // The float's exponent is floor(log2(r)). Eight steps up, as GPUs whose divisions
+                // round down leave r just below the power of two it is at the cap. The sampler
+                // keeps to the levels there are.
+                const int level = (floatBitsToInt(r) + 8 >> 23) - 127 - LevelOffset;
+                sample_z =
+                    textureLod(source, fma(offset, pc.depth_terms.xy, level_uv), float(level - 1))
+                        .r;
             }
-            const vec3 v = (Position(at, sample_z) - c) * shrink;
-            const float vv = dot(v, v);
-            const float f = max(pc.sample_terms.y - vv, 0.0);
-            sum += f * f * f * max((dot(v, n) - pc.sample_terms.w) / (0.01 + vv), 0.0);
+            const vec3 v = vec3((offset * pc.proj_info.xy + slope) * sample_z - c.xy,
+                                sample_z * pc.sample_terms.z - c.z);
+            // Within the radius neither is above 1: a clamp to it is free where a max is not.
+            const float f = clamp(reach - v.x * v.x - v.y * v.y - v.z * v.z, 0.0, 1.0);
+            const float rise = clamp(v.x * n.x - bias + v.y * n.y + v.z * n.z, 0.0, 1.0);
+            const float below = pc.sample_terms.y - f * square;
+            sum = sum * below + f * f * f * rise * divisor;
+            divisor *= below;
         }
+        occlusion = max(0.0, 1.0 - sum / divisor * (square * square * square) * sqrt(shrink) *
+                                       (5.0 / float(Samples)));
     }
     // The quad's box filter, across and then down, as the game's: each derivative is taken
     // outside the branch, the one down after the step across.
-    float occlusion =
-        max(0.0, 1.0 - sum * pc.sample_terms.z * inversesqrt(shrink) * (5.0 / float(Samples)));
     const float across = dFdxCoarse(occlusion);
     if (abs(dFdxCoarse(z)) < 0.02) {
         occlusion -= across * (float(pixel.x & 1) - 0.5);

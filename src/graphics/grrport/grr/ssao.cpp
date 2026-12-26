@@ -35,8 +35,7 @@ constexpr float KeySlack = 1.0f / 128.0f;
 
 // ssao.glsl's push constants.
 struct Constants {
-    std::array<float, 4> z_column;
-    std::array<float, 4> w_column;
+    std::array<float, 4> depth_terms;
     std::array<float, 4> proj_info;
     std::array<float, 4> sample_terms;
     std::array<float, 4> scale;
@@ -60,9 +59,11 @@ enum SetIndex : u32 {
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
 vk::RenderPass g_depth_pass;
+vk::RenderPass g_whole_depth_pass;
 vk::RenderPass g_occlusion_pass;
 vk::RenderPass g_scene_pass;
 vk::Sampler g_sampler;
+vk::Sampler g_depth_sampler;
 vk::DescriptorSetLayout g_set_layout;
 vk::DescriptorPool g_pool;
 std::array<vk::DescriptorSet, SetCount> g_sets{};
@@ -203,8 +204,9 @@ vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass p
 }
 
 void WriteSet(SetIndex set, vk::ImageView view, vk::ImageLayout layout) {
-    const vk::DescriptorImageInfo info{
-        .sampler = g_sampler, .imageView = view, .imageLayout = layout};
+    const vk::DescriptorImageInfo info{.sampler = set == SetDepth ? g_depth_sampler : g_sampler,
+                                       .imageView = view,
+                                       .imageLayout = layout};
     g_device->device.updateDescriptorSets(
         vk::WriteDescriptorSet{
             .dstSet = g_sets[set],
@@ -243,6 +245,17 @@ vk::Extent2D LevelTarget(u32 level) {
             (g_extent.height + Last - 1) / Last * Last >> level};
 }
 
+// How far down GenCSZ reads the levels after the first, by its outermost sample at the radius cap.
+u32 LastLevel() {
+    const float farthest = RadiusCap * static_cast<float>(g_extent.height) /
+                           static_cast<float>(Scene::ScreenHeight) * (10.5f / 11.0f);
+    u32 level = 1;
+    while (level < Levels - 1 && farthest >= static_cast<float>(16u << level)) {
+        level++;
+    }
+    return level;
+}
+
 // The passes' shared constants for the frame: the matrix from the target's pixels and [0, 1]
 // depth to view space is the game's pixels to NDC (FUN_005fddd0: (2 x / W - 1, 1 - 2 y / H, 2 d -
 // 1)) times the inverse projection, rows first.
@@ -264,12 +277,17 @@ Constants FrameConstants(const Scene::Header& header) {
         }
     }
     const float radius = header.ssao_radius;
+    // GenCSZ multiplies eleven of these, at least the part past 1 each, which a float must hold;
+    // the game's radius is 1.
+    const float divisor = 1.0f + std::max(0.01f / (radius * radius), 0.001f);
+    // Under any perspective z is m[3][2], -1, over a line in the depth: m[2][2] is 0.
     return {
-        .z_column = {m[0][2], m[1][2], m[2][2], m[3][2]},
-        .w_column = {m[0][3], m[1][3], m[2][3], m[3][3]},
-        .proj_info = {-m[0][0], -m[1][1], -m[3][0], -m[3][1]},
-        .sample_terms = {radius, radius * radius, std::pow(radius, -5.0f), header.ssao_bias},
-        .scale = {h * header.projection_y * 0.5f, KeyScale,
+        .depth_terms = {1.0f / static_cast<float>(LevelTarget(0).width),
+                        1.0f / static_cast<float>(LevelTarget(0).height), m[2][3] / m[3][2],
+                        m[3][3] / m[3][2]},
+        .proj_info = {-m[0][0] / radius, -m[1][1] / radius, -m[3][0] / radius, -m[3][1] / radius},
+        .sample_terms = {header.ssao_bias / radius, divisor, 1.0f / radius, 0.0f},
+        .scale = {h * header.projection_y * 0.5f * radius, KeyScale,
                   RadiusCap * h / static_cast<float>(Scene::ScreenHeight), 0.0f},
         .extent = {static_cast<s32>(g_extent.width), static_cast<s32>(g_extent.height),
                    std::bit_cast<s32>(1.0f / w), std::bit_cast<s32>(1.0f / h)},
@@ -315,21 +333,22 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
     g_scene_pass = scene_pass;
     const auto& dl = device.dispatch;
     g_depth_pass = CreatePass(DepthFormat, vk::AttachmentLoadOp::eClear);
+    g_whole_depth_pass = CreatePass(DepthFormat, vk::AttachmentLoadOp::eDontCare);
     g_occlusion_pass = CreatePass(OcclusionFormat, vk::AttachmentLoadOp::eDontCare);
-    g_sampler = device.device
-                    .createSampler(
-                        {
-                            .magFilter = vk::Filter::eNearest,
-                            .minFilter = vk::Filter::eNearest,
-                            .mipmapMode = vk::SamplerMipmapMode::eNearest,
-                            .addressModeU = vk::SamplerAddressMode::eClampToBorder,
-                            .addressModeV = vk::SamplerAddressMode::eClampToBorder,
-                            .addressModeW = vk::SamplerAddressMode::eClampToBorder,
-                            .maxLod = VK_LOD_CLAMP_NONE,
-                            .borderColor = vk::BorderColor::eFloatTransparentBlack,
-                        },
-                        nullptr, dl)
-                    .value;
+    vk::SamplerCreateInfo sampler{
+        .magFilter = vk::Filter::eNearest,
+        .minFilter = vk::Filter::eNearest,
+        .mipmapMode = vk::SamplerMipmapMode::eNearest,
+        .addressModeU = vk::SamplerAddressMode::eClampToBorder,
+        .addressModeV = vk::SamplerAddressMode::eClampToBorder,
+        .addressModeW = vk::SamplerAddressMode::eClampToBorder,
+        .maxLod = VK_LOD_CLAMP_NONE,
+        .borderColor = vk::BorderColor::eFloatTransparentBlack,
+    };
+    g_sampler = device.device.createSampler(sampler, nullptr, dl).value;
+    // Past the scene's depth lies the far plane.
+    sampler.borderColor = vk::BorderColor::eFloatOpaqueWhite;
+    g_depth_sampler = device.device.createSampler(sampler, nullptr, dl).value;
     const vk::DescriptorSetLayoutBinding binding{
         .binding = 0,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
@@ -345,7 +364,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
                  .createDescriptorPool(
                      {.maxSets = SetCount, .poolSizeCount = 1, .pPoolSizes = &size}, nullptr, dl)
                  .value;
-    if (!g_depth_pass || !g_occlusion_pass || !g_sampler || !g_set_layout || !g_pool) {
+    if (!g_depth_pass || !g_whole_depth_pass || !g_occlusion_pass || !g_sampler ||
+        !g_depth_sampler || !g_set_layout || !g_pool) {
         return false;
     }
     std::array<vk::DescriptorSetLayout, SetCount> layouts;
@@ -385,7 +405,7 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     g_extent = extent;
     const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
     g_depth = g_memory->CreateImage(DepthFormat, LevelTarget(1), usage,
-                                    vk::ImageAspectFlagBits::eColor, 1, Levels - 1);
+                                    vk::ImageAspectFlagBits::eColor, 1, LastLevel());
     for (Image& image : g_occlusion) {
         image =
             g_memory->CreateImage(OcclusionFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
@@ -393,7 +413,7 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     if (!g_depth.image || !g_occlusion[0].image || !g_occlusion[1].image) {
         return false;
     }
-    for (u32 level = 0; level < g_level_views.size(); level++) {
+    for (u32 level = 0; level < LastLevel(); level++) {
         g_level_views[level] =
             g_device->device
                 .createImageView(
@@ -421,7 +441,9 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     const auto read = vk::ImageLayout::eShaderReadOnlyOptimal;
     WriteSet(SetDepth, depth, vk::ImageLayout::eDepthStencilReadOnlyOptimal);
     WriteSet(SetLevel1, g_level_views[0], read);
-    WriteSet(SetLevel2, g_level_views[1], read);
+    if (g_level_views[1]) {
+        WriteSet(SetLevel2, g_level_views[1], read);
+    }
     WriteSet(SetLevels, g_depth.view, read);
     WriteSet(SetOcclusion0, g_occlusion[0].view, read);
     WriteSet(SetOcclusion1, g_occlusion[1].view, read);
@@ -471,14 +493,15 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
         cmd.endRenderPass(dl);
     };
     // Each further level from the one above, the first from the scene's depth (FUN_00652d90).
-    for (u32 level = 1; level < Levels; level++) {
-        pass(g_depth_pass, g_level_framebuffers[level - 1], LevelTarget(level), LevelExtent(level),
-             level == 1 ? g_create : g_minify, static_cast<SetIndex>(SetDepth + level - 1));
+    for (u32 level = 1; level <= LastLevel(); level++) {
+        const vk::Extent2D target = LevelTarget(level);
+        const vk::Extent2D size = LevelExtent(level);
+        pass(size == target ? g_whole_depth_pass : g_depth_pass, g_level_framebuffers[level - 1],
+             target, size, level == 1 ? g_create : g_minify,
+             static_cast<SetIndex>(SetDepth + level - 1));
     }
     const u32 blurs = 2 * header.ssao_blurs;
     // GenCSZ into the first occlusion target (FUN_006530b0).
-    constants.z_column[0] = 1.0f / static_cast<float>(LevelTarget(0).width);
-    constants.z_column[1] = 1.0f / static_cast<float>(LevelTarget(0).height);
     constants.scale[3] = Limit(header, blurs);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 1, g_sets[SetDepth], {}, dl);
     pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_extent, g_generate, SetLevels);
