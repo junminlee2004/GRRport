@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <string_view>
@@ -146,7 +147,80 @@ bool Memory::Create() {
     small_budget = !integrated && device_budget.budget <= SmallBudget;
     LOG_INFO(Render_Vulkan, "GRRport memory: {} of a budget of {} MB in use at the start",
              device_budget.usage >> 20, device_budget.budget >> 20);
+    slow_side_heaps = side_types != 0 && AreSideHeapsSlow();
     return true;
+}
+
+bool Memory::AreSideHeapsSlow() {
+    constexpr u64 CopiedBytes = 32_MB;
+    constexpr u32 Copies = 4;
+    constexpr u32 Rounds = 4;
+    constexpr auto Transfer = vk::PipelineStageFlagBits::eTransfer;
+    const auto& dl = d.dispatch;
+    const vk::CommandPool pool =
+        d.device.createCommandPool({.queueFamilyIndex = d.queue_family}, nullptr, dl).value;
+    const vk::Fence done = d.device.createFence({}, nullptr, dl).value;
+    // The side heaps', then the largest heap's.
+    std::array<Buffer, 2> buffers;
+    std::array<vk::CommandBuffer, 2> commands;
+    std::array<double, 2> speeds{};
+    const vk::CommandBufferAllocateInfo two{.commandPool = pool, .commandBufferCount = 2};
+    bool timed = pool && done &&
+                 d.device.allocateCommandBuffers(&two, commands.data(), dl) == vk::Result::eSuccess;
+    for (u32 i = 0; timed && i < buffers.size(); i++) {
+        const VkBufferCreateInfo buffer_info{
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .size = 2 * CopiedBytes,
+            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        };
+        const VmaAllocationCreateInfo allocation_info{
+            .flags = VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT,
+            .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+            .memoryTypeBits = i == 0 ? side_types : ~side_types,
+        };
+        VkBuffer handle = VK_NULL_HANDLE;
+        timed = vmaCreateBuffer(allocator, &buffer_info, &allocation_info, &handle,
+                                &buffers[i].allocation, nullptr) == VK_SUCCESS;
+        buffers[i].buffer = handle;
+        if (!timed) {
+            break;
+        }
+        const vk::CommandBuffer cmd = commands[i];
+        (void)cmd.begin(vk::CommandBufferBeginInfo{}, dl);
+        for (u32 copy = 0; copy < Copies; copy++) {
+            cmd.copyBuffer(handle, handle, vk::BufferCopy{0, CopiedBytes, CopiedBytes}, dl);
+            const vk::MemoryBarrier written{
+                .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+                .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
+            };
+            cmd.pipelineBarrier(Transfer, Transfer, {}, written, {}, {}, dl);
+        }
+        timed = cmd.end(dl) == vk::Result::eSuccess;
+    }
+    // By turns, and each one's best: the GPU's clocks rise meanwhile, and the CPU uses the memory.
+    for (u32 round = 0; timed && round < Rounds * buffers.size(); round++) {
+        const u32 i = round % buffers.size();
+        const auto start = std::chrono::steady_clock::now();
+        timed =
+            d.queue.submit(vk::SubmitInfo{.commandBufferCount = 1, .pCommandBuffers = &commands[i]},
+                           done, dl) == vk::Result::eSuccess &&
+            d.device.waitForFences(done, true, UINT64_MAX, dl) == vk::Result::eSuccess &&
+            d.device.resetFences(done, dl) == vk::Result::eSuccess;
+        const std::chrono::duration<double> took = std::chrono::steady_clock::now() - start;
+        speeds[i] = std::max(speeds[i], 2.0 * Copies * CopiedBytes / took.count() / 1e9);
+    }
+    for (Buffer& buffer : buffers) {
+        Destroy(buffer);
+    }
+    d.device.destroyFence(done, nullptr, dl);
+    d.device.destroyCommandPool(pool, nullptr, dl);
+    // Heaps of the same memory differ by a few percent from run to run.
+    const bool slow = timed && speeds[0] * 1.15 < speeds[1];
+    LOG_INFO(Render_Vulkan,
+             "GRRport memory: copies move {:.1f} GB/s in the small heaps, {:.1f} in the largest; "
+             "render targets go to the {}",
+             speeds[0], speeds[1], slow ? "largest" : "small ones");
+    return slow;
 }
 
 Buffer Memory::CreateBuffer(u64 size, vk::BufferUsageFlags usage, Placement placement,
@@ -338,10 +412,14 @@ Image Memory::CreateTexture(vk::Format format, vk::Extent2D extent, u32 levels,
 }
 
 bool Memory::AllocateImage(const VkImageCreateInfo& image_info, bool dedicated, Image& image) {
+    constexpr VkImageUsageFlags Target =
+        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     VmaAllocationCreateInfo allocation_info{
         .flags = dedicated ? VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT : 0u,
         .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-        .memoryTypeBits = TypesWithRoom(ImageBytes(image_info)),
+        .memoryTypeBits = slow_side_heaps && (image_info.usage & Target) != 0
+                              ? ~side_types
+                              : TypesWithRoom(ImageBytes(image_info)),
     };
     VkImage handle = VK_NULL_HANDLE;
     VmaAllocationInfo result{};
