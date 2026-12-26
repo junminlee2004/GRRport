@@ -380,7 +380,7 @@ vec4 GStone(bool blended) {
     const vec4 m0 = PixelRow(0u, vec4(0.0));
     const vec4 m1 = PixelRow(1u, vec4(0.0));
     const vec4 m2 = PixelRow(2u, vec4(0.0));
-    cut = DitheredOut(PixelRow(3u, vec4(1.0)));
+    cut = cut || DitheredOut(PixelRow(3u, vec4(1.0)));
     const vec2 lean =
         2.0 * texture(Map(material.w), uv).xy -
         1.0;
@@ -415,9 +415,10 @@ vec4 GStone(bool blended) {
 
 void Shade() {
     const uint flags = material.x;
-    // The back faces the game's pass culls (Scene::DrawCull).
+    // The back faces the game's pass culls (Scene::DrawCull). Dropped at the end of main: with a
+    // discard here, Intel's Windows driver reads far too coarse mips below on a UHD Graphics.
     if ((flags & DrawCull) != 0u && !gl_FrontFacing) {
-        discard;
+        cut = true;
     }
     const uint texture_index = material.y;
 #ifdef MAIN
@@ -540,8 +541,8 @@ void Shade() {
         const vec4 glow = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
         colour = vec4(base.rgb * (glow.rgb + glow.a * base.a), 0.0);
         // Its Dither program (G_BG_Glow_Dither_fso) fades by the second row.
-        cut = ((flags >> DrawVariantShift) & VariantDither) != 0u &&
-              DitheredOut(PixelRow(1u, vec4(1.0)));
+        cut = cut || (((flags >> DrawVariantShift) & VariantDither) != 0u &&
+                      DitheredOut(PixelRow(1u, vec4(1.0))));
         character = 0.0;
         return;
     }
