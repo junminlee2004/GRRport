@@ -1,0 +1,63 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+
+// Copies the commands of a run in which cull.comp left a draw one behind another, in their order,
+// and writes how many they are over the first word of the run, which nothing reads after this.
+
+// The most lanes every GPU takes, and the words of a bit for each.
+layout(local_size_x = 128) in;
+const uint LaneWords = 4;
+
+// Scene::DrawCommand.
+const uint CommandWords = 5;
+layout(std430, set = 0, binding = 4) buffer Commands {
+    uint commands[];
+};
+layout(std430, set = 0, binding = 5) writeonly buffer Kept {
+    uint kept_commands[];
+};
+
+layout(push_constant) uniform Run {
+    uint first;
+    uint count;
+} run;
+
+shared uint drawing_lanes[LaneWords];
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    const uint lane_word = lane / 32;
+    const uint lane_bit = 1u << lane % 32;
+    uint kept = 0;
+    for (uint batch = 0; batch < run.count; batch += gl_WorkGroupSize.x) {
+        if (lane < LaneWords) {
+            drawing_lanes[lane] = 0;
+        }
+        barrier();
+        const uint from = (run.first + batch + lane) * CommandWords;
+        const bool draws = batch + lane < run.count && commands[from + 1] != 0;
+        if (draws) {
+            atomicOr(drawing_lanes[lane_word], lane_bit);
+        }
+        barrier();
+        uint to = run.first + kept;
+        for (uint word = 0; word < LaneWords; word++) {
+            const uint lanes = drawing_lanes[word];
+            kept += bitCount(lanes);
+            if (word <= lane_word) {
+                to += bitCount(word < lane_word ? lanes : lanes & (lane_bit - 1));
+            }
+        }
+        if (draws) {
+            for (uint word = 0; word < CommandWords; word++) {
+                kept_commands[to * CommandWords + word] = commands[from + word];
+            }
+        }
+        barrier();
+    }
+    if (lane == 0) {
+        commands[run.first * CommandWords] = kept;
+    }
+}
