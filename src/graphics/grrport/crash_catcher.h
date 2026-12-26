@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <string_view>
 #include <vector>
 
 #include "graphics/grrport/memory.h"
@@ -30,6 +31,8 @@ enum class Part : u32 {
     End,
     Count,
 };
+
+std::string_view Name(Part part);
 
 /// Before the device is made: adds the extensions the GPU has for this, and their features.
 void Extend(const Device& d, const std::vector<vk::ExtensionProperties>& available,

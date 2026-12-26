@@ -103,6 +103,10 @@ void ReportFault(const Device& d) {
 
 } // namespace
 
+std::string_view Name(Part part) {
+    return PartNames[static_cast<u32>(part)];
+}
+
 void Extend(const Device& d, const std::vector<vk::ExtensionProperties>& available,
             std::vector<const char*>& extensions, vk::PhysicalDeviceFeatures2& features) {
     if (!Settings::Get().display.gpu_crash_catcher) {

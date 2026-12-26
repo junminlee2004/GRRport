@@ -11,12 +11,14 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_messagebox.h>
+#include <fmt/format.h>
 #include "common/logging/log.h"
 #include "common/thread.h"
 #include "core/debug_state.h"
@@ -102,9 +104,10 @@ static_assert(SceneRing::Slots >= MaxSlots + 2);
 // GRRPORT_GPU_DELAY_US: at most half a second of spinning per frame, under Windows' 2 s GPU
 // timeout.
 constexpr u32 MaxDelayMicroseconds = 500'000;
-// Timestamps per frame: its start, the end of what comes before the scene (uploads, shadows, depth
-// and culling), and its end.
-constexpr u32 Timestamps = 3;
+// Timestamps per frame: one where each of its parts begins, the last at its end. Only every
+// PartsEvery-th frame has them all: writing one takes GPU time too.
+constexpr u32 Timestamps = static_cast<u32>(CrashCatcher::Part::Count);
+constexpr u32 PartsEvery = 32;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
 constexpr u32 GridVertices = 2 * 2 * 101 + 2 * 3;
 constexpr u32 CrossVertices = 2 * 3;
@@ -313,7 +316,7 @@ private:
                     const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
-    void RecordBlank(vk::CommandBuffer cmd, u32 slot_index, bool keep);
+    void RecordBlank(vk::CommandBuffer cmd, bool keep);
     void ClearToBlack(vk::CommandBuffer cmd, vk::Image image);
     void ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent);
     void CopyScene(vk::CommandBuffer cmd);
@@ -340,6 +343,7 @@ private:
                 const SceneRing::Packet& packet);
     bool Show(const Slot& slot, u32 image, std::optional<u32> generated,
               const LowLatency::Frame& input);
+    void Mark(vk::CommandBuffer cmd, CrashCatcher::Part part);
     void ReadTimes(u32 slot_index);
     void PublishStats();
     void KeepOverlayOff() const;
@@ -594,6 +598,11 @@ private:
     double gpu_ms = 0.0;
     double before_scene_ms = 0.0;
     u32 timed = 0;
+    // The first timestamp of the frame being recorded, the time of each part and the frames that
+    // had them all.
+    u32 first_stamp = 0;
+    std::array<double, Timestamps> part_ms{};
+    u32 parts_timed = 0;
     Ms wait{};
     double capture_ms = 0.0;
     // The counts above at the last statistics published, and the game's frames.
@@ -3244,16 +3253,15 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, dl);
     queued_draws = 0;
     if (timestamps) {
-        cmd.resetQueryPool(timestamps, Timestamps * slot_index, Timestamps, dl);
-        cmd.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, timestamps,
-                           Timestamps * slot_index, dl);
+        first_stamp = Timestamps * slot_index;
+        cmd.resetQueryPool(timestamps, first_stamp, Timestamps, dl);
     }
+    Mark(cmd, CrashCatcher::Part::Uploads);
     if (delay_iterations != 0) {
         RecordDelay(cmd, delay_iterations);
     }
     const u64 drawn = frame - repeats;
     const u64 done = std::max(completed, repeats) - repeats;
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Uploads);
     Meshes::Upload(cmd, slot_index, drawn, done);
     Textures::Upload(cmd, slot_index, drawn, done, SceneRing::ListsOf(packet.slot).queued_textures);
     if (!held_frame_valid) {
@@ -3267,10 +3275,10 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     if (header.screen_only == 0) {
         RecordScene(cmd, slot_index, packet);
     } else {
-        RecordBlank(cmd, slot_index, screen_drawn && scene_drawn && header.screen_held == 0);
+        RecordBlank(cmd, screen_drawn && scene_drawn && header.screen_held == 0);
     }
     scene_drawn = header.screen_only == 0 || header.screen_held != 0;
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Screen);
+    Mark(cmd, CrashCatcher::Part::Screen);
     // The generated frame is made from two scenes on end, and the 2D pass's drawing stays in place
     // over it. Any other frame shows twice.
     const bool interpolates =
@@ -3282,21 +3290,17 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     }
     Screen::Record(cmd, packet, screen_load_framebuffer, picture.extent, gain_valid);
     // ImGui's windows (prompts, notices) over the window.
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Windows);
+    Mark(cmd, CrashCatcher::Part::Windows);
     ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Present);
+    Mark(cmd, CrashCatcher::Part::Present);
     if (generated) {
         const bool made = interpolates && FrameGeneration::Record(cmd, frame, completed,
                                                                   screen_target.image, camera);
         RecordPresent(cmd, *generated, made);
     }
     RecordPresent(cmd, image);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::End);
-    if (timestamps) {
-        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
-                           Timestamps * slot_index + 2, dl);
-    }
+    Mark(cmd, CrashCatcher::Part::End);
     (void)cmd.end(dl);
 }
 
@@ -3416,9 +3420,9 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
     cmd.pipelineBarrier(tests | vk::PipelineStageFlagBits::eFragmentShader |
                             vk::PipelineStageFlagBits::eComputeShader,
                         tests, {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Shadows);
+    Mark(cmd, CrashCatcher::Part::Shadows);
     RecordShadows(cmd, packet);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Depth);
+    Mark(cmd, CrashCatcher::Part::Depth);
     const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
     const vk::Rect2D area{.extent = scene_extent};
     cmd.beginRenderPass(
@@ -3487,17 +3491,13 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     };
     RecordDepths(cmd, packet, constants);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Culling);
+    Mark(cmd, CrashCatcher::Part::Culling);
     Cull::Record(cmd, slot_index, header, ring.buffer, packet.offset);
-    if (timestamps) {
-        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
-                           Timestamps * slot_index + 1, dl);
-    }
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Sky);
+    Mark(cmd, CrashCatcher::Part::Sky);
     if (!sky_cleared) {
         RecordSkyTarget(cmd, packet, constants);
     }
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Scene);
+    Mark(cmd, CrashCatcher::Part::Scene);
     // The game's clear colour, alpha 0 as its clear pass writes; no character.
     const std::array clear{
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{
@@ -3575,16 +3575,16 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         }
     }
     cmd.endRenderPass(dl);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Occlusion);
+    Mark(cmd, CrashCatcher::Part::Occlusion);
     Ssao::Record(cmd, header, fog_framebuffer);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Overlay);
+    Mark(cmd, CrashCatcher::Part::Overlay);
     RecordOverlay(cmd, packet, constants);
     RecordSkyTarget(cmd, packet, constants);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Bloom);
+    Mark(cmd, CrashCatcher::Part::Bloom);
     RecordBloom(cmd, slot_index, packet);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Composite);
+    Mark(cmd, CrashCatcher::Part::Composite);
     RecordComposite(cmd, packet);
-    CrashCatcher::Mark(d, cmd, CrashCatcher::Part::Late);
+    Mark(cmd, CrashCatcher::Part::Late);
     RecordLate(cmd, packet, constants);
     gain_valid = window_hdr && gain.image;
     if (gain_valid) {
@@ -3795,12 +3795,8 @@ void Thread::ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent) {
 // A frame of the 2D pass alone. The game clears nothing for it: the first one after a scene or its
 // captured frame, as at a teleport's end, keeps that under it. Later ones have black, which a page
 // may leave free.
-void Thread::RecordBlank(vk::CommandBuffer cmd, u32 slot_index, bool keep) {
+void Thread::RecordBlank(vk::CommandBuffer cmd, bool keep) {
     const auto& dl = d.dispatch;
-    if (timestamps) {
-        cmd.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, timestamps,
-                           Timestamps * slot_index + 1, dl);
-    }
     if (keep) {
         return;
     }
@@ -4045,20 +4041,54 @@ void Thread::RecordFiltered(vk::CommandBuffer cmd, vk::Framebuffer framebuffer, 
     cmd.endRenderPass(dl);
 }
 
+// Outside a render pass: the GPU begins a part of the frame.
+void Thread::Mark(vk::CommandBuffer cmd, CrashCatcher::Part part) {
+    using enum CrashCatcher::Part;
+    CrashCatcher::Mark(d, cmd, part);
+    if (timestamps && (part == Uploads || part == Sky || part == End || frame % PartsEvery == 0)) {
+        cmd.writeTimestamp(part == Uploads ? vk::PipelineStageFlagBits::eTopOfPipe
+                                           : vk::PipelineStageFlagBits::eBottomOfPipe,
+                           timestamps, first_stamp + static_cast<u32>(part), d.dispatch);
+    }
+}
+
 void Thread::ReadTimes(u32 slot_index) {
     Slot& slot = slots[slot_index];
     if (!slot.timed) {
         return;
     }
     slot.timed = false;
-    std::array<u64, Timestamps> ticks{};
-    const vk::Result result = d.device.getQueryPoolResults(
-        timestamps, Timestamps * slot_index, Timestamps, sizeof(ticks), ticks.data(), sizeof(u64),
-        vk::QueryResultFlagBits::e64, d.dispatch);
-    if (result == vk::Result::eSuccess && ticks[2] >= ticks[1] && ticks[1] >= ticks[0]) {
-        gpu_ms += static_cast<double>(ticks[2] - ticks[0]) * d.timestamp_period * 1e-6;
-        before_scene_ms += static_cast<double>(ticks[1] - ticks[0]) * d.timestamp_period * 1e-6;
-        timed++;
+    struct Stamp {
+        s64 ticks;
+        u64 written;
+    };
+    std::array<Stamp, Timestamps> stamps{};
+    // Not ready is the answer for a frame without some of its parts.
+    (void)d.device.getQueryPoolResults(
+        timestamps, Timestamps * slot_index, Timestamps, sizeof(stamps), stamps.data(),
+        sizeof(Stamp), vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWithAvailability,
+        d.dispatch);
+    const auto ms = [&](const Stamp& from, const Stamp& to) {
+        return static_cast<double>(to.ticks - from.ticks) * d.timestamp_period * 1e-6;
+    };
+    if (stamps.front().written == 0 || stamps.back().written == 0) {
+        return;
+    }
+    gpu_ms += ms(stamps.front(), stamps.back());
+    timed++;
+    if (const Stamp& sky = stamps[static_cast<u32>(CrashCatcher::Part::Sky)]; sky.written != 0) {
+        before_scene_ms += ms(stamps.front(), sky);
+    }
+    if (stamps[static_cast<u32>(CrashCatcher::Part::Screen)].written == 0) {
+        return;
+    }
+    parts_timed++;
+    u32 part = 0;
+    for (u32 next = 1; next < Timestamps; next++) {
+        if (stamps[next].written != 0) {
+            part_ms[part] += ms(stamps[part], stamps[next]);
+            part = next;
+        }
     }
 }
 
@@ -4295,6 +4325,13 @@ void Thread::Report() {
              frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
              timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0, draws,
              commands, markers);
+    std::string parts;
+    for (u32 i = 0; i + 1 < Timestamps && parts_timed != 0; i++) {
+        parts += fmt::format("{}{} {:.2f}", i != 0 ? ", " : "",
+                             CrashCatcher::Name(static_cast<CrashCatcher::Part>(i)),
+                             part_ms[i] / parts_timed);
+    }
+    LOG_INFO(Render_Vulkan, "GRRport: GPU ms by part, in {} frames: {}", parts_timed, parts);
     LOG_INFO(Render_Vulkan, "GRRport: {}", LowLatency::Report());
     // An overlay can enter the process after the renderer started.
     KeepOverlayOff();
@@ -4330,7 +4367,8 @@ void Thread::Report() {
     not_drawn = 0;
     cpu = wait = {};
     gpu_ms = before_scene_ms = capture_ms = 0.0;
-    timed = 0;
+    part_ms = {};
+    timed = parts_timed = 0;
     published = {.time = std::chrono::steady_clock::now(), .game_frames = DebugState.GetFrameNum()};
 }
 
