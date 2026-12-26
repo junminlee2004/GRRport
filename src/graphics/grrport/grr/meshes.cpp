@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 #include <fmt/format.h>
+#include <xxhash.h>
 
 #include "common/alignment.h"
 #include "common/logging/log.h"
@@ -482,6 +483,24 @@ void DropNowhere(u64 mesh, const Skin& skin, std::span<u16> indices) {
     }
 }
 
+// Writes to merged the indices with the first of the vertices in one place, bit for bit, for them
+// all: the game's meshes split a vertex by its normal and coordinates, and depth needs neither.
+void MergePlaces(std::span<const Position> positions, std::span<const u16> indices, u16* merged) {
+    const auto place = [&](size_t v) { return std::bit_cast<std::array<u32, 3>>(positions[v]); };
+    constexpr u32 None = ~0u;
+    std::vector<u32> table(std::bit_ceil(positions.size() * 2), None);
+    std::vector<u16> first(positions.size());
+    for (u32 v = 0; v < positions.size(); v++) {
+        size_t at = XXH3_64bits(&positions[v], sizeof(Position)) & (table.size() - 1);
+        while (table[at] != None && place(table[at]) != place(v)) {
+            at = (at + 1) & (table.size() - 1);
+        }
+        table[at] = std::min(table[at], v);
+        first[v] = static_cast<u16>(table[at]);
+    }
+    std::ranges::transform(indices, merged, [&](u16 v) { return first[v]; });
+}
+
 // Copies the positions and indices of the mesh the game just built into a job.
 void Register(u64 mesh) {
     const u64 index_record = Read<u64>(mesh + MeshIndexBuffer);
@@ -523,7 +542,7 @@ void Register(u64 mesh) {
         .vertices = BoxVertices + position.records,
         .indices = indices,
     };
-    job.data.resize(job.vertices * VertexSize + u64{indices} * sizeof(u16));
+    job.data.resize(job.vertices * VertexSize + u64{indices} * 2 * sizeof(u16));
     const bool has_texcoord = ((vertex_slots >> TexcoordSlot) & 1) != 0 &&
                               TexcoordFormat(texcoord) && texcoord.records >= position.records;
     const float scale = TexcoordScale(mesh, TexcoordSlot);
@@ -593,10 +612,11 @@ void Register(u64 mesh) {
         out += sizeof(narrow);
     }
     std::ranges::copy(box, positions);
+    const std::span list{reinterpret_cast<u16*>(out) - indices, indices};
     if (skinned) {
-        DropNowhere(mesh, skin,
-                    {reinterpret_cast<u16*>(job.data.data() + job.data.size()) - indices, indices});
+        DropNowhere(mesh, skin, list);
     }
+    MergePlaces({positions + BoxVertices, position.records}, list, list.data() + indices);
     if (bad != 0 && g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
         LogMesh("not taken (indices)", mesh, serial, position, indices, wide);
         LOG_INFO(Render_Vulkan, "GRRport: {} drawn indices past the vertices, {} padding", bad,
@@ -972,7 +992,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         }
         const u32 vertex_bytes = job.vertices * static_cast<u32>(VertexSize);
         const u32 position_bytes = job.vertices * static_cast<u32>(sizeof(Position));
-        const u32 index_bytes = job.indices * static_cast<u32>(sizeof(u16));
+        const u32 index_bytes = job.indices * 2 * static_cast<u32>(sizeof(u16));
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
         u64 vertex_offset = 0;
         u64 index_offset = 0;

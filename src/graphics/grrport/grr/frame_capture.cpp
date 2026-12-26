@@ -938,6 +938,8 @@ Extra FindExtra(u64 item, const MeshItemClass& item_class, u64 block, u64 overfl
 struct MeshRange {
     u32 index_count;
     u32 first_index;
+    // The same triangles for depth alone.
+    u32 first_depth_index;
     s32 vertex_offset;
     bool skinned;
     std::array<Meshes::Position, 2> box;
@@ -967,6 +969,8 @@ Found FindMeshRange(u64 item, MeshRange& range) {
     range = {
         .index_count = index_count,
         .first_index = resident.first_index + static_cast<u32>(first_index),
+        .first_depth_index =
+            resident.first_index + resident.index_count + static_cast<u32>(first_index),
         .vertex_offset = static_cast<s32>(resident.first_vertex),
         .skinned = resident.skinned,
         .box = resident.box,
@@ -1187,13 +1191,14 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
         (category == EnemyCoreCategory && !Extend(header.cores, header.commands))) {
         header.scattered_commands++;
     }
-    const Scene::DrawCommand command = WriteCommand(out, range, first_draw);
+    Scene::DrawCommand command = WriteCommand(out, range, first_draw);
     header.queue_triangles += u64{command.index_count} / 3 * command.instance_count;
     if (range.skinned || !IsSolid(category, flags)) {
         return;
     }
     const bool culled = (flags & Scene::DrawCull) != 0;
     const u32 at = culled ? header.culled_solids++ : out.room.draws - ++header.other_solids;
+    command.first_index = range.first_depth_index;
     std::memcpy(&out.solid_commands[at], &command, sizeof(command));
     const bool main =
         ((category == 0x13 && rows >= MainRows) || (category == 0x14 && rows >= PointLitRows)) &&
@@ -1811,7 +1816,7 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
         .out = out,
         .counts = c.commands,
         .command = {.index_count = range.index_count,
-                    .first_index = range.first_index,
+                    .first_index = range.first_depth_index,
                     .vertex_offset = range.vertex_offset},
     };
     for (u32 n = 0; n < instances; n++) {
