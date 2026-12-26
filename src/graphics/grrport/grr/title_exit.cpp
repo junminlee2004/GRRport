@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -10,6 +13,7 @@
 
 #include "common/logging/log.h"
 #include "graphics/grrport/grr/comics.h"
+#include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/scripts.h"
 #include "graphics/grrport/grr/texts.h"
 #include "graphics/grrport/grr/title_comic.h"
@@ -24,7 +28,7 @@ constexpr const char* TitleScript = "/menu/title.lua";
 
 // What title.lua gets. ExitGuard stands in front of the script's own steps between the buttons
 // and handles those that lead to or from the exit button; buttons go New Game, Continue, Gallery,
-// Credits, Exit.
+// Credits, Exit. MouseStep does with the mouse what the steps and OnForward do with the pad.
 constexpr std::string_view PlayIn = R"(ComicDemo:playAnim(gcd.name, gcd.name, "buttonin_free"))";
 constexpr std::string_view PlayInExit =
     R"(ComicDemo:playAnim(gcd.name, gcd.name, "buttonin_free") )"
@@ -57,7 +61,28 @@ constexpr std::string_view GuardUp =
     R"(elseif step > 0 and gcd.current_button == "btn05ex" then to = "btn01sm" end )"
     R"(if to == nil then return false end )"
     R"(gcd.SetActiveButton(to) Sound:pulse("sys_select") return true end, )"
+    R"(MouseStep = function() )"
+    R"(local gm = GameDatabase:get("Menu", "GrandMother") )"
+    R"(if gm == "Load" or gm == "GalleryLoad" or gm == "Gallery" or gm == "NewGame" )"
+    R"(then return end )"
+    R"(local pressed, back, moved, wide, new, continue, gallery, credits, exit = )"
+    R"(grrportTitleMouse() )"
+    R"(gcd.skip = pressed or back )"
+    R"(if gcd.touch_name ~= "" or gcd.execute_action or buttons_sliding_in )"
+    R"(or gcd.current_button == "" or gcd.bgm_state == 0 then return end )"
+    R"(local to = new and "btn01sm" or credits and "btn02cv" )"
+    R"(or exit and grrportExitShown() and "btn05ex" )"
+    R"(or gcd.has_save_data and (continue and "btn03am" or gallery and "btn04") )"
+    R"(if not to or not (moved or pressed) or wide and to ~= gcd.current_button )"
+    R"(then return end )"
+    R"(if to ~= gcd.current_button then )"
+    R"(gcd.SetActiveButton(to) Sound:pulse("sys_select") end )"
+    R"(if pressed then gcd.OnForward() end end, )"
     R"(OnNavUp = function())";
+constexpr std::string_view Step = "action(cutno)";
+constexpr std::string_view StepMouse = "action(cutno) gcd.MouseStep()";
+constexpr std::string_view Credits = R"(if not TextViewer:show("staff") then)";
+constexpr std::string_view CreditsSkip = R"(if gcd.skip or not TextViewer:show("staff") then)";
 constexpr std::string_view Left = "OnNavLeft = function()";
 constexpr std::string_view GuardLeft =
     "OnNavLeft = function() if gcd.ExitGuard(-1) then return 0 end";
@@ -133,6 +158,30 @@ s32 PS4_SYSV_ABI ExitShown(void* lua) {
     return 1;
 }
 
+// Whether the mouse was clicked, whether its right button was, whether it moved, whether it is
+// where only the active button reaches, and for each button whether the mouse is at its height.
+s32 PS4_SYSV_ABI Mouse(void* lua) {
+    const std::optional<MenuMouse::State> step = MenuMouse::StepTitle();
+    const MenuMouse::State mouse = step.value_or(MenuMouse::State{});
+    constexpr float Left = 36.0f;
+    constexpr float Right = 212.0f;
+    constexpr float ActiveRight = 250.0f;
+    constexpr float HalfHeight = 22.0f;
+    constexpr float Step = 50.0f;
+    // The exit button moves Gallery and Credits up by its place.
+    const float gallery = Comics::Changed(TitleName) ? 350.0f : 350.0f + Step;
+    const std::array middles{92.0f, 92.0f + Step, gallery, gallery + Step, gallery + 2 * Step};
+    const bool across = mouse.x >= Left && mouse.x < ActiveRight;
+    Scripts::Push(lua, mouse.pressed);
+    Scripts::Push(lua, step && MenuMouse::TakeBack());
+    Scripts::Push(lua, mouse.moved);
+    Scripts::Push(lua, mouse.x >= Right);
+    for (const float middle : middles) {
+        Scripts::Push(lua, across && std::abs(mouse.y - middle) < HalfHeight);
+    }
+    return 4 + static_cast<s32>(middles.size());
+}
+
 s32 PS4_SYSV_ABI Exit(void*) {
     LOG_INFO(Loader, "GRRport: the player exits from the title screen");
     SDL_Event event{.type = SDL_EVENT_QUIT};
@@ -148,22 +197,25 @@ void Install() {
                        return TitleComic::AddExit(table, read, LabelKey, LabelScale());
                    });
     Texts::Add(&FindText);
-    Scripts::Change(TitleScript,
-                    {
-                        {PlayIn, PlayInExit, 3},
-                        {PlayOut, PlayOutExit},
-                        {PlayActiveOut, PlayActiveOutExit},
-                        {LastButton, LastButtons},
-                        {Up, GuardUp},
-                        {Left, GuardLeft},
-                        {Right, GuardRight},
-                        {Forward, GuardForward},
-                        {Press, PressExit},
-                        {Execute, ExecuteExit},
-                        {Wait, WaitExit},
-                        {Prompt, PromptExit},
-                    },
-                    {{"grrportExitShown", &ExitShown}, {"grrportExit", &Exit}});
+    Scripts::Change(
+        TitleScript,
+        {
+            {PlayIn, PlayInExit, 3},
+            {PlayOut, PlayOutExit},
+            {PlayActiveOut, PlayActiveOutExit},
+            {LastButton, LastButtons},
+            {Up, GuardUp},
+            {Left, GuardLeft},
+            {Right, GuardRight},
+            {Forward, GuardForward},
+            {Press, PressExit},
+            {Execute, ExecuteExit},
+            {Wait, WaitExit},
+            {Step, StepMouse},
+            {Credits, CreditsSkip},
+            {Prompt, PromptExit},
+        },
+        {{"grrportExitShown", &ExitShown}, {"grrportExit", &Exit}, {"grrportTitleMouse", &Mouse}});
 }
 
 } // namespace GrrPort::Grr::TitleExit

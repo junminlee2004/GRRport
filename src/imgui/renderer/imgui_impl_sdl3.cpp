@@ -8,6 +8,7 @@
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
 #include "core/memory.h"
+#include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/imgui_relay.h"
 #include "graphics/grrport/window.h"
@@ -643,9 +644,11 @@ static void UpdateMouseCursor() {
 
     s16 cursorState = EmulatorSettings.GetCursorState();
     ImGuiMouseCursor imgui_cursor = ImGui::GetMouseCursor();
-    // GRRport: the pause menu draws a cursor of its own, and a prompt keeps the mouse's in sight.
+    // GRRport: the pause menu and the title screen draw a cursor of their own, and a prompt keeps
+    // the mouse's in sight.
     if (io.MouseDrawCursor || imgui_cursor == ImGuiMouseCursor_None ||
-        GrrPort::Grr::PauseMenu::Open() || cursorState == HideCursorState::Always) {
+        GrrPort::Grr::PauseMenu::Open() || GrrPort::Grr::MenuMouse::TitleOpen() ||
+        cursorState == HideCursorState::Always) {
         // Hide OS mouse cursor if imgui is drawing it or if it wants no cursor
         SDL_HideCursor();
 

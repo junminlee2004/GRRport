@@ -22,6 +22,7 @@
 #include <SDL3/SDL_video.h>
 
 #include "common/logging/log.h"
+#include "core/prompt_packs/prompt_packs.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/grr/settings_page.h"
@@ -29,6 +30,7 @@
 #include "graphics/grrport/grr/vita_menus.h"
 #include "graphics/grrport/hooks.h"
 #include "graphics/grrport/window.h"
+#include "imgui/renderer/imgui_core.h"
 
 namespace GrrPort::Grr::MenuMouse {
 
@@ -41,10 +43,14 @@ constexpr Hooks::Entry UpdateMenu{0x6031e0, 6, Hooks::FramePrologue};
 // void FUN_012c7bb0(view): an update of a question, which reads the pad. The view shows while +0x19
 // is set, and +0x1fc is not 0 once it is answered.
 constexpr Hooks::Entry UpdateQuestion{0x12c7bb0, 6, Hooks::FramePrologue};
-// void FUN_012b16b0(view): the same for a question of the PS Vita menus.
-constexpr Hooks::Entry UpdateVitaQuestion{0x12b16b0, 6, Hooks::FramePrologue};
+// void FUN_012b16b0(view): the same for a question of the scripts, as on the title screen, and of
+// the PS Vita menus.
+constexpr Hooks::Entry UpdateScriptQuestion{0x12b16b0, 6, Hooks::FramePrologue};
 constexpr u64 QuestionShows = 0x19;
 constexpr u64 QuestionAnswer = 0x1fc;
+// void FUN_0060fda0(gallery, closing): an update of the title screen's Gallery, which goes on after
+// it has closed.
+constexpr Hooks::Entry UpdateGallery{0x60fda0, 6, Hooks::FramePrologue};
 // void FUN_0046b8e0(float x, float y, float* width, float* height, style, key): draws the text of a
 // key, or measures it later where the pointers are not null.
 constexpr Hooks::Entry DrawLabel{0x46b8e0, 6, Hooks::FramePrologue};
@@ -143,6 +149,36 @@ constexpr u64 MapRestriction = 0x40af50;
 constexpr s32 NoZooming = 2;
 constexpr s32 NoSelecting = 4;
 constexpr u64 PlayAnimation = 0x98;
+constexpr u64 IsPlaying = 0x158;
+// The Gallery: its state, the frames since the last step, what shows, where the picture is, in
+// halves of the screen, its zoom, and the scenes of the categories and of the rows below them.
+constexpr u64 GalleryState = 0x50;
+constexpr s32 GalleryClosed = 0;
+constexpr u64 GallerySince = 0x58;
+constexpr s32 GalleryRests = 10;
+constexpr u64 GalleryShows = 0x5c;
+constexpr s32 ShowsItems = 0;
+constexpr s32 ShowsPicture = 1;
+constexpr s32 ShowsMovie = 2;
+constexpr u64 PicturePlace = 0x60;
+constexpr u64 PictureZoom = 0x68;
+constexpr u64 GalleryCategories = 0x78;
+constexpr u64 GalleryRows = 0xa8;
+// The lists that are open, one within the other, and of a list its selected item and its items. Of
+// an item, its picture, and float FUN_0040dbd0(picture): the zoom that fits it to the screen.
+constexpr u64 GalleryPath = 0x22e0420;
+constexpr u64 GalleryPathEnd = 0x22e0428;
+constexpr u64 ItemSelected = 0x30;
+constexpr u64 ItemPicture = 0x48;
+constexpr u64 ItemChildren = 0x68;
+constexpr u64 FitZoom = 0x40dbd0;
+// Where the Gallery's captions end, how large the picture's is drawn, whether the player has it
+// shown, and what is not 0 in both bytes until the game has set its fonts and shows it.
+constexpr float GalleryCaptionEnd = 912.0f;
+constexpr float PictureCaptionScale = 0.93f;
+constexpr u64 PictureCaption = 0x19e84b0;
+constexpr u64 PictureOpens = 0x22e1588;
+constexpr u64 DefaultStyle = 0x22d3d30;
 // The menu's state: active, or on its way there.
 constexpr u64 MenuState = 0x50;
 constexpr s32 StateActive = 1;
@@ -199,6 +235,10 @@ s64 Milliseconds() {
 // The menu's last update, or 0 once it closes. Without one for so long it is gone.
 std::atomic<s64> g_updated{0};
 constexpr s64 Gone = 1000;
+// The last frame with the mouse of the title screen or of its Gallery. The save list, which opens
+// over it, has a cursor of its own.
+std::atomic<s64> g_title{0};
+constexpr s64 TitleGone = 250;
 
 // The main thread's: the mouse in the window's pixels and what it has done since the last update.
 std::atomic<float> g_x{0.0f};
@@ -213,6 +253,8 @@ std::atomic<bool> g_back{false};
 std::atomic<float> g_wheel{0.0f};
 // The player used a pad last.
 bool g_pad = false;
+// When the window got the focus, in SDL's nanoseconds.
+u64 g_focused = 0;
 
 // The game's thread.
 State g_now;
@@ -237,17 +279,21 @@ void SDLCALL Free(void*) {
     SDL_GetWindowSize(window, &width, &height);
     const float x = std::floor(static_cast<float>(width) / 2);
     const float y = std::floor(static_cast<float>(height) / 2);
-    if (SDL_GetMouseFocus() == window || SDL_GetKeyboardFocus() == window) {
+    // The title opens by itself, maybe while the player is in another program.
+    if (SDL_GetKeyboardFocus() == window) {
         SDL_WarpMouseInWindow(window, x, y);
     }
     g_x = x * Density(window);
     g_y = y * Density(window);
-    g_shown = !g_pad;
+    // Nor may a player with a pad have used it yet.
+    g_shown = !g_pad && (!TitleOpen() || PromptPacks::HasMenuKeys());
 }
 
 void SDLCALL Hold(void*) {
     Forget();
     g_shown = false;
+    // On no button, for a click before Free.
+    g_x = g_y = 0.0f;
     SDL_ShowCursor();
     Window::FreeCursor(false);
 }
@@ -366,6 +412,7 @@ struct Caption {
     std::vector<Prompt> prompts;
     u8 alignment = 0;
     float x = 0.0f;
+    float scale = 1.0f;
     s64 drawn = 0;
 };
 // By their records, which stay. Behind the mutex: the menu draws outside its update.
@@ -446,29 +493,21 @@ Caption ReadCaption(const u8* record) {
     return caption;
 }
 
-void PS4_SYSV_ABI OnLabel(u32, const Hooks::Registers* registers, u64) {
-    if (registers->rdi != 0 || !MenuOpen()) {
-        return;
-    }
-    const auto* const key = reinterpret_cast<const char*>(registers->rcx);
-    const std::string_view name = key;
-    if ((!name.starts_with("map_screen_") && !name.starts_with("tutorial_screen_")) ||
-        !name.contains("controls_")) {
-        return;
-    }
+// Keeps where a caption is, and has the game measure its prompts.
+void SeeCaption(const char* key, const std::array<u8, StyleBytes>& style, float x,
+                float scale = 1.0f) {
     const auto* const record = Call<const u8*>(FindRecord, Load<u64>(Data(TextTable)), key);
     if (record == nullptr) {
         return;
     }
-    std::array<u8, StyleBytes> style;
-    std::memcpy(style.data(), reinterpret_cast<const void*>(registers->rdx), style.size());
     std::scoped_lock lock{g_captions_mutex};
     auto it = g_captions.find(record);
     if (it == g_captions.end()) {
         it = g_captions.emplace(record, ReadCaption(record)).first;
     }
     Caption& caption = it->second;
-    caption.x = std::bit_cast<float>(static_cast<u32>(registers->xmm0));
+    caption.x = x;
+    caption.scale = scale;
     caption.drawn = Milliseconds();
     for (Prompt& prompt : caption.prompts) {
         if (prompt.size[0] < 0.0f || prompt.size[1] < 0.0f) {
@@ -480,6 +519,20 @@ void PS4_SYSV_ABI OnLabel(u32, const Hooks::Registers* registers, u64) {
                        static_cast<const void*>(style.data()), measured.c_str());
         }
     }
+}
+
+void PS4_SYSV_ABI OnLabel(u32, const Hooks::Registers* registers, u64) {
+    if (registers->rdi != 0 || !MenuOpen()) {
+        return;
+    }
+    const auto* const key = reinterpret_cast<const char*>(registers->rcx);
+    const std::string_view name = key;
+    if ((!name.starts_with("map_screen_") && !name.starts_with("tutorial_screen_")) ||
+        !name.contains("controls_")) {
+        return;
+    }
+    SeeCaption(key, Load<std::array<u8, StyleBytes>>(registers->rdx),
+               std::bit_cast<float>(static_cast<u32>(registers->xmm0)));
 }
 
 const u8* FindMeasured(std::string_view key, u32) {
@@ -503,7 +556,7 @@ u32 CaptionButton() {
                                 [](const Prompt& prompt) { return prompt.size[0] < 0.0f; })) {
             continue;
         }
-        const float at = g_now.x - caption.x +
+        const float at = (g_now.x - caption.x) / caption.scale +
                          caption.prompts.back().size[0] * static_cast<float>(caption.alignment) / 2;
         if (at < 0.0f) {
             continue;
@@ -870,10 +923,11 @@ bool Asking() {
     return Milliseconds() - g_asked < Fresh;
 }
 
-void PS4_SYSV_ABI BeforeQuestion(u32 vita, const Hooks::Registers* registers, u64) {
+void PS4_SYSV_ABI BeforeQuestion(u32 script, const Hooks::Registers* registers, u64) {
     const u64 view = registers->rdi;
-    if (!MenuOpen() || (vita != 0 && !VitaMenus::Open()) || Load<u8>(view + QuestionShows) == 0 ||
-        Load<s32>(view + QuestionAnswer) != 0) {
+    const bool vita = script != 0 && VitaMenus::Open();
+    if (!MenuOpen() || (script != 0 && !vita && !TitleOpen()) ||
+        Load<u8>(view + QuestionShows) == 0 || Load<s32>(view + QuestionAnswer) != 0) {
         return;
     }
     if (!Asking()) {
@@ -885,7 +939,7 @@ void PS4_SYSV_ABI BeforeQuestion(u32 vita, const Hooks::Registers* registers, u6
     u32 buttons = g_back.exchange(false) ? Bit(CancelButton) : 0;
     if (g_pressed.exchange(false)) {
         const auto [x, y] = Screen::FromWindow(g_x, g_y);
-        if (vita != 0) {
+        if (vita) {
             // shortcut: the lower corners stand for the bubbles there, whose places are not known.
             if (y >= 270.0f && std::abs(x - 480.0f) >= 40.0f) {
                 buttons = Bit(x < 480.0f ? CancelButton : ConfirmButton);
@@ -917,6 +971,197 @@ void ReadMouse() {
         .held = g_held,
         .wheel = g_wheel.exchange(0.0f),
     };
+}
+
+Pad g_gallery_pad;
+bool g_gallery_open = false;
+// The steps the Gallery's row still takes, to the right where positive.
+s32 g_gallery_steps = 0;
+// Where the mouse was in the Gallery's last update, and when it last did something there.
+std::array<float, 2> g_gallery_mouse{};
+s64 g_gallery_used = 0;
+// When a click there last did something.
+s64 g_gallery_clicked = 0;
+
+// Whether an arrow at the ends of the row is under the mouse, the left one at -1.
+s32 GalleryArrow() {
+    const float x = g_now.x - 480.0f;
+    const bool on_arrow =
+        std::abs(std::abs(x) - 408.0f) < 20.0f && std::abs(g_now.y - 270.0f) < 30.0f;
+    return !on_arrow ? 0 : x < 0.0f ? -1 : 1;
+}
+
+// How far the item under the mouse is from the selected one, which is always the middle one.
+std::optional<s32> GalleryItem(bool categories) {
+    const float x = g_now.x - 480.0f;
+    const float y = g_now.y;
+    const float beside = std::abs(x);
+    const s32 side = x < 0.0f ? -1 : 1;
+    if (!categories) {
+        constexpr float Apart = 240.0f;
+        return y >= 130.0f && y < 440.0f && beside < 440.0f
+                   ? std::optional{static_cast<s32>(std::lround(x / Apart))}
+                   : std::nullopt;
+    }
+    // One in front of two in front of two.
+    if (beside < 163.0f && y >= 180.0f && y < 450.0f) {
+        return 0;
+    }
+    if (beside >= 138.0f && beside < 402.0f && y >= 156.0f && y < 385.0f) {
+        return side;
+    }
+    if (beside >= 12.0f && beside < 208.0f && y >= 140.0f && y < 190.0f) {
+        return 2 * side;
+    }
+    return std::nullopt;
+}
+
+// The wheel zooms the Gallery's picture at the mouse, and dragging moves it. The game keeps it on
+// the screen.
+void MovePicture(u64 gallery, u64 list) {
+    const float zoom = Load<float>(gallery + PictureZoom);
+    // Until it is loaded.
+    if (zoom <= 0.0f) {
+        return;
+    }
+    const u64 item = Load<u64>(Load<u64>(list + ItemChildren) +
+                               static_cast<u64>(Load<s32>(list + ItemSelected)) * sizeof(u64));
+    constexpr float Notch = 1.1f;
+    constexpr float MostZoom = 2.0f;
+    const float wanted = std::min(std::max(zoom * std::pow(Notch, g_now.wheel),
+                                           Call<float>(FitZoom, Load<u64>(item + ItemPicture))),
+                                  MostZoom);
+    const std::array at{(g_now.x - 480.0f) / 480.0f, (270.0f - g_now.y) / 270.0f};
+    const std::array was{(g_gallery_mouse[0] - 480.0f) / 480.0f,
+                         (270.0f - g_gallery_mouse[1]) / 270.0f};
+    auto place = Load<std::array<float, 2>>(gallery + PicturePlace);
+    for (size_t i = 0; i < place.size(); i++) {
+        if (g_now.held && !g_now.pressed) {
+            place[i] += at[i] - was[i];
+        }
+        if (g_now.wheel != 0.0f) {
+            place[i] = at[i] - (at[i] - place[i]) * wanted / zoom;
+        }
+    }
+    Store(gallery + PicturePlace, place);
+    if (g_now.wheel != 0.0f) {
+        Store(gallery + PictureZoom, wanted);
+    }
+}
+
+void PS4_SYSV_ABI BeforeGallery(u32, const Hooks::Registers* registers, u64) {
+    const u64 gallery = registers->rdi;
+    const s32 state = Load<s32>(gallery + GalleryState);
+    g_gallery_open = state != GalleryClosed;
+    if (!g_gallery_open) {
+        return;
+    }
+    g_title.store(Milliseconds(), std::memory_order_relaxed);
+    if (state != StateActive) {
+        Forget();
+        g_gallery_steps = 0;
+        return;
+    }
+    const u64 path = Load<u64>(Data(GalleryPath));
+    const u64 end = Load<u64>(Data(GalleryPathEnd));
+    const bool categories = end - path == sizeof(u64);
+    const s32 shows = Load<s32>(gallery + GalleryShows);
+    const bool hidden = shows == ShowsPicture && Load<u8>(Data(PictureCaption)) == 0;
+    const bool captioned = shows == ShowsItems ||
+                           (shows == ShowsPicture && !hidden && Load<u16>(Data(PictureOpens)) == 0);
+    if (captioned) {
+        // The game draws them by way of a picture, by the button that goes back.
+        constexpr u32 Circle = 13;
+        const bool circle = Load<u32>(Data(CancelButton)) == Circle;
+        const auto style = Load<std::array<u8, StyleBytes>>(Data(DefaultStyle));
+        if (shows == ShowsItems) {
+            SeeCaption(circle ? "gallery_screen_controls_circle" : "gallery_screen_controls_cross",
+                       style, GalleryCaptionEnd);
+        } else {
+            SeeCaption(circle ? "gallery_screen_details_controls_circle"
+                              : "gallery_screen_details_controls_cross",
+                       style, GalleryCaptionEnd, PictureCaptionScale);
+        }
+    }
+    const s64 now = Milliseconds();
+    ReadMouse();
+    bool back = TakeBack();
+    // The second click of a double click is not for what the first one opens.
+    constexpr s64 DoubleClick = 400;
+    const bool again = now - g_gallery_clicked < DoubleClick;
+    bool clicked = g_now.pressed && !again;
+    back = back && !again;
+    u32 buttons = 0;
+    u32 held = 0;
+    if (shows == ShowsItems) {
+        const u64 scene =
+            Load<u64>(gallery + (categories ? GalleryCategories
+                                            : GalleryRows + (end - path) - 2 * sizeof(u64)));
+        const bool rests = Load<s32>(gallery + GallerySince) > GalleryRests &&
+                           !reinterpret_cast<bool PS4_SYSV_ABI (*)(u64)>(
+                               Load<u64>(Load<u64>(scene) + IsPlaying))(scene);
+        const s32 arrow = g_now.pressed ? GalleryArrow() : 0;
+        constexpr s32 MostSteps = 3;
+        g_gallery_steps =
+            std::clamp(g_gallery_steps - TakeNotches() + arrow, -MostSteps, MostSteps);
+        // While the row moves the game takes nothing, and the items are on their way.
+        clicked = clicked && rests && arrow == 0;
+        back = back && rests;
+        if (clicked) {
+            buttons = CaptionButton();
+            const std::optional<s32> item = buttons == 0 ? GalleryItem(categories) : std::nullopt;
+            if (item) {
+                g_gallery_steps = *item;
+                buttons = *item == 0 ? Bit(ConfirmButton) : 0;
+                g_gallery_clicked = now;
+            }
+        }
+        if (rests && buttons == 0 && !back && g_gallery_steps != 0) {
+            // A direction that is pressed, not only held, would start the game's wait anew.
+            held = g_gallery_steps > 0 ? ButtonRight : ButtonLeft;
+            g_gallery_steps -= g_gallery_steps > 0 ? 1 : -1;
+        }
+    } else if (shows == ShowsMovie) {
+        // A click pauses it and goes on.
+        buttons = clicked ? Bit(ConfirmButton) : 0;
+    } else {
+        MovePicture(gallery, Load<u64>(end - sizeof(u64)));
+        if (clicked && captioned) {
+            buttons = CaptionButton();
+        } else if (clicked && hidden && g_now.y >= CaptionTop) {
+            // Shows the caption again, which its own prompt hides.
+            buttons = ButtonTriangle;
+        }
+    }
+    if (back) {
+        buttons = Bit(CancelButton);
+    }
+    if (buttons != 0) {
+        g_gallery_clicked = now;
+    }
+    if (buttons != 0 || shows != ShowsItems) {
+        g_gallery_steps = 0;
+    }
+    if ((buttons | held) != 0) {
+        g_gallery_pad.Press(buttons, held);
+    }
+    // The cursor leaves a movie alone after a while.
+    constexpr s64 Idle = 2000;
+    if (shows != ShowsMovie || g_now.moved || g_now.pressed) {
+        g_gallery_used = now;
+    } else if (now - g_gallery_used > Idle) {
+        g_shown = false;
+    }
+    g_gallery_mouse = {g_now.x, g_now.y};
+}
+
+void PS4_SYSV_ABI AfterGallery(u32, const Hooks::Arguments*, u64) {
+    g_gallery_pad.GiveBack();
+    g_now = {};
+    if (g_gallery_open) {
+        // The update waits for the file of a movie that it opens.
+        g_title.store(Milliseconds(), std::memory_order_relaxed);
+    }
 }
 
 void PS4_SYSV_ABI BeforeMenu(u32, const Hooks::Registers* registers, u64) {
@@ -1029,7 +1274,21 @@ const State& Now() {
 }
 
 bool MenuOpen() {
-    return Milliseconds() - g_updated.load(std::memory_order_relaxed) < Gone || VitaMenus::Open();
+    return Milliseconds() - g_updated.load(std::memory_order_relaxed) < Gone || VitaMenus::Open() ||
+           TitleOpen();
+}
+
+std::optional<State> StepTitle() {
+    g_title.store(Milliseconds(), std::memory_order_relaxed);
+    if (Asking()) {
+        return std::nullopt;
+    }
+    ReadMouse();
+    return std::exchange(g_now, {});
+}
+
+bool TitleOpen() {
+    return Milliseconds() - g_title.load(std::memory_order_relaxed) < TitleGone;
 }
 
 void Look(bool has_mouse) {
@@ -1055,6 +1314,9 @@ std::optional<std::array<float, 2>> Pointed() {
 void Watch(const SDL_Event& event) {
     constexpr int Tilted = 16000;
     switch (event.type) {
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        g_focused = event.window.timestamp;
+        break;
     case SDL_EVENT_KEY_DOWN:
         g_pad = false;
         g_shown = false;
@@ -1085,7 +1347,7 @@ void Watch(const SDL_Event& event) {
         g_x = x;
         g_y = y;
         g_pad = false;
-        g_moved = true;
+        g_moved = !ImGui::Core::IsGamepadInputCaptured();
         g_shown = true;
         break;
     }
@@ -1103,10 +1365,16 @@ bool Take(const SDL_Event& event) {
         return false;
     }
     if ((event.type != SDL_EVENT_MOUSE_BUTTON_DOWN && event.type != SDL_EVENT_MOUSE_WHEEL) ||
-        !MenuOpen()) {
+        !MenuOpen() || ImGui::Core::IsGamepadInputCaptured()) {
         return false;
     }
     g_shown = true;
+    // The click that brings the window to the front is not for what lies under it.
+    constexpr s64 FocusClick = 100'000'000;
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+        static_cast<s64>(event.button.timestamp - g_focused) < FocusClick) {
+        return true;
+    }
     if (event.type == SDL_EVENT_MOUSE_WHEEL) {
         g_wheel += event.wheel.y;
     } else if (event.button.button == SDL_BUTTON_LEFT) {
@@ -1114,6 +1382,9 @@ bool Take(const SDL_Event& event) {
         g_pressed = true;
     } else if (event.button.button == SDL_BUTTON_RIGHT) {
         g_back = true;
+    } else {
+        // The title and its Gallery go by the player's own bindings, which may be on these.
+        return !TitleOpen();
     }
     return true;
 }
@@ -1149,11 +1420,15 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     if (!ok(Hooks::ObserveEntry(module_base, DrawLabel, c, capacity, &OnLabel, 0)) ||
         !ok(Hooks::ObserveReturn(module_base, UpdateQuestion, c, capacity, &AfterQuestion, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateQuestion, c, capacity, &BeforeQuestion, 0)) ||
-        !ok(Hooks::ObserveReturn(module_base, UpdateVitaQuestion, c, capacity, &AfterQuestion,
+        !ok(Hooks::ObserveReturn(module_base, UpdateScriptQuestion, c, capacity, &AfterQuestion,
                                  0)) ||
-        !ok(Hooks::ObserveEntry(module_base, UpdateVitaQuestion, c, capacity, &BeforeQuestion,
+        !ok(Hooks::ObserveEntry(module_base, UpdateScriptQuestion, c, capacity, &BeforeQuestion,
                                 1))) {
         LOG_ERROR(Input, "GRRport: the pause menu's texts are not the expected code");
+    }
+    if (!ok(Hooks::ObserveReturn(module_base, UpdateGallery, c, capacity, &AfterGallery, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, UpdateGallery, c, capacity, &BeforeGallery, 0))) {
+        LOG_ERROR(Input, "GRRport: the Gallery is not the expected code");
     }
     if (!ok(Hooks::ObserveReturn(module_base, DrawMap, c, capacity, &AfterMapDraw, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, DrawMap, c, capacity, &BeforeMapDraw, 0)) ||
