@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <shared_mutex>
@@ -14,6 +15,8 @@
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/thread.h"
+#include "core/game_check/game_patches.h"
+#include "core/port_settings.h"
 #include "graphics/grrport/gpu_features.h"
 #include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/hooks.h"
@@ -37,6 +40,15 @@ constexpr u32 SlackFrames = 8;
 // A vblank, or the driver's sleep, that takes longer than this lets the frame start anyway.
 constexpr std::chrono::milliseconds LongestWait{100};
 
+// A GPU that shares its memory with the CPU: the game's frames nobody would see take a good part of
+// the memory's speed from the ones it draws. While it is the slower side, the game makes the GPU's
+// time for a frame, the middle of the last TurnFrames, in steps of at most its own 1/60 s, the last
+// of them ready when the render thread takes the next scene. The steps are even, as the game counts
+// each frame by the mean of its last 32.
+constexpr double LongestStep = 1.0 / 60.0;
+constexpr Clock::duration TurnMargin = std::chrono::milliseconds{4};
+constexpr u32 TurnFrames = 8;
+
 const Device* g_device = nullptr;
 std::atomic<Mode> g_mode{Mode::Off};
 
@@ -54,11 +66,27 @@ std::mutex g_vblank_mutex;
 std::condition_variable g_vblank_cv;
 u64 g_vblanks = 0;
 
+// The render thread's turns: when it last took a scene, whether it waits for one, whether the last
+// was only 2D, how long the last ones kept it, and how long the game's last frames took from their
+// input to their scene.
+std::atomic<bool> g_takes_turns{false};
+std::mutex g_turn_mutex;
+std::condition_variable g_turn_cv;
+Clock::time_point g_took = Clock::now();
+bool g_idle = true;
+bool g_loading = true;
+std::array<Clock::duration, TurnFrames> g_busy{};
+std::array<Clock::duration, TurnFrames> g_lead{};
+u32 g_turn = 0;
+u32 g_scene = 0;
+
 // The game's main thread's own. g_slack holds the waits that Universal's delay could have taken.
 thread_local bool t_main = false;
 bool g_started = false;
 u64 g_started_vblank = 0;
 Frame g_frame;
+double g_steps = 1.0;
+Clock::time_point g_planned;
 bool g_waiting = false;
 Clock::time_point g_wait_start;
 Clock::duration g_delay{};
@@ -134,11 +162,52 @@ void AntiLag(vk::AntiLagStageAMD stage, u64 frame) {
         g_device->dispatch);
 }
 
+// The rank-th shortest of the last frames' times. A stall, which puts two of them out of line, does
+// not decide.
+Clock::duration Ranked(std::array<Clock::duration, TurnFrames> times, u32 rank) {
+    std::ranges::nth_element(times, times.begin() + rank);
+    return times[rank];
+}
+
+// The main thread holds the frame it is about to start for its step, unless the render thread
+// waits.
+void AwaitTurn() {
+    using Seconds = std::chrono::duration<double>;
+    const Clock::time_point start = Clock::now();
+    {
+        std::unique_lock lock{g_turn_mutex};
+        const double busy = Seconds{Ranked(g_busy, TurnFrames / 2)}.count();
+        // Fewer steps only well below the limit, so that their number does not swing at it.
+        if (busy > g_steps * LongestStep || busy < (g_steps - 1) * LongestStep * 0.9) {
+            g_steps = std::max(1.0, std::ceil(busy / LongestStep));
+        }
+        const double step = busy / g_steps;
+        // The game loads by the frame: those of its loading screens go on at once.
+        if (step > 0.0 && !g_loading) {
+            // From the time meant for the last frame: threads wake a little late.
+            g_planned = std::max(g_planned, start - std::chrono::microseconds{16'667});
+            const Seconds due{g_took - g_planned + Ranked(g_busy, 2) -
+                              Ranked(g_lead, TurnFrames - 3) - TurnMargin};
+            // How far a step on is from the due time, or from one a number of steps from it. Far
+            // off, as after a stall, it is made up for at once, else by quarters.
+            const double off = std::remainder(step - due.count(), step);
+            const Seconds wait{step - (std::abs(off) > step / 4.0 ? off : off / 4.0)};
+            g_planned += std::chrono::duration_cast<Clock::duration>(wait);
+            g_turn_cv.wait_until(lock, g_planned, [] { return g_idle; });
+            g_planned = std::min(g_planned, Clock::now());
+        }
+    }
+    g_sleep_ns.fetch_add(Nanoseconds(Clock::now() - start), std::memory_order_relaxed);
+}
+
 // The main thread starts a frame at a vblank that took a flip since the last start, or at once when
 // one did, then sleeps as the mode does. Without low latency it only notes the time.
 void StartFrame(bool input) {
     g_started = true;
     const Mode mode = Current();
+    if (g_takes_turns) {
+        AwaitTurn();
+    }
     if (mode != Mode::Off) {
         const Clock::time_point start = Clock::now();
         {
@@ -232,10 +301,38 @@ void Start(const Device& device) {
         g_sleep = semaphore;
     }
     LOG_INFO(Render_Vulkan, "GRRport: low latency is {}", Name(Current()));
+    // The drivers' modes pace the frames themselves, and at the game's own rate its scripts count
+    // the frames.
+    g_takes_turns = (Current() == Mode::Off || Current() == Mode::Universal) &&
+                    PortSettings.GetVblankFrequency() > GamePatches::OwnFrameRate &&
+                    device.gpu.getProperties(device.dispatch).deviceType ==
+                        vk::PhysicalDeviceType::eIntegratedGpu;
 }
 
 bool On() {
     return Current() != Mode::Off;
+}
+
+bool TakesTurns() {
+    return g_takes_turns;
+}
+
+void BeforeTake() {
+    {
+        std::scoped_lock lock{g_turn_mutex};
+        g_busy[g_turn++ % g_busy.size()] = Clock::now() - g_took;
+        g_idle = true;
+    }
+    g_turn_cv.notify_all();
+}
+
+void AfterTake() {
+    {
+        std::scoped_lock lock{g_turn_mutex};
+        g_took = Clock::now();
+        g_idle = false;
+    }
+    g_turn_cv.notify_all();
 }
 
 void OnFlipVblank() {
@@ -286,14 +383,19 @@ void AfterWait(u32 semaphore) {
     }
 }
 
-void Publishes(u64 frame) {
-    u64 number;
+void Publishes(u64 frame, bool scene) {
+    Frame handed;
     {
         std::scoped_lock lock{g_frames_mutex};
-        g_published[frame % g_published.size()] = {frame, g_handed};
-        number = g_handed.number;
+        handed = g_handed;
+        g_published[frame % g_published.size()] = {frame, handed};
     }
-    Marker(vk::LatencyMarkerNV::eRendersubmitStart, number);
+    {
+        std::scoped_lock lock{g_turn_mutex};
+        g_lead[g_scene++ % g_lead.size()] = Clock::now() - handed.input;
+        g_loading = !scene;
+    }
+    Marker(vk::LatencyMarkerNV::eRendersubmitStart, handed.number);
 }
 
 Frame FrameOf(u64 frame) {

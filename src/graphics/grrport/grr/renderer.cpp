@@ -4464,7 +4464,10 @@ void Thread::Run() {
         // The newest scene is taken once the GPU has room for it, not before.
         (void)d.device.waitForFences(slots[next_slot].done, true, UINT64_MAX, d.dispatch);
         SceneRing::Packet packet;
-        if (!SceneRing::Take(seen, packet)) {
+        LowLatency::BeforeTake();
+        const bool taken = SceneRing::Take(seen, packet);
+        LowLatency::AfterTake();
+        if (!taken) {
             // Paused with F9 the game publishes nothing.
             Frame({.slot = SceneRing::Slots});
             continue;

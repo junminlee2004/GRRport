@@ -32,6 +32,13 @@ void Start(const Device& device);
 /// Any thread: whether a mode is on.
 bool On();
 
+/// Any thread: whether the game's frames keep step with the ones the GPU draws.
+bool TakesTurns();
+
+/// Render thread, before and after it takes a scene, or waits for one.
+void BeforeTake();
+void AfterTake();
+
 /// Present thread, after a vblank took its flips: the frame waiting for it starts.
 void OnFlipVblank();
 
@@ -43,8 +50,8 @@ void BeforeInput();
 void BeforeWait(u32 semaphore);
 void AfterWait(u32 semaphore);
 
-/// Draw thread, before it publishes the scene of frame.
-void Publishes(u64 frame);
+/// Draw thread, before it publishes frame, which has a 3D scene or only 2D.
+void Publishes(u64 frame, bool scene);
 
 /// Render thread: the game's frame whose scene was published as frame.
 Frame FrameOf(u64 frame);

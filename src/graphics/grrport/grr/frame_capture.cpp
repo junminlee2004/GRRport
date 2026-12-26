@@ -2959,7 +2959,7 @@ u8* g_pending_slot = nullptr;
 void PublishPending() {
     Particles::Begin(nullptr, nullptr);
     if (g_pending_slot != nullptr) {
-        LowLatency::Publishes(++g_frame);
+        LowLatency::Publishes(++g_frame, g_pending_header.screen_only == 0);
         SceneRing::Publish(g_frame, g_pending_header);
         g_pending_slot = nullptr;
     }
