@@ -64,27 +64,13 @@ struct Mover {
     std::array<float, 3> anchor{};
 };
 /// A command of the queue that draws a character (G_CH_Main_2) or an enemy's core (G_EN_Core) whose
-/// geometry program splits each triangle in four (split.vert), and its mesh's range. pose.comp puts
-/// the mesh's vertices where the draw's bones hold them, once for all the draws of both: their
-/// count, the bones as Draw's, and the words they take, where they begin among the frame's.
+/// geometry program splits each triangle in four (split.vert), and its mesh's range.
 struct Split {
     u32 command;
     u32 index_count;
     u32 first_index;
     s32 vertex_offset;
-    u32 vertex_count;
-    u32 bones;
-    u32 bone_count;
-    u32 posed_words;
-    u32 first_posed;
-    /// A character that cuts nothing and has no normal map, and every row of its material.
-    bool plain;
 };
-/// The words of a posed vertex: the position, the normal's z and the position's fourth value in
-/// half floats, the normal and the first texture coordinates; for a character with a normal map the
-/// tangent and the binormal behind them.
-inline constexpr u32 PosedWords = 9;
-inline constexpr u32 PosedFrameWords = 15;
 /// shortcut: a draw of more triangles goes unsplit; raise it if a character ever has as many.
 inline constexpr u32 MaxSplitTriangles = 32768;
 inline constexpr u32 NoConstants = ~0u;
@@ -723,8 +709,6 @@ struct Header {
     /// Pixel rows in the slot, and items whose pixel constants found no room.
     u32 pixel_rows = 0;
     u32 lost_pixel_constants = 0;
-    /// The words of the vertices posed for the split draws (Split).
-    u32 posed_words = 0;
     /// Bone rows in the slot; skinned draws, and skinned items whose bones found no room.
     u32 bone_rows = 0;
     u32 skinned_draws = 0;

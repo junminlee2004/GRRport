@@ -37,8 +37,7 @@
 // With MAIN, G_BG_Main's plain category or its PL one, the program serves that one's draws alone,
 // those that cut nothing and have no normal map (Scene::SolidRun::main): most of the picture,
 // without the others' branches, and the plain ones without the lights' loop, whose registers let
-// AMD's GPUs run half as many pixels at once. With CHARACTER it serves the split characters alone
-// that cut nothing and have no normal map (Scene::Split::plain).
+// AMD's GPUs run half as many pixels at once.
 
 #include "textures.glsl"
 
@@ -77,7 +76,7 @@ layout(location = 1) in vec2 uv;
 // The vertex's normal in the world, zero for a mesh without normals.
 layout(location = 3) in vec3 world_normal;
 // The second texture coordinates, the tangent and binormal as the normal, the vertex's colour.
-#if defined(MAIN) || defined(CHARACTER)
+#ifdef MAIN
 layout(early_fragment_tests) in;
 const vec2 uv1 = vec2(0.0);
 const vec3 world_tangent = vec3(0.0);
@@ -149,12 +148,10 @@ const uint DrawCull = 0x00010000u;
 // mip from the pixel's neighbours, which the game's GPU keeps running past it.
 bool cut = false;
 
-// The capture gives MAIN only draws that hold every row it reads, CHARACTER those that hold nine.
+// The capture gives MAIN only draws that hold every row it reads.
 bool HasPixelRow(uint row) {
 #ifdef MAIN
     return true;
-#elif defined(CHARACTER)
-    return row < 9u || row < pixel.y;
 #else
     return pixel.x != 0xffffffffu && row < pixel.y;
 #endif
@@ -431,8 +428,8 @@ vec4 GStone(bool blended) {
 
 void Shade() {
     const uint flags = material.x;
-#if !defined(MAIN) && !defined(CHARACTER)
-    // The back faces the game's pass culls (Scene::DrawCull); the others' pipelines do.
+#ifndef MAIN
+    // The back faces the game's pass culls (Scene::DrawCull); the main solids' pipeline does.
     // Dropped at the end of main: with a discard here, Intel's Windows driver reads far too coarse
     // mips below on a UHD Graphics.
     if ((flags & DrawCull) != 0u && !gl_FrontFacing) {
@@ -446,17 +443,6 @@ void Shade() {
     const vec4 base = texture(Map(texture_index), at);
     const bool opaque = false;
     const bool main_material = true;
-    const bool vblend = false;
-    const bool mblend = false;
-    const bool stand_in = false;
-    const uint variant =
-        (flags >> DrawVariantShift) & (0xffu & ~(VariantNormal | VariantDither));
-#elif defined(CHARACTER)
-    const uint category = flags & CategoryBits;
-    const vec2 at = uv;
-    const vec4 base = texture(Map(texture_index), at);
-    const bool opaque = true;
-    const bool main_material = false;
     const bool vblend = false;
     const bool mblend = false;
     const bool stand_in = false;
@@ -587,7 +573,6 @@ void Shade() {
                              ? (flags >> DrawVariantShift) & 0xffu
                              : 0u;
 #endif
-#ifndef CHARACTER
     // A PT character's programs (G_CH_Main_2_*PT_fso) cut under its cut (Scene::Draw), by the
     // texture's alpha times row 5's w; the other characters' cut is 0.
     if (main_material ? category == CutCategory && base.a < PixelRow(1u, vec4(0.0)).w
@@ -595,7 +580,6 @@ void Shade() {
                       : !vblend && !mblend && base.a < 0.5) {
         cut = true;
     }
-#endif
     // The Dither programs fade by the fourth row, G_BG_Dummy_Dither_fso by the first.
     if ((variant & VariantDither) != 0u && DitheredOut(PixelRow(stand_in ? 0u : 3u, vec4(1.0)))) {
         cut = true;

@@ -58,7 +58,6 @@ u16 ToHalf(float value);
 /// Where a resident mesh lies in the renderer's buffers, in vertices and in indices.
 struct Resident {
     u32 first_vertex;
-    u32 vertex_count;
     u32 first_index;
     /// The indices of the game's mesh; as many for depth alone lie behind them.
     u32 index_count;

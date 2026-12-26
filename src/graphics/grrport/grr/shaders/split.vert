@@ -7,7 +7,7 @@
 // The characters (G_CH_Main_2) and the enemies' cores (G_EN_Core) whose geometry programs split
 // each triangle in four: what mesh.vert and contour.geom make of them together, without a geometry
 // stage, whose corners AMD's hardware takes through memory. A vertex is a corner of the triangle
-// or the middle of an edge, and reads the corners it needs from what pose.comp made of the mesh
+// or the middle of an edge, and reads the corners it needs from the meshes' buffers
 // (Thread::DrawSplits).
 
 layout(push_constant) uniform Constants {
@@ -15,11 +15,11 @@ layout(push_constant) uniform Constants {
     mat4 clip_to_world;
     vec4 eye;
     uint kind;
-    // The draw's first index, where the posed vertices of its mesh begin and the words of each
-    // (Scene::Split).
+    // The draw's first index and vertex, and where the vertices' surfaces begin in the buffer, in
+    // words: behind the positions, 3 words each, and before the rest.
     uint first_index;
-    uint first_posed;
-    uint posed_words;
+    int first_vertex;
+    uint surfaces;
 } pc;
 
 // As in mesh.vert.
@@ -32,13 +32,13 @@ layout(location = 5) in uvec4 draw;
 layout(location = 9) in vec4 contour_plane;
 layout(location = 10) in uvec4 contour;
 
+layout(set = 2, binding = 0, std430) readonly buffer Vertices {
+    uint words[];
+} vertices;
 // 16 bits each.
 layout(set = 2, binding = 1, std430) readonly buffer Indices {
     uint words[];
 } indices;
-layout(set = 2, binding = 2, std430) readonly buffer Posed {
-    uint words[];
-} posed;
 
 #define FRAME_SET 1
 #define FRAME_BINDING 0
@@ -58,53 +58,63 @@ layout(location = 9) out vec4 shadow_point;
 
 // Scene::DrawOpaque.
 const uint DrawOpaque = 0x40000000u;
-// Scene::PosedWords.
-const uint PosedWords = 9u;
 
 struct Corner {
     vec3 from_eye;
-    vec2 uv;
+    vec4 uvs;
     vec3 world_normal;
     vec3 world_tangent;
     vec3 world_binormal;
+    vec4 colour;
     // In the mesh's space, the position with its fourth value.
     vec4 position;
     vec3 normal;
     vec4 clip;
 };
 
-vec3 Read(uint at) {
-    return uintBitsToFloat(uvec3(posed.words[at], posed.words[at + 1u], posed.words[at + 2u]));
+vec4 Halves(uint at) {
+    return vec4(unpackHalf2x16(vertices.words[at]), unpackHalf2x16(vertices.words[at + 1u]));
 }
 
-// The vertex at an index of the draw.
+vec4 Floats(uint at) {
+    return uintBitsToFloat(uvec4(vertices.words[at], vertices.words[at + 1u],
+                                 vertices.words[at + 2u], vertices.words[at + 3u]));
+}
+
+// The vertex at an index of the draw, a Meshes::Position, a Meshes::Surface and a Meshes::Vertex.
 Corner Load(uint index, mat4 world_view_proj) {
     index += pc.first_index;
-    const uint vertex = bitfieldExtract(indices.words[index >> 1], int(index & 1u) * 16, 16);
-    const uint at = pc.first_posed + vertex * pc.posed_words;
-    const vec3 place = Read(at);
-    vec3 normal = Read(at + 4u);
+    const uint vertex = uint(pc.first_vertex) +
+                        bitfieldExtract(indices.words[index >> 1], int(index & 1u) * 16, 16);
+    const uint place = vertex * 3u;
+    const uint surface = pc.surfaces + vertex * 6u;
+    const uint values = pc.surfaces * 3u + vertex * 10u;
+    vec3 posed = uintBitsToFloat(uvec3(vertices.words[place], vertices.words[place + 1u],
+                                       vertices.words[place + 2u]));
+    const uvec4 four_bones = (uvec4(vertices.words[values]) >> uvec4(0, 8, 16, 24)) & 0xffu;
+    const vec4 vertex_normal = Halves(surface + 4u);
+    vec3 normal = vertex_normal.xyz;
+    vec3 tangent = Halves(values + 6u).xyz;
+    vec3 binormal = Halves(values + 8u).xyz;
+    if (draw.z != 0xffffffffu) {
+        SkinWithFrame(posed, normal, tangent, binormal, four_bones, Floats(values + 1u), draw.z,
+                      draw.w);
+    }
     if ((draw.x & DrawOpaque) != 0u) {
         normal = Unit(normal);
     }
     Corner c;
-    c.position = vec4(place, unpackHalf2x16(posed.words[at + 3u]).y);
+    c.position = vec4(posed, vertex_normal.w);
     c.normal = normal;
-    c.clip = Transform(world_view_proj, place);
+    c.clip = Transform(world_view_proj, posed);
     c.from_eye = (pc.clip_to_world * c.clip).xyz;
-    c.uv = uintBitsToFloat(uvec2(posed.words[at + 7u], posed.words[at + 8u]));
+    c.uvs = Floats(surface);
+    c.colour = unpackUnorm4x8(vertices.words[values + 5u]);
     c.world_normal = dot(normal, normal) > 0.0
                          ? (pc.clip_to_world * (world_view_proj * vec4(normal, 0.0))).xyz
                          : vec3(0.0);
-    // Only a character with a normal map has them, as only its pixels read them.
-    c.world_tangent = vec3(0.0);
-    c.world_binormal = vec3(0.0);
-    if (pc.posed_words > PosedWords) {
-        c.world_tangent =
-            (pc.clip_to_world * (world_view_proj * vec4(Read(at + 9u), 0.0))).xyz;
-        c.world_binormal =
-            (pc.clip_to_world * (world_view_proj * vec4(Read(at + 12u), 0.0))).xyz;
-    }
+    c.world_tangent = (pc.clip_to_world * (world_view_proj * vec4(tangent, 0.0))).xyz;
+    c.world_binormal = (pc.clip_to_world * (world_view_proj * vec4(binormal, 0.0))).xyz;
     return c;
 }
 
@@ -127,19 +137,19 @@ void main() {
                      c.world_normal * (push * dot(edge, c.normal));
         c.clip = Transform(world_view_proj, Middle(c.position.xyz, c.normal, b.position.xyz,
                                                    b.normal, flat_to, curve));
-        c.uv = (c.uv + b.uv) * 0.5;
+        c.uvs = (c.uvs + b.uvs) * 0.5;
         c.world_normal = (c.world_normal + b.world_normal) * 0.5;
         c.world_tangent = (c.world_tangent + b.world_tangent) * 0.5;
         c.world_binormal = (c.world_binormal + b.world_binormal) * 0.5;
+        c.colour = (c.colour + b.colour) * 0.5;
     }
     from_eye = c.from_eye;
-    uv = c.uv;
-    // The pixels of these draws read neither this nor the colour.
-    uv1 = vec2(0.0);
+    uv = c.uvs.xy;
+    uv1 = c.uvs.zw;
     world_normal = c.world_normal;
     world_tangent = c.world_tangent;
     world_binormal = c.world_binormal;
-    colour = vec4(0.0);
+    colour = c.colour;
     // A character's shadow lookup slides from the vertex to its box (G_CH_Main_2_gso).
     const vec3 place = pc.eye.xyz + from_eye;
     shadow_point = ShadowPoint(opaque ? Slide(place, contour_plane.xyz,

@@ -1081,7 +1081,6 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         AllocationAt(job.handle) = allocation;
         ResidentAt(job.handle) = {
             .first_vertex = static_cast<u32>(vertex_offset) + BoxVertices,
-            .vertex_count = job.vertices - BoxVertices,
             .first_index = static_cast<u32>(index_offset / sizeof(u16)),
             .index_count = job.indices,
             .skinned = job.skinned,
