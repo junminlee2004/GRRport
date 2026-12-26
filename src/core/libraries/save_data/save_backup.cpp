@@ -222,12 +222,13 @@ void StopThread() {
         return;
     }
     LOG_DEBUG(Lib_SaveData, "Stopping backup thread");
+    // Before the flag: the thread may end at once, and its NotStarted must stay the last state.
+    g_backup_status = WorkerStatus::Stopping;
     {
         std::scoped_lock lk{g_backup_stop_mutex};
         g_backup_stopping = true;
     }
     g_backup_stop_cv.notify_all();
-    g_backup_status = WorkerStatus::Stopping;
     {
         std::scoped_lock lk{g_backup_queue_mutex};
         g_backup_queue.emplace_back(BackupRequest{});
@@ -295,6 +296,10 @@ bool Restore(const std::filesystem::path& save_path) {
     }
 
     return true;
+}
+
+std::unique_lock<std::mutex> LockForWrite() {
+    return std::unique_lock{g_backup_running_mutex};
 }
 
 bool IsBackupExecutingFor(const std::filesystem::path& save_path) {

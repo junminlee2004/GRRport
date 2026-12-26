@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <iostream>
 
 #include <magic_enum/magic_enum.hpp>
@@ -110,6 +111,20 @@ SaveInstance::SaveInstance(int slot_num, Libraries::UserService::OrbisUserServic
     this->mounted = g_mnt->GetMount(mount_point) != nullptr;
 }
 
+static std::atomic_int g_writing{0};
+
+bool SaveInstance::IsWriting() noexcept {
+    return g_writing > 0;
+}
+
+SaveInstance::Writing::Writing() noexcept {
+    ++g_writing;
+}
+
+SaveInstance::Writing::~Writing() {
+    --g_writing;
+}
+
 SaveInstance::~SaveInstance() {
     if (mounted) {
         Umount();
@@ -181,6 +196,9 @@ void SaveInstance::SetupAndMount(bool read_only, bool copy_icon, bool ignore_cor
         }
     }
 
+    if (!read_only) {
+        ++g_writing;
+    }
     if (!ignore_corrupt && !read_only) {
         Common::FS::IOFile f(corrupt_file_path, Common::FS::FileAccessMode::Create);
         f.Close();
@@ -209,6 +227,9 @@ void SaveInstance::Umount() {
     std::error_code ec;
     fs::remove(corrupt_file_path, ec);
     g_mnt->Unmount(mount_point);
+    if (!read_only) {
+        --g_writing;
+    }
 }
 
 void SaveInstance::CreateFiles() {

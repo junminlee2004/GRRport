@@ -9,6 +9,9 @@
 #include <iostream>
 #include <set>
 #include <sstream>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_video.h>
 #include <fmt/core.h>
 #include <fmt/xchar.h>
 #include <hwinfo/hwinfo.h>
@@ -26,6 +29,7 @@
 #include "common/string_util.h"
 #include "common/thread.h"
 #include "core/cpu_patches.h" // Windows static guest red-zone protection
+#include "core/debug_state.h"
 #include "core/debugger.h"
 #include "core/devtools/widget/module_list.h"
 #include "core/file_format/psf.h"
@@ -40,6 +44,7 @@
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_trophy.h"
 #include "core/libraries/save_data/save_backup.h"
+#include "core/libraries/save_data/save_instance.h"
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/port_settings.h"
@@ -106,9 +111,10 @@ void Port::Shutdown() {
         UpdatePlayTime(elf_info->GameSerial());
     }
     if (controllers) {
+        controllers->StopVibration();
         controllers->ResetLightbarColors();
         // need to give SDL time to do this before the runtime exits
-        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        std::this_thread::sleep_for(std::chrono::milliseconds{40});
     }
     exit_done = true;
 }
@@ -595,6 +601,23 @@ void Port::Run(std::filesystem::path file, std::vector<std::string> args,
         window->WaitEvent();
     }
 
+    // The game's threads run on until the save they write is whole, for at most 3 s.
+    DebugState.ResumeGuestThreads();
+    Shutdown();
+    for (int i = 0; i < 300 && Libraries::SaveData::SaveInstance::IsWriting(); ++i) {
+        SDL_PumpEvents();
+        SDL_Delay(10);
+    }
+
+#ifdef _WIN32
+    // Not ExitProcess: it ends the drawing threads wherever they are and then has each DLL clean
+    // up, where RivaTuner's overlay waits 5 s for a lock that such a thread held.
+    Common::Log::Flush();
+    TerminateProcess(GetCurrentProcess(), 0);
+#else
+    // X11 keeps the size of an exclusive fullscreen after the process.
+    SDL_HideWindow(window->GetSDLWindow());
+#endif
     std::quick_exit(0);
 }
 

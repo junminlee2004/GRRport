@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <mutex>
 #include <optional>
 
 #include <core/libraries/system/userservice.h>
@@ -49,6 +50,9 @@ bool NewRequest(Libraries::UserService::OrbisUserServiceUserId user_id, std::str
                 std::string_view dir_name, OrbisSaveDataEventType origin);
 
 bool Restore(const std::filesystem::path& save_path);
+
+// Held while a save folder is written outside a mount, so that no backup copies half of it.
+std::unique_lock<std::mutex> LockForWrite();
 
 bool IsBackupExecutingFor(const std::filesystem::path& save_path);
 

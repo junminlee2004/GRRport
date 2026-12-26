@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -19,6 +20,7 @@
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
 #include "input/controller.h"
+#include "input/input_handler.h"
 #include "input/pad_speaker.h"
 #include "input/selected_pad.h"
 
@@ -326,6 +328,16 @@ void GameController::SetLightBarRGB(Colour const c) {
     SetLightBarRGB(c.r, c.g, c.b);
 }
 
+static std::atomic_bool g_vibration_ended{false};
+
+void GameControllers::StopVibration() {
+    // A pad keeps the last rumble it got after the program ends.
+    g_vibration_ended = true;
+    for (auto& c : controllers) {
+        c->SetVibration(0, 0);
+    }
+}
+
 void GameControllers::ResetLightbarColors() {
     for (auto& c : controllers) {
         auto const* u = UserManagement.GetUserByID(c->user_id);
@@ -343,6 +355,9 @@ void GameControllers::ResetLightbarColors() {
 }
 
 bool GameController::SetVibration(u8 smallMotor, u8 largeMotor) {
+    if (g_vibration_ended && (smallMotor != 0 || largeMotor != 0)) {
+        return true;
+    }
     if (m_sdl_gamepad != nullptr && PortSettings.IsVibrationEnabled()) {
         return PadSpeaker::Rumble(m_sdl_gamepad, (largeMotor / 255.0f) * 0xFFFF,
                                   (smallMotor / 255.0f) * 0xFFFF, -1);
@@ -373,6 +388,8 @@ void GameControllers::TryOpenSDLControllers() {
                 }
             }
             if (!still_connected) {
+                // What it held would stay pressed for player 1.
+                Input::ReleasePadInputs();
                 PadSpeaker::Detach(pad);
                 SDL_CloseGamepad(pad);
                 controllers[i]->DisconnectController();

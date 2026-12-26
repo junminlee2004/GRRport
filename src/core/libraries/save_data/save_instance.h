@@ -129,6 +129,15 @@ public:
         return read_only;
     }
 
+    // Whether the game writes a save, which is cut if the process ends now.
+    static bool IsWriting() noexcept;
+
+    // Counts as a save being written while it lives.
+    struct Writing {
+        Writing() noexcept;
+        ~Writing();
+    };
+
     void CreateFiles();
 };
 

@@ -170,6 +170,7 @@ public:
         controllers[i]->SetLightBarRGB(r, g, b);
         controllers[i]->override_colour = {r, g, b};
     }
+    void StopVibration();
     void ResetLightbarColors();
 };
 
