@@ -111,6 +111,9 @@ static_assert(SceneRing::Slots >= MaxSlots + 2);
 // GRRPORT_GPU_DELAY_US: at most half a second of spinning per frame, under Windows' 2 s GPU
 // timeout.
 constexpr u32 MaxDelayMicroseconds = 500'000;
+// Small shadow maps' texels: half as much memory to pass, and a step of them (the light's depth
+// over 65535) moves the casters far enough that the ground shades itself less than with 32 bits.
+constexpr vk::Format HalfDepthFormat = vk::Format::eD16Unorm;
 // Timestamps per frame: one where each of its parts begins, the last at its end. Only every
 // PartsEvery-th frame has them all: writing one takes GPU time too.
 constexpr u32 Timestamps = static_cast<u32>(CrashCatcher::Part::Count);
@@ -181,6 +184,8 @@ enum class Pass {
     // The scene's, for the characters that split.vert splits.
     Split,
     Shadow,
+    // Into maps of HalfDepthFormat.
+    HalfShadow,
     Bloom,
     Composite,
     SkyTarget,
@@ -634,19 +639,22 @@ private:
     // (EffectPipeline).
     std::array<vk::Pipeline, ListPipelines> effects{};
     std::array<vk::Pipeline, ListPipelines> late_effects{};
-    // The shadow casters, those a texture may cut or a skin bends and the solid ones.
-    vk::Pipeline shadows;
-    vk::Pipeline solid_shadows;
+    // The shadow casters, those a texture may cut or a skin bends and the solid ones; each, and the
+    // passes below, by half_shadows.
+    std::array<vk::Pipeline, 2> shadows{};
+    std::array<vk::Pipeline, 2> solid_shadows{};
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
     Image shadow_map;
     // Its sides as they were asked for.
     u32 shadow_sides = 0;
+    // Whether its texels are of HalfDepthFormat: maps smaller than the game's.
+    bool half_shadows = false;
     std::array<vk::ImageView, Scene::MaxCascades> shadow_layers{};
     std::array<vk::Framebuffer, Scene::MaxCascades> shadow_framebuffers{};
-    vk::RenderPass shadow_pass;
+    std::array<vk::RenderPass, 2> shadow_passes{};
     // Clears every layer.
-    vk::RenderPass shadow_clear_pass;
+    std::array<vk::RenderPass, 2> shadow_clear_passes{};
     vk::Framebuffer shadow_clear_framebuffer;
     vk::Sampler shadow_sampler;
     vk::DescriptorSetLayout frame_set_layout;
@@ -1142,7 +1150,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     };
     const vk::PipelineInputAssemblyStateCreateInfo assembly{.topology = topology};
     const vk::PipelineViewportStateCreateInfo viewport{.viewportCount = 1, .scissorCount = 1};
-    const bool shadow = target == Pass::Shadow;
+    const bool shadow = target == Pass::Shadow || target == Pass::HalfShadow;
     // The scene's pass, its colour, mask and depth; the fog's pass, its colour; the pass over it,
     // its colour and depth read only; the sky pass's full-screen draws in the last two.
     const bool depth_only = target == Pass::Depth;
@@ -1223,7 +1231,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                   : sky                   ? sky_layout
                   : target == Pass::Split ? split_layout
                                           : layout,
-        .renderPass = shadow                      ? shadow_pass
+        .renderPass = shadow                      ? shadow_passes[target == Pass::HalfShadow]
                       : depth_only                ? depth_pass
                       : scene                     ? render_pass
                       : fog                       ? fog_pass
@@ -1602,20 +1610,25 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
-    shadows = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
-                             vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
     // Of a solid caster the slot holds World alone.
     auto caster_bindings = mesh_bindings;
     caster_bindings[1].stride = sizeof(Scene::Draw::world_view_proj);
     auto caster_input = solid_input;
     caster_input.pVertexBindingDescriptions = caster_bindings.data();
-    solid_shadows =
-        CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, caster_input,
-                       vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
+    for (const bool half : {false, true}) {
+        const Pass pass = half ? Pass::HalfShadow : Pass::Shadow;
+        shadows[half] = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
+                                       vk::PrimitiveTopology::eTriangleList, pass, &caster_states);
+        solid_shadows[half] =
+            CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, caster_input,
+                           vk::PrimitiveTopology::eTriangleList, pass, &caster_states);
+    }
     if (!lines || !meshes[0] || !meshes[1] || !split_contours || !clouds || !solid_depths[0] ||
         !solid_depths[1] || !solids[0] || !solids[1] ||
-        std::ranges::contains(main_solids, vk::Pipeline{}) || !stand_ins || !shadows ||
-        !solid_shadows || !CreateBloom() || !CreateComposite() || !CreateSky()) {
+        std::ranges::contains(main_solids, vk::Pipeline{}) || !stand_ins ||
+        std::ranges::contains(shadows, vk::Pipeline{}) ||
+        std::ranges::contains(solid_shadows, vk::Pipeline{}) || !CreateBloom() ||
+        !CreateComposite() || !CreateSky()) {
         return false;
     }
     sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -2071,9 +2084,7 @@ bool Thread::CreateSky() {
 bool Thread::CreateShadows() {
     const auto& dl = d.dispatch;
     vk::AttachmentDescription attachment{
-        .format = DepthFormat,
         .samples = vk::SampleCountFlagBits::e1,
-        .loadOp = vk::AttachmentLoadOp::eClear,
         .storeOp = vk::AttachmentStoreOp::eStore,
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
         .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
@@ -2094,9 +2105,13 @@ bool Thread::CreateShadows() {
         .subpassCount = 1,
         .pSubpasses = &subpass,
     };
-    shadow_clear_pass = d.device.createRenderPass(info, nullptr, dl).value;
-    attachment.loadOp = vk::AttachmentLoadOp::eLoad;
-    shadow_pass = d.device.createRenderPass(info, nullptr, dl).value;
+    for (const bool half : {false, true}) {
+        attachment.format = half ? HalfDepthFormat : DepthFormat;
+        attachment.loadOp = vk::AttachmentLoadOp::eClear;
+        shadow_clear_passes[half] = d.device.createRenderPass(info, nullptr, dl).value;
+        attachment.loadOp = vk::AttachmentLoadOp::eLoad;
+        shadow_passes[half] = d.device.createRenderPass(info, nullptr, dl).value;
+    }
     // The game's shadow sampler: four texels compared as less, their results mixed.
     shadow_sampler = d.device
                          .createSampler(
@@ -2181,7 +2196,9 @@ bool Thread::CreateShadows() {
                                             .pPoolSizes = sizes.data()},
                                            nullptr, dl)
                      .value;
-    if (!shadow_pass || !shadow_clear_pass || !shadow_sampler || !frame_set_layout || !frame_pool) {
+    if (std::ranges::contains(shadow_passes, vk::RenderPass{}) ||
+        std::ranges::contains(shadow_clear_passes, vk::RenderPass{}) || !shadow_sampler ||
+        !frame_set_layout || !frame_pool) {
         return false;
     }
     const auto [result, sets] = d.device.allocateDescriptorSets(
@@ -2205,9 +2222,11 @@ bool Thread::SizeShadows(u32 sides) {
     }
     memory->Destroy(shadow_map);
     shadow_layout_set = false;
+    half_shadows = sides < ShadowSize;
+    const vk::Format format = half_shadows ? HalfDepthFormat : DepthFormat;
     const u32 most = d.gpu.getProperties(dl).limits.maxImageDimension2D;
     for (const u32 size : {std::min(sides, most), ShadowSize}) {
-        shadow_map = memory->CreateImage(DepthFormat, {size, size},
+        shadow_map = memory->CreateImage(format, {size, size},
                                          vk::ImageUsageFlagBits::eDepthStencilAttachment |
                                              vk::ImageUsageFlagBits::eSampled,
                                          vk::ImageAspectFlagBits::eDepth, Scene::MaxCascades);
@@ -2226,7 +2245,7 @@ bool Thread::SizeShadows(u32 sides) {
                     {
                         .image = shadow_map.image,
                         .viewType = vk::ImageViewType::e2D,
-                        .format = DepthFormat,
+                        .format = format,
                         .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, c, 1},
                     },
                     nullptr, dl)
@@ -2234,7 +2253,7 @@ bool Thread::SizeShadows(u32 sides) {
         shadow_framebuffers[c] = d.device
                                      .createFramebuffer(
                                          {
-                                             .renderPass = shadow_pass,
+                                             .renderPass = shadow_passes[half_shadows],
                                              .attachmentCount = 1,
                                              .pAttachments = &shadow_layers[c],
                                              .width = shadow_map.extent.width,
@@ -2247,7 +2266,7 @@ bool Thread::SizeShadows(u32 sides) {
     shadow_clear_framebuffer = d.device
                                    .createFramebuffer(
                                        {
-                                           .renderPass = shadow_clear_pass,
+                                           .renderPass = shadow_clear_passes[half_shadows],
                                            .attachmentCount = 1,
                                            .pAttachments = &shadow_map.view,
                                            .width = shadow_map.extent.width,
@@ -3761,7 +3780,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         // clears single layers of an image by drawing over them.
         cmd.beginRenderPass(
             {
-                .renderPass = shadow_clear_pass,
+                .renderPass = shadow_clear_passes[half_shadows],
                 .framebuffer = shadow_clear_framebuffer,
                 .renderArea = layer,
                 .clearValueCount = 1,
@@ -3785,7 +3804,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         }
         cmd.beginRenderPass(
             {
-                .renderPass = shadow_pass,
+                .renderPass = shadow_passes[half_shadows],
                 .framebuffer = shadow_framebuffers[c],
                 .renderArea = area,
             },
@@ -3805,9 +3824,9 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         const u32 solid = header.solid_casters[c];
         const u64 commands =
             packet.offset + where.caster_commands + c * where.cascade_commands_bytes;
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_shadows, dl);
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_shadows[half_shadows], dl);
         DrawIndirect(cmd, commands, {0, solid});
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows, dl);
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows[half_shadows], dl);
         DrawIndirect(cmd, commands, {solid, header.cascade_commands[c] - solid});
         cmd.endRenderPass(dl);
     }
