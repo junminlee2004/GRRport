@@ -3056,10 +3056,18 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
 void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                           Scene::CommandRange range) {
     const std::vector<u32>& first_draws = SceneRing::ListsOf(packet.slot).first_draws;
-    for (u32 i = range.first; i < range.first + range.count; i++) {
-        cmd.pushConstants(layout, command_stages, sizeof(Constants), sizeof(u32), &first_draws[i],
+    const u32 end = range.first + range.count;
+    while (range.first != end) {
+        const u32& first_draw = first_draws[range.first];
+        range.count = 1;
+        while (range.first + range.count != end &&
+               first_draws[range.first + range.count] == first_draw) {
+            range.count++;
+        }
+        cmd.pushConstants(layout, command_stages, sizeof(Constants), sizeof(u32), &first_draw,
                           d.dispatch);
-        DrawIndirect(cmd, packet.offset + packet.header->layout.commands, {i, 1});
+        DrawIndirect(cmd, packet.offset + packet.header->layout.commands, range);
+        range.first += range.count;
     }
 }
 

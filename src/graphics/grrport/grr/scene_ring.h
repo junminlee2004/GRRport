@@ -38,7 +38,8 @@ u8* Begin(Scene::Layout& layout, bool keep);
 struct Lists {
     /// The draws of one instance, for the motion vectors.
     std::vector<Scene::Mover> movers;
-    /// The first draw of each command.
+    /// The first draw of each command, or of an earlier one whose material it shares: commands in a
+    /// row that name one draw go out as one.
     std::vector<u32> first_draws;
     std::vector<Scene::ParticleDraw> particle_draws;
     std::vector<Scene::ScreenCall> screen_calls;

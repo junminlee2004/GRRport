@@ -1001,6 +1001,8 @@ struct Output {
     std::vector<u32>& first_draws;
     // The solid casters, captured before the others.
     u32 solid_casters = 0;
+    // The last stand-ins' command, its flags and its texture.
+    std::array<u32, 3> stand_ins{};
     // The palettes copied this frame: their address and first row.
     std::array<std::pair<u64, u32>, PaletteCache> palettes{};
     u32 palette_count = 0;
@@ -1181,10 +1183,11 @@ constexpr u32 MainRows = 5;
 constexpr u32 PointLitRows = 6;
 
 // As WriteCommand, keeping the commands of the categories drawn apart together, and the solid ones
-// also in commands of their own. rows: the draws' pixel constants.
-void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 category, u32 flags = 0,
-                u32 rows = 0) {
+// also in commands of their own. draw: one of the command's.
+void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene::Draw& draw) {
     Scene::Header& header = out.header;
+    const u32 category = draw.category & ((1u << Scene::DrawVariantShift) - 1);
+    const u32 flags = draw.category;
     if ((category == SkyCategory && !Extend(header.sky, header.commands)) ||
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
         (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
@@ -1196,6 +1199,14 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
         header.scattered_commands++;
     }
     Scene::DrawCommand command = WriteCommand(out, range, first_draw);
+    if (category == DummyCategory && (flags & VariantDither << Scene::DrawVariantShift) == 0) {
+        // A stand-in's pixels read its flags and texture alone. A run of the same ones names one
+        // first draw, so that they draw at once: in a city they are thousands.
+        if (out.stand_ins == std::array{header.commands - 1, flags, draw.texture}) {
+            out.first_draws.back() = out.first_draws[out.first_draws.size() - 2];
+        }
+        out.stand_ins = {header.commands, flags, draw.texture};
+    }
     header.queue_triangles += u64{command.index_count} / 3 * command.instance_count;
     if (range.skinned || !IsSolid(category, flags)) {
         return;
@@ -1204,9 +1215,9 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, u32 categor
     const u32 at = culled ? header.culled_solids++ : out.room.draws - ++header.other_solids;
     command.first_index = range.first_depth_index;
     std::memcpy(&out.solid_commands[at], &command, sizeof(command));
-    const bool main =
-        ((category == 0x13 && rows >= MainRows) || (category == 0x14 && rows >= PointLitRows)) &&
-        (flags >> Scene::DrawVariantShift & MainNormal) == 0;
+    const bool main = ((category == 0x13 && draw.pixel_rows >= MainRows) ||
+                       (category == 0x14 && draw.pixel_rows >= PointLitRows)) &&
+                      (flags >> Scene::DrawVariantShift & MainNormal) == 0;
     if (header.solid_runs != 0) {
         Scene::SolidRun& last = header.solids[header.solid_runs - 1];
         if (last.main == main && last.culled == culled && Extend(last.range, header.commands - 1)) {
@@ -1445,7 +1456,7 @@ void CaptureRecords(Output& out, u64 item, u32 category, u64 address, u32 size, 
     };
     AddDraws(out, fill, category);
     if (header.draws != first_draw) {
-        AddCommand(out, range, first_draw, category, extra.flags, pixel.count);
+        AddCommand(out, range, first_draw, fill.draw);
     }
 }
 
@@ -1520,7 +1531,7 @@ void CaptureInstances(Output& out, u64 item, u32 category, u64 address, u32 size
     };
     AddDraws(out, fill, category);
     if (header.draws != first_draw) {
-        AddCommand(out, range, first_draw, category, extra.flags, pixel.count);
+        AddCommand(out, range, first_draw, fill.draw);
     }
 }
 
@@ -2754,9 +2765,9 @@ bool CaptureGStone(Output& out, u64 item, u32 category, const Inverse& inverse, 
     Extra extra;
     extra.contour_colour[1] = FindTextureAt(item, GStoneNormalMap);
     const u32 first_draw = header.draws;
-    AddDraw(out, world_view_proj, category, FindTexture(item, *item_class),
-            CaptureBones(out, item, range), extra, pixel);
-    AddCommand(out, range, first_draw, category);
+    const Scene::Draw draw = AddDraw(out, world_view_proj, category, FindTexture(item, *item_class),
+                                     CaptureBones(out, item, range), extra, pixel);
+    AddCommand(out, range, first_draw, draw);
     return true;
 }
 
@@ -3157,8 +3168,8 @@ void Capture(u64 packet, u64 renderer) {
                 header.overflow++;
             } else if (size >= sizeof(Matrix) && FindMeshRange(item, header, range)) {
                 const u32 first_draw = header.draws;
-                AddDraw(out, Read<Matrix>(address), category, 0);
-                AddCommand(out, range, first_draw, category);
+                const Scene::Draw draw = AddDraw(out, Read<Matrix>(address), category, 0);
+                AddCommand(out, range, first_draw, draw);
                 continue;
             }
             g_not_drawn[category]++;
@@ -3252,9 +3263,9 @@ void Capture(u64 packet, u64 renderer) {
                     extra.flags |= Scene::DrawFixedDepth;
                     extra.fixed_depth = Read<float>(address + FixedDepthConstant);
                 }
-                AddMover(out, item, range,
-                         AddDraw(out, world_view_proj, category, texture,
-                                 CaptureBones(out, item, range), extra, pixel));
+                const Scene::Draw draw = AddDraw(out, world_view_proj, category, texture,
+                                                 CaptureBones(out, item, range), extra, pixel);
+                AddMover(out, item, range, draw);
                 if (const auto character = std::ranges::find(CharacterCategories, category);
                     character != CharacterCategories.end() && extra.fixed_depth != 0.0f) {
                     Scene::CommandRange& split =
@@ -3262,7 +3273,7 @@ void Capture(u64 packet, u64 renderer) {
                     split.first = split.count == 0 ? header.commands : split.first;
                     split.count = header.commands - split.first + 1;
                 }
-                AddCommand(out, range, first_draw, category, extra.flags, pixel.count);
+                AddCommand(out, range, first_draw, draw);
                 continue;
             }
         }
