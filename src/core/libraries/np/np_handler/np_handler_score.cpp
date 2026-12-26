@@ -728,6 +728,9 @@ void NpHandler::OnScoreReply(s32 user_id, ShadNet::CommandType cmd, u64 pkt_id,
                 orbis_err = ORBIS_NP_COMMUNITY_SERVER_ERROR_RANKING_GAME_DATA_MASTER_NOT_FOUND;
             } else if (cmd == ShadNet::CommandType::RecordScoreData) {
                 orbis_err = ORBIS_NP_COMMUNITY_SERVER_ERROR_RANKING_STORE_NOT_FOUND;
+            } else if (cmd != ShadNet::CommandType::RecordScore) {
+                // The game takes this one for a list without entries, and any other for an error.
+                orbis_err = ORBIS_NP_COMMUNITY_SERVER_ERROR_GAME_RANKING_NOT_FOUND;
             } else {
                 orbis_err = ORBIS_NP_COMMUNITY_SERVER_ERROR_RANKING_BOARD_MASTER_NOT_FOUND;
             }
