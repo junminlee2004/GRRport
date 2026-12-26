@@ -213,6 +213,7 @@ static_assert(sizeof(DrawCommand) == 20);
 
 /// The shadow pass (FUN_00674b30) draws one cascade, or four.
 inline constexpr u32 MaxCascades = 4;
+inline constexpr u32 NoCascade = ~0u;
 /// The shadow map: one layer of this size per cascade, as the game's (renderer +0xf578).
 inline constexpr u32 ShadowSize = 2048;
 /// The sides of the shadow maps that hold one of size texels a side: one smaller than the game's
@@ -267,16 +268,22 @@ struct FrameConstants {
     std::array<u32, 4> point_lights;
     /// The characters' shadow (G_CH_Main_2's programs): the matrix from the world to the
     /// shadow's coordinates, whose w is the camera's depth; the cascades' split by that depth;
-    /// each cascade's texture coordinates' scale and offset, and its texel.
+    /// each cascade's texture coordinates' scale and offset.
     std::array<float, 16> character_shadow;
     /// What the programs add to a world position before the shadow matrix, times the clip w:
     /// towards the sun, 1/1000 of the distance.
     std::array<float, 4> shadow_offset;
     std::array<float, 4> shadow_split;
     std::array<std::array<float, 4>, MaxCascades> cascade_texture;
-    std::array<std::array<float, 4>, MaxCascades> cascade_texel;
+    /// What the layer the frame before drew (Thread::KeepCascade) takes besides, as the light's
+    /// axes turn with the camera: y's part in the texture's x, x's in its y, the depth's scale and
+    /// offset; its cascade, NoCascade without one.
+    std::array<float, 4> kept_turn;
+    u32 kept_cascade;
+    /// The texel of every layer: the game's four are of one size (its table at 0x13c0420).
+    float cascade_texel;
     /// The descriptor of the pattern the Dither programs cut by (frame packet +0x2ce8, slot 6).
-    std::array<u32, 4> dither;
+    alignas(16) std::array<u32, 4> dither;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -571,6 +578,9 @@ struct Header {
     u32 shadow_size = ShadowSize;
     std::array<float, 16> light_view_proj{};
     std::array<std::array<float, 4>, MaxCascades> cascade_crops{};
+    /// FrameConstants' own, for the CPU to read.
+    std::array<float, 16> character_shadow{};
+    std::array<std::array<float, 4>, MaxCascades> cascade_texture{};
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
     std::array<u32, MaxCascades> cascade_triangles{};
@@ -650,6 +660,8 @@ struct Header {
     /// comic or menu opens), which the 2D pass draws from while the 3D frame stops
     /// (ScreenTextureHeld).
     u32 capture = 0;
+    /// A large solid caster of the far cascades moved: in the last frame's map it shadows itself.
+    bool far_caster_moved = false;
     /// The frame draws the sky of another shot, the next frame's: that frame would show the old
     /// shot's sky if the renderer left this one out. Or the auto exposure needs its measure.
     u32 cut = 0;

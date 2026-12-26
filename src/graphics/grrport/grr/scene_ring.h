@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <vector>
 
 #include "common/types.h"
@@ -20,6 +21,9 @@ namespace GrrPort::Grr::SceneRing {
 
 // The renderer's frames in flight (at most 3) each hold one; one more is written, one waits.
 inline constexpr u32 Slots = 5;
+
+/// Whether the renderer keeps a far cascade for a second frame (Scene::Header::far_caster_moved).
+inline std::atomic<bool> far_cascades_kept{false};
 
 /// Render thread: a ring of Slots slots of layout.bytes, mapped at cpu, for the draw thread to
 /// take up at its next Begin. Not again before TakenUp.

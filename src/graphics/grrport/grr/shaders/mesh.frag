@@ -189,11 +189,16 @@ float CascadeTaps(float layer, vec4 s, bool one) {
         return 1.0;
     }
     const vec4 crop = frame.cascade_texture[c];
-    const vec2 at = s.xy * crop.xy + crop.zw;
-    if (one) {
-        return ShadowTap(vec4(at, layer, s.z));
+    vec2 at = s.xy * crop.xy + crop.zw;
+    float depth = s.z;
+    if (c == frame.kept_cascade) {
+        at += s.yx * frame.kept_turn.xy;
+        // Past the depths of the frame that drew the layer, but within this one's, is light.
+        depth = min(s.z * frame.kept_turn.z + frame.kept_turn.w, max(s.z, 0.9999));
     }
-    const vec2 texel = frame.cascade_texel[c].xy;
+    if (one) {
+        return ShadowTap(vec4(at, layer, depth));
+    }
     const bvec2 odd = greaterThan(fract(gl_FragCoord.xy * 0.5), vec2(0.35));
     float k = float(odd.x) + float(odd.y);
     k = k > 1.1 ? 0.0 : k;
@@ -201,8 +206,8 @@ float CascadeTaps(float layer, vec4 s, bool one) {
     const vec2 y = vec2(k - 1.5, k + 0.5);
     float lit = 0.0;
     for (int i = 0; i < 4; i++) {
-        const vec2 offset = vec2(x[i & 1], y[i >> 1]) * texel;
-        lit += ShadowTap(vec4(at + offset, layer, s.z));
+        const vec2 offset = vec2(x[i & 1], y[i >> 1]) * frame.cascade_texel;
+        lit += ShadowTap(vec4(at + offset, layer, depth));
     }
     return 0.25 * lit;
 }

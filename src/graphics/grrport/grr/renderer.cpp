@@ -120,9 +120,10 @@ constexpr u32 MaxDelayMicroseconds = 500'000;
 // over 65535) moves the casters far enough that the ground shades itself less than with 32 bits.
 constexpr vk::Format HalfDepthFormat = vk::Format::eD16Unorm;
 // Timestamps per frame: one where each of its parts begins, the last at its end. Only every
-// PartsEvery-th frame has them all: writing one takes GPU time too.
+// PartsEvery-th frame has them all: writing one takes GPU time too. An odd one, to time the far
+// cascades' turns (Thread::KeepCascade) alike.
 constexpr u32 Timestamps = static_cast<u32>(CrashCatcher::Part::Count);
-constexpr u32 PartsEvery = 32;
+constexpr u32 PartsEvery = 31;
 // What the shadows, the depth and the scene of such a frame split into, timed from where each
 // begins to the next stamp. Count ends the last.
 enum class Step : u32 {
@@ -328,6 +329,65 @@ struct BloomConstants {
 
 using Ms = std::chrono::duration<double, std::milli>;
 
+// Where a frame's shadow coordinates (Scene::Header::character_shadow) lie in a cascade's layer
+// (cascade_texture).
+struct CascadeLookup {
+    std::array<float, 16> matrix;
+    std::array<float, 4> texture;
+};
+
+// The cascade_texture and kept_turn that take now's shadow coordinates into the layer drawn's
+// frame drew. None where the light shines from elsewhere since, by a texel over the depths it
+// reaches, or where the box now looks at, which fills used of the layer's sides, lies past the
+// other by more than a tenth: past it a lookup finds light, or the shadow at its edge. The part of
+// it on the screen, a slice of the view, lies past it by far less.
+std::optional<std::array<std::array<float, 4>, 2>> LookThrough(const CascadeLookup& now,
+                                                               const CascadeLookup& drawn,
+                                                               double used, double texel) {
+    const auto n = [&](u32 r, u32 c) { return double{now.matrix[r * 4 + c]}; };
+    const auto cofactor = [&](u32 r, u32 c) {
+        return n((r + 1) % 3, (c + 1) % 3) * n((r + 2) % 3, (c + 2) % 3) -
+               n((r + 1) % 3, (c + 2) % 3) * n((r + 2) % 3, (c + 1) % 3);
+    };
+    const double determinant =
+        n(0, 0) * cofactor(0, 0) + n(0, 1) * cofactor(0, 1) + n(0, 2) * cofactor(0, 2);
+    // now's inverse times drawn's: rows for x, y, z and 1, columns for the texture's and the depth.
+    std::array<std::array<double, 3>, 4> m{};
+    for (u32 c = 0; c < 3; c++) {
+        const double scale = c < 2 ? drawn.texture[c] : 1.0;
+        m[3][c] = drawn.matrix[12 + c] * scale + (c < 2 ? drawn.texture[2 + c] : 0.0);
+        for (u32 r = 0; r < 3; r++) {
+            for (u32 k = 0; k < 3; k++) {
+                m[r][c] += cofactor(k, r) * drawn.matrix[k * 4 + c] * scale / determinant;
+            }
+            m[3][c] -= n(3, r) * m[r][c];
+        }
+    }
+    // Neither was made without a light.
+    if (!(m[2][2] > 0.0)) {
+        return std::nullopt;
+    }
+    for (u32 c = 0; c < 2; c++) {
+        if (!(std::abs(m[2][c]) <= texel)) {
+            return std::nullopt;
+        }
+        for (u32 corner = 0; corner < 4; corner++) {
+            const double x = ((corner & 1) * used - now.texture[2]) / now.texture[0];
+            const double y = ((corner >> 1) * used - now.texture[3]) / now.texture[1];
+            const double at = x * m[0][c] + y * m[1][c] + m[3][c];
+            if (!(at >= -0.1 * used && at <= 1.1 * used)) {
+                return std::nullopt;
+            }
+        }
+    }
+    const auto row = [](double a, double b, double c, double e) {
+        return std::array{static_cast<float>(a), static_cast<float>(b), static_cast<float>(c),
+                          static_cast<float>(e)};
+    };
+    return std::array{row(m[0][0], m[1][1], m[3][0], m[3][1]),
+                      row(m[1][0], m[0][1], m[2][2], m[3][2])};
+}
+
 // The push constants of debug.vert and mesh.vert: the view-projection for the lines,
 // Scene::Header::clip_to_world for the meshes.
 struct Constants {
@@ -395,7 +455,9 @@ private:
                      const PipelineStates& states, std::span<const u32> geometry_code = {});
     bool CreateShadows();
     bool SizeShadows(u32 sides);
-    void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
+    std::optional<u32> KeepCascade(const SceneRing::Packet& packet);
+    void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                       std::optional<u32> kept);
     void RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                       const Constants& constants);
     bool CreatePipelines();
@@ -728,7 +790,7 @@ private:
     std::array<vk::ImageView, Scene::MaxCascades> shadow_layers{};
     std::array<vk::Framebuffer, Scene::MaxCascades> shadow_framebuffers{};
     std::array<vk::RenderPass, 2> shadow_passes{};
-    // Clears every layer.
+    // Clears every layer, or with a framebuffer of one its own.
     std::array<vk::RenderPass, 2> shadow_clear_passes{};
     vk::Framebuffer shadow_clear_framebuffer;
     vk::Sampler shadow_sampler;
@@ -736,6 +798,13 @@ private:
     vk::DescriptorPool frame_pool;
     vk::DescriptorSet frame_set;
     bool shadow_layout_set = false;
+    // How each layer was drawn last, and the one frame, of those that are no repeats, that may
+    // keep it.
+    struct DrawnCascade {
+        CascadeLookup lookup;
+        u64 kept_by;
+    };
+    std::array<DrawnCascade, Scene::MaxCascades> drawn_cascades{};
     vk::CommandPool pool;
     vk::QueryPool timestamps;
     std::array<Slot, MaxSlots> slots{};
@@ -2341,6 +2410,11 @@ bool Thread::CreateSky() {
 
 bool Thread::CreateShadows() {
     const auto& dl = d.dispatch;
+    // Filling the far cascades takes a tenth of an integrated GPU's frame. Not where Intel's driver
+    // for Windows runs it: it would gain a few hundredths, and is quick to lose the device.
+    SceneRing::far_cascades_kept =
+        d.gpu.getProperties(dl).deviceType == vk::PhysicalDeviceType::eIntegratedGpu &&
+        d.driver_id != vk::DriverId::eIntelProprietaryWindows;
     vk::AttachmentDescription attachment{
         .samples = vk::SampleCountFlagBits::e1,
         .storeOp = vk::AttachmentStoreOp::eStore,
@@ -2480,6 +2554,7 @@ bool Thread::SizeShadows(u32 sides) {
     }
     memory->Destroy(shadow_map);
     shadow_layout_set = false;
+    drawn_cascades = {};
     half_shadows = sides < ShadowSize;
     const vk::Format format = half_shadows ? HalfDepthFormat : DepthFormat;
     const u32 most = d.gpu.getProperties(dl).limits.maxImageDimension2D;
@@ -4179,8 +4254,50 @@ void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
     (void)cmd.end(d.dispatch);
 }
 
-// Records the depth of the frame's casters into each cascade the frame's shadow pass draws.
-void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
+// The cascade whose layer stays as the frame before drew it, if one does, which the scene's shaders
+// then look into from here. The two far ones, which take the most casters, are so drawn every
+// other frame.
+std::optional<u32> Thread::KeepCascade(const SceneRing::Packet& packet) {
+    const Scene::Header& header = *packet.header;
+    const u64 now = frame - repeats;
+    const auto lookup = [&](u32 c) {
+        return CascadeLookup{header.character_shadow, header.cascade_texture[c]};
+    };
+    std::optional<u32> kept;
+    const auto drawn = [&](u32 c) {
+        return c < header.cascades && ((header.cascades_with_casters >> c) & 1) != 0 && kept != c;
+    };
+    // The game shows a captured frame for minutes: it keeps nothing.
+    const bool may_keep =
+        SceneRing::far_cascades_kept && !header.far_caster_moved && header.capture == 0;
+    for (u32 c = Scene::MaxCascades - 1; c >= 2 && may_keep && !kept; c--) {
+        if (!drawn(c) || drawn_cascades[c].kept_by != now) {
+            continue;
+        }
+        const float sides = static_cast<float>(shadow_map.extent.width);
+        if (const auto through = LookThrough(
+                lookup(c), drawn_cascades[c].lookup,
+                std::min(static_cast<float>(header.shadow_size) / sides, 1.0f), 1.0f / sides)) {
+            auto& constants = *reinterpret_cast<Scene::FrameConstants*>(
+                ring.mapped + packet.offset + header.layout.frame);
+            constants.cascade_texture[c] = (*through)[0];
+            constants.kept_turn = (*through)[1];
+            constants.kept_cascade = c;
+            kept = c;
+        }
+    }
+    for (u32 c = 0; c < Scene::MaxCascades; c++) {
+        if (drawn(c)) {
+            drawn_cascades[c] = {lookup(c), now + 1};
+        }
+    }
+    return kept;
+}
+
+// Records the depth of the frame's casters into each cascade the frame's shadow pass draws, but
+// the one kept.
+void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                           std::optional<u32> kept) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
     const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
@@ -4204,7 +4321,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                            static_cast<u32>(packet.offset + where.bones),
                                            static_cast<u32>(packet.offset + where.pixels),
                                            static_cast<u32>(packet.offset + where.draws)};
-    if (header.cascades_with_casters != 0) {
+    if (header.cascades_with_casters != 0 && !kept) {
         // Whole layers: a lookup just past the part in use finds light. All at once: AMD's driver
         // clears single layers of an image by drawing over them.
         cmd.beginRenderPass(
@@ -4228,17 +4345,19 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     }
     for (u32 c = 0; c < header.cascades; c++) {
         // The mesh pass reads no layer of a cascade without casters.
-        if (((header.cascades_with_casters >> c) & 1) == 0) {
+        if (((header.cascades_with_casters >> c) & 1) == 0 || c == kept) {
             continue;
         }
+        MarkStep(cmd, static_cast<Step>(static_cast<u32>(Step::FirstCascade) + c));
         cmd.beginRenderPass(
             {
-                .renderPass = shadow_passes[half_shadows],
+                .renderPass = (kept ? shadow_clear_passes : shadow_passes)[half_shadows],
                 .framebuffer = shadow_framebuffers[c],
-                .renderArea = area,
+                .renderArea = kept ? layer : area,
+                .clearValueCount = 1,
+                .pClearValues = &clear,
             },
             vk::SubpassContents::eInline, dl);
-        MarkStep(cmd, static_cast<Step>(static_cast<u32>(Step::FirstCascade) + c));
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, area, dl);
         // The game's polygon offset: an offset of 1 and the frame's scale by the slope.
@@ -4284,7 +4403,7 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
     constexpr vk::PipelineStageFlags tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
                                              vk::PipelineStageFlagBits::eLateFragmentTests;
     constexpr auto write = vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-    std::array<vk::ImageMemoryBarrier, 2> barriers;
+    std::array<vk::ImageMemoryBarrier, 3> barriers;
     barriers[0] = {
         .srcAccessMask = write,
         .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead | write,
@@ -4293,15 +4412,22 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         .image = depth.image,
         .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
     };
-    const u32 count = header.cascades_with_casters != 0 ? 2 : 1;
+    // The layers before the one kept, which stays readable, and those behind it.
+    const std::optional<u32> kept = KeepCascade(packet);
+    const u32 before = kept.value_or(Scene::MaxCascades);
+    const u32 behind = kept ? Scene::MaxCascades - before - 1 : 0;
+    const u32 count = header.cascades_with_casters == 0 ? 1 : behind == 0 ? 2 : 3;
     barriers[1] = barriers[0];
     barriers[1].image = shadow_map.image;
-    barriers[1].subresourceRange.layerCount = Scene::MaxCascades;
+    barriers[1].subresourceRange.layerCount = before;
+    barriers[2] = barriers[1];
+    barriers[2].subresourceRange.baseArrayLayer = before + 1;
+    barriers[2].subresourceRange.layerCount = behind;
     cmd.pipelineBarrier(tests | vk::PipelineStageFlagBits::eFragmentShader |
                             vk::PipelineStageFlagBits::eComputeShader,
                         tests, {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
     Mark(cmd, CrashCatcher::Part::Shadows);
-    RecordShadows(cmd, packet);
+    RecordShadows(cmd, packet, kept);
     Mark(cmd, CrashCatcher::Part::Depth);
     const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
     const vk::Rect2D area{.extent = scene_extent};

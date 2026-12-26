@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
@@ -84,8 +85,7 @@ constexpr u64 LightConstants = 0x2cd0;
 // the camera's depth; Reflection_gso first adds the eye, row 12, to the items' world relative to
 // it); the frame packet the split of the
 // cascades by that depth, each cascade's second matrix (texture coordinates: x and y scales and
-// offsets at +0, +0x14, +0x30, +0x34) and its size (two words at +0x968), the 2048 texels of the
-// shadow map at the first cascade's.
+// offsets at +0, +0x14, +0x30, +0x34).
 constexpr u64 FrameVertexConstants = 0x2cb8;
 constexpr u32 CharacterShadowRow = 8;
 // Row 13 of the frame's vertex constants: every vertex program adds it, times the clip w, to the
@@ -95,7 +95,6 @@ constexpr u32 ShadowOffsetRow = 13;
 constexpr u64 CasterSlopeBias = 0x2a30;
 constexpr u64 ShadowSplit = 0x8a0;
 constexpr u64 CascadeTexture = 0x8f0;
-constexpr u64 CascadeSize = 0x968;
 // The shadow maps' texels a side in the order of Settings::Quality.
 constexpr std::array<u32, 5> ShadowSizes{6144, 4096, Scene::ShadowSize, 1536, 1024};
 constexpr u64 PointLightConstants = 0x2d10;
@@ -1973,6 +1972,11 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
 // The frame's solid casters, which cut no pixel and bend by no bone or wind: their depth needs a
 // World alone. A thread of their own captures them while the draw thread captures the other items;
 // what it leaves (others, by key) the draw thread captures after both.
+// Those of one large mesh in the far cascades: how many, and their places added up.
+struct Standing {
+    u32 count = 0;
+    std::array<double, 3> places{};
+};
 struct SolidCasters {
     Output* out = nullptr;
     u64 keys = 0;
@@ -1985,8 +1989,11 @@ struct SolidCasters {
     std::array<u32, Scene::MaxCascades> commands{};
     std::array<u32, Scene::MaxCascades> triangles{};
     u32 cascades_with_casters = 0;
+    bool far_moved = false;
     std::vector<u32> others;
     std::array<DepthOrder, Scene::MaxCascades> orders;
+    // By their first index.
+    std::unordered_map<u32, Standing> standings, last_standings;
 };
 SolidCasters g_solid_casters;
 enum class CasterWork : u32 { Ready, Taken, Done };
@@ -2027,6 +2034,11 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
                     .vertex_offset = range.vertex_offset},
         .orders = &c.orders,
     };
+    const auto& [least, most] = range.box;
+    // shortcut: a smaller thing may blink as it moves, a few pixels in the far cascades.
+    const bool large =
+        SceneRing::far_cascades_kept &&
+        std::hypot(most[0] - least[0], most[1] - least[1], most[2] - least[2]) > 10.0f;
     for (u32 n = 0; n < instances; n++) {
         const Matrix world = Read<Matrix>(address + n * sizeof(Matrix));
         if (!IsAffine(world)) {
@@ -2040,6 +2052,13 @@ bool CaptureSolidCaster(SolidCasters& c, u64 item, u32 category) {
             runs.Add(c.casters, showing, depth);
             std::memcpy(reinterpret_cast<Matrix*>(out.casters) + c.casters++, &world,
                         sizeof(world));
+            if (showing >= 4 && large) {
+                Standing& standing = c.standings[range.first_index];
+                standing.count++;
+                for (u32 k = 0; k < 3; k++) {
+                    standing.places[k] += world[12 + k];
+                }
+            }
         }
     }
     runs.Add(c.casters, 0);
@@ -2071,6 +2090,13 @@ void CaptureSolidCasters() {
     for (u32 cascade = 0; cascade < c.cascades; cascade++) {
         c.orders[cascade].Write(c.out->cascade_commands + cascade * c.out->room.casters);
     }
+    // Moved by more than the lookup's offset hides, but not to where another one stood.
+    c.far_moved = std::ranges::any_of(c.standings, [&](const auto& now) {
+        const auto& [count, to] = now.second;
+        const auto& [last_count, from] = c.last_standings[now.first];
+        const double moved = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+        return last_count == count && moved > 0.05 && moved < 10.0;
+    });
     g_caster_work = CasterWork::Done;
     g_caster_work.notify_one();
 }
@@ -2135,17 +2161,14 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, u32 size,
         }
     }
     frame.shadow_split = Read<std::array<float, 4>>(packet + ShadowSplit);
-    const auto first = Read<std::array<u32, 2>>(packet + CascadeSize);
+    frame.kept_cascade = Scene::NoCascade;
+    frame.cascade_texel = 1.0f / sides;
     for (u32 c = 0; c < Scene::MaxCascades; c++) {
         const u64 cascade = packet + c * CascadeStride;
         frame.cascade_texture[c] = {Read<float>(cascade + CascadeTexture) * scale,
                                     Read<float>(cascade + CascadeTexture + 0x14) * scale,
                                     Read<float>(cascade + CascadeTexture + 0x30) * scale,
                                     Read<float>(cascade + CascadeTexture + 0x34) * scale};
-        const auto own = Read<std::array<u32, 2>>(cascade + CascadeSize);
-        const float x = first[0] != 0 ? own[0] / sides / first[0] : 0.0f;
-        const float y = first[1] != 0 ? own[1] / sides / first[1] : 0.0f;
-        frame.cascade_texel[c] = {x, y, x, y};
     }
 }
 
@@ -3240,6 +3263,8 @@ void Capture(u64 packet, u64 renderer) {
     Scene::FrameConstants frame = CaptureCascades(packet, header);
     CaptureLight(packet, block, overflow, frame, header);
     CaptureCharacterShadow(packet, block, overflow, header.shadow_size, frame);
+    header.character_shadow = frame.character_shadow;
+    header.cascade_texture = frame.cascade_texture;
     CaptureComposite(packet, renderer, frame, header);
     CaptureSsao(packet, header);
     CaptureSky(packet, frame, header);
@@ -3286,6 +3311,7 @@ void Capture(u64 packet, u64 renderer) {
     u32 end_blended = 0;
     const std::array blocks{block, overflow};
     g_solid_casters.others.clear();
+    g_solid_casters.last_standings.clear();
     g_solid_casters = {
         .out = &out,
         .keys = keys,
@@ -3295,6 +3321,8 @@ void Capture(u64 packet, u64 renderer) {
         .key_count = header.cascades != 0 ? header.keys : 0,
         .others = std::move(g_solid_casters.others),
         .orders = std::move(g_solid_casters.orders),
+        .standings = std::move(g_solid_casters.last_standings),
+        .last_standings = std::move(g_solid_casters.standings),
     };
     BeginFills(header.keys);
     g_caster_work = CasterWork::Ready;
@@ -3497,6 +3525,7 @@ void Capture(u64 packet, u64 renderer) {
     header.solid_casters = header.cascade_commands = solid.commands;
     header.cascade_triangles = solid.triangles;
     header.cascades_with_casters = solid.cascades_with_casters;
+    header.far_caster_moved = solid.far_moved;
     for (size_t n = 0; n < solid.others.size(); n++) {
         if (n + 8 < solid.others.size()) {
             Fetch(ItemOf(keys, items, solid.others[n + 8]), 192);
