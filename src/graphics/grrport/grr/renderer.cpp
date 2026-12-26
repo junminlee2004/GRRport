@@ -564,6 +564,9 @@ private:
     std::array<vk::ImageView, Scene::MaxCascades> shadow_layers{};
     std::array<vk::Framebuffer, Scene::MaxCascades> shadow_framebuffers{};
     vk::RenderPass shadow_pass;
+    // Clears every layer.
+    vk::RenderPass shadow_clear_pass;
+    vk::Framebuffer shadow_clear_framebuffer;
     vk::Sampler shadow_sampler;
     vk::DescriptorSetLayout frame_set_layout;
     vk::DescriptorPool frame_pool;
@@ -1867,7 +1870,7 @@ bool Thread::CreateSky() {
 
 bool Thread::CreateShadows() {
     const auto& dl = d.dispatch;
-    const vk::AttachmentDescription attachment{
+    vk::AttachmentDescription attachment{
         .format = DepthFormat,
         .samples = vk::SampleCountFlagBits::e1,
         .loadOp = vk::AttachmentLoadOp::eClear,
@@ -1885,16 +1888,15 @@ bool Thread::CreateShadows() {
         .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
         .pDepthStencilAttachment = &reference,
     };
-    shadow_pass = d.device
-                      .createRenderPass(
-                          {
-                              .attachmentCount = 1,
-                              .pAttachments = &attachment,
-                              .subpassCount = 1,
-                              .pSubpasses = &subpass,
-                          },
-                          nullptr, dl)
-                      .value;
+    const vk::RenderPassCreateInfo info{
+        .attachmentCount = 1,
+        .pAttachments = &attachment,
+        .subpassCount = 1,
+        .pSubpasses = &subpass,
+    };
+    shadow_clear_pass = d.device.createRenderPass(info, nullptr, dl).value;
+    attachment.loadOp = vk::AttachmentLoadOp::eLoad;
+    shadow_pass = d.device.createRenderPass(info, nullptr, dl).value;
     // The game's shadow sampler: four texels compared as less, their results mixed.
     shadow_sampler = d.device
                          .createSampler(
@@ -1979,7 +1981,7 @@ bool Thread::CreateShadows() {
                                             .pPoolSizes = sizes.data()},
                                            nullptr, dl)
                      .value;
-    if (!shadow_pass || !shadow_sampler || !frame_set_layout || !frame_pool) {
+    if (!shadow_pass || !shadow_clear_pass || !shadow_sampler || !frame_set_layout || !frame_pool) {
         return false;
     }
     const auto [result, sets] = d.device.allocateDescriptorSets(
@@ -1996,6 +1998,7 @@ bool Thread::CreateShadows() {
 // the GPU idle. Where there is no room for more, they are as the game's.
 bool Thread::SizeShadows(u32 sides) {
     const auto& dl = d.dispatch;
+    d.device.destroyFramebuffer(std::exchange(shadow_clear_framebuffer, nullptr), nullptr, dl);
     for (u32 c = 0; c < Scene::MaxCascades; c++) {
         d.device.destroyFramebuffer(std::exchange(shadow_framebuffers[c], nullptr), nullptr, dl);
         d.device.destroyImageView(std::exchange(shadow_layers[c], nullptr), nullptr, dl);
@@ -2041,6 +2044,18 @@ bool Thread::SizeShadows(u32 sides) {
                                          nullptr, dl)
                                      .value;
     }
+    shadow_clear_framebuffer = d.device
+                                   .createFramebuffer(
+                                       {
+                                           .renderPass = shadow_clear_pass,
+                                           .attachmentCount = 1,
+                                           .pAttachments = &shadow_map.view,
+                                           .width = shadow_map.extent.width,
+                                           .height = shadow_map.extent.height,
+                                           .layers = Scene::MaxCascades,
+                                       },
+                                       nullptr, dl)
+                                   .value;
     const vk::DescriptorImageInfo shadow_info{
         .sampler = shadow_sampler,
         .imageView = shadow_map.view,
@@ -3399,7 +3414,6 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         .height = -static_cast<float>(size),
         .maxDepth = 1.0f,
     };
-    // The whole layer clears: a lookup just past the part in use finds light.
     const vk::Rect2D layer{.extent = shadow_map.extent};
     const vk::Rect2D area{.extent = {size, size}};
     const Scene::Layout& where = header.layout;
@@ -3411,6 +3425,28 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                            static_cast<u32>(packet.offset + where.bones),
                                            static_cast<u32>(packet.offset + where.pixels),
                                            static_cast<u32>(packet.offset + where.draws)};
+    if (header.cascades_with_casters != 0) {
+        // Whole layers: a lookup just past the part in use finds light. All at once: AMD's driver
+        // clears single layers of an image by drawing over them.
+        cmd.beginRenderPass(
+            {
+                .renderPass = shadow_clear_pass,
+                .framebuffer = shadow_clear_framebuffer,
+                .renderArea = layer,
+                .clearValueCount = 1,
+                .pClearValues = &clear,
+            },
+            vk::SubpassContents::eInline, dl);
+        cmd.endRenderPass(dl);
+        const vk::MemoryBarrier cleared{
+            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                             vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+        };
+        constexpr vk::PipelineStageFlags tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                                                 vk::PipelineStageFlagBits::eLateFragmentTests;
+        cmd.pipelineBarrier(tests, tests, {}, cleared, {}, {}, dl);
+    }
     for (u32 c = 0; c < header.cascades; c++) {
         // The mesh pass reads no layer of a cascade without casters.
         if (((header.cascades_with_casters >> c) & 1) == 0) {
@@ -3420,9 +3456,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             {
                 .renderPass = shadow_pass,
                 .framebuffer = shadow_framebuffers[c],
-                .renderArea = layer,
-                .clearValueCount = 1,
-                .pClearValues = &clear,
+                .renderArea = area,
             },
             vk::SubpassContents::eInline, dl);
         cmd.setViewport(0, viewport, dl);
@@ -3469,7 +3503,7 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
     constexpr vk::PipelineStageFlags tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
                                              vk::PipelineStageFlagBits::eLateFragmentTests;
     constexpr auto write = vk::AccessFlagBits::eDepthStencilAttachmentWrite;
-    std::array<vk::ImageMemoryBarrier, 1 + Scene::MaxCascades> barriers;
+    std::array<vk::ImageMemoryBarrier, 2> barriers;
     barriers[0] = {
         .srcAccessMask = write,
         .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead | write,
@@ -3478,14 +3512,10 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         .image = depth.image,
         .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
     };
-    u32 count = 1;
-    for (u32 c = 0; c < header.cascades; c++) {
-        if (((header.cascades_with_casters >> c) & 1) != 0) {
-            barriers[count] = barriers[0];
-            barriers[count].image = shadow_map.image;
-            barriers[count++].subresourceRange.baseArrayLayer = c;
-        }
-    }
+    const u32 count = header.cascades_with_casters != 0 ? 2 : 1;
+    barriers[1] = barriers[0];
+    barriers[1].image = shadow_map.image;
+    barriers[1].subresourceRange.layerCount = Scene::MaxCascades;
     cmd.pipelineBarrier(tests | vk::PipelineStageFlagBits::eFragmentShader |
                             vk::PipelineStageFlagBits::eComputeShader,
                         tests, {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
