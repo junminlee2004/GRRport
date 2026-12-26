@@ -77,16 +77,26 @@ vk::RenderPass WindowPass(bool first);
 /// Render thread, with the GPU idle: makes the mask of a back buffer of extent. False without room.
 bool CreateMask(vk::Extent2D extent);
 
-/// Render thread, with the GPU idle: the held frame (the frame the game captured, in the
+/// Render thread, with the GPU idle: the held frame (the frame the game captured, of extent, in the
 /// shader-read layout) that draws of Scene::ScreenTextureHeld read.
-void SetHeldFrame(vk::ImageView view);
+void SetHeldFrame(vk::ImageView view, vk::Extent2D extent);
 
-/// Render thread, outside a render pass, after the screen's target holds the frame: draws the
-/// packet's 2D draws over it (framebuffer, of extent, in pass: LoadPass's or WindowPass's) and into
-/// the mask. With over_scene the target's alpha keeps the share of the scene that the draws leave,
-/// for the HDR window's present.
-void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::RenderPass pass,
-            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene);
+/// Render thread: how many of the packet's first 2D draws hide all that was drawn before them, the
+/// scene too, as the last of them covers the whole screen; 0 when the frame shows through. It never
+/// falls while the packet is held.
+u32 Cover(const SceneRing::Packet& packet);
+
+/// Render thread: whether the packet's 2D draws come out the same when they are drawn once more.
+/// The mask keeps what earlier frames drew, so they must start it anew.
+bool CanRepeat(const SceneRing::Packet& packet);
+
+/// Render thread, outside a render pass, after the screen's target or the window's image holds the
+/// frame, which with cover (the packet's) it need not: draws the packet's 2D draws over it
+/// (framebuffer, of extent, made for LoadPass or, with window, WindowPass) and into the mask. With
+/// over_scene the target's alpha keeps the share of the scene that the draws leave, for the HDR
+/// window's present.
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, bool window,
+            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene, u32 cover);
 
 /// Draw thread, as a draw of the device wrapper is called: its CB_BLEND0_CONTROL, with the bit for
 /// a separate alpha blend, which the wrapper only sets as it writes the draw's commands

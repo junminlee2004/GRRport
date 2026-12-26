@@ -23,6 +23,10 @@ void SetSource(vk::ImageView view);
 /// drawn with exposure.
 void Record(vk::CommandBuffer cmd, u32 slot, u64 target, u64 frame, float exposure);
 
+/// Render thread, in place of Record for a black frame, once slot's last frame is done and
+/// Complete took its measure.
+void Black(u32 slot, u64 target, u64 frame, float exposure);
+
 /// Render thread, once slot's frame is done.
 void Complete(u32 slot);
 

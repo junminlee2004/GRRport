@@ -80,6 +80,9 @@ u32 FindQueued(u64 texture, Use use = Use::Whole);
 /// Render thread, after the frame's Upload: whether the texture of descriptor is uploaded.
 bool Uploaded(u32 descriptor);
 
+/// The same: the size of the first level its image holds.
+vk::Extent2D Extent(u32 descriptor);
+
 /// Draw thread: copies the frame the game's movie player draws into its target from the planes
 /// chroma and luma. The target's texture picture, and the stills the game takes of it, show the
 /// copy; crop is the part of the planes' width the frame fills, as two 16-bit fractions.

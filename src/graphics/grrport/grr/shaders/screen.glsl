@@ -10,13 +10,8 @@ struct Draw {
     uint attributes;
     uint indices;
     uint vertex_constants;
-    uint pixel_constants;
-    uint texture;
-    uint sampler_bits;
-    uint luma;
     uint skin;
     uint bones;
-    uint crop;
 };
 
 layout(set = 1, binding = 0, std430) readonly buffer Draws {

@@ -286,17 +286,13 @@ static_assert(sizeof(FrameConstants) <= 1024);
 
 /// The 2D pass (FUN_00467a20, after the 3D frame): the game's draws through its device wrapper
 /// (FUN_00413d30, FUN_004142c0) with the programs the renderer ports, the Screen and ComicDemo
-/// programs. A draw's vertex program (ScreenVertex*), its pixel program (ScreenPixel*, with the
-/// ScreenPixelColmat, ScreenPixelMasked and ScreenPixelScissor variants), its primitives (a
-/// triangle strip or list, indexed or not, with 32-bit indices or 16-bit ones two to a word),
-/// where its first vertex, its indices and its programs' constants lie in the slot's 2D data, in
-/// words, the words of a vertex and where in it the position, the texture coordinates and the
-/// colour lie, the descriptor of the texture it samples (ScreenTextureHeld: the frame the game
-/// captured; a movie's chroma plane), how that texture's sampler reads (ScreenSampler*), the
-/// descriptor of a movie's luma plane, 0 for other textures, and for ScreenVertex3DMap1ColorSkin
-/// the word of its skin (ScreenSkinWords a vertex: 4 bone indices as bytes, 4 weights) and its
-/// bones (ScreenBoneWords a bone: the 4 rows of its matrix), with the count of bones from bit
-/// ScreenBoneCountShift; then the part of its planes' width a movie fills, two 16-bit fractions.
+/// programs. A draw's vertex program (ScreenVertex*) and its primitives (a triangle strip or list,
+/// indexed or not, with 32-bit indices or 16-bit ones two to a word), where its first vertex, its
+/// indices and its vertex program's constants lie in the slot's 2D data, in words, the words of a
+/// vertex and where in it the position, the texture coordinates and the colour lie, and for
+/// ScreenVertex3DMap1ColorSkin the word of its skin (ScreenSkinWords a vertex: 4 bone indices as
+/// bytes, 4 weights) and its bones (ScreenBoneWords a bone: the 4 rows of its matrix), with the
+/// count of bones from bit ScreenBoneCountShift.
 struct ScreenDraw {
     u32 programs;
     u32 vertices;
@@ -304,17 +300,13 @@ struct ScreenDraw {
     u32 attributes;
     u32 indices;
     u32 vertex_constants;
-    u32 pixel_constants;
-    u32 texture;
-    u32 sampler;
-    u32 luma;
     u32 skin;
     u32 bones;
-    u32 crop;
 };
-static_assert(sizeof(ScreenDraw) == 52);
+static_assert(sizeof(ScreenDraw) == 32);
 inline constexpr u32 ScreenSkinWords = 5;
 inline constexpr u32 ScreenBoneCountShift = 24;
+inline constexpr u32 ScreenVertexScreen = 0;
 inline constexpr u32 ScreenVertex2DColor = 1;
 inline constexpr u32 ScreenVertex3DMap1Color = 2;
 inline constexpr u32 ScreenVertex3DMap1ColorSkin = 4;
@@ -335,10 +327,17 @@ inline constexpr u32 ScreenIndex32 = 1u << 18;
 inline constexpr u32 ScreenSamplerClamp = 1;
 inline constexpr u32 ScreenSamplerPoint = 2;
 inline constexpr u32 ScreenTextureHeld = ~0u;
+/// The first of a 2D draw's pixel constants, all a program reads but the colour matrix's.
+inline constexpr u32 ScreenConstants = 20;
 /// What the render thread reads of a 2D draw on the CPU: the vertices the draw runs (a strip's
 /// triangles as a list), its target (ScreenTarget*), its blend (ScreenBlend*), whether the 16:9
 /// middle of the screen may cut it off, and the descriptor of its texture when the upload was still
-/// queued, else 0.
+/// queued, else 0. Then its pixel program (ScreenPixel*, with the ScreenPixelColmat,
+/// ScreenPixelMasked and ScreenPixelScissor variants) and what that reads: the descriptor of the
+/// texture it samples (ScreenTextureHeld: the frame the game captured; a movie's chroma plane), how
+/// that texture's sampler reads (ScreenSampler*), the descriptor of a movie's luma plane, 0 for
+/// other textures, the part of its planes' width a movie fills, two 16-bit fractions, and its
+/// constants, which a ScreenPixelColmat program finds in the 2D data too, from the word colmat on.
 struct ScreenCall {
     u32 count;
     u8 target;
@@ -346,9 +345,17 @@ struct ScreenCall {
     u8 inside;
     /// Only the rows of the menu's page between its header and its caption show it.
     bool scrolled;
+    /// It lies over the whole of its target and nothing drawn before shows through.
+    bool covers;
     u32 queued;
+    u32 program;
+    u32 texture;
+    u32 sampler;
+    u32 luma;
+    u32 crop;
+    u32 colmat;
+    std::array<float, ScreenConstants> constants;
 };
-static_assert(sizeof(ScreenCall) == 12);
 /// The back buffer and the comic's mask (an 8-bit target, ComicDemoMask_fso).
 inline constexpr u32 ScreenTargetBack = 0;
 inline constexpr u32 ScreenTargetMask = 1;

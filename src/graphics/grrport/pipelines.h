@@ -25,4 +25,7 @@ void Later(std::function<void()> build);
 /// Render thread: returns once every build has run, and throws what one threw.
 void Wait();
 
+/// Whether every build has run, so that Wait returns at once.
+bool Done();
+
 } // namespace GrrPort::Pipelines

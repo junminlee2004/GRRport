@@ -206,4 +206,9 @@ void Wait() {
     }
 }
 
+bool Done() {
+    std::scoped_lock lock{g_mutex};
+    return g_made == g_all;
+}
+
 } // namespace GrrPort::Pipelines

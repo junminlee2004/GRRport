@@ -179,6 +179,11 @@ void Record(vk::CommandBuffer cmd, u32 slot, u64 target, u64 frame, float exposu
                         {}, {}, result, {}, dl);
 }
 
+void Black(u32 slot, u64 target, u64 frame, float exposure) {
+    g_targets[slot] = {target, frame, exposure};
+    std::memset(g_results.mapped + slot * ResultBytes, 0, ResultBytes);
+}
+
 void Complete(u32 slot) {
     const auto [target, frame, exposure] = std::exchange(g_targets[slot], {});
     if (target == 0) {

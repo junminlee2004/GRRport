@@ -2282,6 +2282,10 @@ bool Uploaded(u32 descriptor) {
     return static_cast<bool>(ImageAt(descriptor - 1).image);
 }
 
+vk::Extent2D Extent(u32 descriptor) {
+    return descriptor != 0 ? ImageAt(descriptor - 1).extent : vk::Extent2D{1, 1};
+}
+
 vk::DescriptorSetLayout SetLayout() {
     return g_set_layout;
 }

@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <string>
@@ -26,6 +27,7 @@
 #include "graphics/grrport/grr/shaders/grr_screen_vert.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/hooks.h"
+#include "graphics/grrport/pipelines.h"
 #include "graphics/grrport/window.h"
 
 namespace GrrPort::Grr::Screen {
@@ -101,6 +103,15 @@ constexpr u32 SeparateAlpha = 1u << 29;
 constexpr std::array<u32, Scene::ScreenBlends> BlendControls{
     0,          0x61000501, 0x41000501, 0x61000101, 0x41000101, 0x61000200, 0x41000200, 0x61000009,
     0x41000009, 0x61000109, 0x41000109, 0x61000309, 0x41000309, 0x61000504, 0x41000504};
+
+// Which pixels a blend leaves as they are: those of 0, those of alpha 0, or none for sure.
+constexpr u32 Leaves(u32 blend) {
+    const u32 factors = BlendControls[blend] & 0x1f1f;
+    return factors == 0x0504                                                        ? 2
+           : factors == 0x0501 || (factors & 0xff00) == 0x0100 || factors == 0x0309 ? 1
+                                                                                    : 0;
+}
+
 // An S#'s CLAMP_X, 0 when it repeats, and its XY_MAG_FILTER, 0 for point sampling.
 constexpr u32 SamplerClampX = 7;
 constexpr u32 SamplerMagShift = 20;
@@ -480,6 +491,109 @@ void SetFit(std::array<float, 2> fit) {
     write(CardLimits + 8, {CardLimit[0] * whole[0], CardLimit[1] * whole[1]});
 }
 
+// The constants that place a draw, 0 to 15 its matrix.
+using Placing = std::array<float, 26>;
+
+// Where they put a vertex on the screen, which reaches from -1 to 1.
+std::array<float, 2> Place(const Placing& m, u64 vertex) {
+    const auto at = Read<std::array<float, 3>>(vertex);
+    const auto on = [&](u32 axis) {
+        return (at[0] * m[axis] + at[1] * m[4 + axis] + at[2] * m[8 + axis] + m[12 + axis]) / m[15];
+    };
+    return {on(0), on(1)};
+}
+
+bool Flat(const Placing& m) {
+    return m[3] == 0.0f && m[7] == 0.0f && m[11] == 0.0f && m[15] > 0.0f;
+}
+
+// The vertex a draw's index i names.
+u32 VertexAt(const Scene::ScreenDraw& draw, u64 indices, u32 i) {
+    return indices == 0                                  ? i
+           : (draw.programs & Scene::ScreenIndex32) != 0 ? Read<u32>(indices + i * 4ull)
+                                                         : u32{Read<u16>(indices + i * 2ull)};
+}
+
+// Whether a draw is a rectangle, turned or not, that the whole screen lies in.
+bool CoversScreen(const Scene::ScreenDraw& draw, const Placing& m, u64 vertex_data, u64 indices,
+                  u32 count) {
+    const bool strip = (draw.programs & Scene::ScreenStrip) != 0;
+    if (count != (strip ? 4 : QuadIndices) || !Flat(m)) {
+        return false;
+    }
+    using Point = std::array<float, 2>;
+    std::array<Point, QuadIndices> at;
+    for (u32 i = 0; i < count; i++) {
+        at[i] = Place(m, vertex_data + u64{VertexAt(draw, indices, i)} * draw.stride * 4);
+    }
+    // Its outline goes round by the two corners that only one of its triangles has.
+    std::array<Point, 4> outline{at[0], at[1], at[3], at[2]};
+    if (!strip) {
+        const std::span first{at.data(), 3};
+        const std::span second{at.data() + 3, 3};
+        const auto alone = [](std::span<const Point> in, std::span<const Point> other) {
+            return std::ranges::find_if(
+                       in, [&](const Point& p) { return !std::ranges::contains(other, p); }) -
+                   in.begin();
+        };
+        const auto a = alone(first, second);
+        const auto b = alone(second, first);
+        if (a == 3 || b == 3) {
+            return false;
+        }
+        outline = {first[a], first[(a + 1) % 3], second[b], first[(a + 2) % 3]};
+        if (!std::ranges::contains(second, outline[1]) ||
+            !std::ranges::contains(second, outline[3])) {
+            return false;
+        }
+    }
+    // The outermost pixels' centres lie further in than this.
+    constexpr float Rim = 0.9999f;
+    float least = std::numeric_limits<float>::max();
+    float most = std::numeric_limits<float>::lowest();
+    for (u32 edge = 0; edge < 4; edge++) {
+        const Point& from = outline[edge];
+        const Point& to = outline[(edge + 1) % 4];
+        for (const Point corner : {Point{-Rim, -Rim}, {Rim, -Rim}, {-Rim, Rim}, {Rim, Rim}}) {
+            const float side = (to[0] - from[0]) * (corner[1] - from[1]) -
+                               (to[1] - from[1]) * (corner[0] - from[0]);
+            least = std::min(least, side);
+            most = std::max(most, side);
+        }
+    }
+    return least > 0.0f || most < 0.0f;
+}
+
+// Whether a draw leaves the screen as it is: a layer whose colour or picture the comic has faded
+// out, under a blend that then adds nothing. The title keeps several of the screen's size.
+bool FadedOut(u32 vertex, u32 pixel, u32 blend, const Block& block,
+              const std::array<float, Scene::ScreenConstants>& constants) {
+    // At most a third of a step of the 8-bit picture.
+    const auto none = [](float x) { return std::abs(x) < 1e-4f; };
+    const u32 kind = pixel & 0xf;
+    const u32 leaves = Leaves(blend);
+    const bool map = kind == Scene::ScreenPixelMap1;
+    if (leaves == 0 || kind == Scene::ScreenPixelTexture ||
+        kind == Scene::ScreenPixelTextureGamma) {
+        return false;
+    }
+    if (map && none(constants[4])) {
+        return true;
+    }
+    // The colour the vertices' is multiplied by, whose alpha Map1 may leave aside.
+    const bool moved =
+        vertex == Scene::ScreenVertex3DMap1Color || vertex == Scene::ScreenVertex3DMap1ColorSkin;
+    const u32 word = moved ? 16 : 0;
+    if ((!moved && vertex != Scene::ScreenVertexScreen) || block.bytes < (word + 4) * 4 ||
+        (map && constants[4] < 0.0f)) {
+        return false;
+    }
+    const auto colour = Read<std::array<float, 4>>(block.data + word * 4);
+    const bool premultiplies =
+        map || kind == Scene::ScreenPixelComicColour || kind == Scene::ScreenPixelText;
+    return none(colour[3]) && (premultiplies || leaves == 2 || std::ranges::all_of(colour, none));
+}
+
 // Fits the copy of a draw placed by a matrix, constants 0 to 15, to g_fit. A flat one of frame that
 // spans the screen keeps its outer corners at the edges: a fade, the held frame, a bar above or
 // below the page, the page's border, also while the page slides. A picture or a panel would
@@ -487,20 +601,13 @@ void SetFit(std::array<float, 2> fit) {
 // shape: a part of the page that shows it shows its 16:9 middle. The page that slides
 // away stops just past the game's edge and is drawn there for a while: a border past it has the
 // 16:9 middle cut off all draws but those kept at the edges. False for the latter.
-bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32 vertices,
-         u64 indices, u32 count, bool frame) {
-    std::array<float, 26> m{};
-    std::memcpy(m.data(), reinterpret_cast<const void*>(block.data),
-                std::min<u64>(block.bytes, sizeof(m)));
+bool Fit(const Scene::ScreenDraw& draw, u32 texture, Placing& m, u64 bytes, u64 vertex_data,
+         u32 vertices, u64 indices, u32 count, bool frame) {
     const u32 stride = draw.stride * 4;
-    const auto place = [&](u32 v, u32 axis) {
-        const auto at = Read<std::array<float, 3>>(vertex_data + u64{v} * stride);
-        return (at[0] * m[axis] + at[1] * m[4 + axis] + at[2] * m[8 + axis] + m[12 + axis]) / m[15];
-    };
     const u32 axis = g_fit[0] < 1.0f ? 0 : 1;
     const float fit = g_fit[axis];
-    const bool held = draw.texture == Scene::ScreenTextureHeld;
-    const bool flat = m[3] == 0.0f && m[7] == 0.0f && m[11] == 0.0f && m[15] > 0.0f;
+    const bool held = texture == Scene::ScreenTextureHeld;
+    const bool flat = Flat(m);
     bool covers = false;
     bool wide = false;
     float page = 0.0f;
@@ -508,11 +615,7 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
     std::array<float, 2> high{};
     if (flat && (frame || count == QuadIndices || g_title >= Title::Page)) {
         const auto corner = [&](u32 i) {
-            const u32 v = indices == 0 ? i
-                          : (draw.programs & Scene::ScreenIndex32) != 0
-                              ? Read<u32>(indices + i * 4ull)
-                              : u32{Read<u16>(indices + i * 2ull)};
-            return std::array{place(v, 0), place(v, 1)};
+            return Place(m, vertex_data + u64{VertexAt(draw, indices, i)} * stride);
         };
         low = high = corner(0);
         for (u32 i = 1; i < count; i++) {
@@ -522,7 +625,7 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
         }
         wide = low[0] < -WidePicture && high[0] > WidePicture;
         covers = frame && low[axis] <= -EdgeReach && high[axis] >= EdgeReach;
-        if (frame && draw.texture != 0 && !held && low[1 - axis] < 0.5f && high[1 - axis] > -0.5f) {
+        if (frame && texture != 0 && !held && low[1 - axis] < 0.5f && high[1 - axis] > -0.5f) {
             const std::array middle{(low[0] + high[0]) / 2, (low[1] + high[1]) / 2};
             const auto side = [&](const auto& from, const auto& to) {
                 return (to[0] - from[0]) * (middle[1] - from[1]) -
@@ -564,15 +667,19 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
     }
     if (covers) {
         for (u32 v = 0; v < vertices; v++) {
-            std::array at{place(v, 0), place(v, 1), 0.0f};
+            const auto [x, y] = Place(m, vertex_data + u64{v} * stride);
+            std::array at{x, y, 0.0f};
             const float in = at[axis] < 0.0f ? at[axis] - low[axis] : high[axis] - at[axis];
             const bool outer = in <= OuterCorners;
             const float pull = (std::abs(at[axis]) - EdgePull) / (EdgeReach - EdgePull);
             at[axis] *= outer ? std::lerp(fit, 1.0f, std::clamp(pull, 0.0f, 1.0f)) : fit;
             Write(draw.vertices + v * draw.stride, at.data(), sizeof(at));
         }
-        std::fill_n(m.begin(), 16, 0.0f);
-        m[0] = m[5] = m[10] = m[15] = 1.0f;
+        // Its corners at the edges stay where m puts them.
+        Placing placed = m;
+        std::fill_n(placed.begin(), 16, 0.0f);
+        placed[0] = placed[5] = placed[10] = placed[15] = 1.0f;
+        Write(draw.vertex_constants, placed.data(), bytes);
     } else {
         for (u32 row = 0; row < 4; row++) {
             m[row * 4 + axis] *= fit;
@@ -595,8 +702,8 @@ bool Fit(const Scene::ScreenDraw& draw, const Block& block, u64 vertex_data, u32
             m[24] = (m[24] - 0.5f) * v + 0.5f;
             m[25] *= v / u;
         }
+        Write(draw.vertex_constants, m.data(), bytes);
     }
-    Write(draw.vertex_constants, m.data(), std::min<u64>(block.bytes, sizeof(m)));
     return flat && !covers && !wide;
 }
 
@@ -609,11 +716,7 @@ void AddDraw(const Scene::ScreenDraw& draw, const Scene::ScreenCall& call) {
     }
     const u32 n = header.screen_draws++;
     std::memcpy(g_slot + header.layout.screen_draws + n * sizeof(draw), &draw, sizeof(draw));
-    SceneRing::Lists& lists = SceneRing::NewLists();
-    lists.screen_calls.push_back(call);
-    if (call.queued != 0) {
-        lists.queued_textures.insert(lists.queued_textures.end(), {draw.texture, draw.luma});
-    }
+    SceneRing::NewLists().screen_calls.push_back(call);
 }
 
 // Draws a box of the page's.
@@ -623,11 +726,8 @@ void DrawRectangle(const Box& shown) {
     constexpr u32 Corners = 4;
     // A position and a colour each, as ComicDemo2DColor_vso reads them, and texture coordinates.
     std::array<std::array<float, 9>, Corners> vertices;
-    // The strength of ComicDemoMap1Bicubic_fso's picture is the fifth of its constants.
-    constexpr std::array<float, 6> ArtConstants{0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     if (header.screen_draws == header.layout.size.screen_draws ||
-        header.screen_words + sizeof(vertices) / 4 + ArtConstants.size() >
-            header.layout.size.screen_words) {
+        header.screen_words + sizeof(vertices) / 4 > header.layout.size.screen_words) {
         return;
     }
     for (u32 i = 0; i < Corners; i++) {
@@ -651,20 +751,21 @@ void DrawRectangle(const Box& shown) {
                       : art        ? Scene::ScreenPixelMap1
                                    : Scene::ScreenPixelTexture;
     const Scene::ScreenDraw draw{
-        .programs = Scene::ScreenVertex2DColor | (pixel << 8) | Scene::ScreenStrip,
+        .programs = Scene::ScreenVertex2DColor | Scene::ScreenStrip,
         .vertices = Append(reinterpret_cast<u64>(vertices.data()), sizeof(vertices)),
         .stride = sizeof(vertices[0]) / 4,
         .attributes = (PartAt << 8) | (ColourAt << 16),
-        .pixel_constants =
-            art ? Append(reinterpret_cast<u64>(ArtConstants.data()), sizeof(ArtConstants)) : 0,
-        .texture = texture,
-        .sampler = Scene::ScreenSamplerClamp,
     };
     const Scene::ScreenCall call{
         .count = 3 * (Corners - 2),
         .target = Scene::ScreenTargetBack,
         .blend = art || colour[3] < 1.0f ? BlendOver : u8{Scene::ScreenBlendNone},
         .scrolled = !under,
+        .program = pixel,
+        .texture = texture,
+        .sampler = Scene::ScreenSamplerClamp,
+        // The strength of ComicDemoMap1Bicubic_fso's picture is the fifth of its constants.
+        .constants = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f},
     };
     AddDraw(draw, call);
 }
@@ -689,7 +790,7 @@ void DrawTriangles(const std::vector<Point>& points) {
     constexpr u32 ColourAt = 3;
     AddDraw(
         {
-            .programs = Scene::ScreenVertex2DColor | (Scene::ScreenPixelColour << 8),
+            .programs = Scene::ScreenVertex2DColor,
             .vertices = Append(reinterpret_cast<u64>(vertices.data()), bytes),
             .stride = sizeof(vertices[0]) / 4,
             .attributes = (NoAttribute << 8) | (ColourAt << 16),
@@ -698,6 +799,7 @@ void DrawTriangles(const std::vector<Point>& points) {
             .count = static_cast<u32>(vertices.size()),
             .target = Scene::ScreenTargetBack,
             .blend = BlendAlpha,
+            .program = Scene::ScreenPixelColour,
         });
 }
 
@@ -999,12 +1101,12 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     const u32 index_word = indexed ? Append(indices, u64{count} * index_bytes) : 0;
     const u32 vertex_word = Append(vertex_data, u64{vertices} * stride);
     const u32 vertex_constants = Append(vertex_block.data, vertex_block.bytes);
-    const u32 pixel_constants = Append(pixel_block.data, pixel_block.bytes);
+    const u32 colmat = (pixel & Colmat) != 0 ? Append(pixel_block.data, pixel_block.bytes) : 0;
     const u32 skin_word = skinned ? Append(skin_data, skin_bytes) : 0;
     const u32 bone_word = skinned ? Append(bone_data, bone_bytes) : 0;
 
     const Scene::ScreenDraw draw{
-        .programs = vertex | (pixel << 8) | (strip ? Scene::ScreenStrip : 0u) |
+        .programs = vertex | (strip ? Scene::ScreenStrip : 0u) |
                     (indexed ? Scene::ScreenIndexed : 0u) |
                     (index_bytes == 4 ? Scene::ScreenIndex32 : 0u),
         .vertices = vertex_word,
@@ -1012,22 +1114,27 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .attributes = attributes,
         .indices = index_word,
         .vertex_constants = vertex_constants,
-        .pixel_constants = pixel_constants,
-        .texture = texture,
-        .sampler = sampler,
-        .luma = luma,
         .skin = skin_word,
         .bones = bone_word | (bones << Scene::ScreenBoneCountShift),
-        .crop = crop,
     };
+    std::array<float, Scene::ScreenConstants> constants{};
+    std::memcpy(constants.data(), reinterpret_cast<const void*>(pixel_block.data),
+                std::min<u64>(pixel_block.bytes, sizeof(constants)));
+    Placing placing{};
+    placing[0] = placing[5] = placing[10] = placing[15] = 1.0f;
+    if (vertex >= Scene::ScreenVertex3DMap1Color) {
+        std::memcpy(placing.data(), reinterpret_cast<const void*>(vertex_block.data),
+                    std::min<u64>(vertex_block.bytes, sizeof(placing)));
+    }
     bool inside = false;
     if (g_fit[0] * g_fit[1] < 1.0f && vertex >= Scene::ScreenVertex3DMap1Color) {
-        inside = Fit(draw, vertex_block, vertex_data, vertices, indices, count,
+        inside = Fit(draw, texture, placing, std::min<u64>(vertex_block.bytes, sizeof(placing)),
+                     vertex_data, vertices, indices, count,
                      bones == 0 && (texture == 0 || texture == Scene::ScreenTextureHeld ||
                                     (count > QuadIndices && kind != Scene::ScreenPixelText)));
         if ((pixel & Scissor) != 0) {
             // The rectangle's corner and size in the game's pixels; its sides at an edge stay.
-            auto box = Read<std::array<float, 4>>(pixel_block.data + ScissorConstants);
+            float* const box = constants.data() + ScissorConstants / 4;
             for (u32 axis = 0; axis < 2; axis++) {
                 const float size = header.screen_size[axis];
                 const auto fit = [&](float at) {
@@ -1039,7 +1146,6 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
                 box[axis] = fit(box[axis]);
                 box[axis + 2] = end - box[axis];
             }
-            Write(pixel_constants + ScissorConstants / 4, box.data(), sizeof(box));
         }
     }
     const Scene::ScreenCall call{
@@ -1048,12 +1154,26 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         .blend = static_cast<u8>(blend),
         .inside = inside,
         .scrolled = part != Part::Other && !g_page.boxes.empty(),
+        .covers = blend == Scene::ScreenBlendNone && (pixel & (Masked | Scissor)) == 0 && !inside &&
+                  part == Part::Other && !skinned &&
+                  CoversScreen(draw, placing, vertex_data, indices, count),
         .queued = queued,
+        .program = pixel,
+        .texture = texture,
+        .sampler = sampler,
+        .luma = luma,
+        .crop = crop,
+        .colmat = colmat,
+        .constants = constants,
     };
     header.screen_held |= texture == Scene::ScreenTextureHeld;
+    if (queued != 0) {
+        std::vector<u32>& textures = SceneRing::NewLists().queued_textures;
+        textures.insert(textures.end(), {texture, luma});
+    }
     if (part == Part::Text && !g_page_drawn) {
         g_page_texts.emplace_back(draw, call);
-    } else {
+    } else if (!FadedOut(vertex, pixel, blend, vertex_block, constants)) {
         AddDraw(draw, call);
     }
     return Kept;
@@ -1123,27 +1243,54 @@ const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
 Image g_mask_target;
 bool g_mask_cleared = false;
-vk::RenderPass g_load_pass;
+std::array<vk::RenderPass, 2> g_load_passes;
 vk::RenderPass g_mask_pass;
 std::array<vk::RenderPass, 2> g_window_passes;
 vk::Framebuffer g_mask_framebuffer;
 vk::Sampler g_mask_sampler;
+vk::Extent2D g_held_extent;
 std::array<vk::Sampler, 4> g_samplers{};
 vk::DescriptorSetLayout g_set_layout;
 vk::DescriptorPool g_pool;
 vk::DescriptorSet g_set;
 vk::PipelineLayout g_layout;
+// The pipelines that do every program's draws, by their blend.
 std::array<vk::Pipeline, Scene::ScreenBlends> g_back_pipelines{};
 // The same over a scene in an HDR window.
 std::array<vk::Pipeline, Scene::ScreenBlends> g_scene_pipelines{};
 vk::Pipeline g_mask_pipeline;
+vk::ShaderModule g_vertex;
+vk::ShaderModule g_fragment;
+// The pipelines of one program, source and blend each, which run far fewer instructions a pixel.
+// Another thread makes one when a draw first needs it, null until then.
+std::unordered_map<u32, std::atomic<VkPipeline>> g_own_pipelines;
+bool g_making = false;
 
-// screen.frag's push constants: 1 / the target's size, the game's pixels per target pixel, and the
-// draw's index.
+// screen.frag's push constants: 1 / the target's size and the game's pixels per target pixel, how
+// far beside a pixel Map1 reads, and what the draw's ScreenCall holds.
 struct PushConstants {
     std::array<float, 4> pixel;
-    u32 draw;
+    std::array<float, 2> spread;
+    u32 program;
+    u32 texture;
+    u32 sampler;
+    u32 luma;
+    u32 crop;
+    u32 colmat;
+    std::array<float, Scene::ScreenConstants> constants;
 };
+// What every device takes.
+static_assert(sizeof(PushConstants) == 128);
+
+// screen.frag's specialization constants: a program, its source, and which pixels the blend leaves.
+struct OwnProgram {
+    u32 program;
+    u32 source;
+    u32 leaves;
+};
+constexpr u32 SourceTexture = 0;
+constexpr u32 SourceMovie = 1;
+constexpr u32 SourceHeld = 2;
 
 // A pass that draws over a target and keeps it, unless its layout before is undefined, after the
 // earlier passes' writes and reads of the 2D targets, before the later ones'.
@@ -1317,13 +1464,24 @@ vk::PipelineColorBlendAttachmentState SceneBlendState(u32 blend) {
 
 vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
                             const vk::PipelineColorBlendAttachmentState& attachment,
-                            vk::RenderPass pass) {
+                            vk::RenderPass pass, const OwnProgram* own = nullptr) {
     const auto& dl = g_device->dispatch;
+    static constexpr std::array entries{
+        vk::SpecializationMapEntry{0, offsetof(OwnProgram, program), sizeof(u32)},
+        vk::SpecializationMapEntry{1, offsetof(OwnProgram, source), sizeof(u32)},
+        vk::SpecializationMapEntry{2, offsetof(OwnProgram, leaves), sizeof(u32)},
+    };
+    const vk::SpecializationInfo fixed{.mapEntryCount = static_cast<u32>(entries.size()),
+                                       .pMapEntries = entries.data(),
+                                       .dataSize = sizeof(OwnProgram),
+                                       .pData = own};
     const std::array stages{
         vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eVertex, .module = vertex, .pName = "main"},
-        vk::PipelineShaderStageCreateInfo{
-            .stage = vk::ShaderStageFlagBits::eFragment, .module = fragment, .pName = "main"},
+        vk::PipelineShaderStageCreateInfo{.stage = vk::ShaderStageFlagBits::eFragment,
+                                          .module = fragment,
+                                          .pName = "main",
+                                          .pSpecializationInfo = own != nullptr ? &fixed : nullptr},
     };
     const vk::PipelineVertexInputStateCreateInfo vertex_input{};
     const vk::PipelineInputAssemblyStateCreateInfo assembly{
@@ -1365,6 +1523,46 @@ vk::Pipeline CreatePipeline(vk::ShaderModule vertex, vk::ShaderModule fragment,
         return {};
     }
     return pipeline;
+}
+
+// The pipeline of a draw into the screen's target.
+vk::Pipeline BackPipeline(const Scene::ScreenCall& call, bool over_scene) {
+    const u32 blend = std::min<u32>(call.blend, Scene::ScreenBlends - 1);
+    const OwnProgram own{
+        .program = call.program,
+        .source = call.luma != 0                             ? SourceMovie
+                  : call.texture == Scene::ScreenTextureHeld ? SourceHeld
+                                                             : SourceTexture,
+        .leaves = Leaves(blend),
+    };
+    const auto [made, added] = g_own_pipelines.try_emplace(own.program | (own.source << 8) |
+                                                           (blend << 16) | (u32{over_scene} << 24));
+    std::atomic<VkPipeline>& pipeline = made->second;
+    if (added) {
+        g_making = true;
+        Pipelines::Later([&pipeline, own, blend, over_scene] {
+            pipeline = CreatePipeline(g_vertex, g_fragment,
+                                      over_scene ? SceneBlendState(blend) : BlendState(blend),
+                                      g_load_passes[0], &own);
+        });
+    }
+    if (const VkPipeline ready = pipeline; ready != nullptr) {
+        return ready;
+    }
+    return (over_scene ? g_scene_pipelines : g_back_pipelines)[blend];
+}
+
+// How far from a pixel Map1's two samples lie, in texture coordinates: with 1 / sqrt(6) texels they
+// spread the texture as far as the cubic B-spline.
+std::array<float, 2> Spread(const Scene::ScreenCall& call) {
+    vk::Extent2D size = g_held_extent;
+    if (call.texture != Scene::ScreenTextureHeld) {
+        size = Textures::Extent(call.luma != 0 ? call.luma : call.texture);
+    }
+    const float part =
+        call.luma != 0 ? ((call.crop >> 16) - (call.crop & 0xffff)) / 65535.0f : 1.0f;
+    constexpr float Texels = 0.408248f;
+    return {Texels / std::max(size.width * part, 1.0f), Texels / std::max(size.height, 1u)};
 }
 
 // The mask's first clear, which leaves it in the shader-read layout the passes expect.
@@ -1560,7 +1758,8 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
     g_device = &device;
     g_memory = &memory;
     const auto& dl = device.dispatch;
-    g_load_pass = CreatePass(vk::Format::eR8G8B8A8Srgb);
+    g_load_passes = {CreatePass(vk::Format::eR8G8B8A8Srgb),
+                     CreatePass(vk::Format::eR8G8B8A8Srgb, vk::ImageLayout::eUndefined)};
     g_mask_pass = CreatePass(vk::Format::eR8Unorm);
     constexpr auto Attachment = vk::ImageLayout::eColorAttachmentOptimal;
     g_window_passes = {
@@ -1575,8 +1774,9 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
         CreateSampler(vk::Filter::eNearest, vk::SamplerAddressMode::eRepeat),
         g_mask_sampler,
     };
-    if (!g_load_pass || !g_mask_pass || !g_window_passes[0] || !g_window_passes[1] ||
-        !g_mask_sampler || !g_samplers[0] || !g_samplers[1] || !g_samplers[2] || !CreateSet()) {
+    if (!g_load_passes[0] || !g_load_passes[1] || !g_mask_pass || !g_window_passes[0] ||
+        !g_window_passes[1] || !g_mask_sampler || !g_samplers[0] || !g_samplers[1] ||
+        !g_samplers[2] || !CreateSet()) {
         return false;
     }
     const std::array set_layouts{Textures::SetLayout(), g_set_layout};
@@ -1594,26 +1794,25 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
     if (!g_layout) {
         return false;
     }
-    const vk::ShaderModule vertex = CreateModule(*g_device, GRR_SCREEN_VERT);
-    const vk::ShaderModule fragment = CreateModule(*g_device, GRR_SCREEN_FRAG);
+    g_vertex = CreateModule(*g_device, GRR_SCREEN_VERT);
+    g_fragment = CreateModule(*g_device, GRR_SCREEN_FRAG);
     const vk::ShaderModule mask = CreateModule(*g_device, GRR_SCREEN_MASK_FRAG);
-    bool built = vertex && fragment && mask;
+    bool built = g_vertex && g_fragment && mask;
     for (u32 blend = 0; built && blend < Scene::ScreenBlends; blend++) {
-        g_back_pipelines[blend] = CreatePipeline(vertex, fragment, BlendState(blend), g_load_pass);
+        g_back_pipelines[blend] =
+            CreatePipeline(g_vertex, g_fragment, BlendState(blend), g_load_passes[0]);
         built = static_cast<bool>(g_back_pipelines[blend]);
         if (built && hdr) {
             g_scene_pipelines[blend] =
-                CreatePipeline(vertex, fragment, SceneBlendState(blend), g_load_pass);
+                CreatePipeline(g_vertex, g_fragment, SceneBlendState(blend), g_load_passes[0]);
             built = static_cast<bool>(g_scene_pipelines[blend]);
         }
     }
     if (built) {
         g_mask_pipeline =
-            CreatePipeline(vertex, mask, BlendState(Scene::ScreenBlendNone), g_mask_pass);
+            CreatePipeline(g_vertex, mask, BlendState(Scene::ScreenBlendNone), g_mask_pass);
         built = static_cast<bool>(g_mask_pipeline);
     }
-    device.device.destroyShaderModule(vertex, nullptr, dl);
-    device.device.destroyShaderModule(fragment, nullptr, dl);
     device.device.destroyShaderModule(mask, nullptr, dl);
     if (!built) {
         LOG_ERROR(Render_Vulkan, "GRRport: no pipelines for the 2D pass");
@@ -1622,7 +1821,7 @@ bool Create(const Device& device, Memory& memory, bool hdr) {
 }
 
 vk::RenderPass LoadPass() {
-    return g_load_pass;
+    return g_load_passes[0];
 }
 
 vk::RenderPass WindowPass(bool first) {
@@ -1671,7 +1870,8 @@ bool CreateMask(vk::Extent2D extent) {
     return static_cast<bool>(g_mask_framebuffer);
 }
 
-void SetHeldFrame(vk::ImageView view) {
+void SetHeldFrame(vk::ImageView view, vk::Extent2D extent) {
+    g_held_extent = extent;
     // As the game's sampler for it: a panel's cubic filter wraps past the frame's rim.
     const vk::DescriptorImageInfo held{
         .sampler = g_samplers[0],
@@ -1687,8 +1887,32 @@ void SetHeldFrame(vk::ImageView view) {
         {}, g_device->dispatch);
 }
 
-void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::RenderPass pass,
-            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene) {
+u32 Cover(const SceneRing::Packet& packet) {
+    const auto& calls = SceneRing::ListsOf(packet.slot).screen_calls;
+    for (u32 i = packet.header->screen_draws; i > 0; i--) {
+        const Scene::ScreenCall& call = calls[i - 1];
+        if (call.covers && call.target == Scene::ScreenTargetBack &&
+            (call.queued == 0 || Textures::Uploaded(call.queued))) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+bool CanRepeat(const SceneRing::Packet& packet) {
+    const auto& calls = SceneRing::ListsOf(packet.slot).screen_calls;
+    const auto writes = [](const Scene::ScreenCall& call) {
+        return call.target == Scene::ScreenTargetMask;
+    };
+    const auto first = std::ranges::find_if(calls, [&](const Scene::ScreenCall& call) {
+        return writes(call) || (call.program & Masked) != 0;
+    });
+    return first == calls.end() || (writes(*first) && first->covers) ||
+           std::ranges::none_of(calls, writes);
+}
+
+void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, bool window,
+            vk::Framebuffer framebuffer, vk::Extent2D extent, bool over_scene, u32 cover) {
     const Scene::Header& header = *packet.header;
     const auto& dl = g_device->dispatch;
     if (!g_mask_cleared) {
@@ -1698,26 +1922,35 @@ void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::RenderPa
     if (header.screen_draws == 0) {
         return;
     }
+    if (g_making && Pipelines::Done()) {
+        Pipelines::Wait();
+        g_making = false;
+    }
     const std::array sets{Textures::Set(), g_set};
     const std::array dynamic{static_cast<u32>(packet.offset + header.layout.screen_draws),
                              static_cast<u32>(packet.offset + header.layout.screen_data)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 0, sets, dynamic, dl);
-    const PushConstants constants{{1.0f / extent.width, 1.0f / extent.height,
-                                   static_cast<float>(header.screen_size[0]) / extent.width,
-                                   static_cast<float>(header.screen_size[1]) / extent.height},
-                                  0};
-    cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
-                      &constants, dl);
-    const auto& back_pipelines = over_scene ? g_scene_pipelines : g_back_pipelines;
+    PushConstants constants{.pixel = {1.0f / extent.width, 1.0f / extent.height,
+                                      static_cast<float>(header.screen_size[0]) / extent.width,
+                                      static_cast<float>(header.screen_size[1]) / extent.height}};
     const auto& calls = SceneRing::ListsOf(packet.slot).screen_calls;
+    const auto hidden = [&](u32 i) {
+        return i + 1 < cover && calls[i].target == Scene::ScreenTargetBack;
+    };
+    const auto& passes = window ? g_window_passes : g_load_passes;
+    bool first = cover != 0;
     for (u32 i = 0; i < header.screen_draws;) {
+        if (hidden(i)) {
+            i++;
+            continue;
+        }
         // A run of draws into one target: the screen's target or the mask.
         const u32 target = calls[i].target;
         const bool back = target == Scene::ScreenTargetBack;
         const vk::Extent2D size = back ? extent : g_mask_target.extent;
         cmd.beginRenderPass(
             {
-                .renderPass = back ? pass : g_mask_pass,
+                .renderPass = back ? passes[std::exchange(first, false)] : g_mask_pass,
                 .framebuffer = back ? framebuffer : g_mask_framebuffer,
                 .renderArea = {.extent = size},
             },
@@ -1745,15 +1978,13 @@ void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::RenderPa
         };
         cmd.setViewport(0, viewport, dl);
         vk::Pipeline bound;
-        for (; i < header.screen_draws && calls[i].target == target; i++) {
+        for (; i < header.screen_draws && calls[i].target == target && !hidden(i); i++) {
             const Scene::ScreenCall& call = calls[i];
             if (call.queued != 0 && !Textures::Uploaded(call.queued)) {
                 g_waiting++;
                 continue;
             }
-            const vk::Pipeline pipeline =
-                back ? back_pipelines[std::min<u32>(call.blend, Scene::ScreenBlends - 1)]
-                     : g_mask_pipeline;
+            const vk::Pipeline pipeline = back ? BackPipeline(call, over_scene) : g_mask_pipeline;
             if (pipeline != bound) {
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
                 bound = pipeline;
@@ -1763,8 +1994,18 @@ void Record(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::RenderPa
                 area = shown;
                 cmd.setScissor(0, areas[area], dl);
             }
-            cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment,
-                              offsetof(PushConstants, draw), sizeof(i), &i, dl);
+            if (call.program % 16 == Scene::ScreenPixelMap1) {
+                constants.spread = Spread(call);
+            }
+            constants.program = call.program;
+            constants.texture = call.texture;
+            constants.sampler = call.sampler;
+            constants.luma = call.luma;
+            constants.crop = call.crop;
+            constants.colmat = call.colmat;
+            constants.constants = call.constants;
+            cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
+                              &constants, dl);
             cmd.draw(call.count, 1, 0, i, dl);
         }
         cmd.endRenderPass(dl);

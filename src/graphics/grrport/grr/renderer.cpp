@@ -428,8 +428,9 @@ private:
                     const Constants& constants);
     void RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet);
     void RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet,
-                     vk::Framebuffer window);
-    void RecordBlank(vk::CommandBuffer cmd, bool keep);
+                     vk::Framebuffer window, bool hidden);
+    void RecordBlank(vk::CommandBuffer cmd, vk::Framebuffer window = {});
+    bool ShowsNothing(const Scene::Header& header) const;
     void ClearToBlack(vk::CommandBuffer cmd, vk::Image image);
     void ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent);
     void CopyScene(vk::CommandBuffer cmd);
@@ -2655,7 +2656,7 @@ bool Thread::CreateHeldFrame() {
     memory->Destroy(held_frame);
     held_frame = image;
     held_frame_valid = false;
-    Screen::SetHeldFrame(held_frame.view);
+    Screen::SetHeldFrame(held_frame.view, held_frame.extent);
     return true;
 }
 
@@ -3482,8 +3483,9 @@ vk::Framebuffer Thread::Framebuffer(u32 image, bool direct) {
 }
 
 // Draws the last frame's picture, which the window's image alone holds, into the screen's target
-// too: from the finished scene, which stays until the next frame's, and the 2D draws of its packet,
-// whose slot is still held. Waits for the GPU, as the next frame may free what they read.
+// too: from the finished scene, which stays until the next frame's, if it shows, and the 2D draws
+// of its packet, whose slot is still held. Waits for the GPU, as the next frame may free what they
+// read.
 void Thread::KeepPicture() {
     const SceneRing::Packet packet = *std::exchange(only_in_window, std::nullopt);
     if (WaitIdle() != vk::Result::eSuccess) {
@@ -3492,8 +3494,13 @@ void Thread::KeepPicture() {
     const vk::CommandBuffer cmd = slots[next_slot].cmd;
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, d.dispatch);
     const vk::Extent2D extent = screen_target.extent;
-    RecordFiltered(cmd, post_pass, screen_framebuffer, extent, scale, scaled_set);
-    Screen::Record(cmd, packet, Screen::LoadPass(), screen_load_framebuffer, extent, false);
+    const u32 cover = Screen::Cover(packet);
+    if (cover == 0 && ShowsNothing(*packet.header)) {
+        RecordBlank(cmd);
+    } else if (cover == 0) {
+        RecordFiltered(cmd, post_pass, screen_framebuffer, extent, scale, scaled_set);
+    }
+    Screen::Record(cmd, packet, false, screen_load_framebuffer, extent, false, cover);
     (void)cmd.end(d.dispatch);
     const vk::SubmitInfo submit{.commandBufferCount = 1, .pCommandBuffers = &cmd};
     (void)d.queue.submit(submit, nullptr, d.dispatch);
@@ -4031,21 +4038,37 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
         ClearToBlack(cmd, scene_copy.image);
         scene_copy_cleared = true;
     }
-    // The window's image takes a scaled picture itself, unless something else reads it: a capture,
-    // a screenshot, frame generation. A frame that uses the comic's mask cannot be drawn twice.
-    const bool direct = header.screen_only == 0 && header.capture == 0 && finished_target.image &&
-                        swapchain->SrgbView(image) && picture.extent == swapchain->Extent() &&
-                        slot_count > 1 && !FrameGeneration::Active() && !Screenshot::Wanted() &&
-                        std::ranges::all_of(SceneRing::ListsOf(packet.slot).screen_calls,
-                                            [](const Scene::ScreenCall& call) {
-                                                return call.target == Scene::ScreenTargetBack;
-                                            });
+    // A frame of the 2D pass alone. The game clears nothing for it: the first one after a scene or
+    // its captured frame, as at a teleport's end, keeps that under it. Later ones have black, which
+    // a page may leave free.
+    const bool alone = header.screen_only != 0;
+    const u32 cover = Screen::Cover(packet);
+    const bool keeps = alone && screen_drawn && scene_drawn && header.screen_held == 0;
+    // The finished scene is not needed under a page that covers it, nor any of an empty one (the
+    // title's), unless something else reads it.
+    const bool unread = !alone && header.capture == 0 && !window_hdr && !Upscaler::Active() &&
+                        !Motion::Wanted() && !FrameGeneration::Active();
+    const bool hidden = unread && cover != 0;
+    const bool empty = unread && ShowsNothing(header);
+    // The window's image takes a scaled picture, or one without a scene, itself, unless something
+    // else reads it: a capture, a screenshot, frame generation.
+    const bool direct =
+        (alone ? cover != 0 : hidden || empty || finished_target.image) && header.capture == 0 &&
+        swapchain->SrgbView(image) && picture.extent == swapchain->Extent() && slot_count > 1 &&
+        !FrameGeneration::Active() && !Screenshot::Wanted() && Screen::CanRepeat(packet);
     const vk::Framebuffer window = direct ? Framebuffer(image, true) : vk::Framebuffer{};
     only_in_window = direct ? std::optional{packet} : std::nullopt;
-    if (header.screen_only == 0) {
-        RecordScene(cmd, slot_index, packet, window);
-    } else {
-        RecordBlank(cmd, screen_drawn && scene_drawn && header.screen_held == 0);
+    if (empty) {
+        Exposure::Black(slot_index, header.exposure_result, packet.frame, header.exposure[0]);
+        scene_copy_valid = false;
+    }
+    if (!alone && !empty) {
+        RecordScene(cmd, slot_index, packet, window, hidden);
+    } else if (cover != 0 || !keeps) {
+        gain_valid = false;
+        if (cover == 0) {
+            RecordBlank(cmd, window);
+        }
     }
     scene_drawn = header.screen_only == 0 || header.screen_held != 0;
     Mark(cmd, CrashCatcher::Part::Screen);
@@ -4058,8 +4081,8 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     } else {
         FrameGeneration::Reset();
     }
-    Screen::Record(cmd, packet, direct ? Screen::WindowPass(false) : Screen::LoadPass(),
-                   direct ? window : screen_load_framebuffer, picture.extent, gain_valid);
+    Screen::Record(cmd, packet, direct, direct ? window : screen_load_framebuffer, picture.extent,
+                   gain_valid, cover);
     // ImGui's windows (prompts, notices) over the window.
     Mark(cmd, CrashCatcher::Part::Windows);
     ImGuiRelay::Update(cmd, frame, completed);
@@ -4273,9 +4296,10 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
 }
 
 // The 3D frame: its shadows, the sky's target, the scene, the passes over it, the bloom and the
-// composite, into the screen's target or, scaled, into the framebuffer of the window's image.
+// composite, into the screen's target or, scaled, into the framebuffer of the window's image. The
+// game reads the exposure's measure of a hidden one too, but nothing its finished scene.
 void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet,
-                         vk::Framebuffer window) {
+                         vk::Framebuffer window, bool hidden) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
     const vk::Extent2D extent = scene_extent;
@@ -4404,6 +4428,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     Mark(cmd, CrashCatcher::Part::Bloom);
     RecordBloom(cmd, slot_index, packet);
     Mark(cmd, CrashCatcher::Part::Composite);
+    if (hidden) {
+        return;
+    }
     RecordComposite(cmd, packet);
     Mark(cmd, CrashCatcher::Part::Late);
     RecordLate(cmd, packet, constants);
@@ -4615,20 +4642,21 @@ void Thread::ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent) {
                          d.dispatch);
 }
 
-// A frame of the 2D pass alone. The game clears nothing for it: the first one after a scene or its
-// captured frame, as at a teleport's end, keeps that under it. Later ones have black, which a page
-// may leave free.
-void Thread::RecordBlank(vk::CommandBuffer cmd, bool keep) {
+// Whether the 3D frame is black all over: an empty scene, as the title's, cleared to black.
+bool Thread::ShowsNothing(const Scene::Header& header) const {
+    return header.commands == 0 && header.particle_draws == 0 && header.sky_pass == 0 &&
+           header.cascades_with_casters == 0 && header.scene_copy == 0 && !debug_lines &&
+           header.clear_colour == std::array<float, 3>{};
+}
+
+// Clears the screen's target, or the framebuffer of the window's image, to black.
+void Thread::RecordBlank(vk::CommandBuffer cmd, vk::Framebuffer window) {
     const auto& dl = d.dispatch;
-    if (keep) {
-        return;
-    }
-    gain_valid = false;
     const vk::Extent2D extent = picture.extent;
     cmd.beginRenderPass(
         {
-            .renderPass = post_pass,
-            .framebuffer = screen_framebuffer,
+            .renderPass = window ? Screen::WindowPass(true) : post_pass,
+            .framebuffer = window ? window : screen_framebuffer,
             .renderArea = {.extent = extent},
         },
         vk::SubpassContents::eInline, dl);
@@ -4984,7 +5012,8 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     // The picture goes on being shown, or stays under a frame of the 2D pass alone (Record), or its
     // packet is about to be given back.
     if (only_in_window && (again || slot.scene == only_in_window->slot ||
-                           (packet.header->screen_only != 0 && packet.header->screen_held == 0))) {
+                           (packet.header->screen_only != 0 && packet.header->screen_held == 0 &&
+                            scene_drawn && Screen::Cover(packet) == 0))) {
         KeepPicture();
     }
     (void)d.device.waitForFences(slot.done, true, UINT64_MAX, dl);
