@@ -13,8 +13,8 @@
 #include <SDL3/SDL_sensor.h>
 #include <fmt/format.h>
 
-#include "core/emulator_settings.h"
 #include "core/language/language.h"
+#include "core/port_settings.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "input/pad_speaker.h"
 #include "input/selected_pad.h"

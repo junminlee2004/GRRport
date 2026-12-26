@@ -14,7 +14,7 @@
 #include <AL/alext.h>
 
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
+#include "core/port_settings.h"
 
 // ALC_SOFT_output_mode constants, in case the alext.h in use predates them.
 #ifndef ALC_OUTPUT_MODE_SOFT
@@ -270,7 +270,7 @@ private:
         const bool has_mode_ext = alcIsExtensionPresent(ctx.device, "ALC_SOFT_output_mode");
         if (has_mode_ext) {
             ALCint requested_mode = ALC_ANY_SOFT;
-            switch (EmulatorSettings.GetOpenALOutputMode()) {
+            switch (PortSettings.GetOpenALOutputMode()) {
             case OpenALOutputMode::OutputStereo:
                 requested_mode = ALC_STEREO_SOFT;
                 break;
@@ -294,7 +294,7 @@ private:
 
         const bool has_hrtf_ext = alcIsExtensionPresent(ctx.device, "ALC_SOFT_HRTF");
         if (has_hrtf_ext) {
-            const u32 hrtf_mode = EmulatorSettings.GetOpenALHrtf();
+            const u32 hrtf_mode = PortSettings.GetOpenALHrtf();
             const ALCint hrtf_value = hrtf_mode == OpenALHrtfMode::HrtfOn    ? ALC_TRUE
                                       : hrtf_mode == OpenALHrtfMode::HrtfOff ? ALC_FALSE
                                                                              : ALC_DONT_CARE_SOFT;

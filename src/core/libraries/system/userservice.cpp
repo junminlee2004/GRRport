@@ -9,12 +9,12 @@
 #include <core/user_settings.h>
 #include <queue>
 #include "common/singleton.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/np/np_manager.h"
 #include "core/libraries/system/userservice.h"
 #include "core/libraries/system/userservice_error.h"
+#include "core/port_settings.h"
 #include "core/tls.h"
 #include "input/controller.h"
 
@@ -85,7 +85,7 @@ int PS4_SYSV_ABI sceUserServiceTerminate() {
 }
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym) {
-    g_shadnet_enabled = EmulatorSettings.IsShadNetEnabled();
+    g_shadnet_enabled = PortSettings.IsShadNetEnabled();
     LIB_FUNCTION("CdWp0oHWGr0", "libSceUserService", 1, "libSceUserService",
                  sceUserServiceGetInitialUser);
     LIB_FUNCTION("1xxcMiGu2fo", "libSceUserService", 1, "libSceUserService",

@@ -45,14 +45,14 @@ public:
         std::scoped_lock lock(modules_mutex);
 
         bool is_sys_module = IsSystemModule(name);
-        bool is_lle = false;
+        bool is_original = false;
         auto it = std::find_if(modules.begin(), modules.end(),
-                               [&name, is_sys_module, is_lle](const ModuleInfo& entry) {
-                                   return entry.name == name && !entry.is_lle;
+                               [&name, is_sys_module, is_original](const ModuleInfo& entry) {
+                                   return entry.name == name && !entry.is_original;
                                });
 
         if (it == modules.end()) {
-            modules.push_back({name, is_sys_module, is_lle});
+            modules.push_back({name, is_sys_module, is_original});
         }
     }
 
@@ -60,7 +60,7 @@ private:
     struct ModuleInfo {
         std::string name;
         bool is_sys_module;
-        bool is_lle;
+        bool is_original;
     };
 
     static inline std::mutex modules_mutex;

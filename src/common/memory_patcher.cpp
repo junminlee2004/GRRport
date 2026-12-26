@@ -12,11 +12,11 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
-#include "core/emulator_state.h"
 #include "core/file_format/psf.h"
 #include "core/game_check/frame_rate_lua.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
+#include "core/port_state.h"
 #include "memory_patcher.h"
 
 namespace MemoryPatcher {
@@ -231,7 +231,7 @@ void ApplyPatchesFromXML(std::filesystem::path path, std::string_view text = {})
 void OnGameLoaded() {
     if (!patch_file.empty()) {
         ApplyPatchesFromXML(patch_file);
-    } else if (EmulatorState::GetInstance()->IsAutoPatchesLoadEnabled()) {
+    } else if (PortState::GetInstance()->IsAutoPatchesLoadEnabled()) {
         // The Gravity Rush Remastered patches are built into the executable; no patch folder is
         // read.
         ApplyPatchesFromXML({}, GrrPort::GameCheck::PatchXml());

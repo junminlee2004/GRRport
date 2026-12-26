@@ -71,8 +71,8 @@ public:
     explicit Linker();
     ~Linker();
 
-    Loader::SymbolsResolver& GetHLESymbols() {
-        return m_hle_symbols;
+    Loader::SymbolsResolver& GetPortSymbols() {
+        return m_port_symbols;
     }
 
     OrbisProcParam* GetProcParam() const {
@@ -174,7 +174,7 @@ private:
     u32 num_static_modules{};
     AppHeapAPI heap_api{};
     std::vector<std::unique_ptr<Module>> m_modules;
-    Loader::SymbolsResolver m_hle_symbols{};
+    Loader::SymbolsResolver m_port_symbols{};
 };
 
 } // namespace Core

@@ -9,16 +9,16 @@
 #include "common/assert.h"
 #include "common/logging/formatter.h"
 #include "common/logging/log.h"
-#include "emulator_settings.h"
-#include "emulator_state.h"
+#include "port_settings.h"
+#include "port_state.h"
 
 #include <SDL3/SDL_messagebox.h>
 
 using json = nlohmann::json;
 
 // ── Singleton storage ─────────────────────────────────────────────────
-std::shared_ptr<EmulatorSettingsImpl> EmulatorSettingsImpl::s_instance = nullptr;
-std::mutex EmulatorSettingsImpl::s_mutex;
+std::shared_ptr<PortSettingsImpl> PortSettingsImpl::s_instance = nullptr;
+std::mutex PortSettingsImpl::s_mutex;
 
 // ── nlohmann helpers for std::filesystem::path ───────────────────────
 namespace nlohmann {
@@ -39,18 +39,18 @@ struct adl_serializer<std::filesystem::path> {
 // ── Helpers ───────────────────────────────────────────────────────────
 
 // ── Singleton ────────────────────────────────────────────────────────
-EmulatorSettingsImpl::EmulatorSettingsImpl() = default;
+PortSettingsImpl::PortSettingsImpl() = default;
 
-EmulatorSettingsImpl::~EmulatorSettingsImpl() {}
+PortSettingsImpl::~PortSettingsImpl() {}
 
-std::shared_ptr<EmulatorSettingsImpl> EmulatorSettingsImpl::GetInstance() {
+std::shared_ptr<PortSettingsImpl> PortSettingsImpl::GetInstance() {
     std::lock_guard lock(s_mutex);
     if (!s_instance)
-        s_instance = std::make_shared<EmulatorSettingsImpl>();
+        s_instance = std::make_shared<PortSettingsImpl>();
     return s_instance;
 }
 
-void EmulatorSettingsImpl::SetInstance(std::shared_ptr<EmulatorSettingsImpl> instance) {
+void PortSettingsImpl::SetInstance(std::shared_ptr<PortSettingsImpl> instance) {
     std::lock_guard lock(s_mutex);
     s_instance = std::move(instance);
 }
@@ -58,11 +58,11 @@ void EmulatorSettingsImpl::SetInstance(std::shared_ptr<EmulatorSettingsImpl> ins
 // --------------------
 // General helpers
 // --------------------
-std::filesystem::path EmulatorSettingsImpl::GetFontsDir() {
+std::filesystem::path PortSettingsImpl::GetFontsDir() {
     return m_general.font_dir.value;
 }
 
-json EmulatorSettingsImpl::GetGroupValues(std::string_view section) const {
+json PortSettingsImpl::GetGroupValues(std::string_view section) const {
     return VisitGroup(*this, section, [](const auto& group) {
         json values = group;
         for (const auto& item : group.GetOverrideableFields()) {
@@ -73,7 +73,7 @@ json EmulatorSettingsImpl::GetGroupValues(std::string_view section) const {
 }
 
 // ── Game-specific override management ────────────────────────────────
-void EmulatorSettingsImpl::ClearGameSpecificOverrides() {
+void PortSettingsImpl::ClearGameSpecificOverrides() {
     ClearGroupOverrides(m_general);
     ClearGroupOverrides(m_network);
     ClearGroupOverrides(m_log);
@@ -88,7 +88,7 @@ namespace {
 constexpr const char* OtherSections[] = {"GRRport", "GR2Fork"};
 } // namespace
 
-bool EmulatorSettingsImpl::Save(const std::string& serial) {
+bool PortSettingsImpl::Save(const std::string& serial) {
     try {
         // ── Global config.json ─────────────────────────────────────
         const auto path = Common::FS::GetUserPath(Common::FS::PathType::UserDir) / "config.json";
@@ -123,7 +123,7 @@ bool EmulatorSettingsImpl::Save(const std::string& serial) {
 
 // ── Load ──────────────────────────────────────────────────────────────
 
-bool EmulatorSettingsImpl::Load(const std::string& serial) {
+bool PortSettingsImpl::Load(const std::string& serial) {
     // A newly loaded profile replaces, rather than extends, the previous profile.
     ClearGameSpecificOverrides();
 
@@ -174,7 +174,7 @@ bool EmulatorSettingsImpl::Load(const std::string& serial) {
     }
 }
 
-void EmulatorSettingsImpl::SetDefaultValues() {
+void PortSettingsImpl::SetDefaultValues() {
     m_general = GeneralSettings{};
     m_network = NetworkSettings{};
     m_log = LogSettings{};

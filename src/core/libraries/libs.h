@@ -20,6 +20,6 @@ void LinkSymbolImpl(Core::Loader::SymbolsResolver* sym, char const* nid, char co
 
 namespace Libraries {
 
-void InitHLELibs(Core::Loader::SymbolsResolver* sym);
+void InitPortLibs(Core::Loader::SymbolsResolver* sym);
 
 } // namespace Libraries

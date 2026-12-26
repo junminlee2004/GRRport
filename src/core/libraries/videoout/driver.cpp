@@ -7,10 +7,10 @@
 #include "common/thread.h"
 #include "core/debug_state.h"
 #include "core/devtools/layer.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/libraries/videoout/videoout_error.h"
+#include "core/port_settings.h"
 #include "graphics/grrport/grr/low_latency.h"
 #include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/vblank.h"
@@ -213,7 +213,7 @@ bool VideoOutDriver::SubmitFlip(VideoOutPort* port, s32 index, s64 flip_arg) {
 }
 
 void VideoOutDriver::PresentThread(std::stop_token token) {
-    const u32 frame_rate = EmulatorSettings.GetVblankFrequency();
+    const u32 frame_rate = PortSettings.GetVblankFrequency();
     std::chrono::nanoseconds vblank_period = GrrPort::Vblank::Period(frame_rate);
 
     Common::SetCurrentThreadName("GRRport:PresentThread");

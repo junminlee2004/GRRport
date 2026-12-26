@@ -7,7 +7,6 @@
 #include <memory>
 #include <fmt/format.h>
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/net/net.h"
@@ -20,6 +19,7 @@
 #include "core/libraries/np/np_types.h"
 #include "core/libraries/np/signaling_handler.h"
 #include "core/libraries/system/userservice.h"
+#include "core/port_settings.h"
 
 namespace Libraries::Np::NpMatching2 {
 
@@ -158,7 +158,7 @@ int PS4_SYSV_ABI sceNpMatching2ContextStart(OrbisNpMatching2ContextId ctxId, u64
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    if (!EmulatorSettings.IsConnectedToNetwork() || !EmulatorSettings.IsShadNetEnabled()) {
+    if (!PortSettings.IsConnectedToNetwork() || !PortSettings.IsShadNetEnabled()) {
         // error confirmed with a real console disconnected from the internet
         constexpr int ORBIS_NET_ERROR_RESOLVER_ETIMEDOUT = 0x804101e2;
         LOG_ERROR(Lib_NpMatching2, "not connected to network");

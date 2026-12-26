@@ -17,7 +17,7 @@
 
 void assert_fail_impl() {
     Core::Signals::Instance()->RemoveHandlers();
-    Common::Singleton<Core::Emulator>::Instance()->Shutdown();
+    Common::Singleton<Core::Port>::Instance()->Shutdown();
     Crash();
 }
 

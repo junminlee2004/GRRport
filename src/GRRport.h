@@ -15,17 +15,17 @@
 
 namespace Core {
 
-using HLEInitDef = void (*)(Core::Loader::SymbolsResolver* sym);
+using LibInitDef = void (*)(Core::Loader::SymbolsResolver* sym);
 
 struct SysModules {
     std::string_view module_name;
-    HLEInitDef callback;
+    LibInitDef callback;
 };
 
-class Emulator {
+class Port {
 public:
-    Emulator();
-    ~Emulator();
+    Port();
+    ~Port();
 
     void Run(std::filesystem::path file, std::vector<std::string> args = {},
              std::optional<std::filesystem::path> game_folder = {},

@@ -15,11 +15,11 @@ namespace Common::Log {
 enum class Class {
     Common,                  ///< Library routines
     Common_Filesystem,       ///< Filesystem interface library
-    Core,                    ///< LLE emulation core
+    Core,                    ///< What the game's code runs on
     Core_Linker,             ///< The module linker
-    Config,                  ///< Emulator configuration (including commandline)
+    Config,                  ///< Configuration (including commandline)
     Debug,                   ///< Debugging tools
-    Kernel,                  ///< The HLE implementation of the PS4 kernel.
+    Kernel,                  ///< The port's implementation of the PS4 kernel.
     Kernel_Pthread,          ///< The pthread implementation of the kernel.
     Kernel_Fs,               ///< The filesystem implementation of the kernel.
     Kernel_Vmm,              ///< The virtual memory implementation of the kernel.
@@ -63,14 +63,14 @@ enum class Class {
     Lib_Fiber,               ///< The LibSceFiber implementation.
     Lib_Font,                ///< The libSceFont implementation.
     Lib_FontFt,              ///< The libSceFontFt implementation.
-    Frontend,                ///< Emulator UI
+    Frontend,                ///< The port's UI
     NpHandler,               ///< NpHandler shadNet manager
     Render_Vulkan,           ///< Vulkan backend
     ShadNet,                 ///< shadNet binary protocol client
     ImGui,                   ///< ImGui
-    Loader,                  ///< ROM loader
-    Input,                   ///< Input emulation
-    Tty,                     ///< Debug output from emu
+    Loader,                  ///< Loading of the game's program and modules
+    Input,                   ///< Input handling
+    Tty,                     ///< The game's debug output
     Count                    ///< Total number of logging classes
 };
 static constexpr int NUM_LOG_CLASSES = static_cast<int>(Class::Count);

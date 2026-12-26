@@ -35,7 +35,7 @@ void ModuleList::Draw() {
             TextUnformatted(module.is_sys_module ? "System Module" : "Game Module");
 
             TableSetColumnIndex(2);
-            TextUnformatted(module.is_lle ? "LLE" : "HLE");
+            TextUnformatted(module.is_original ? "Original" : "Port");
         }
         EndTable();
     }

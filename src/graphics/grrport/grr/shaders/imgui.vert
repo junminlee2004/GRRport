@@ -3,7 +3,7 @@
 
 #version 450
 
-// The emulator's ImGui vertices (ImDrawVert) in its window's coordinates, to the renderer's
+// The port's ImGui vertices (ImDrawVert) in its window's coordinates, to the renderer's
 // window: clip = position * scale + translate.
 
 layout(location = 0) in vec2 position;

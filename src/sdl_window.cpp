@@ -21,10 +21,10 @@
 #include "common/thread.h"
 #include "core/debug_state.h"
 #include "core/devtools/layer.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/pad/pad.h"
 #include "core/libraries/system/userservice.h"
+#include "core/port_settings.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/screenshot.h"
@@ -36,7 +36,7 @@
 #include "input/steam_overlay.h"
 #include "sdl_window.h"
 
-#include <core/emulator_settings.h>
+#include <core/port_settings.h>
 
 CMRC_DECLARE(res);
 
@@ -123,7 +123,7 @@ WindowSDL::WindowSDL(Input::GameControllers* controllers_) : controllers{*contro
         SDL_SetWindowRelativeMouseMode(this->GetSDLWindow(), true);
     }
 
-    if (EmulatorSettings.IsBackgroundControllerInput()) {
+    if (PortSettings.IsBackgroundControllerInput()) {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     }
     Input::SteamOverlay::Start();
@@ -284,7 +284,7 @@ Uint32 wheelOffCallback(void* og_event, Uint32 timer_id, Uint32 interval) {
 void WindowSDL::OnKeyboardMouseInput(const SDL_Event* event) {
     using Libraries::Pad::OrbisPadButtonDataOffset;
 
-    // Touchpad swipe emulation intercepts left-button (touchscreen) presses on the first pad,
+    // The touchpad swipe intercepts left-button (touchscreen) presses on the first pad,
     // independent of the mouse mode. Everything else passes through.
     if (Input::IsTouchpadSwipeEnabled() &&
         (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) &&

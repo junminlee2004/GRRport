@@ -28,11 +28,11 @@
 #include "common/gravity_rush.h"
 #include "common/path_util.h"
 #include "common/types.h"
-#include "core/emulator_settings.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
 #include "core/game_check/trophy_list.h"
 #include "core/language/language.h"
+#include "core/port_settings.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
 #include "graphics/grrport/gpu_features.h"
@@ -286,28 +286,28 @@ constexpr std::array<const wchar_t*, PageCount> PageNames{
 struct Toggle {
     int id;
     const wchar_t* text;
-    bool (EmulatorSettingsImpl::*get)() const;
-    void (EmulatorSettingsImpl::*set)(bool, bool);
+    bool (PortSettingsImpl::*get)() const;
+    void (PortSettingsImpl::*set)(bool, bool);
     bool fallback;
 };
 
 // The controller check boxes, the settings they show and those settings' defaults.
 constexpr std::array Toggles{
-    Toggle{IdMotion, L"Enable Motion Controls", &EmulatorSettingsImpl::IsMotionControlsEnabled,
-           &EmulatorSettingsImpl::SetMotionControlsEnabled, true},
-    Toggle{IdGyroSwap, L"Swap Gyro Yaw/Roll (Handheld)", &EmulatorSettingsImpl::IsGyroSwapYawRoll,
-           &EmulatorSettingsImpl::SetGyroSwapYawRoll, false},
-    Toggle{IdGyroYaw, L"Invert Gyro Yaw", &EmulatorSettingsImpl::IsGyroInvertYaw,
-           &EmulatorSettingsImpl::SetGyroInvertYaw, false},
-    Toggle{IdGyroPitch, L"Invert Gyro Pitch", &EmulatorSettingsImpl::IsGyroInvertX,
-           &EmulatorSettingsImpl::SetGyroInvertX, false},
-    Toggle{IdGyroRoll, L"Invert Gyro Roll", &EmulatorSettingsImpl::IsGyroInvertRoll,
-           &EmulatorSettingsImpl::SetGyroInvertRoll, false},
-    Toggle{IdVibration, L"Enable Vibration", &EmulatorSettingsImpl::IsVibrationEnabled,
-           &EmulatorSettingsImpl::SetVibrationEnabled, true},
+    Toggle{IdMotion, L"Enable Motion Controls", &PortSettingsImpl::IsMotionControlsEnabled,
+           &PortSettingsImpl::SetMotionControlsEnabled, true},
+    Toggle{IdGyroSwap, L"Swap Gyro Yaw/Roll (Handheld)", &PortSettingsImpl::IsGyroSwapYawRoll,
+           &PortSettingsImpl::SetGyroSwapYawRoll, false},
+    Toggle{IdGyroYaw, L"Invert Gyro Yaw", &PortSettingsImpl::IsGyroInvertYaw,
+           &PortSettingsImpl::SetGyroInvertYaw, false},
+    Toggle{IdGyroPitch, L"Invert Gyro Pitch", &PortSettingsImpl::IsGyroInvertX,
+           &PortSettingsImpl::SetGyroInvertX, false},
+    Toggle{IdGyroRoll, L"Invert Gyro Roll", &PortSettingsImpl::IsGyroInvertRoll,
+           &PortSettingsImpl::SetGyroInvertRoll, false},
+    Toggle{IdVibration, L"Enable Vibration", &PortSettingsImpl::IsVibrationEnabled,
+           &PortSettingsImpl::SetVibrationEnabled, true},
     Toggle{IdBackgroundInput, L"Enable Background Controller Input",
-           &EmulatorSettingsImpl::IsBackgroundControllerInput,
-           &EmulatorSettingsImpl::SetBackgroundControllerInput, false},
+           &PortSettingsImpl::IsBackgroundControllerInput,
+           &PortSettingsImpl::SetBackgroundControllerInput, false},
 };
 
 struct Slider {
@@ -389,8 +389,8 @@ struct Speed {
     int value;
     const wchar_t* text;
     int top;
-    int (EmulatorSettingsImpl::*get)() const;
-    void (EmulatorSettingsImpl::*set)(const int&, bool);
+    int (PortSettingsImpl::*get)() const;
+    void (PortSettingsImpl::*set)(const int&, bool);
     int low = MinMouseSpeed;
     int high = MaxMouseSpeed;
     // The percent of a slider's place.
@@ -405,27 +405,26 @@ struct Camera {
 };
 
 constexpr std::array Cameras{
-    Camera{IdFootGroup,
-           L"On Foot Camera",
-           FootGroup,
-           {Speed{IdFootHorizontalLabel, IdFootHorizontal, IdFootHorizontalValue,
-                  L"Horizontal Sensitivity", HorizontalTop,
-                  &EmulatorSettingsImpl::GetMouseFootHorizontal,
-                  &EmulatorSettingsImpl::SetMouseFootHorizontal},
-            Speed{IdFootVerticalLabel, IdFootVertical, IdFootVerticalValue, L"Vertical Sensitivity",
-                  VerticalTop, &EmulatorSettingsImpl::GetMouseFootVertical,
-                  &EmulatorSettingsImpl::SetMouseFootVertical}}},
+    Camera{
+        IdFootGroup,
+        L"On Foot Camera",
+        FootGroup,
+        {Speed{IdFootHorizontalLabel, IdFootHorizontal, IdFootHorizontalValue,
+               L"Horizontal Sensitivity", HorizontalTop, &PortSettingsImpl::GetMouseFootHorizontal,
+               &PortSettingsImpl::SetMouseFootHorizontal},
+         Speed{IdFootVerticalLabel, IdFootVertical, IdFootVerticalValue, L"Vertical Sensitivity",
+               VerticalTop, &PortSettingsImpl::GetMouseFootVertical,
+               &PortSettingsImpl::SetMouseFootVertical}}},
     Camera{
         IdShiftGroup,
         L"Gravity Shift Camera",
         ShiftGroup,
         {Speed{IdShiftHorizontalLabel, IdShiftHorizontal, IdShiftHorizontalValue,
-               L"Horizontal Sensitivity", HorizontalTop,
-               &EmulatorSettingsImpl::GetMouseShiftHorizontal,
-               &EmulatorSettingsImpl::SetMouseShiftHorizontal},
+               L"Horizontal Sensitivity", HorizontalTop, &PortSettingsImpl::GetMouseShiftHorizontal,
+               &PortSettingsImpl::SetMouseShiftHorizontal},
          Speed{IdShiftVerticalLabel, IdShiftVertical, IdShiftVerticalValue, L"Vertical Sensitivity",
-               VerticalTop, &EmulatorSettingsImpl::GetMouseShiftVertical,
-               &EmulatorSettingsImpl::SetMouseShiftVertical}}},
+               VerticalTop, &PortSettingsImpl::GetMouseShiftVertical,
+               &PortSettingsImpl::SetMouseShiftVertical}}},
 };
 
 // The Controller tab's sensitivity sliders. They scale the stick and the mouse, and show the game's
@@ -433,12 +432,12 @@ constexpr std::array Cameras{
 constexpr std::array SpecialCameras{
     Speed{IdAttackCameraLabel, IdAttackCamera, IdAttackCameraValue,
           L"Special Attack Camera Sensitivity", AttackCameraTop,
-          &EmulatorSettingsImpl::GetSpecialAttackCameraSensitivity,
-          &EmulatorSettingsImpl::SetSpecialAttackCameraSensitivity, 0, MaxCameraSpeed / 2, 2},
+          &PortSettingsImpl::GetSpecialAttackCameraSensitivity,
+          &PortSettingsImpl::SetSpecialAttackCameraSensitivity, 0, MaxCameraSpeed / 2, 2},
     Speed{IdSlideCameraLabel, IdSlideCamera, IdSlideCameraValue,
           L"Gravity Slide Camera Sensitivity", SlideCameraTop,
-          &EmulatorSettingsImpl::GetSlideCameraSensitivity,
-          &EmulatorSettingsImpl::SetSlideCameraSensitivity, 0, MaxCameraSpeed / 2, 2},
+          &PortSettingsImpl::GetSlideCameraSensitivity,
+          &PortSettingsImpl::SetSlideCameraSensitivity, 0, MaxCameraSpeed / 2, 2},
 };
 
 template <typename Function>
@@ -993,9 +992,9 @@ bool SavePaths(const Dialog& dialog) {
     if (game == Common::FS::GetExecutableDirectory()) {
         game.clear();
     }
-    const bool game_changed = game != EmulatorSettings.GetGameDirectory();
+    const bool game_changed = game != PortSettings.GetGameDirectory();
     if (game_changed) {
-        EmulatorSettings.SetGameDirectory(game);
+        PortSettings.SetGameDirectory(game);
     }
     const auto mode = Checked(dialog, IdGlobalFolder) ? Common::FS::UserFolderMode::Global
                                                       : Common::FS::UserFolderMode::Portable;
@@ -1275,15 +1274,15 @@ void ShowPads(Dialog& dialog) {
 // config's touch pad swipe switch. The gamepads are listed when the tab is shown.
 void ShowController(Dialog& dialog) {
     for (const Toggle& toggle : Toggles) {
-        Check(dialog, toggle.id, (EmulatorSettings.*toggle.get)());
+        Check(dialog, toggle.id, (PortSettings.*toggle.get)());
     }
-    SetSlider(dialog, IdMouseDpi, EmulatorSettings.GetMouseDpi());
+    SetSlider(dialog, IdMouseDpi, PortSettings.GetMouseDpi());
     EachSpeed([&](const Speed& speed) {
-        SetSlider(dialog, speed.bar, (EmulatorSettings.*speed.get)() / speed.step);
+        SetSlider(dialog, speed.bar, (PortSettings.*speed.get)() / speed.step);
     });
-    SetSlider(dialog, IdGyroDeadzone, EmulatorSettings.GetGyroDeadzone());
+    SetSlider(dialog, IdGyroDeadzone, PortSettings.GetGyroDeadzone());
     dialog.input_config = Input::GetInputConfigFile(
-        EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
+        PortSettings.IsUseUnifiedInputConfig() ? "default" : GameCheck::TitleId());
     dialog.global_config = Input::GetInputConfigFile("global");
     dialog.hotkeys_saved = ReadHotkeys(dialog.global_config);
     dialog.hotkeys = dialog.hotkeys_saved;
@@ -1295,7 +1294,7 @@ void ShowController(Dialog& dialog) {
     dialog.paddles = dialog.paddles_saved;
     dialog.touch_swipe = ReadTouchSwipe(dialog.input_config);
     Check(dialog, IdTouchSwipe, dialog.touch_swipe);
-    dialog.default_pad = EmulatorSettings.GetDefaultControllerId();
+    dialog.default_pad = PortSettings.GetDefaultControllerId();
 }
 
 // Saves the check boxes, the gyro deadzone, the mouse speeds and the default gamepad to config.json
@@ -1303,19 +1302,19 @@ void ShowController(Dialog& dialog) {
 // gamepad picked plays as player 1 in this run.
 void SaveController(HWND window, const Dialog& dialog) {
     for (const Toggle& toggle : Toggles) {
-        (EmulatorSettings.*toggle.set)(Checked(dialog, toggle.id), false);
+        (PortSettings.*toggle.set)(Checked(dialog, toggle.id), false);
     }
-    EmulatorSettings.SetGyroDeadzone(SliderAt(dialog, IdGyroDeadzone), false);
-    EmulatorSettings.SetMouseDpi(SliderAt(dialog, IdMouseDpi), false);
+    PortSettings.SetGyroDeadzone(SliderAt(dialog, IdGyroDeadzone), false);
+    PortSettings.SetMouseDpi(SliderAt(dialog, IdMouseDpi), false);
     EachSpeed([&](const Speed& speed) {
         // A saved value between the slider's steps stays until the slider moves.
         if (const int at = SliderAt(dialog, speed.bar);
-            at != (EmulatorSettings.*speed.get)() / speed.step) {
-            (EmulatorSettings.*speed.set)(at * speed.step, false);
+            at != (PortSettings.*speed.get)() / speed.step) {
+            (PortSettings.*speed.set)(at * speed.step, false);
         }
     });
-    EmulatorSettings.SetDefaultControllerId(dialog.default_pad);
-    EmulatorSettings.Save();
+    PortSettings.SetDefaultControllerId(dialog.default_pad);
+    PortSettings.Save();
     const int pad = Selected(Item(dialog, IdActivePad));
     if (dialog.pad_picked && pad >= 0 && pad < static_cast<int>(dialog.pads.size())) {
         Input::SelectedPad::Set(dialog.pads[pad].guid);
@@ -2545,7 +2544,7 @@ void BuildPaths(Dialog& dialog, POINT page_origin) {
     SetWindowTextW(Item(dialog, IdPortablePath),
                    (Common::FS::GetExecutableDirectory() / Common::FS::PORTABLE_DIR).c_str());
     SetWindowTextW(Item(dialog, IdGlobalPath), Common::FS::GetGlobalUserFolder().c_str());
-    ShowPaths(dialog, EmulatorSettings.GetGameDirectory(),
+    ShowPaths(dialog, PortSettings.GetGameDirectory(),
               Common::FS::GetUserFolderMode() == Common::FS::UserFolderMode::Global);
 }
 
@@ -2583,7 +2582,7 @@ void ShowSaved(Dialog& dialog) {
     ShowGame(dialog, dialog.values.game);
     const u32 audio_backend = AudioDevices::Backend();
     ShowAudioBackend(dialog, audio_backend, AudioDevices::Get(audio_backend));
-    SetSlider(dialog, IdVolume, EmulatorSettings.GetVolumeSlider());
+    SetSlider(dialog, IdVolume, PortSettings.GetVolumeSlider());
     ShowGraphics(dialog, dialog.values);
     ShowController(dialog);
     ShowTrophyList(dialog);
@@ -2741,10 +2740,10 @@ void Save(HWND window, Dialog& dialog) {
     Settings::Set(dialog.values);
     // The game starts in the language the launcher shows; SaveController saves it, the
     // audio backend and devices and the volume.
-    EmulatorSettings.SetConsoleLanguage(Language::Current());
-    EmulatorSettings.SetVolumeSlider(SliderAt(dialog, IdVolume));
+    PortSettings.SetConsoleLanguage(Language::Current());
+    PortSettings.SetVolumeSlider(SliderAt(dialog, IdVolume));
     const u32 audio_backend = static_cast<u32>(Selected(Item(dialog, IdAudioBackend)));
-    EmulatorSettings.SetAudioBackend(audio_backend);
+    PortSettings.SetAudioBackend(audio_backend);
     AudioDevices::Set(audio_backend,
                       {dialog.audio_devices[Selected(Item(dialog, IdAudioDevice))],
                        dialog.audio_devices[Selected(Item(dialog, IdPadSpeakerDevice))]});
@@ -2940,7 +2939,7 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
         EndDialog(window, IDOK);
         break;
     case IDCANCEL:
-        Language::Use(EmulatorSettings.GetConsoleLanguage());
+        Language::Use(PortSettings.GetConsoleLanguage());
         EndDialog(window, IDCANCEL);
         break;
     default:

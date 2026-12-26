@@ -19,11 +19,11 @@
 #include "common/logging/log.h"
 #include "common/memory_patcher.h"
 #include "common/path_util.h"
-#include "core/emulator_settings.h"
-#include "core/emulator_state.h"
 #include "core/file_sys/fs.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/start_report.h"
+#include "core/port_settings.h"
+#include "core/port_state.h"
 #include "core/user_settings.h"
 #include "graphics/grrport/settings.h"
 
@@ -158,7 +158,7 @@ int main(int argc, char* argv[]) {
     SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
 
     // Load configurations
-    EmulatorSettings.Load();
+    PortSettings.Load();
     UserSettings.Load();
 
     if (!GrrPort::GameCheck::HoldUserFolder()) {
@@ -208,17 +208,17 @@ int main(int argc, char* argv[]) {
         Core::FileSys::MntPoints::ignore_game_patches = true;
 
     if (showFps)
-        EmulatorSettings.SetShowFpsCounter(true);
+        PortSettings.SetShowFpsCounter(true);
 
     if (configClean)
-        EmulatorSettings.SetConfigMode(ConfigMode::Clean);
+        PortSettings.SetConfigMode(ConfigMode::Clean);
 
     if (configGlobal)
-        EmulatorSettings.SetConfigMode(ConfigMode::Global);
+        PortSettings.SetConfigMode(ConfigMode::Global);
 
-    auto* emulator = Common::Singleton<Core::Emulator>::Instance();
-    emulator->waitForDebuggerBeforeRun = waitForDebugger;
-    emulator->Run(game->root, gameArgs, overrideRoot, mounts, env_vars);
+    auto* port = Common::Singleton<Core::Port>::Instance();
+    port->waitForDebuggerBeforeRun = waitForDebugger;
+    port->Run(game->root, gameArgs, overrideRoot, mounts, env_vars);
 
     return 0;
 }

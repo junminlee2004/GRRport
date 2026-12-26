@@ -41,7 +41,7 @@ constexpr size_t Ipv6Size = 16;
 constexpr size_t PortSize = 2;
 constexpr size_t LongestName = 255;
 
-// A dead proxy must not raise SIGPIPE in the emulator.
+// A dead proxy must not end the process with SIGPIPE.
 #ifdef MSG_NOSIGNAL
 constexpr int SendFlags = MSG_NOSIGNAL;
 #else

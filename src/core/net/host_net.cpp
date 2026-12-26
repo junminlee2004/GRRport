@@ -239,7 +239,7 @@ bool ConfigureSocket(NativeSocket s, int type) {
     (void)type;
     SetCloseOnExec(s);
 #ifdef SO_NOSIGPIPE
-    // Don't let a dead peer SIGPIPE the emulator.
+    // Don't let a dead peer SIGPIPE the process.
     int on = 1;
     setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif

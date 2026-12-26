@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "common/elf_info.h"
-#include "core/emulator_settings.h"
+#include "core/port_settings.h"
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "input/game_functions.h"
 #include "input/input_handler.h"
@@ -189,7 +189,7 @@ std::optional<Label> MoveLabel(const std::array<std::optional<Label>, 4>& keys) 
 std::map<std::string, Label> BoundLabels() {
     const std::string serial{Common::ElfInfo::Instance().GameSerial()};
     const auto path =
-        Input::GetInputConfigFile(EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : serial);
+        Input::GetInputConfigFile(PortSettings.IsUseUnifiedInputConfig() ? "default" : serial);
     std::map<std::string, Label> labels;
     std::map<std::string, Label> outputs;
     std::ifstream in{path};

@@ -165,7 +165,7 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
     if (report_unhandled) {
         GrrPort::ReportFault(pExp);
         LOG_CRITICAL(Debug, "Unhandled Exception code {:#x} at {}", code, address);
-        Common::Singleton<Core::Emulator>::Instance()->Shutdown();
+        Common::Singleton<Core::Port>::Instance()->Shutdown();
     }
 
     return EXCEPTION_CONTINUE_SEARCH;
@@ -174,7 +174,7 @@ static LONG WINAPI SignalHandler(EXCEPTION_POINTERS* pExp) noexcept {
 // The runtime aborts on a C++ throw without a catch block, and on its own failed checks.
 static void AbortHandler(int) {
     LOG_CRITICAL(Debug, "The runtime aborts: an uncaught C++ exception or a failed runtime check");
-    Common::Singleton<Core::Emulator>::Instance()->Shutdown();
+    Common::Singleton<Core::Port>::Instance()->Shutdown();
 }
 
 #else

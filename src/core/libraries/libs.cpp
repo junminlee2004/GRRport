@@ -63,15 +63,15 @@ void LinkSymbolImpl(Core::Loader::SymbolsResolver* sym, char const* nid, char co
 namespace Libraries {
 
 static void RegisterAudio3d(Core::Loader::SymbolsResolver* sym) {
-    if (EmulatorSettings.GetAudioBackend() == AudioBackend::OpenAL) {
+    if (PortSettings.GetAudioBackend() == AudioBackend::OpenAL) {
         Libraries::Audio3dOpenAL::RegisterLib(sym);
     } else {
         Libraries::Audio3d::RegisterLib(sym);
     }
 }
 
-void InitHLELibs(Core::Loader::SymbolsResolver* sym) {
-    LOG_INFO(Lib_Kernel, "Initializing HLE libraries");
+void InitPortLibs(Core::Loader::SymbolsResolver* sym) {
+    LOG_INFO(Lib_Kernel, "Initializing the port's libraries");
     {
         constexpr auto ModulesToLoad = std::to_array<Core::SysModules>({
             {"libkernel.sprx", Libraries::Kernel::RegisterLib},

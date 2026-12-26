@@ -119,13 +119,13 @@ get_git_head_revision(GIT_REF_SPEC GIT_REV)
 git_describe(GIT_DESC --always --long --dirty)
 
 # Set Version
-set(EMULATOR_VERSION_MAJOR "0")
-set(EMULATOR_VERSION_MINOR "21")
-set(EMULATOR_VERSION_PATCH "1")
+set(PORT_VERSION_MAJOR "0")
+set(PORT_VERSION_MINOR "21")
+set(PORT_VERSION_PATCH "1")
 
-set_source_files_properties(src/dist/grrport.rc PROPERTIES COMPILE_DEFINITIONS "EMULATOR_VERSION_MAJOR=${EMULATOR_VERSION_MAJOR};EMULATOR_VERSION_MINOR=${EMULATOR_VERSION_MINOR};EMULATOR_VERSION_PATCH=${EMULATOR_VERSION_PATCH}")
+set_source_files_properties(src/dist/grrport.rc PROPERTIES COMPILE_DEFINITIONS "PORT_VERSION_MAJOR=${PORT_VERSION_MAJOR};PORT_VERSION_MINOR=${PORT_VERSION_MINOR};PORT_VERSION_PATCH=${PORT_VERSION_PATCH}")
 
-set(APP_VERSION_NUM "${EMULATOR_VERSION_MAJOR}.${EMULATOR_VERSION_MINOR}.${EMULATOR_VERSION_PATCH}")
+set(APP_VERSION_NUM "${PORT_VERSION_MAJOR}.${PORT_VERSION_MINOR}.${PORT_VERSION_PATCH}")
 set(APP_VERSION "${APP_VERSION_NUM} WIP")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/src/common/scm_rev.cpp.in" "${CMAKE_CURRENT_BINARY_DIR}/src/common/scm_rev.cpp" @ONLY)
 
@@ -333,7 +333,7 @@ set(VIDEOOUT_LIB src/core/libraries/videoout/buffer.h
                  src/core/libraries/videoout/videoout_error.h
 )
 
-set(HLE_LIBC_INTERNAL_LIB src/core/libraries/libc_internal/libc_internal.cpp
+set(PORT_LIBC_INTERNAL_LIB src/core/libraries/libc_internal/libc_internal.cpp
                  src/core/libraries/libc_internal/libc_internal.h
                  src/core/libraries/libc_internal/libc_internal_io.cpp
                  src/core/libraries/libc_internal/libc_internal_io.h
@@ -603,7 +603,7 @@ set(CORE src/core/aerolib/stubs.cpp
          ${KERNEL_LIB}
          ${NETWORK_LIBS}
          ${SYSTEM_LIBS}
-         ${HLE_LIBC_INTERNAL_LIB}
+         ${PORT_LIBC_INTERNAL_LIB}
          ${PAD_LIB}
          ${VIDEOOUT_LIB}
          ${NP_LIBS}
@@ -628,10 +628,10 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/thread.h
          src/core/tls.cpp
          src/core/tls.h
-         src/core/emulator_state.cpp
-         src/core/emulator_state.h
-         src/core/emulator_settings.cpp
-         src/core/emulator_settings.h
+         src/core/port_state.cpp
+         src/core/port_state.h
+         src/core/port_settings.cpp
+         src/core/port_settings.h
          src/core/user_manager.cpp
          src/core/user_manager.h
          src/core/user_settings.cpp
@@ -705,10 +705,10 @@ set(INPUT src/input/controller.cpp
           src/input/mouse_look.h
 )
 
-set(EMULATOR src/GRRport.cpp
-             src/GRRport.h
-             src/sdl_window.h
-             src/sdl_window.cpp
+set(PORT src/GRRport.cpp
+         src/GRRport.h
+         src/sdl_window.h
+         src/sdl_window.cpp
 )
 
 # shadNet protobuf generation
@@ -738,7 +738,7 @@ set(SHADNET src/shadnet/client.cpp
             "${SHADNET_PROTO_OUT}/shadnet.pb.cc"
 )
 if (APPLE)
-    list(APPEND EMULATOR src/sdl_window_apple.mm)
+    list(APPEND PORT src/sdl_window_apple.mm)
 endif()
 
 
@@ -748,7 +748,7 @@ add_executable(grrport
     ${COMMON}
     ${CORE}
     ${GRAPHICS}
-    ${EMULATOR}
+    ${PORT}
     ${SHADNET}
     src/main.cpp
     src/GRRport.cpp
@@ -782,7 +782,7 @@ endif()
 
 if (APPLE)
     if (NOT ENABLE_SYSTEM_VULKAN)
-        # Bundle Vulkan loader and KosmicKrisp driver with the emulator.
+        # Bundle Vulkan loader and KosmicKrisp driver with the port.
         set_property(TARGET grrport APPEND PROPERTY BUILD_RPATH "@executable_path")
 
         set(LOADER_DEST "${CMAKE_CURRENT_BINARY_DIR}/libvulkan.dylib")

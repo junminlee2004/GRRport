@@ -25,13 +25,13 @@
 #include "common/elf_info.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/error_codes.h"
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/libraries/network/http.h"
+#include "core/port_settings.h"
 #include "http_error.h"
 
 #if __has_include(<httplib.h>)
@@ -832,7 +832,7 @@ static s32 RunRealHttpRequest(const SendRequestPlan& plan_in, HttpResponse& out_
 
 #ifdef CPPHTTPLIB_OPENSSL_SUPPORT
         if (plan.scheme == "https") {
-            const bool config_disabled_verify = EmulatorSettings.IsForcedHttpsDisabled();
+            const bool config_disabled_verify = PortSettings.IsForcedHttpsDisabled();
             const bool game_disabled_verify =
                 (plan.settings.ssl_flags & ORBIS_HTTPS_FLAG_SERVER_VERIFY) == 0;
             bool verify_server = !config_disabled_verify && !game_disabled_verify;
@@ -1439,8 +1439,7 @@ int PS4_SYSV_ABI sceHttpSendRequest(int reqId, const void* postData, u64 size) {
     }
 
     // The game's play statistics are not sent to Sony.
-    const bool online =
-        EmulatorSettings.IsConnectedToNetwork() && plan.host != "ss4.scej-network.jp";
+    const bool online = PortSettings.IsConnectedToNetwork() && plan.host != "ss4.scej-network.jp";
     LOG_INFO(Lib_Http, "reqId={} dispatched to async worker [{} {} {}://{}:{}{}]", reqId,
              online ? "ONLINE" : "OFFLINE", HttpMethodName(plan.method), plan.scheme, plan.host,
              plan.port, plan.path);

@@ -6,18 +6,18 @@
 #include <memory>
 #include <mutex>
 
-class EmulatorState {
+class PortState {
 public:
-    EmulatorState();
-    ~EmulatorState();
+    PortState();
+    ~PortState();
 
-    static std::shared_ptr<EmulatorState> GetInstance();
-    static void SetInstance(std::shared_ptr<EmulatorState> instance);
+    static std::shared_ptr<PortState> GetInstance();
+    static void SetInstance(std::shared_ptr<PortState> instance);
 
     bool IsAutoPatchesLoadEnabled() const;
 
 private:
-    static std::shared_ptr<EmulatorState> s_instance;
+    static std::shared_ptr<PortState> s_instance;
     static std::mutex s_mutex;
 
     bool m_load_patches_auto = true;

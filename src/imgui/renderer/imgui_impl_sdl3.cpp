@@ -6,8 +6,8 @@
 
 #include <imgui.h>
 #include "core/debug_state.h"
-#include "core/emulator_settings.h"
 #include "core/memory.h"
+#include "core/port_settings.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/imgui_relay.h"
@@ -395,7 +395,7 @@ bool ProcessEvent(const SDL_Event* event) {
         if (mouse_pos.x != bd->prev_mouse_pos.x || mouse_pos.y != bd->prev_mouse_pos.y) {
             bd->prev_mouse_pos.x = mouse_pos.x;
             bd->prev_mouse_pos.y = mouse_pos.y;
-            if (EmulatorSettings.GetCursorState() == HideCursorState::Idle) {
+            if (PortSettings.GetCursorState() == HideCursorState::Idle) {
                 bd->lastCursorMoveTime = bd->time;
             }
         }
@@ -642,7 +642,7 @@ static void UpdateMouseCursor() {
         return;
     SdlData* bd = GetBackendData();
 
-    s16 cursorState = EmulatorSettings.GetCursorState();
+    s16 cursorState = PortSettings.GetCursorState();
     ImGuiMouseCursor imgui_cursor = ImGui::GetMouseCursor();
     // GRRport: the pause menu and the title screen draw a cursor of their own, and a prompt keeps
     // the mouse's in sight.
@@ -654,7 +654,7 @@ static void UpdateMouseCursor() {
 
     } else if (cursorState == HideCursorState::Idle && !GrrPort::Window::IsCursorFree() &&
                bd->time - bd->lastCursorMoveTime >=
-                   EmulatorSettings.GetCursorHideTimeout() * SDL_GetPerformanceFrequency()) {
+                   PortSettings.GetCursorHideTimeout() * SDL_GetPerformanceFrequency()) {
 
         bool wasCursorVisible = SDL_CursorVisible();
         SDL_HideCursor();

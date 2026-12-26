@@ -280,7 +280,7 @@ int PS4_SYSV_ABI posix_pthread_create_name_np(PthreadT* thread, const PthreadAtt
     new_thread->tid = ++TidCounter;
 
     if (new_thread->attr.stackaddr_attr == nullptr) {
-        /* Add additional stack space for HLE */
+        /* Add additional stack space for the port's libraries */
         static constexpr size_t AdditionalStack = 128_KB;
         new_thread->attr.stacksize_attr += AdditionalStack;
     }

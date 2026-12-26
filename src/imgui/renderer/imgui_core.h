@@ -36,6 +36,6 @@ ImGuiID NewFrame();
 /// Ends ImGui's frame and hands its draw lists and texture requests to GRRport's renderer.
 void Render();
 
-bool MustKeepDrawing(); // Force the emulator redraw
+bool MustKeepDrawing(); // Force a redraw
 
 } // namespace ImGui::Core

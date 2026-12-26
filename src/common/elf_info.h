@@ -15,7 +15,7 @@
 #include "types.h"
 
 namespace Core {
-class Emulator;
+class Port;
 }
 
 namespace Common {
@@ -61,7 +61,7 @@ union PSFAttributes {
 static_assert(sizeof(PSFAttributes) == 4);
 
 class ElfInfo {
-    friend class Core::Emulator;
+    friend class Core::Port;
 
     bool initialized = false;
 

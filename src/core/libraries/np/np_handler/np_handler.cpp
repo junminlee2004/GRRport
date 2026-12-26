@@ -9,7 +9,6 @@
 #include <fmt/format.h>
 #include "common/elf_info.h"
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/net/net_p2p.h"
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/np/np_error.h"
@@ -17,6 +16,7 @@
 #include "core/libraries/np/np_manager.h"
 #include "core/libraries/np/np_matching2/np_matching2_internal.h"
 #include "core/libraries/np/np_matching2/np_matching2_mm.h"
+#include "core/port_settings.h"
 #include "core/user_settings.h"
 #include "imgui/shadnet_notifications_layer.h"
 #include "shadnet.pb.h"
@@ -69,7 +69,7 @@ void NpHandler::ResetMatching2Caches() {
 }
 
 std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
-    const std::string server_str = EmulatorSettings.GetShadNetServer();
+    const std::string server_str = PortSettings.GetShadNetServer();
     u16 port = 31313; // default port
     if (server_str.empty()) {
         LOG_ERROR(NpHandler,
@@ -94,7 +94,7 @@ std::pair<std::string, u16> NpHandler::ParseServerAddress() const {
 }
 
 bool NpHandler::ConnectUserById(s32 user_id) {
-    if (!EmulatorSettings.IsShadNetEnabled())
+    if (!PortSettings.IsShadNetEnabled())
         return false;
 
     {
@@ -135,7 +135,7 @@ void NpHandler::Initialize() {
         return;
     }
 
-    if (!EmulatorSettings.IsShadNetEnabled()) {
+    if (!PortSettings.IsShadNetEnabled()) {
         LOG_INFO(NpHandler, "shadNet disabled globally we are in offline mode");
         return;
     }
@@ -153,7 +153,7 @@ void NpHandler::Initialize() {
         const auto [host, port] = ParseServerAddress();
         const ShadNet::ProbeInfo probe = ShadNet::ProbeServer(host, port);
         if (probe.result != ShadNet::ProbeResult::Ok) {
-            EmulatorSettings.SetShadNetSessionDisabled(true);
+            PortSettings.SetShadNetSessionDisabled(true);
             switch (probe.result) {
             case ShadNet::ProbeResult::VersionMismatch:
                 LOG_WARNING(NpHandler,
@@ -291,7 +291,7 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
         if (st != ShadNet::ShadNetState::FailureProtocol)
             return;
         const u32 server_ver = client->GetServerProtocolVersion();
-        EmulatorSettings.SetShadNetSessionDisabled(true);
+        PortSettings.SetShadNetSessionDisabled(true);
         if (server_ver != 0) {
             LOG_ERROR(NpHandler,
                       "shadNet protocol version mismatch (server v{}, GRRport v{}); disabling "
@@ -344,7 +344,7 @@ bool NpHandler::ConnectUser(s32 user_id, const std::string& host, u16 port, cons
              client->GetUserId());
 
     Net::UPnPClient::Instance().SetP2PFeaturesEnabled(client->IsMatching2Enabled());
-    if (client->IsMatching2Enabled() && EmulatorSettings.IsUPnPEnabled()) {
+    if (client->IsMatching2Enabled() && PortSettings.IsUPnPEnabled()) {
         Net::UPnPClient::Instance().Start();
     }
 
@@ -486,7 +486,7 @@ void NpHandler::WorkerThread() {
 }
 
 void NpHandler::MarkForReconnect(s32 user_id) {
-    if (!EmulatorSettings.IsShadNetEnabled())
+    if (!PortSettings.IsShadNetEnabled())
         return; // offline mode: nothing to reconnect to
     constexpr auto kInitialBackoff = std::chrono::milliseconds(2000);
     std::lock_guard lock(m_mutex_clients);
@@ -511,7 +511,7 @@ void NpHandler::TryReconnect() {
     for (s32 uid : due) {
         if (!m_worker_running)
             return;
-        if (!EmulatorSettings.IsShadNetEnabled()) {
+        if (!PortSettings.IsShadNetEnabled()) {
             std::lock_guard lock(m_mutex_clients);
             m_reconnect.erase(uid);
             continue;
@@ -744,7 +744,7 @@ void NpHandler::OnLookupReply(s32 user_id, ShadNet::CommandType /*cmd*/, u64 pkt
 }
 
 void NpHandler::OnClientRejected(s32 user_id, const ShadNet::NotifyClientRejected& n) {
-    EmulatorSettings.SetShadNetSessionDisabled(true);
+    PortSettings.SetShadNetSessionDisabled(true);
     {
         std::lock_guard lock(m_mutex_clients);
         m_reconnect.erase(user_id);

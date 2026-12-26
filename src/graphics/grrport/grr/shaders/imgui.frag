@@ -3,7 +3,7 @@
 
 #version 450
 
-// The emulator's ImGui draws: the vertex colour times the texture, as its backend draws them. HDR:
+// The port's ImGui draws: the vertex colour times the texture, as its backend draws them. HDR:
 // for an HDR10 window, at its paper white.
 #ifdef HDR
 #extension GL_GOOGLE_include_directive : require

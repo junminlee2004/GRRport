@@ -7,7 +7,6 @@
 
 #include "common/logging/log.h"
 #include "common/singleton.h"
-#include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/file_system.h"
 #include "core/libraries/kernel/kernel.h"
@@ -20,6 +19,7 @@
 #include "core/libraries/net/net_upnp.h"
 #include "core/libraries/net/net_util.h"
 #include "core/net/guest_net.h"
+#include "core/port_settings.h"
 
 namespace Libraries::Net {
 
@@ -79,7 +79,7 @@ void InstallKernelIntegration() {
     });
     SetKernelErrnoHook([](int orbis_errno) { *Libraries::Kernel::__Error() = orbis_errno; });
     SetSystemHooks({
-        .is_online = [] { return EmulatorSettings.IsConnectedToNetwork(); },
+        .is_online = [] { return PortSettings.IsConnectedToNetwork(); },
         .mac_address =
             [](std::array<u8, 6>* mac) {
                 auto* netinfo = Common::Singleton<NetUtil::NetUtilInternal>::Instance();
@@ -91,7 +91,7 @@ void InstallKernelIntegration() {
             },
         .p2p_port =
             [] {
-                const int port = EmulatorSettings.GetP2PPort();
+                const int port = PortSettings.GetP2PPort();
                 if (port < 0 || port > 0xffff) {
                     LOG_WARNING(Lib_Net, "p2p_port {} is not a UDP port, using 3658", port);
                     return u16{3658};
@@ -100,7 +100,7 @@ void InstallKernelIntegration() {
             },
         .p2p_started =
             [](u16 port) {
-                if (!EmulatorSettings.IsConnectedToNetwork() || !EmulatorSettings.IsUPnPEnabled()) {
+                if (!PortSettings.IsConnectedToNetwork() || !PortSettings.IsUPnPEnabled()) {
                     LOG_INFO(Lib_Net, "P2P on UDP port {}: UPnP forwarding off", port);
                     return;
                 }

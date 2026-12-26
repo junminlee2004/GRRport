@@ -7,9 +7,9 @@
 #include <string>
 #include <pugixml.hpp>
 
-#include "core/emulator_settings.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
+#include "core/port_settings.h"
 #include "graphics/grrport/settings.h"
 #include "graphics/grrport/window.h"
 
@@ -47,7 +47,7 @@ u32 HeightOf(const Aspect& aspect, u32 lines) {
 // name, and the game's own 1080 for a name the list does not hold.
 u32 ChosenLines(const Aspect& aspect, std::string_view size) {
     if (size == AutomaticSize) {
-        // The first call is the emulator's start on the main thread, before the window opens.
+        // The first call is the port's start on the main thread, before the window opens.
         static const Window::Size monitor = Window::DesktopSize(Settings::Get().display);
         return monitor.width != 0 ? NearestSize(aspect.name, monitor.width, monitor.height).lines
                                   : 1080;
@@ -184,16 +184,16 @@ bool IsEnabled(std::string_view name, std::string_view category, bool listed_on)
 void ApplySettings() {
     const u32 fps = Settings::Get().game.frame_rate;
     // A rate the patch file has no patch for runs at the game's own, with the PS4's 60 Hz vblank.
-    EmulatorSettings.SetVblankFrequency(HasPatch(FrameRatePatch(fps)) ? fps : OwnFrameRate, true);
+    PortSettings.SetVblankFrequency(HasPatch(FrameRatePatch(fps)) ? fps : OwnFrameRate, true);
     const int dmem = ResolutionDmem();
-    if (dmem > EmulatorSettings.GetExtraDmemInMBytes()) {
-        EmulatorSettings.SetExtraDmemInMBytes(dmem, true);
+    if (dmem > PortSettings.GetExtraDmemInMBytes()) {
+        PortSettings.SetExtraDmemInMBytes(dmem, true);
     }
-    EmulatorSettings.SetConnectedToNetwork(true, true);
-    EmulatorSettings.SetShadNetEnabled(true, true);
-    EmulatorSettings.SetShadNetServer(std::string(ShadNetServer), true);
-    EmulatorSettings.SetShadNetWebApiServer(std::string(ShadNetWebApiServer), true);
-    EmulatorSettings.SetP2PPort(P2pPort, true);
+    PortSettings.SetConnectedToNetwork(true, true);
+    PortSettings.SetShadNetEnabled(true, true);
+    PortSettings.SetShadNetServer(std::string(ShadNetServer), true);
+    PortSettings.SetShadNetWebApiServer(std::string(ShadNetWebApiServer), true);
+    PortSettings.SetP2PPort(P2pPort, true);
 }
 
 } // namespace GrrPort::GamePatches

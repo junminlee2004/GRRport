@@ -268,7 +268,7 @@ s32 PS4_SYSV_ABI sceFiberInitializeImpl(OrbisFiber* fiber, const char* name, Orb
 
     /*
         A low stack area is problematic, as we can easily
-        cause a stack overflow with our HLE.
+        cause a stack overflow with our own library.
     */
     if (size_context && size_context <= 4096) {
         LOG_WARNING(Lib_Fiber, "Fiber initialized with small stack area.");

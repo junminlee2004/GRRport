@@ -25,7 +25,7 @@
 #include "common/decoder.h"
 #include "common/signal_context.h"
 #include "common/types.h"
-#include "core/emulator_settings.h"
+#include "core/port_settings.h"
 #include "core/signals.h"
 #include "core/tls.h"
 #include "cpu_patches.h"
@@ -614,7 +614,7 @@ static void ReplaceMOVNTSD(void* address, const ZydisDecodedInstruction&,
 }
 
 static bool LegacyCpuPatchesForced() {
-    static const bool forced = EmulatorSettings.IsLegacyCpuPatchesEnabled();
+    static const bool forced = PortSettings.IsLegacyCpuPatchesEnabled();
     return forced;
 }
 
@@ -1093,8 +1093,7 @@ static void GenerateNegatedScalarCompare(void* address, const ZydisDecodedInstru
     c.L(done);
 }
 
-// Rosetta 2 crashes on page faults during VMASKMOVPS/PD execution because
-// EmulateForward is unimplemented.
+// Rosetta 2 crashes when VMASKMOVPS/PD causes a page fault: it cannot handle the instruction then.
 static bool FilterRosetta(const ZydisDecodedOperand*) {
     return true;
 }

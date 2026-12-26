@@ -17,7 +17,7 @@
 #include "common/logging/log.h"
 #include "common/types.h"
 
-#define EmulatorSettings (*EmulatorSettingsImpl::GetInstance())
+#define PortSettings (*PortSettingsImpl::GetInstance())
 
 enum HideCursorState : int {
     Never,
@@ -430,13 +430,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GPUSettings, internal_screen_width, internal_
 // -------------------------------
 // Main manager
 // -------------------------------
-class EmulatorSettingsImpl {
+class PortSettingsImpl {
 public:
-    EmulatorSettingsImpl();
-    ~EmulatorSettingsImpl();
+    PortSettingsImpl();
+    ~PortSettingsImpl();
 
-    static std::shared_ptr<EmulatorSettingsImpl> GetInstance();
-    static void SetInstance(std::shared_ptr<EmulatorSettingsImpl> instance);
+    static std::shared_ptr<PortSettingsImpl> GetInstance();
+    static void SetInstance(std::shared_ptr<PortSettingsImpl> instance);
 
     bool Save(const std::string& serial = "");
     bool Load(const std::string& serial = "");
@@ -453,7 +453,7 @@ public:
     //
     // Game-specific override management
     /// Clears all per-game overrides.  Call this when a game exits so
-    /// the emulator reverts to global settings.
+    /// the port reverts to global settings.
     void ClearGameSpecificOverrides();
 
     // general accessors
@@ -477,7 +477,7 @@ private:
     // rest of this run regardless of the persisted setting
     std::atomic<bool> m_shadnet_session_disabled{false};
 
-    static std::shared_ptr<EmulatorSettingsImpl> s_instance;
+    static std::shared_ptr<PortSettingsImpl> s_instance;
     static std::mutex s_mutex;
 
     /// Apply overrideable fields from groupJson into group.game_specific_value.
@@ -534,7 +534,7 @@ private:
 
 public:
     // Used by the launcher to back up / restore settings (e.g. per-game settings dialog)
-    EmulatorSettingsImpl& operator=(const EmulatorSettingsImpl& other) {
+    PortSettingsImpl& operator=(const PortSettingsImpl& other) {
         if (this != &other) {
             m_shadnet_session_disabled.store(other.m_shadnet_session_disabled.load());
             m_general = other.m_general;

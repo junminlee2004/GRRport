@@ -6,7 +6,6 @@
 #include "common/assert.h"
 #include "common/elf_info.h"
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/avplayer/avplayer.h"
 #include "core/libraries/disc_map/disc_map.h"
@@ -22,6 +21,7 @@
 #include "core/libraries/sysmodule/sysmodule_internal.h"
 #include "core/libraries/sysmodule/sysmodule_table.h"
 #include "core/linker.h"
+#include "core/port_settings.h"
 
 namespace Libraries::SysModule {
 
@@ -80,7 +80,7 @@ u32 validateModuleId(s32 id) {
     }
 
     // Cannot load debug modules on retail hardware.
-    if (isDebugModule(id) && !EmulatorSettings.IsDevKit()) {
+    if (isDebugModule(id) && !PortSettings.IsDevKit()) {
         return ORBIS_SYSMODULE_INVALID_ID;
     }
 
@@ -121,9 +121,9 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
         std::string mod_name = std::string(mod.name);
 
         // libSceGnmDriver case
-        if (index == 0xd && EmulatorSettings.IsDevKit()) {
+        if (index == 0xd && PortSettings.IsDevKit()) {
             // There are some other checks involved here that I am not familiar with.
-            // Since we're not exactly running libSceGnmDriver LLE, this shouldn't matter too much.
+            // Since we're not running the original libSceGnmDriver, this shouldn't matter too much.
             mod_name.append("_padebug");
         }
 
@@ -135,7 +135,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
         }
 
         // libSceVrTracker case
-        if (index == 0xb3 && EmulatorSettings.IsDevKit()) {
+        if (index == 0xb3 && PortSettings.IsDevKit()) {
             mod_name.append("_debug");
         }
 
@@ -145,7 +145,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
             // PS4 Pro running in enhanced mode
             mod_name.append("ForNeoMode");
         } else if ((mod.flags & OrbisSysmoduleModuleInternalFlags::IsNeo) != 0 &&
-                   EmulatorSettings.IsNeo()) {
+                   PortSettings.IsNeo()) {
             // PS4 Pro running in base mode
             mod_name.append("ForNeo");
         }
@@ -153,7 +153,7 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
         // Append .sprx extension.
         mod_name.append(".sprx");
 
-        // The modules whose HLE library registers when the game loads them. An entry without a
+        // The modules whose library the port registers when the game loads them. An entry without a
         // library is a module the game loads and imports nothing from.
         static s32 stub_handle = 100;
         constexpr auto ModulesToLoad = std::to_array<Core::SysModules>(
@@ -209,14 +209,14 @@ s32 loadModuleInternal(s32 index, s32 argc, const void* argv, s32* res_out) {
 
         auto& [name, init_func] = *it;
         if (init_func) {
-            LOG_INFO(Loader, "Registering the HLE library of {}", mod_name);
-            init_func(&linker->GetHLESymbols());
+            LOG_INFO(Loader, "Registering the port's library of {}", mod_name);
+            init_func(&linker->GetPortSymbols());
 
-            // When loading HLEs, we need to relocate imports
-            // This ensures later module loads can see our HLE functions.
+            // When loading them, we need to relocate imports
+            // This ensures later module loads can see our functions.
             linker->RelocateAllImports();
         } else {
-            LOG_INFO(Loader, "No HLE available for {} module", mod_name);
+            LOG_INFO(Loader, "The port has no library for the {} module", mod_name);
         }
         mod.handle = stub_handle++;
 
@@ -257,7 +257,7 @@ s32 loadModule(s32 id, s32 argc, const void* argv, s32* res_out) {
     for (s64 i = requested_module.num_to_load - 1; i >= 0; i--) {
         // Modules flagged as debug modules only load for devkits
         u32 mod_index = requested_module.to_load[i];
-        if ((!EmulatorSettings.IsDevKit() &&
+        if ((!PortSettings.IsDevKit() &&
              g_modules_array[mod_index].flags & OrbisSysmoduleModuleInternalFlags::IsDebug) != 0) {
             continue;
         }
@@ -317,9 +317,9 @@ s32 unloadModule(s32 id, s32 argc, const void* argv, s32* res_out, bool is_inter
     // Unload the module and it's dependencies
     for (s64 i = 0; i < mod.num_to_load; i++) {
         OrbisSysmoduleModuleInternal dep_mod = g_modules_array[mod.to_load[i]];
-        // If this is a debug module and we're not emulating a devkit, skip it.
+        // If this is a debug module and this is not a devkit, skip it.
         if ((dep_mod.flags & OrbisSysmoduleModuleInternalFlags::IsDebug) != 0 &&
-            !EmulatorSettings.IsDevKit()) {
+            !PortSettings.IsDevKit()) {
             continue;
         }
 
@@ -356,7 +356,7 @@ s32 preloadModulesForLibkernel() {
         // These are skipped unless this console is a devkit.
         if ((module_index == 0x12 || module_index == 0x1e || module_index == 0x24 ||
              module_index == 0x26) &&
-            !EmulatorSettings.IsDevKit()) {
+            !PortSettings.IsDevKit()) {
             continue;
         }
 
@@ -367,13 +367,12 @@ s32 preloadModulesForLibkernel() {
 
         // libSceDbgAssist is skipped on non-testkit consoles.
         // For now, stub check to non-devkit.
-        if (module_index == 0x23 && !EmulatorSettings.IsDevKit()) {
+        if (module_index == 0x23 && !PortSettings.IsDevKit()) {
             continue;
         }
 
         // libSceRazorCpu, skipped for old non-devkit consoles.
-        if (module_index == 0x25 && sdk_ver < Common::ElfInfo::FW_450 &&
-            !EmulatorSettings.IsDevKit()) {
+        if (module_index == 0x25 && sdk_ver < Common::ElfInfo::FW_450 && !PortSettings.IsDevKit()) {
             continue;
         }
 

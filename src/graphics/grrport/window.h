@@ -13,7 +13,7 @@ namespace GrrPort::Settings {
 struct Display;
 }
 
-// The game's window, the only one: the emulator takes its input from it and the renderer draws in
+// The game's window, the only one: the port takes its input from it and the renderer draws in
 // it. SDL creates and changes windows on the main thread only.
 namespace GrrPort::Window {
 
@@ -22,7 +22,7 @@ struct Size {
     u32 height;
 };
 
-/// Main thread, at the emulator's start: creates the window, hidden. Returns null on failure.
+/// Main thread, at the port's start: creates the window, hidden. Returns null on failure.
 SDL_Window* Open();
 
 /// Any thread but the main one: shows the window as the settings choose it, waits until the main

@@ -14,9 +14,9 @@
 
 #include "common/logging/formatter.h"
 #include "common/path_util.h"
-#include "core/emulator_settings.h"
 #include "core/game_check/game_patches.h"
 #include "core/libraries/np/trophy_ui.h"
+#include "core/port_settings.h"
 
 CMRC_DECLARE(res);
 namespace fs = std::filesystem;
@@ -33,8 +33,8 @@ TrophyUI::TrophyUI(const std::filesystem::path& trophyIconPath, const std::strin
                    const std::string_view& rarity)
     : trophy_name(trophyName), trophy_type(rarity) {
 
-    side = EmulatorSettings.GetTrophyNotificationSide();
-    trophy_timer = EmulatorSettings.GetTrophyNotificationDuration();
+    side = PortSettings.GetTrophyNotificationSide();
+    trophy_timer = PortSettings.GetTrophyNotificationDuration();
 
     if (std::filesystem::exists(trophyIconPath)) {
         trophy_icon = RefCountedTexture::DecodePngFile(trophyIconPath);
@@ -74,22 +74,22 @@ TrophyUI::TrophyUI(const std::filesystem::path& trophyIconPath, const std::strin
     audioDevice = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
 
     // user selected Sdl Backend, use same device as Sdl main Device
-    if (EmulatorSettings.GetAudioBackend() == 0) {
-        if (EmulatorSettings.GetSDLMainOutputDevice() != "Default Device") {
+    if (PortSettings.GetAudioBackend() == 0) {
+        if (PortSettings.GetSDLMainOutputDevice() != "Default Device") {
             int count;
             SDL_AudioDeviceID* devices = SDL_GetAudioPlaybackDevices(&count);
 
             for (int i = 0; i < count; i++) {
                 std::string name = SDL_GetAudioDeviceName(devices[i]);
-                if (name == EmulatorSettings.GetSDLMainOutputDevice()) {
+                if (name == PortSettings.GetSDLMainOutputDevice()) {
                     audioDevice = SDL_OpenAudioDevice(devices[i], NULL);
                 }
             }
         }
 
         // user selected OpenAl Backend, use same device as OpenAl main Device
-    } else if (EmulatorSettings.GetAudioBackend() == 1) {
-        if (EmulatorSettings.GetOpenALMainOutputDevice() != "Default Device") {
+    } else if (PortSettings.GetAudioBackend() == 1) {
+        if (PortSettings.GetOpenALMainOutputDevice() != "Default Device") {
             int count;
             SDL_AudioDeviceID* devices = SDL_GetAudioPlaybackDevices(&count);
 
@@ -97,7 +97,7 @@ TrophyUI::TrophyUI(const std::filesystem::path& trophyIconPath, const std::strin
                 std::string name = SDL_GetAudioDeviceName(devices[i]);
                 // Device names are the same for openAl/Sdl, just with an added prefix
                 name.insert(0, "OpenAL Soft on ");
-                if (name == EmulatorSettings.GetOpenALMainOutputDevice()) {
+                if (name == PortSettings.GetOpenALMainOutputDevice()) {
                     audioDevice = SDL_OpenAudioDevice(devices[i], NULL);
                 }
             }
@@ -120,8 +120,8 @@ TrophyUI::~TrophyUI() {
         SDL_DestroyAudioStream(stream);
     }
 
-    // if emulator is not using sdl audio backend
-    if (EmulatorSettings.GetAudioBackend() != 0) {
+    // if the port does not use SDL's audio backend
+    if (PortSettings.GetAudioBackend() != 0) {
         SDL_CloseAudioDevice(audioDevice);
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
     }
@@ -291,7 +291,7 @@ void TrophyUI::PlayWav(std::vector<unsigned char> wavData) {
 
     // make this louder than game stream
     SDL_SetAudioStreamGain(stream,
-                           static_cast<float>(EmulatorSettings.GetVolumeSlider() * 0.01f * 1.2f));
+                           static_cast<float>(PortSettings.GetVolumeSlider() * 0.01f * 1.2f));
     SDL_PutAudioStreamData(stream, audioBuf, audioLen);
     SDL_free(audioBuf);
 }
@@ -300,7 +300,7 @@ void AddTrophyToQueue(const std::filesystem::path& trophyIconPath, const std::st
                       const std::string_view& rarity) {
     std::lock_guard<std::mutex> lock(queueMtx);
 
-    if (EmulatorSettings.IsTrophyPopupDisabled() ||
+    if (PortSettings.IsTrophyPopupDisabled() ||
         !GrrPort::GamePatches::IsEnabled("Show Trophy Pop-ups", "", true)) {
         return;
     } else if (current_trophy_ui.has_value()) {

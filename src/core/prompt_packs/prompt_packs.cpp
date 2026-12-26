@@ -38,9 +38,9 @@
 #include "common/string_util.h"
 #include "common/thread.h"
 #include "common/types.h"
-#include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/font/font_internal.h"
+#include "core/port_settings.h"
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "core/prompt_packs/pad_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
@@ -535,7 +535,7 @@ std::optional<Pack> LoadPack(const std::string& game, const std::string& folder,
 Input::PadBindings::Map PlayerPadBindings() {
     const std::string serial{Common::ElfInfo::Instance().GameSerial()};
     return Input::PadBindings::Read(
-        Input::GetInputConfigFile(EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : serial));
+        Input::GetInputConfigFile(PortSettings.IsUseUnifiedInputConfig() ? "default" : serial));
 }
 
 // The Automatic setting, and the layout the game started with then.

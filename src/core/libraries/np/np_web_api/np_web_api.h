@@ -93,7 +93,7 @@ using OrbisNpWebApiInternalServicePushEventCallbackA = PS4_SYSV_ABI void (*)(); 
 
 using OrbisNpWebApiNotificationCallback = PS4_SYSV_ABI void (*)(); // dummy
 
-// --- Push-event delivery (emulator-internal) ---------------------------------
+// --- Push-event delivery (internal to the port) ------------------------------
 // A producer (NpHandler / shadNet notification ingress) calls EnqueuePushEvent from
 // any thread. The event is queued and dispatched to registered push-event callbacks
 // on the game's thread during sceNpCheckCallback.This mirrors the real lib, where push events

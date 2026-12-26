@@ -3,12 +3,12 @@
 
 #include "common/elf_info.h"
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/orbis_error.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/libs.h"
 #include "core/linker.h"
+#include "core/port_settings.h"
 
 namespace Libraries::Kernel {
 
@@ -16,8 +16,8 @@ static s32 g_neo_mode = -1;
 
 s32 PS4_SYSV_ABI sceKernelIsNeoMode() {
     if (g_neo_mode == -1) {
-        g_neo_mode = EmulatorSettings.IsNeo() &&
-                     Common::ElfInfo::Instance().GetPSFAttributes().support_neo_mode;
+        g_neo_mode =
+            PortSettings.IsNeo() && Common::ElfInfo::Instance().GetPSFAttributes().support_neo_mode;
     }
     return g_neo_mode;
 }

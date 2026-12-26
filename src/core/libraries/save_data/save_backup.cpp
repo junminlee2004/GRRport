@@ -78,7 +78,7 @@ static void CopyShareReadWrite(const std::filesystem::path& from, const std::fil
     dst.Close();
 }
 
-// Use an emulated thread so guest callbacks have a valid guest TLS/stack context.
+// Use a guest thread so guest callbacks have a valid guest TLS/stack context.
 static Kernel::Thread g_backup_thread;
 static std::counting_semaphore g_backup_thread_semaphore{0};
 
@@ -237,7 +237,7 @@ void StopThread() {
         // Called from a guest thread (sceSaveDataTerminate): a guest join is valid here.
         g_backup_thread.Join();
     } else {
-        // Called from a host thread (Emulator::Shutdown via at_quick_exit).
+        // Called from a host thread (Port::Shutdown via at_quick_exit).
         for (int i = 0; i < 100 && g_backup_status != WorkerStatus::NotStarted; ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }

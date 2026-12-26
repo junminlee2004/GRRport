@@ -27,8 +27,8 @@
 #include "common/path_util.h"
 #include "common/singleton.h"
 #include "core/devtools/layer.h"
-#include "core/emulator_settings.h"
-#include "core/emulator_state.h"
+#include "core/port_settings.h"
+#include "core/port_state.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "imgui/trophy_list_layer.h"
 #include "input/controller.h"
@@ -515,8 +515,7 @@ static InputID ParseSwipeComboInput(const std::string& token, const char* slot_n
 }
 
 void ParseInputConfig(const std::string game_id = "") {
-    std::string game_id_or_default =
-        EmulatorSettings.IsUseUnifiedInputConfig() ? "default" : game_id;
+    std::string game_id_or_default = PortSettings.IsUseUnifiedInputConfig() ? "default" : game_id;
     const auto config_file = GetInputConfigFile(game_id_or_default);
     const auto global_config_file = GetInputConfigFile("global");
 
@@ -1186,15 +1185,15 @@ void ControllerOutput::FinalizeUpdate(u8 gamepad_index) {
             break;
         case HOTKEY_VOLUME_UP:
             if (new_button_state) {
-                EmulatorSettings.SetVolumeSlider(
-                    std::clamp(EmulatorSettings.GetVolumeSlider() + 10, 0, 500));
+                PortSettings.SetVolumeSlider(
+                    std::clamp(PortSettings.GetVolumeSlider() + 10, 0, 500));
                 Overlay::ShowVolume();
             }
             break;
         case HOTKEY_VOLUME_DOWN:
             if (new_button_state) {
-                EmulatorSettings.SetVolumeSlider(
-                    std::clamp(EmulatorSettings.GetVolumeSlider() - 10, 0, 500));
+                PortSettings.SetVolumeSlider(
+                    std::clamp(PortSettings.GetVolumeSlider() - 10, 0, 500));
                 Overlay::ShowVolume();
             }
             break;

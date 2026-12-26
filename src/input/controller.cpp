@@ -13,9 +13,9 @@
 #include <SDL3/SDL.h>
 
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/kernel/time.h"
 #include "core/libraries/system/userservice.h"
+#include "core/port_settings.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/user_settings.h"
 #include "input/controller.h"
@@ -124,7 +124,7 @@ void GameController::UpdateGyro(const float gyro[3]) {
 void GameController::UpdateSensorGyro(const float gyro[3]) {
     // The setting is in degrees per second.
     const float deadzone =
-        static_cast<float>(std::clamp(EmulatorSettings.GetGyroDeadzone(), 0, MaxGyroDeadzone)) *
+        static_cast<float>(std::clamp(PortSettings.GetGyroDeadzone(), 0, MaxGyroDeadzone)) *
         std::numbers::pi_v<float> / 180.0f;
     constexpr float still[3]{};
     UpdateGyro(std::hypot(gyro[0], gyro[1], gyro[2]) < deadzone ? still : gyro);
@@ -263,7 +263,7 @@ void GameController::ApplySyntheticMotionLocked(u64 timestamp) {
     const float target_pitch = shake_wobble * shake;
     if (m_shake_start == 0 && target_roll == 0.0f && m_synthetic_roll == 0.0f &&
         m_synthetic_pitch == 0.0f) {
-        return; // inactive, keep the real (or mouse-emulated) sensor readings
+        return; // inactive, keep the real (or mouse-driven) sensor readings
     }
 
     // Move towards the target pose at a bounded speed and report the matching angular velocity,
@@ -343,7 +343,7 @@ void GameControllers::ResetLightbarColors() {
 }
 
 bool GameController::SetVibration(u8 smallMotor, u8 largeMotor) {
-    if (m_sdl_gamepad != nullptr && EmulatorSettings.IsVibrationEnabled()) {
+    if (m_sdl_gamepad != nullptr && PortSettings.IsVibrationEnabled()) {
         return PadSpeaker::Rumble(m_sdl_gamepad, (largeMotor / 255.0f) * 0xFFFF,
                                   (smallMotor / 255.0f) * 0xFFFF, -1);
     }
@@ -418,7 +418,7 @@ void GameControllers::TryOpenSDLControllers() {
                 UserManagement.LoginUser(u, i + 1);
                 c->ConnectController(pad);
                 PadSpeaker::Attach(pad);
-                if (EmulatorSettings.IsMotionControlsEnabled() && PromptPacks::MotionAllowed()) {
+                if (PortSettings.IsMotionControlsEnabled() && PromptPacks::MotionAllowed()) {
                     if (SDL_SetGamepadSensorEnabled(c->m_sdl_gamepad, SDL_SENSOR_GYRO, true)) {
                         c->m_gyro = true;
                         const float poll_rate =

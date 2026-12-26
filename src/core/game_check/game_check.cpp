@@ -16,7 +16,6 @@
 #include "common/gravity_rush.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
-#include "core/emulator_settings.h"
 #include "core/file_format/npbind.h"
 #include "core/file_format/psf.h"
 #include "core/file_sys/fs.h"
@@ -25,6 +24,7 @@
 #include "core/game_check/game_check.h"
 #include "core/language/language.h"
 #include "core/loader/elf.h"
+#include "core/port_settings.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -375,19 +375,19 @@ std::optional<std::filesystem::path> AskFolder(const std::string& text) {
 
 std::optional<Game> Find(const std::filesystem::path& given) {
     const std::filesystem::path beside = Common::FS::GetExecutableDirectory();
-    std::filesystem::path chosen = given.empty() ? EmulatorSettings.GetGameDirectory() : given;
+    std::filesystem::path chosen = given.empty() ? PortSettings.GetGameDirectory() : given;
     for (;;) {
         // The folder the player chose counts before the executable's.
         if (const std::optional<Dump> dump = FindDump(chosen)) {
             const std::optional<Game> game = Check(dump->id, dump->root, dump->update);
             // The settings keep a chosen folder once its dump passes the checks.
-            if (game && chosen != EmulatorSettings.GetGameDirectory()) {
-                EmulatorSettings.SetGameDirectory(chosen);
-                EmulatorSettings.Save();
-            } else if (!game && chosen == EmulatorSettings.GetGameDirectory()) {
+            if (game && chosen != PortSettings.GetGameDirectory()) {
+                PortSettings.SetGameDirectory(chosen);
+                PortSettings.Save();
+            } else if (!game && chosen == PortSettings.GetGameDirectory()) {
                 // They drop one that fails: the launcher, which could change it, does not open.
-                EmulatorSettings.SetGameDirectory({});
-                EmulatorSettings.Save();
+                PortSettings.SetGameDirectory({});
+                PortSettings.Save();
             }
             return game;
         }

@@ -16,9 +16,9 @@
 #include "common/singleton.h"
 #include "common/types.h"
 #include "core/debug_state.h"
-#include "core/emulator_settings.h"
-#include "core/emulator_state.h"
 #include "core/language/language.h"
+#include "core/port_settings.h"
+#include "core/port_state.h"
 #include "imgui/imgui_std.h"
 #include "imgui/renderer/imgui_core.h"
 #include "imgui_internal.h"
@@ -137,7 +137,7 @@ static void LoadSettings(const char* line) {
 
 void L::SetupSettings() {
     frame_graph.is_open = true;
-    show_simple_fps = EmulatorSettings.IsShowFpsCounter();
+    show_simple_fps = PortSettings.IsShowFpsCounter();
     visibility_toggled = show_simple_fps.load();
 
     using SettingLoader = void (*)(const char*);
@@ -284,7 +284,7 @@ void L::Draw() {
             if (ImGui::Begin("Volume Window", &show_volume,
                              ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDecoration |
                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) {
-                Text("Volume: %d", EmulatorSettings.GetVolumeSlider());
+                Text("Volume: %d", PortSettings.GetVolumeSlider());
             }
             End();
         }

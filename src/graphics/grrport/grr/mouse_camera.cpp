@@ -11,7 +11,7 @@
 #include <xbyak/xbyak.h>
 
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
+#include "core/port_settings.h"
 #include "graphics/grrport/grr/mouse_camera.h"
 #include "graphics/grrport/hooks.h"
 #include "input/mouse_look.h"
@@ -339,10 +339,10 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const auto speed = [](int percent) {
         return std::clamp(percent, MinMouseSpeed, MaxMouseSpeed) / 100.0f;
     };
-    g_foot = {speed(EmulatorSettings.GetMouseFootVertical()),
-              speed(EmulatorSettings.GetMouseFootHorizontal())};
-    g_shift = {speed(EmulatorSettings.GetMouseShiftVertical()),
-               speed(EmulatorSettings.GetMouseShiftHorizontal())};
+    g_foot = {speed(PortSettings.GetMouseFootVertical()),
+              speed(PortSettings.GetMouseFootHorizontal())};
+    g_shift = {speed(PortSettings.GetMouseShiftVertical()),
+               speed(PortSettings.GetMouseShiftHorizontal())};
     constexpr size_t StubBytes = 256;
     constexpr size_t Stubs = 8;
     if (capacity - c.getSize() < Stubs * StubBytes) {
@@ -373,15 +373,14 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const auto sensitivity = [](int percent) {
         return std::clamp(percent, 0, MaxCameraSpeed) / 100.0f;
     };
-    const float attack = sensitivity(EmulatorSettings.GetSpecialAttackCameraSensitivity());
+    const float attack = sensitivity(PortSettings.GetSpecialAttackCameraSensitivity());
     g_attack = {g_foot.up * attack, g_foot.side * attack};
     if (attack != 1.0f) {
         const u8* stub = c.getCurr();
         c.vmulss(xmm2, xmm2, dword[rip + &At<float>(AttackTurnScale)]);
         scale(AttackTurn, stub, xmm2, attack);
     }
-    if (const float slide = sensitivity(EmulatorSettings.GetSlideCameraSensitivity());
-        slide != 1.0f) {
+    if (const float slide = sensitivity(PortSettings.GetSlideCameraSensitivity()); slide != 1.0f) {
         const u8* stub = c.getCurr();
         c.vmovss(xmm1, dword[rax + 0x3c8]);
         scale(SlideTilt, stub, xmm1, slide);

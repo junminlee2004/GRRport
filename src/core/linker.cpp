@@ -15,7 +15,6 @@
 #include "core/aerolib/aerolib.h"
 #include "core/aerolib/stubs.h"
 #include "core/devtools/widget/module_list.h"
-#include "core/emulator_settings.h"
 #include "core/file_sys/backends/host_fs.h"
 #include "core/file_sys/fs.h"
 #include "core/libraries/kernel/kernel.h"
@@ -26,6 +25,7 @@
 #include "core/libraries/sysmodule/sysmodule_internal.h"
 #include "core/linker.h"
 #include "core/memory.h"
+#include "core/port_settings.h"
 #include "core/tls.h"
 #include "graphics/grrport/grr/renderer.h"
 
@@ -70,7 +70,7 @@ Linker::Linker() : memory{Memory::Instance()} {}
 Linker::~Linker() = default;
 
 void Linker::Execute(const std::vector<std::string>& args) {
-    if (EmulatorSettings.IsDebugDump()) {
+    if (PortSettings.IsDebugDump()) {
         DebugDump();
     }
 
@@ -78,7 +78,7 @@ void Linker::Execute(const std::vector<std::string>& args) {
     Module* module = m_modules[0].get();
     static_tls_size = module->tls.offset = module->tls.image_size;
 
-    Libraries::LibcInternal::RegisterLib(&GetHLESymbols());
+    Libraries::LibcInternal::RegisterLib(&GetPortSymbols());
 
     // Relocate all modules
     RelocateAllImports();
@@ -131,8 +131,8 @@ void Linker::Execute(const std::vector<std::string>& args) {
         // Have libSceSysmodule preload our libraries.
         Libraries::SysModule::sceSysmodulePreloadModuleForLibkernel();
 
-        // Simulate libSceGnmDriver initialization, which maps a chunk of direct memory.
-        // Some games fail without accurately emulating this behavior.
+        // Do what libSceGnmDriver's initialization does: map a chunk of direct memory.
+        // Some games fail without it.
         s64 phys_addr{};
         s32 result = Libraries::Kernel::sceKernelAllocateDirectMemory(
             0, Libraries::Kernel::sceKernelGetDirectMemorySize(), 0x10000, 0x10000, 3, &phys_addr);
@@ -141,7 +141,7 @@ void Linker::Execute(const std::vector<std::string>& args) {
             result = Libraries::Kernel::sceKernelMapNamedDirectMemory(
                 &addr, 0x10000, 0x13, 0, phys_addr, 0x10000, "SceGnmDriver");
         }
-        ASSERT_MSG(result == 0, "Unable to emulate libSceGnmDriver initialization");
+        ASSERT_MSG(result == 0, "Unable to set up libSceGnmDriver's memory");
 
         // Add all guest arguments, we will always have the executable path in argv[0]
         EntryParams& params = Libraries::Kernel::entry_params;
@@ -356,7 +356,7 @@ bool Linker::Resolve(const std::string& name, Loader::SymbolType sym_type, Modul
     sr.module = module->name;
     sr.type = sym_type;
 
-    const auto* record = m_hle_symbols.FindSymbol(sr);
+    const auto* record = m_port_symbols.FindSymbol(sr);
     if (record) {
         *return_info = *record;
         Core::Devtools::Widget::ModuleList::AddModule(sr.library);

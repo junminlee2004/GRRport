@@ -10,7 +10,7 @@
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/types.h"
-#include "core/emulator_settings.h"
+#include "core/port_settings.h"
 #include "input/controller.h"
 #include "input/input_handler.h"
 #include "input/menu_keys.h"
@@ -39,7 +39,7 @@ MouseMode mouse_mode = MouseMode::Off;
 // to the raw deltas before the magnitude/angle split.
 float mouse_sensitivity = 1.0f, mouse_sensitivity_x = 1.0f, mouse_sensitivity_y = 1.0f;
 
-// Touchpad swipe emulation state, independent of mouse_mode.
+// Touchpad swipe state, independent of mouse_mode.
 float touchpad_swipe_speed = 0.005f;
 float touchpad_swipe_threshold = 15.0f;
 float swipe_start_x = 0.0f, swipe_start_y = 0.0f;
@@ -171,7 +171,7 @@ void SetTouchpadSwipeThreshold(float threshold) {
 
 void EnableTouchpadSwipe(bool enable) {
     touchpad_swipe_enabled = enable;
-    LOG_INFO(Input, "Touchpad swipe emulation {}", enable ? "enabled" : "disabled");
+    LOG_INFO(Input, "Touchpad swipe {}", enable ? "enabled" : "disabled");
     if (!enable) {
         swipe_active = false;
     }
@@ -183,7 +183,7 @@ bool IsTouchpadSwipeEnabled() {
 
 // The Mouse DPI setting.
 static float MouseDpi() {
-    return std::clamp(EmulatorSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi) / 100.0f;
+    return std::clamp(PortSettings.GetMouseDpi(), MinMouseDpi, MaxMouseDpi) / 100.0f;
 }
 
 // The mouse's movement since the last call.
@@ -228,7 +228,7 @@ static void CenterMouseJoystick(GameController* controller) {
     }
 }
 
-void EmulateJoystick(GameController* controller, u32 interval) {
+void MouseToJoystick(GameController* controller, u32 interval) {
 
     Axis axis_x, axis_y;
     if (!GetMouseJoystickAxes(axis_x, axis_y)) {
@@ -266,7 +266,7 @@ void EmulateJoystick(GameController* controller, u32 interval) {
 }
 
 constexpr float constant_down_accel[3] = {0.0f, 9.81f, 0.0f};
-void EmulateGyro(GameController* controller, u32 interval) {
+void MouseToGyro(GameController* controller, u32 interval) {
     float d_x = 0, d_y = 0;
     GetMouseMovement(d_x, d_y);
     controller->UpdateAcceleration(constant_down_accel);
@@ -278,7 +278,7 @@ void EmulateGyro(GameController* controller, u32 interval) {
     controller->UpdateGyro(gyro_from_mouse);
 }
 
-void EmulateTouchpad(GameController* controller, u32 interval) {
+void MouseToTouchpad(GameController* controller, u32 interval) {
     float x, y;
     SDL_MouseButtonFlags mouse_buttons = SDL_GetMouseState(&x, &y);
     // GRRport: the mouse is in the window's units, which are not pixels on a scaled desktop.
@@ -408,13 +408,13 @@ Uint32 MousePolling(void* param, Uint32 id, Uint32 interval) {
     }
     switch (mouse_gyro_hold_applied ? MouseMode::Gyro : mouse_mode) {
     case MouseMode::Joystick:
-        EmulateJoystick(controller, interval);
+        MouseToJoystick(controller, interval);
         break;
     case MouseMode::Gyro:
-        EmulateGyro(controller, interval);
+        MouseToGyro(controller, interval);
         break;
     case MouseMode::Touchpad:
-        EmulateTouchpad(controller, interval);
+        MouseToTouchpad(controller, interval);
         break;
 
     default:

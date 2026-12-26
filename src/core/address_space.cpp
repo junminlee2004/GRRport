@@ -15,9 +15,9 @@
 #include "common/elf_info.h"
 #include "common/error.h"
 #include "core/address_space.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/kernel/memory.h"
 #include "core/memory.h"
+#include "core/port_settings.h"
 #include "libraries/error_codes.h"
 
 #ifdef _WIN32
@@ -197,8 +197,8 @@ struct AddressSpace::Impl {
         user_size = supported_user_max - USER_MIN - 1;
 
         // Increase BackingSize to account for config options.
-        BackingSize += EmulatorSettings.GetExtraDmemInMBytes() * 1_MB +
-                       EmulatorSettings.GetExtraFmemInMBytes() * 1_MB;
+        BackingSize +=
+            PortSettings.GetExtraDmemInMBytes() * 1_MB + PortSettings.GetExtraFmemInMBytes() * 1_MB;
 
         // Allocate backing file that represents the total physical memory.
         backing_handle = CreateFileMapping2(INVALID_HANDLE_VALUE, nullptr, FILE_MAP_ALL_ACCESS,
@@ -704,8 +704,8 @@ boost::icl::interval_set<VAddr> HostMappings(VAddr begin, VAddr end) {
 
 struct AddressSpace::Impl {
     Impl() {
-        BackingSize += EmulatorSettings.GetExtraDmemInMBytes() * 1_MB +
-                       EmulatorSettings.GetExtraFmemInMBytes() * 1_MB;
+        BackingSize +=
+            PortSettings.GetExtraDmemInMBytes() * 1_MB + PortSettings.GetExtraFmemInMBytes() * 1_MB;
         // Allocate virtual address placeholder for our address space.
         system_managed_size = SystemManagedSize;
         system_reserved_size = SystemReservedSize;
@@ -752,8 +752,7 @@ struct AddressSpace::Impl {
         user_base = reinterpret_cast<u8*>(USER_MIN);
 #else
         // FreeBSD can't stand MAP_FIXED or it may overwrite mmap() itself!
-        // Map memory wherever possible and instruction translation can handle offsetting to the
-        // base.
+        // So the space goes wherever mmap() puts it.
         map_flags &= ~MAP_FIXED;
         const auto virtual_base =
             reinterpret_cast<u8*>(mmap(nullptr, virtual_size, protection_flags, map_flags, -1, 0));
@@ -901,8 +900,7 @@ void* AddressSpace::Map(VAddr virtual_addr, u64 size, PAddr phys_addr, bool is_e
 #if ARCH_X86_64
     const auto prot = is_exec ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
 #else
-    // On non-native architectures, we can simplify things by ignoring the execute flag for the
-    // canonical copy of the memory and rely on the JIT to map translated code as executable.
+    // Other architectures cannot run the game's code, so its memory is never executable there.
     constexpr auto prot = PAGE_READWRITE;
 #endif
     return impl->Map(virtual_addr, phys_addr, size, prot);

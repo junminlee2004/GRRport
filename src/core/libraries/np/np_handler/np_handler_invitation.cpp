@@ -9,10 +9,10 @@
 #include <cstring>
 #include <httplib.h>
 #include "common/logging/log.h"
-#include "core/emulator_settings.h"
 #include "core/libraries/invitation_dialog/invitation_dialog.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/libraries/system/systemservice.h"
+#include "core/port_settings.h"
 #include "imgui/invitation_prompt_layer.h"
 #include "shadnet/proxy_client.h"
 
@@ -60,7 +60,7 @@ bool NpHandler::SendSessionInvitation(s32 user_id, const std::string& session_id
         LOG_ERROR(NpHandler, "empty session_id or recipient list");
         return false;
     }
-    const std::string base_url = EmulatorSettings.GetShadNetWebApiServer();
+    const std::string base_url = PortSettings.GetShadNetWebApiServer();
     if (base_url.empty()) {
         LOG_ERROR(NpHandler, "WebAPI server address is empty");
         return false;
@@ -209,14 +209,14 @@ bool NpHandler::AcceptSessionInvitation(s32 user_id, const std::string& invitati
             }
         }
     }
-    // Whatever surface handled it (RECV dialog or the emulator prompt), retire the other one.
+    // Whatever surface handled it (RECV dialog or the port's prompt), retire the other one.
     ImGui::InvitationPrompt::Dismiss(invitation_id);
     if (!found) {
         LOG_ERROR(NpHandler, "no pending invite '{}' for user_id={}", invitation_id, user_id);
         return false;
     }
     // Raise the join event now that the user has explicitly accepted (via the RECV dialog or the
-    // emulator's system-UI equivalent).
+    // port's own prompt).
     PostSessionInvitationEvent(user_id, inv.session_id, invitation_id, inv.to_npid, inv.from_npid,
                                inv.from_account_id);
     LOG_INFO(NpHandler, "accepted '{}' session='{}'", invitation_id, inv.session_id);

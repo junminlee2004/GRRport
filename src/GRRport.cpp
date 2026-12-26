@@ -28,8 +28,6 @@
 #include "core/cpu_patches.h" // Windows static guest red-zone protection
 #include "core/debugger.h"
 #include "core/devtools/widget/module_list.h"
-#include "core/emulator_settings.h"
-#include "core/emulator_state.h"
 #include "core/file_format/psf.h"
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
@@ -44,6 +42,8 @@
 #include "core/libraries/save_data/save_backup.h"
 #include "core/linker.h"
 #include "core/memory.h"
+#include "core/port_settings.h"
+#include "core/port_state.h"
 #include "core/user_settings.h"
 #include "graphics/grr_fsr3/dlss_ngx.h"
 #include "graphics/grrport/start_error.h"
@@ -68,7 +68,7 @@ namespace Core {
 
 std::mutex exit_mutex{};
 
-Emulator::Emulator() {
+Port::Port() {
     // Initialize NT API functions, set high priority and disable WER
 #ifdef _WIN32
     Common::NtApi::Initialize();
@@ -79,12 +79,12 @@ Emulator::Emulator() {
     WSADATA wsaData;
     WSAStartup(versionWanted, &wsaData);
 #endif
-    std::at_quick_exit([]() { Common::Singleton<Core::Emulator>::Instance()->Shutdown(); });
+    std::at_quick_exit([]() { Common::Singleton<Core::Port>::Instance()->Shutdown(); });
 }
 
-Emulator::~Emulator() {}
+Port::~Port() {}
 
-void Emulator::Shutdown() {
+void Port::Shutdown() {
     static bool exit_done = false;
     static thread_local bool in_shutdown = false;
     if (in_shutdown) {
@@ -282,10 +282,10 @@ std::map<s32, std::string> ExtractTrophies(std::string_view npbind_guest,
     return trophy_index_map;
 }
 
-void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
-                   std::optional<std::filesystem::path> p_game_folder,
-                   std::vector<std::pair<std::filesystem::path, std::string>> mounts,
-                   std::vector<std::string> const& env_vars) {
+void Port::Run(std::filesystem::path file, std::vector<std::string> args,
+               std::optional<std::filesystem::path> p_game_folder,
+               std::vector<std::pair<std::filesystem::path, std::string>> mounts,
+               std::vector<std::string> const& env_vars) {
     Common::SetCurrentThreadName("GRRport:Main");
     if (waitForDebuggerBeforeRun) {
         Debugger::WaitForDebuggerAttach();
@@ -438,7 +438,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         }
     }
 
-    EmulatorSettings.Load(id);
+    PortSettings.Load(id);
     GrrPort::GamePatches::ApplySettings();
     // The game's log replaces what was logged before it in the same file.
     Common::Log::Switch(Common::FS::LOG_FILE, false);
@@ -504,7 +504,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
 #ifdef _WIN32
     // Enable red-zone patching if the setting is enabled
-    if (EmulatorSettings.IsRedZonePatchingEnabled()) {
+    if (PortSettings.IsRedZonePatchingEnabled()) {
         WindowsGuestRedZoneProtection::SetActiveMode(
             WindowsGuestRedZoneProtectionMode::StaticPatching);
     }
@@ -566,7 +566,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     Libraries::Kernel::g_environment[env_max] = nullptr;
 
     // Initialize kernel and library facilities.
-    Libraries::InitHLELibs(&linker->GetHLESymbols());
+    Libraries::InitPortLibs(&linker->GetPortSymbols());
 
     // Load the module with the linker.
     if (linker->LoadModule(guest_eboot_path) == -1) {
@@ -574,7 +574,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
         std::quick_exit(0);
     }
 
-    if (EmulatorSettings.IsConnectedToNetwork() && EmulatorSettings.IsDeviceDiscoveryEnabled()) {
+    if (PortSettings.IsConnectedToNetwork() && PortSettings.IsDeviceDiscoveryEnabled()) {
         Libraries::Net::DiscoveryResponder::Instance().Start();
     }
 
@@ -598,7 +598,7 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     std::quick_exit(0);
 }
 
-void Emulator::UpdatePlayTime(const std::string_view serial) {
+void Port::UpdatePlayTime(const std::string_view serial) {
     if (serial.empty() || start_time == std::chrono::steady_clock::time_point{}) {
         return;
     }
