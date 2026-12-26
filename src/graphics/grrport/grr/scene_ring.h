@@ -43,7 +43,7 @@ struct Lists {
     std::vector<u32> first_draws;
     /// By their commands.
     std::vector<Scene::Split> splits;
-    /// Whether the back faces of each of the queue's commands are left out.
+    /// Whether the pipeline may leave out each command's back faces, as first_draws by command.
     std::vector<u8> culled;
     std::vector<Scene::ParticleDraw> particle_draws;
     std::vector<Scene::ScreenCall> screen_calls;

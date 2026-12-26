@@ -1159,6 +1159,7 @@ Scene::DrawCommand WriteCommand(Output& out, const MeshRange& range, u32 first_d
     };
     std::memcpy(&out.commands[out.header.commands++], &command, sizeof(command));
     out.first_draws.push_back(first_draw);
+    out.culled.push_back(false);
     return command;
 }
 
@@ -1204,7 +1205,7 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     }
     Scene::DrawCommand command = WriteCommand(out, range, first_draw);
     const bool culled = (flags & Scene::DrawCull) != 0;
-    out.culled.push_back(culled);
+    out.culled.back() = culled;
     if (category == DummyCategory && (flags & VariantDither << Scene::DrawVariantShift) == 0) {
         // A stand-in's pixels read its flags and texture alone. A run of the same ones names one
         // first draw, so that they draw at once: in a city they are thousands.
