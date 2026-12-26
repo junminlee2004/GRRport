@@ -31,7 +31,6 @@
 #include "core/cpu_patches.h" // Windows static guest red-zone protection
 #include "core/debug_state.h"
 #include "core/debugger.h"
-#include "core/devtools/widget/module_list.h"
 #include "core/file_format/psf.h"
 #include "core/file_format/trp.h"
 #include "core/file_sys/fs.h"
@@ -460,8 +459,6 @@ void Port::Run(std::filesystem::path file, std::vector<std::string> args,
     game_info.raw_firmware_ver = fw_version;
     game_info.sdk_ver = ReadCompiledSdkVersion(guest_eboot_path);
     game_info.psf_attributes = psf_attributes;
-
-    game_info.game_folder = game_folder;
 
     ASSERT_MSG(mnt->Exists(guest_eboot_path), "Guest app's main executable {} does not exist",
                guest_eboot_path);

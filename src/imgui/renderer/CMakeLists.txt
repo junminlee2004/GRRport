@@ -11,7 +11,6 @@ set(FONT_LIST
     NotoSans-Regular.ttf
     NotoSansSymbols2-Regular.ttf
     NotoSansThai-Regular.ttf
-    ProggyVector-Regular.ttf
 )
 
 set(OutputList "")

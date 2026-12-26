@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -13,7 +14,6 @@
 #include <imgui.h>
 
 #include "common/path_util.h"
-#include "core/debug_state.h"
 #include "core/devtools/layer.h"
 #include "core/port_settings.h"
 #include "font_data.h"
@@ -143,10 +143,6 @@ void Initialize(const Frontend::WindowSDL& window) {
     const int console_language = PortSettings.GetConsoleLanguage();
     io.FontDefault = FontStack::AddPrimaryUiFont(io.Fonts, 32.0f, console_language, font_cfg, true);
 
-    io.Fonts->AddFontFromMemoryCompressedTTF(imgui_font_proggyvector_regular_compressed_data,
-                                             imgui_font_proggyvector_regular_compressed_size,
-                                             32.0f);
-
     io.Fonts->TexMaxWidth = AtlasMaxSize;
     io.Fonts->TexMaxHeight = AtlasMaxSize;
 
@@ -273,12 +269,10 @@ ImGuiID NewFrame() {
     ImGui::NewFrame();
     SetKeyOwner(ImGuiKey_GamepadFaceUp, ImHashStr("grrport/pad"));
 
-    ImGuiWindowFlags flags =
-        ImGuiDockNodeFlags_PassthruCentralNode | ImGuiDockNodeFlags_AutoHideTabBar;
-    if (!DebugState.IsShowingDebugMenuBar()) {
-        flags |= ImGuiDockNodeFlags_NoTabBar;
-    }
-    ImGuiID dockId = DockSpaceOverViewport(0, GetMainViewport(), flags);
+    const ImGuiID dockId =
+        DockSpaceOverViewport(0, GetMainViewport(),
+                              ImGuiDockNodeFlags_PassthruCentralNode |
+                                  ImGuiDockNodeFlags_AutoHideTabBar | ImGuiDockNodeFlags_NoTabBar);
 
     for (auto* layer : layers) {
         layer->Draw();

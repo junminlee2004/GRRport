@@ -25,11 +25,6 @@
 
 #include "graphics/grrport/frame_stats.h"
 
-#include "widget/frame_graph.h"
-#include "widget/gpu_memory.h"
-#include "widget/memory_map.h"
-#include "widget/module_list.h"
-
 using namespace ImGui;
 using namespace ::Core::Devtools;
 using L = ::Core::Devtools::Layer;
@@ -48,154 +43,21 @@ static bool quit_window_has_pad = false;
 static bool show_volume = false;
 static float volume_start_time;
 
-static Widget::FrameGraph frame_graph;
-
-static Widget::MemoryMapViewer memory_map;
-static Widget::ModuleList module_list;
-static Widget::GpuMemoryViewer gpu_memory;
-
-void L::DrawMenuBar() {
-    auto isSystemPaused = DebugState.IsGuestThreadsPaused();
-
-    if (BeginMainMenuBar()) {
-        if (BeginMenu("Options")) {
-            if (MenuItemEx("Game Paused", nullptr, nullptr, isSystemPaused)) {
-                if (isSystemPaused) {
-                    DebugState.ResumeGuestThreads();
-                } else {
-                    DebugState.PauseGuestThreads();
-                }
-            }
-            ImGui::EndMenu();
-        }
-        if (BeginMenu("GPU Tools")) {
-            MenuItem("Show frame info", nullptr, &frame_graph.is_open);
-            MenuItem("Show GPU memory usage", nullptr, &gpu_memory.open);
-            ImGui::EndMenu();
-        }
-        if (BeginMenu("Debug")) {
-            MenuItem("Memory map", nullptr, &memory_map.open);
-            MenuItem("Module list", nullptr, &module_list.open);
-            ImGui::EndMenu();
-        }
-
-        SameLine(ImGui::GetWindowWidth() - 30.0f);
-        if (Button("X", ImVec2(25, 25))) {
-            DebugState.IsShowingDebugMenuBar() = false;
-        }
-
-        EndMainMenuBar();
-    }
-}
-
-void L::DrawAdvanced() {
-    DrawMenuBar();
-
-    const auto& ctx = *GImGui;
-    const auto& io = ctx.IO;
-
-    frame_graph.Draw();
-
-    if (memory_map.open) {
-        memory_map.Draw();
-    }
-    if (module_list.open) {
-        module_list.Draw();
-    }
-    if (gpu_memory.open) {
-        gpu_memory.Draw();
-    }
-
-    // ImGui writes its settings after a change, and cannot see that these changed.
-    const std::array open{frame_graph.is_open, memory_map.open, module_list.open, gpu_memory.open};
-    static std::array saved = open;
-    if (saved != open) {
-        saved = open;
-        MarkIniSettingsDirty();
-    }
-}
-
 void L::DrawSimple() {
     GrrPort::FrameStats::Draw();
 }
 
-static void LoadSettings(const char* line) {
-    int i;
-    if (sscanf(line, "show_advanced_debug=%d", &i) == 1) {
-        // The debug menu bar starts hidden at every boot.
-        return;
-    }
-    if (sscanf(line, "show_frame_graph=%d", &i) == 1) {
-        frame_graph.is_open = i != 0;
-        return;
-    }
-    if (sscanf(line, "show_memory_map=%d", &i) == 1) {
-        memory_map.open = i != 0;
-        return;
-    }
-    if (sscanf(line, "show_module_list=%d", &i) == 1) {
-        module_list.open = i != 0;
-        return;
-    }
-    if (sscanf(line, "show_gpu_memory=%d", &i) == 1) {
-        gpu_memory.open = i != 0;
-        return;
-    }
-}
-
 void L::SetupSettings() {
-    frame_graph.is_open = true;
     show_simple_fps = PortSettings.IsShowFpsCounter();
     visibility_toggled = show_simple_fps.load();
-
-    using SettingLoader = void (*)(const char*);
-
-    ImGuiSettingsHandler handler{};
-    handler.TypeName = "DevtoolsLayer";
-    handler.TypeHash = ImHashStr(handler.TypeName);
-    handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
-        if (std::string_view("Data") == name) {
-            static_assert(std::is_same_v<decltype(&LoadSettings), SettingLoader>);
-            return (void*)&LoadSettings;
-        }
-        return (void*)nullptr;
-    };
-    handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* handle, const char* line) {
-        if (handle != nullptr) {
-            reinterpret_cast<SettingLoader>(handle)(line);
-        }
-    };
-    handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* buf) {
-        buf->appendf("[%s][Data]\n", handler->TypeName);
-        buf->appendf("show_advanced_debug=%d\n", DebugState.IsShowingDebugMenuBar());
-        buf->appendf("show_frame_graph=%d\n", frame_graph.is_open);
-        buf->appendf("show_memory_map=%d\n", memory_map.open);
-        buf->appendf("show_module_list=%d\n", module_list.open);
-        buf->appendf("show_gpu_memory=%d\n", gpu_memory.open);
-        buf->append("\n");
-    };
-    AddSettingsHandler(&handler);
 }
 
 bool L::ShouldKeepDrawing() {
-    return DebugState.IsShowingDebugMenuBar();
+    return false;
 }
 
 void L::Draw() {
-    const auto io = GetIO();
     PushID("DevtoolsLayer");
-
-    if (!DebugState.IsGuestThreadsPaused()) {
-        const auto fn = DebugState.flip_frame_count.load();
-        frame_graph.AddFrame(fn, DebugState.FrameDeltaTime);
-    }
-
-    if (IsKeyPressed(ImGuiKey_F10, false)) {
-        if (io.KeyCtrl) {
-            DebugState.IsShowingDebugMenuBar() ^= true;
-        }
-        visibility_toggled = true;
-    }
 
     if (DebugState.IsGuestThreadsPaused()) {
         ImVec2 pos = ImVec2(10, 10);
@@ -230,14 +92,6 @@ void L::Draw() {
             DrawSimple();
         }
         End();
-    }
-
-    if (DebugState.IsShowingDebugMenuBar()) {
-        PushFont(io.Fonts->Fonts[IMGUI_FONT_MONO]);
-        PushID("DevtoolsLayer");
-        DrawAdvanced();
-        PopID();
-        PopFont();
     }
 
     if (show_quit_window && !quit_window_has_pad) {

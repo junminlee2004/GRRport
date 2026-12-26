@@ -138,7 +138,6 @@ At least 8 GB of RAM is recommended.
 | Button | Function |
 |-------------|-------------|
 F10 | FPS Counter (press repeatedly to cycle through off, small, medium, large font size)
-Ctrl+F10 | Video Debug Info
 F12 | Screenshot (saved to userdata/screenshots)
 F11 | Fullscreen
 F1 | Trophy list

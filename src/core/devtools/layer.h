@@ -16,8 +16,6 @@ public:
     bool ShouldKeepDrawing() override;
 
 private:
-    static void DrawMenuBar();
-    static void DrawAdvanced();
     static void DrawSimple();
 };
 

@@ -10,7 +10,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <queue>
 
 #include "common/types.h"
 
@@ -26,21 +25,9 @@ using ThreadID = DWORD;
 using ThreadID = pthread_t;
 #endif
 
-namespace Core::Devtools {
-class Layer;
-namespace Widget {
-class FrameGraph;
-} // namespace Widget
-} // namespace Core::Devtools
-
 namespace DebugStateType {
 
-extern bool showing_debug_menu_bar;
-
 class DebugStateImpl {
-    friend class Core::Devtools::Layer;
-    friend class Core::Devtools::Widget::FrameGraph;
-
     std::mutex guest_threads_mutex{};
     std::vector<ThreadID> guest_threads{};
     std::atomic_bool is_guest_threads_paused = false;
@@ -50,15 +37,8 @@ class DebugStateImpl {
     std::atomic<std::chrono::nanoseconds> paused_time{};
 
     std::atomic_int32_t flip_frame_count = 0;
-    std::chrono::steady_clock::time_point last_flip = std::chrono::steady_clock::now();
 
 public:
-    float FrameDeltaTime = 0.0f;
-
-    bool& IsShowingDebugMenuBar() {
-        return showing_debug_menu_bar;
-    }
-
     void AddCurrentThreadToGuestList();
 
     void RemoveCurrentThreadFromGuestList();
@@ -76,8 +56,9 @@ public:
         return paused_time;
     }
 
-    /// Present thread: counts a flip and takes the time since the last one.
-    void IncFlipFrameNum();
+    void IncFlipFrameNum() {
+        ++flip_frame_count;
+    }
 
     u32 GetFrameNum() const {
         return flip_frame_count;

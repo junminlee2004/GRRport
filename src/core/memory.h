@@ -19,10 +19,6 @@ namespace Libraries::Kernel {
 struct OrbisQueryInfo;
 }
 
-namespace Core::Devtools::Widget {
-class MemoryMapViewer;
-}
-
 namespace Core {
 
 constexpr u64 DEFAULT_MAPPING_BASE = 0x200000000;
@@ -282,8 +278,6 @@ private:
     u64 total_flexible_size{};
     u64 flexible_usage{};
     s32 sdk_version{};
-
-    friend class ::Core::Devtools::Widget::MemoryMapViewer;
 };
 
 using Memory = Common::Singleton<MemoryManager>;

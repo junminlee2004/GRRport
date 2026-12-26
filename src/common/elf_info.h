@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,7 +72,6 @@ class ElfInfo {
     u32 sdk_ver = 0;
     PSFAttributes psf_attributes{};
 
-    std::filesystem::path game_folder{};
     std::vector<std::string> npCommIds{};
     std::map<s32, std::string> trophy_index_map{};
 
@@ -125,10 +123,6 @@ public:
     [[nodiscard]] const PSFAttributes& GetPSFAttributes() const {
         ASSERT(initialized);
         return psf_attributes;
-    }
-
-    [[nodiscard]] const std::filesystem::path& GetGameFolder() const {
-        return game_folder;
     }
 
     [[nodiscard]] const std::map<s32, std::string>& GetTrophyIndexMap() const {

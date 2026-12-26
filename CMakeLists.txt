@@ -434,14 +434,6 @@ set(MISC_LIBS  src/core/libraries/screenshot/screenshot.cpp
 
 set(DEV_TOOLS src/core/devtools/layer.cpp
               src/core/devtools/layer.h
-              src/core/devtools/widget/frame_graph.cpp
-              src/core/devtools/widget/frame_graph.h
-              src/core/devtools/widget/gpu_memory.cpp
-              src/core/devtools/widget/gpu_memory.h
-              src/core/devtools/widget/memory_map.cpp
-              src/core/devtools/widget/memory_map.h
-              src/core/devtools/widget/module_list.cpp
-              src/core/devtools/widget/module_list.h
 )
 
 set(COMMON src/common/logging/classes.cpp
