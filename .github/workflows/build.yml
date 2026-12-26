@@ -177,3 +177,52 @@ jobs:
         name: GRRport.build.${{ needs.get-info.outputs.shorthash }}.Linux
         path: ${{github.workspace}}/dist
         retention-days: 7
+
+  pre-release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'junminlee2004/GRRport'
+    needs: [get-info, windows-sdl, linux-sdl]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      FULLHASH: ${{ needs.get-info.outputs.fullhash }}
+      TAG: Pre-release-GRRport-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.fullhash }}
+    steps:
+    - name: Download all artifacts
+      uses: actions/download-artifact@v8
+      with:
+        path: ./artifacts
+
+    # An artifact keeps no file modes, so the AppImage would not start.
+    - name: Make the zips
+      run: |
+        chmod a+x ./artifacts/*.Linux/*.AppImage
+        for dir in ./artifacts/*/; do
+          (cd "$dir" && zip -r "$GITHUB_WORKSPACE/$(basename "$dir").zip" .)
+        done
+
+    # A run that is started again leaves the release it made as it is. One that was stopped while it
+    # uploaded left a draft, which has no tag yet.
+    - name: Create Pre-Release on GitHub
+      run: |
+        if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null)" == true ]]; then
+          gh release delete "$TAG" --yes
+        fi
+        if ! gh release view "$TAG" > /dev/null 2>&1; then
+          gh release create "$TAG" --target "$FULLHASH" --prerelease \
+            --title "Pre-release-GRRport-${{ needs.get-info.outputs.date }}-${{ needs.get-info.outputs.shorthash }}" \
+            --notes "Commit: [$FULLHASH](https://github.com/${{ github.repository }}/commit/$FULLHASH)" \
+            GRRport.build.*.zip
+        fi
+
+    # The newest pre-release is the only one kept. A stable release is none, whatever its tag.
+    - name: Delete old pre-releases and tags
+      run: |
+        gh release list --limit 100 --exclude-drafts --json tagName,isPrerelease,publishedAt \
+          --jq '[.[] | select(.isPrerelease and (.tagName | startswith("Pre-release-GRRport-")))] | sort_by(.publishedAt) | .[:-1][].tagName' |
+        while read -r tag; do
+          echo "Deleting old pre-release with tag: $tag"
+          gh release delete "$tag" --cleanup-tag --yes
+        done
