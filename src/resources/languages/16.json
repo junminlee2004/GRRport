@@ -290,6 +290,8 @@
     "Delete": "Usuń",
     "Corrupted": "Uszkodzone",
     "Back": "Wstecz",
+    "Move": "Ruch",
+    "Select": "Wybierz",
     "Yes": "Tak",
     "No": "Nie",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Gra nie mogła uruchomić grafiki. Zaktualizuj sterownik karty graficznej. Dziennik podaje, czego brakuje.",

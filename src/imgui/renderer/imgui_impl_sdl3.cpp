@@ -463,6 +463,16 @@ bool ProcessEvent(const SDL_Event* event) {
         UpdateKeyModifiers((SDL_Keymod)event->key.mod);
         ImGuiKey key = KeyEventToImGuiKey(event->key.key, event->key.scancode);
         io.AddKeyEvent(key, (event->type == SDL_EVENT_KEY_DOWN));
+        // W, A, S and D move the selection as the arrows do.
+        const ImGuiKey arrow = key == ImGuiKey_W   ? ImGuiKey_UpArrow
+                               : key == ImGuiKey_A ? ImGuiKey_LeftArrow
+                               : key == ImGuiKey_S ? ImGuiKey_DownArrow
+                               : key == ImGuiKey_D ? ImGuiKey_RightArrow
+                                                   : ImGuiKey_None;
+        const bool down = event->type == SDL_EVENT_KEY_DOWN;
+        if (arrow != ImGuiKey_None && (!down || !io.WantTextInput)) {
+            io.AddKeyEvent(arrow, down);
+        }
         io.SetKeyEventNativeData(
             key, event->key.key, event->key.scancode,
             event->key.scancode); // To support legacy indexing (<1.87 user code). Legacy backend
@@ -680,6 +690,17 @@ static void UpdateGamepadButton(SdlData* bd, ImGuiIO& io, ImGuiKey key,
     io.AddKeyEvent(key, merged_value);
 }
 
+// The left stick moves the selection as the directional buttons do.
+static void UpdateGamepadDirection(SdlData* bd, ImGuiIO& io, ImGuiKey key,
+                                   SDL_GamepadButton button_no, SDL_GamepadAxis axis_no, int sign) {
+    constexpr int Pushed = 16000;
+    bool merged_value = false;
+    for (SDL_Gamepad* gamepad : bd->gamepads)
+        merged_value |= SDL_GetGamepadButton(gamepad, button_no) ||
+                        SDL_GetGamepadAxis(gamepad, axis_no) * sign > Pushed;
+    io.AddKeyEvent(key, merged_value);
+}
+
 static inline float Saturate(float v) {
     return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
 }
@@ -739,24 +760,20 @@ static void UpdateGamepads() {
                         SDL_GAMEPAD_BUTTON_NORTH); // Xbox Y, PS Triangle
     UpdateGamepadButton(bd, io, ImGuiKey_GamepadFaceDown,
                         SDL_GAMEPAD_BUTTON_SOUTH); // Xbox A, PS Cross
-    UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadLeft, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-    UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadRight, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-    UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadUp, SDL_GAMEPAD_BUTTON_DPAD_UP);
-    UpdateGamepadButton(bd, io, ImGuiKey_GamepadDpadDown, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    UpdateGamepadDirection(bd, io, ImGuiKey_GamepadDpadLeft, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+                           SDL_GAMEPAD_AXIS_LEFTX, -1);
+    UpdateGamepadDirection(bd, io, ImGuiKey_GamepadDpadRight, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+                           SDL_GAMEPAD_AXIS_LEFTX, 1);
+    UpdateGamepadDirection(bd, io, ImGuiKey_GamepadDpadUp, SDL_GAMEPAD_BUTTON_DPAD_UP,
+                           SDL_GAMEPAD_AXIS_LEFTY, -1);
+    UpdateGamepadDirection(bd, io, ImGuiKey_GamepadDpadDown, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+                           SDL_GAMEPAD_AXIS_LEFTY, 1);
     UpdateGamepadButton(bd, io, ImGuiKey_GamepadL1, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
     UpdateGamepadButton(bd, io, ImGuiKey_GamepadR1, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
     UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadL2, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0.0f, 32767);
     UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadR2, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 0.0f, 32767);
     UpdateGamepadButton(bd, io, ImGuiKey_GamepadL3, SDL_GAMEPAD_BUTTON_LEFT_STICK);
     UpdateGamepadButton(bd, io, ImGuiKey_GamepadR3, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-    UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadLStickLeft, SDL_GAMEPAD_AXIS_LEFTX,
-                        -thumb_dead_zone, -32768);
-    UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadLStickRight, SDL_GAMEPAD_AXIS_LEFTX,
-                        +thumb_dead_zone, +32767);
-    UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadLStickUp, SDL_GAMEPAD_AXIS_LEFTY, -thumb_dead_zone,
-                        -32768);
-    UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadLStickDown, SDL_GAMEPAD_AXIS_LEFTY,
-                        +thumb_dead_zone, +32767);
     UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadRStickLeft, SDL_GAMEPAD_AXIS_RIGHTX,
                         -thumb_dead_zone, -32768);
     UpdateGamepadAnalog(bd, io, ImGuiKey_GamepadRStickRight, SDL_GAMEPAD_AXIS_RIGHTX,

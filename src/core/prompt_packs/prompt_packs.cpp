@@ -1400,6 +1400,10 @@ const Prompts* Of(u8 number) {
     return g_prompts[number];
 }
 
+std::string_view LastLayout() {
+    return LayoutAt(g_wanted);
+}
+
 void OnInput(const SDL_Event& event) {
     if (!g_automatic) {
         return;

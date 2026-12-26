@@ -59,7 +59,8 @@ bool IsGamepadInputCaptured() {
 
 bool IsKeyHeld() {
     for (int key = ImGuiKey_NamedKey_BEGIN; key < ImGuiKey_GamepadLStickLeft; ++key) {
-        if (IsKeyDown(static_cast<ImGuiKey>(key))) {
+        const bool direction = key >= ImGuiKey_GamepadDpadLeft && key <= ImGuiKey_GamepadDpadDown;
+        if (!direction && IsKeyDown(static_cast<ImGuiKey>(key))) {
             return true;
         }
     }
@@ -76,6 +77,8 @@ void Initialize(const Frontend::WindowSDL& window) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    // Escape and Circle go back; without this they would also take the selection away.
+    io.ConfigNavEscapeClearFocusItem = false;
     io.DisplaySize = CanvasSize;
     PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f); // Makes the window edges rounded
 

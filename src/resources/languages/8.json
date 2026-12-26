@@ -292,6 +292,8 @@
     "Delete": "Удалить",
     "Corrupted": "Повреждено",
     "Back": "Назад",
+    "Move": "Перемещение",
+    "Select": "Выбрать",
     "Yes": "Да",
     "No": "Нет",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "Игре не удалось запустить графику. Обновите драйвер видеокарты. Чего не хватает, указано в журнале.",

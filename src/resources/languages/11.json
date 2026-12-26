@@ -292,6 +292,8 @@
     "Delete": "删除",
     "Corrupted": "已损坏",
     "Back": "返回",
+    "Move": "移动",
+    "Select": "选择",
     "Yes": "是",
     "No": "否",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "游戏无法启动图形功能。请更新显卡驱动程序。日志会列出缺少的内容。",

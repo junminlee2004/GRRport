@@ -292,6 +292,8 @@
     "Delete": "削除",
     "Corrupted": "破損",
     "Back": "戻る",
+    "Move": "移動",
+    "Select": "決定",
     "Yes": "はい",
     "No": "いいえ",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "ゲームのグラフィックスを開始できませんでした。グラフィックスドライバーを更新してください。不足しているものはログに記載されています。",

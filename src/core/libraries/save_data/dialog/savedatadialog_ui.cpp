@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <initializer_list>
+#include <utility>
 #include <fmt/chrono.h>
 #include <imgui.h>
 #include <magic_enum/magic_enum.hpp>
@@ -13,6 +15,8 @@
 #include "core/file_sys/fs.h"
 #include "core/language/language.h"
 #include "core/libraries/save_data/save_instance.h"
+#include "core/prompt_packs/prompt_packs.h"
+#include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/window.h"
 #include "imgui/imgui_std.h"
 #include "savedatadialog_ui.h"
@@ -27,7 +31,9 @@ constexpr auto SAVE_ICON_SIZE = ImVec2{152.0f, 85.0f};
 constexpr auto SAVE_ICON_PADDING = ImVec2{8.0f, 2.0f};
 
 static constexpr ImVec2 BUTTON_SIZE{100.0f, 30.0f};
-constexpr auto FOOTER_HEIGHT = BUTTON_SIZE.y + 15.0f;
+// The line of prompts under the buttons.
+static constexpr float PROMPT_HEIGHT = 30.0f;
+constexpr auto FOOTER_HEIGHT = BUTTON_SIZE.y + 15.0f + PROMPT_HEIGHT;
 static constexpr float PROGRESS_BAR_WIDTH{0.8f};
 
 static ::Core::FileSys::MntPoints* g_mnt =
@@ -50,6 +56,78 @@ static std::string SpaceSizeToString(size_t size) {
 // The dialog's text in the console language, as the console shows it.
 static std::string Shown(std::string_view english) {
     return GrrPort::Language::Text(english);
+}
+
+// Escape, or the pad's button that cancels in the game.
+static bool Cancelled() {
+    return IsKeyPressed(ImGuiKey_Escape, false) ||
+           IsKeyPressed(GetIO().ConfigNavSwapGamepadButtons ? ImGuiKey_GamepadFaceDown
+                                                            : ImGuiKey_GamepadFaceRight,
+                        false);
+}
+
+enum class Sign { UpDown, LeftRight, Confirm, Cancel };
+
+// A key, or the button of the pad, as the device used last has it.
+static void DrawSign(Sign sign) {
+    constexpr float Size = 22.0f;
+    ImDrawList& list = *GetWindowDrawList();
+    const ImVec2 pos = GetCursorScreenPos();
+    const ImU32 color = GetColorU32(ImGuiCol_Text);
+    const std::string_view layout = PromptPacks::LastLayout();
+    const auto key = [&](const char* name) {
+        const ImVec2 text = CalcTextSize(name);
+        const ImVec2 size{std::max(text.x + 12.0f, Size), Size};
+        const ImVec2 at = GetCursorScreenPos();
+        list.AddRect(at, at + size, color, 4.0f, 1.5f);
+        list.AddText(at + (size - text) / 2.0f, color, name);
+        Dummy(size);
+    };
+    if (layout == "keyboard") {
+        if (sign == Sign::Confirm || sign == Sign::Cancel) {
+            key(sign == Sign::Confirm ? "Enter" : "Esc");
+            return;
+        }
+        key(sign == Sign::UpDown ? "W" : "A");
+        SameLine(0.0f, 4.0f);
+        key(sign == Sign::UpDown ? "S" : "D");
+        return;
+    }
+    const ImVec2 center = pos + ImVec2{Size, Size} / 2.0f;
+    Dummy({Size, Size});
+    if (sign == Sign::UpDown || sign == Sign::LeftRight) {
+        const ImVec2 upright{3.5f, 10.0f};
+        const ImVec2 across{10.0f, 3.5f};
+        const ImVec2 used = sign == Sign::UpDown ? upright : across;
+        const ImVec2 other = sign == Sign::UpDown ? across : upright;
+        list.AddRectFilled(center - other, center + other, GetColorU32(ImGuiCol_Text, 0.4f), 2.0f);
+        list.AddRectFilled(center - used, center + used, color, 2.0f);
+        return;
+    }
+    list.AddCircle(center, 10.0f, color, 0, 1.5f);
+    const bool south = (sign == Sign::Confirm) != GetIO().ConfigNavSwapGamepadButtons;
+    if (layout != "playstation") {
+        // The lower button is B on a Switch pad and A on the others.
+        const char* const letter = south == (layout == "switch") ? "B" : "A";
+        list.AddText(center - CalcTextSize(letter) / 2.0f, color, letter);
+    } else if (south) {
+        list.AddLine(center - ImVec2{4.5f, 4.5f}, center + ImVec2{4.5f, 4.5f}, color, 2.0f);
+        list.AddLine(center + ImVec2{-4.5f, 4.5f}, center + ImVec2{4.5f, -4.5f}, color, 2.0f);
+    } else {
+        list.AddCircle(center, 5.0f, color, 0, 2.0f);
+    }
+}
+
+// How the dialog is used, on the last line of the window.
+static void DrawPrompts(std::initializer_list<std::pair<Sign, std::string_view>> prompts) {
+    SetCursorPos({GetStyle().WindowPadding.x, GetWindowHeight() - PROMPT_HEIGHT});
+    for (const auto& [sign, english] : prompts) {
+        DrawSign(sign);
+        SameLine(0.0f, 6.0f);
+        AlignTextToFramePadding();
+        TextUnformatted(Shown(english).c_str());
+        SameLine(0.0f, 20.0f);
+    }
 }
 
 namespace Libraries::SaveData::Dialog {
@@ -382,6 +460,7 @@ void SaveDialogUi::Finish(ButtonId buttonId, Result r) {
         // The camera takes the mouse back from the dialog.
         if (*status == Status::RUNNING) {
             GrrPort::Window::FreeCursor(false);
+            GetIO().ConfigNavSwapGamepadButtons = false;
         }
         *status = Status::FINISHED;
     }
@@ -395,8 +474,8 @@ void SaveDialogUi::Draw() {
         return;
     }
 
-    const auto& ctx = *GetCurrentContext();
-    const auto& io = ctx.IO;
+    auto& io = GetIO();
+    io.ConfigNavSwapGamepadButtons = !GrrPort::Grr::PauseMenu::CrossConfirms();
 
     ImVec2 window_size;
 
@@ -408,7 +487,7 @@ void SaveDialogUi::Draw() {
     } else {
         window_size = ImVec2{
             std::min(io.DisplaySize.x, 600.0f),
-            std::min(io.DisplaySize.y, 300.0f),
+            std::min(io.DisplaySize.y, 300.0f + PROMPT_HEIGHT),
         };
     }
 
@@ -421,6 +500,8 @@ void SaveDialogUi::Draw() {
     if (Begin("Save Data Dialog##SaveDataDialog", nullptr,
               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings)) {
         DrawPrettyBackground();
+        // A click beside the list hides the selection, and Enter would do nothing.
+        KeepNavHighlight();
 
         Separator();
         // Draw title bigger
@@ -636,6 +717,10 @@ void SaveDialogUi::DrawList() {
                 }
             }
         }
+    } else if (const ImGuiID last = GetCurrentWindow()->NavLastIds[0];
+               last != 0 && GetCurrentContext()->NavId == 0) {
+        // A click beside the list took the selection away.
+        SetItemCurrentNavFocus(last);
     }
     EndChild();
 
@@ -649,13 +734,13 @@ void SaveDialogUi::DrawList() {
             footerHeight - pad,
         };
         SetCursorPosX(GetContentRegionAvail().x - button_size.x);
-        if (Button(back.c_str(), button_size)) {
+        if (Button(back.c_str(), button_size) || Cancelled()) {
             result->dir_name.clear();
             Finish(ButtonId::INVALID, Result::USER_CANCELED);
         }
-        if (IsKeyPressed(ImGuiKey_GamepadFaceRight)) {
-            SetItemCurrentNavFocus();
-        }
+        DrawPrompts({{Sign::UpDown, "Move"}, {Sign::Confirm, "Select"}, {Sign::Cancel, "Back"}});
+    } else {
+        DrawPrompts({{Sign::UpDown, "Move"}, {Sign::Confirm, "Select"}});
     }
 }
 
@@ -708,14 +793,14 @@ void SaveDialogUi::DrawUser() {
                 Finish(ButtonId::YES);
             }
             SameLine();
-            if (Button(Shown("No").c_str(), BUTTON_SIZE)) {
+            if (Button(Shown("No").c_str(), BUTTON_SIZE) || Cancelled()) {
                 if (ElfInfo::Instance().FirmwareVer() < ElfInfo::FW_450) {
                     Finish(ButtonId::INVALID, Result::USER_CANCELED);
                 } else {
                     Finish(ButtonId::NO);
                 }
             }
-            if (first_render || IsKeyPressed(ImGuiKey_GamepadFaceRight)) {
+            if (first_render) {
                 SetItemCurrentNavFocus();
             }
         } else {
@@ -732,15 +817,19 @@ void SaveDialogUi::DrawUser() {
             }
             if (btn_type == ButtonType::OKCANCEL) {
                 SameLine();
-                if (Button(Shown("Cancel").c_str(), BUTTON_SIZE)) {
+                if (Button(Shown("Cancel").c_str(), BUTTON_SIZE) || Cancelled()) {
                     Finish(ButtonId::INVALID, Result::USER_CANCELED);
-                }
-                if (IsKeyPressed(ImGuiKey_GamepadFaceRight)) {
-                    SetItemCurrentNavFocus();
                 }
             }
         }
         EndGroup();
+        if (count == 1) {
+            DrawPrompts({{Sign::Confirm, "OK"}});
+        } else {
+            DrawPrompts({{Sign::LeftRight, "Move"},
+                         {Sign::Confirm, "Select"},
+                         {Sign::Cancel, btn_type == ButtonType::YESNO ? "No" : "Cancel"}});
+        }
     }
 }
 
@@ -767,6 +856,10 @@ void SaveDialogUi::DrawSystemMessage() {
     if (sys_state.show_no || sys_state.show_cancel) {
         ++count;
     }
+    // While the game saves there is nothing to answer.
+    if (count == 0) {
+        return;
+    }
 
     SetCursorPos({
         ws.x / 2.0f - BUTTON_SIZE.x / 2.0f * static_cast<float>(count),
@@ -782,7 +875,7 @@ void SaveDialogUi::DrawSystemMessage() {
     }
     SameLine();
     if (sys_state.show_no) {
-        if (Button(Shown("No").c_str(), BUTTON_SIZE)) {
+        if (Button(Shown("No").c_str(), BUTTON_SIZE) || Cancelled()) {
             if (ElfInfo::Instance().FirmwareVer() < ElfInfo::FW_450) {
                 Finish(ButtonId::INVALID, Result::USER_CANCELED);
             } else {
@@ -790,14 +883,21 @@ void SaveDialogUi::DrawSystemMessage() {
             }
         }
     } else if (sys_state.show_cancel) {
-        if (Button(Shown("Cancel").c_str(), BUTTON_SIZE)) {
+        if (Button(Shown("Cancel").c_str(), BUTTON_SIZE) || Cancelled()) {
             Finish(ButtonId::INVALID, Result::USER_CANCELED);
         }
     }
-    if (first_render || IsKeyPressed(ImGuiKey_GamepadFaceRight)) {
+    if (first_render) {
         SetItemCurrentNavFocus();
     }
     EndGroup();
+    if (count == 1) {
+        DrawPrompts({{Sign::Confirm, "OK"}});
+    } else {
+        DrawPrompts({{Sign::LeftRight, "Move"},
+                     {Sign::Confirm, "Select"},
+                     {Sign::Cancel, sys_state.show_no ? "No" : "Cancel"}});
+    }
 }
 
 void SaveDialogUi::DrawErrorCode() {
@@ -831,6 +931,7 @@ void SaveDialogUi::DrawErrorCode() {
     if (first_render) {
         SetItemCurrentNavFocus();
     }
+    DrawPrompts({{Sign::Confirm, "OK"}});
 }
 
 void SaveDialogUi::DrawProgressBar() {

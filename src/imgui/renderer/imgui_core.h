@@ -26,8 +26,9 @@ bool ProcessEvent(SDL_Event* event);
 void AcquireGamepadInputCapture();
 void ReleaseGamepadInputCapture();
 bool IsGamepadInputCaptured();
-/// Whether a key or a pad button is held; the sticks and the mouse do not count. What captured the
-/// pad releases it once none is, so the game never reads the press that closed a window.
+/// Whether a key or a pad button is held; the mouse, the sticks and the pad's directions, which the
+/// left stick presses too, do not count. What captured the pad releases it once none is, so the
+/// game never reads the press that closed a window.
 bool IsKeyHeld();
 
 ImGuiID NewFrame();

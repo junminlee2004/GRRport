@@ -292,6 +292,8 @@
     "Delete": "삭제",
     "Corrupted": "손상됨",
     "Back": "뒤로",
+    "Move": "이동",
+    "Select": "선택",
     "Yes": "예",
     "No": "아니요",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "게임의 그래픽을 시작할 수 없습니다. 그래픽 드라이버를 업데이트하세요. 부족한 항목은 로그에 나와 있습니다.",

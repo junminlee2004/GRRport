@@ -176,7 +176,10 @@ void WindowSDL::WaitEvent() {
     case SDL_EVENT_MOUSE_WHEEL_OFF:
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
-        OnKeyboardMouseInput(&event);
+        // A key that closed a window of the port and is still held is no new press.
+        if (event.type != SDL_EVENT_KEY_DOWN || !event.key.repeat) {
+            OnKeyboardMouseInput(&event);
+        }
         break;
     case SDL_EVENT_MOUSE_MOTION:
         Input::OnMouseMotion(event.motion.xrel, event.motion.yrel);

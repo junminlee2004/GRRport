@@ -66,6 +66,10 @@ void OnBindings();
 const Prompts* Shown();
 const Prompts* Of(u8 number);
 
+/// Any thread: the layout of the device used last, "playstation" for the game's own prompts, or
+/// the one that the settings fix.
+std::string_view LastLayout();
+
 /// The input config lines the button prompt pack applies on top of the player's own config, or an
 /// empty path when no button prompt pack is active.
 std::filesystem::path InputOverrideFile();
