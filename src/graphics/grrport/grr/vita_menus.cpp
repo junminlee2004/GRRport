@@ -81,6 +81,11 @@ constexpr u64 NodeName = 0x8;
 constexpr u32 NoName = 0xffffffff;
 // bool FUN_005d0a70(): whether the help is over the menu.
 constexpr u64 HelpShows = 0x5d0a70;
+// bool (): whether the select menu waits for a pin to be chosen the first time, for the tab of the
+// powers or for the help's. Nothing else in it works until then, nor does its way out.
+constexpr u64 WaitsForPin = 0x5df140;
+constexpr u64 WaitsForPowers = 0x5df1e0;
+constexpr u64 WaitsForHelp = 0x5df2c0;
 // void FUN_005dfbd0(map, bool hides): a frame of the map, for which it adds the speed to the zoom.
 constexpr Hooks::Entry UpdateMap{0x5dfbd0, 6, Hooks::FramePrologue};
 constexpr u64 MapState = 0x144;
@@ -122,12 +127,16 @@ constexpr u64 MissionsPlaces = 0xc0;
 constexpr u64 MissionsScrolls = 0x1a0;
 constexpr u64 MissionsPlaceBytes = 0x30;
 constexpr u64 MissionsSpeeds = 0x1ac;
-// The column a finger drags, or 3.
+// The column a finger drags, or 3. The game leaves it unset until the first touch, and writes to a
+// speed by it before that.
 constexpr u64 MissionsDragged = 0x3b8;
 constexpr u64 MissionsOpened = 0x400;
 constexpr u32 MissionsColumns = 3;
 // void FUN_005cb0c0(customize): a frame of the list of powers. Its scroll counts half screens.
 constexpr Hooks::Entry UpdateCustomize{0x5cb0c0, 6, Hooks::FramePrologue};
+// 2 while the window that asks whether to buy a power waits for an answer.
+constexpr u64 CustomizeStep = 0x58;
+constexpr s32 CustomizeWaits = 2;
 constexpr u64 CustomizeShows = 0x60;
 constexpr u64 CustomizeAsks = 0x78;
 constexpr u64 CustomizeRowHeight = 0x1e8;
@@ -135,6 +144,10 @@ constexpr u64 CustomizeScroll = 0x4a0;
 constexpr u64 CustomizeSpeed = 0x4b4;
 constexpr u64 CustomizeState = 0x4d8;
 constexpr s32 CustomizeReady = 2;
+// What was chosen in that window, 3 to leave, and not 0 while it buys.
+constexpr u64 UpgradeChosen = 0x22d6edc;
+constexpr u64 UpgradeBuys = 0x22d6f40;
+constexpr s32 UpgradeLeaves = 3;
 // Half of the menus' units across the screen, as wide as 960.
 constexpr float HalfWidth = 4.8f;
 constexpr float HalfHeight = 2.72f;
@@ -142,8 +155,52 @@ constexpr float HalfHeight = 2.72f;
 constexpr u64 IsOpen = 0x5a0d00;
 // 0 for the PS Vita's menus.
 constexpr u64 MenuStyle = 0x19e82c8;
+// void (mission, bool travels): opens the window of a pin or a card. Its bubbles have no buttons,
+// and so no prompts, where those of the window that starts a challenge have both.
+constexpr Hooks::Entry OpenBox{0x589ad0, 6, Hooks::FramePrologue};
+constexpr u64 BoxOpen = 0x22d71c0;
+constexpr u64 BubbleBack = 0x1ad4e50;
+// Warp Here, Quit Mission, Set Navi, Remove Navi, and Set Navi again for some places. A window has
+// one of them at most.
+constexpr std::array<u64, 5> BubblesRight{0x1ad51a0, 0x1ad51d8, 0x1ad5210, 0x1ad5248, 0x1ad5280};
+constexpr u64 BubbleButton = 0x28;
+// void (float x, float y, listener, u8 finger): a finger goes down on that window, and up. The game
+// left both empty; the other pages pass it on to the touch that they keep.
+constexpr Hooks::Entry PressBox{0x5898e0, 6, {0xc3, 0x66, 0x66, 0x66, 0x66, 0x66}};
+constexpr Hooks::Entry ReleaseBox{0x5898f0, 6, {0xc3, 0x66, 0x66, 0x66, 0x66, 0x66}};
+constexpr u64 FingerDown = 0x5833b0;
+constexpr u64 FingerUp = 0x583410;
+constexpr u64 BoxTouch = 0xd0;
+// The window's text, or 0: whether it takes a finger, its height, its speed, and the height of the
+// part of it that shows.
+constexpr u64 BoxText = 0x22d7370;
+constexpr u64 BoxTextState = 0x8;
+constexpr u64 BoxTextHeight = 0x40;
+constexpr u64 BoxTextSpeed = 0x4c;
+constexpr u64 BoxTextShows = 0x54;
 // How many questions wait for an answer.
 constexpr u64 Questions = 0x2308f50;
+
+// The remastered select menu, which the game makes for its own style alone. A challenge's result
+// and Kat's home call it unasked all the same, and crashed with the PS Vita's menus.
+constexpr u64 NewMenu = 0x22da858;
+// void (menu, id): opens it at the rankings, which the PS Vita's menus have no page for.
+constexpr Hooks::Entry OpenRankings{0x605d20, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
+constexpr u64 RankingsShow = 0x22d7540;
+// void (menu): opens it at the map to travel by from Kat's home.
+constexpr Hooks::Entry OpenTravel{0x605c80, 5, {0x55, 0x48, 0x89, 0xe5, 0x53}};
+// bool FUN_005a0ab0(name): whether a comic can open, and void FUN_005a13d0(name, 0), which opens
+// it.
+constexpr u64 IsReady = 0x5a0ab0;
+constexpr u64 OpenComic = 0x5a13d0;
+// Where a challenge's window gets its bubble for the rankings, and the jump past it.
+constexpr u64 AddRankings = 0x589f75;
+constexpr std::array<u8, 2> IfChallenge{0x74, 0x05};
+constexpr std::array<u8, 2> Never{0xeb, 0x43};
+// void (view): a frame of Kat's home.
+constexpr Hooks::Entry UpdateHome{0x1298350, 6, Hooks::FramePrologue};
+// Not 0 once a place to travel to is chosen. The view then waits for the menu to close.
+constexpr u64 HomeLeaves = 0x164;
 
 // Not 0 while the game does not let the touch pad open the select menu.
 constexpr u64 NoSelect = 0x22d6615;
@@ -247,6 +304,12 @@ constexpr std::string_view TabsForward =
     R"(OnButtonR1 = function() return gcd.GrrportTab(1) end, )"
     R"(OnForward = function())";
 
+// Its page to buy a power names no button for the bubble that goes back.
+constexpr std::string_view PromptsOpenSelect =
+    R"(GameDatabase:set("ComicDemo", "CustomWinback", "Button", )"
+    R"(GameDatabase:get("CrossButtonIsEnter") and "menu_prompt_circle" or "menu_prompt_cross") )"
+    R"(ComicDemo:open(gcd.name))";
+
 VAddr g_base = 0;
 
 using Clock = std::chrono::steady_clock;
@@ -308,10 +371,13 @@ std::vector<Target> g_parts;
 std::vector<Target> g_places;
 std::optional<std::array<Slider, SliderCount>> g_sliders;
 Lock g_lock;
-// The bubbles of the pause menu's first page. It asks for them only while a finger is down, which
-// then touches a corner without any for this many frames more.
+// The bubbles of the pause menu's first page, or the one tab to choose the first time. The game
+// asks for them only while a finger is down, which then touches a corner without any for this many
+// frames more.
 std::vector<Target> g_bubbles;
 u32 g_probes = 0;
+// Whether the Customize page asks to buy a power, for which the finger must stay on the bubble.
+bool g_upgrades = false;
 // The slider to move, and by how many steps.
 std::optional<std::pair<u32, s32>> g_slide;
 
@@ -360,9 +426,17 @@ bool ComicOpen(const char* name) {
     return reinterpret_cast<Function>(g_base + IsOpen - Hooks::CodeBase)(name) != 0;
 }
 
-bool HelpOpen() {
+bool Ask(u64 function) {
     using Function = u8 PS4_SYSV_ABI (*)();
-    return reinterpret_cast<Function>(g_base + HelpShows - Hooks::CodeBase)() != 0;
+    return reinterpret_cast<Function>(g_base + function - Hooks::CodeBase)() != 0;
+}
+
+bool HelpOpen() {
+    return Ask(HelpShows);
+}
+
+bool WaitsForTab() {
+    return Ask(WaitsForPowers) || Ask(WaitsForHelp);
 }
 
 // The direction to go in this frame, at once and then again and again while it is held.
@@ -399,7 +473,9 @@ std::vector<Target> TakeTargets() {
             if ((*g_sliders)[i].comic == part.owner) {
                 part.part = 0;
                 part.slider = i;
-                part.value = (*g_sliders)[i].value;
+                // The cursor rests on a switch's chosen half.
+                const Slider& slider = (*g_sliders)[i];
+                part.value = slider.steps == 2 ? 0.25f + 0.5f * slider.value : slider.value;
             }
         }
         const auto same = std::ranges::find_if(parts, [&](const Target& t) { return t.Is(part); });
@@ -468,13 +544,22 @@ const Target* Toward(const std::vector<Target>& targets, const Target& from, u32
     return best;
 }
 
-// Whether the target is the lowest one of the options page's right column, below which the port's
-// settings come.
-bool Lowest(const std::vector<Target>& targets, const Target& from) {
-    return g_sliders && from.X() >= 480.0f && std::ranges::none_of(targets, [&](const Target& to) {
-               return !to.Is(from) && to.Y() > from.Y() + 8.0f && to.left < from.right &&
-                      to.right > from.left;
-           });
+// The options page's controls are one list, the left column and then the right one: its sliders and
+// switches take left and right. The one above or below, or nullptr past either end.
+const Target* InList(const std::vector<Target>& targets, const Target& from, bool down) {
+    const auto place = [](const Target& target) {
+        return std::pair{target.X() >= 480.0f, target.Y()};
+    };
+    const Target* best = nullptr;
+    for (const Target& to : targets) {
+        if (to.Is(from) || (place(to) > place(from)) != down) {
+            continue;
+        }
+        if (best == nullptr || (place(to) < place(*best)) == down) {
+            best = &to;
+        }
+    }
+    return best;
 }
 
 // Where the finger touches a target, and the cursor rests on it.
@@ -482,6 +567,9 @@ std::array<float, 2> Middle(const Target& target) {
     const float x = target.slider ? std::lerp(target.left, target.right, target.value) : target.X();
     return {std::clamp(x, 4.0f, 955.0f), std::clamp(target.Y(), 4.0f, 535.0f)};
 }
+
+constexpr Target HelpBubble{
+    .owner = 0, .part = 0, .left = 0.0f, .top = 80.0f, .right = 80.0f, .bottom = 110.0f};
 
 void MoveLock(bool allowed, bool pause) {
     // The way to the port's settings waits for the release: they would go on with the direction.
@@ -497,8 +585,9 @@ void MoveLock(bool allowed, bool pause) {
     u32 direction = Direction();
     const u64 pad = Pad();
     const auto [x, y] = Read<std::array<float, 2>>(pad + PadStick);
+    const bool confirms = (Read<u32>(pad + PadPressed) & ConfirmBit()) != 0;
     g_slide.reset();
-    if (!allowed || !pause || g_sliders) {
+    if (!allowed || !(pause || WaitsForTab()) || g_sliders) {
         g_bubbles.clear();
         g_probes = waits = 0;
     } else if (!targets.empty()) {
@@ -508,8 +597,9 @@ void MoveLock(bool allowed, bool pause) {
         waits = 0;
     } else if (!g_bubbles.empty()) {
         targets = g_bubbles;
-    } else if (direction != 0) {
-        waits = direction;
+    } else if (direction != 0 || (confirms && !pause)) {
+        // Without a target to go from each direction leads to the nearest.
+        waits = direction != 0 ? direction : ButtonDown;
         g_probes = ProbeFrames;
     }
     if (!allowed) {
@@ -517,6 +607,10 @@ void MoveLock(bool allowed, bool pause) {
         g_lock.taps = 0;
         MenuMouse::Point(std::nullopt);
         return;
+    }
+    if (std::exchange(g_upgrades, false) && g_lock.taps != 0 &&
+        (Read<u32>(pad) & ConfirmBit()) != 0) {
+        g_lock.taps = std::max(g_lock.taps, 2u);
     }
     const MenuMouse::State& mouse = MenuMouse::Now();
     if (mouse.moved || mouse.pressed || mouse.held || mouse.wheel != 0.0f) {
@@ -534,6 +628,10 @@ void MoveLock(bool allowed, bool pause) {
         MenuMouse::Point(std::nullopt);
         return;
     }
+    // The pad starts at the top left of the options, and in the middle of the select menu.
+    if (!g_lock.on && !pause && g_lock.target.X() == 0.0f) {
+        g_lock.target = {.left = 480.0f, .top = 270.0f, .right = 480.0f, .bottom = 270.0f};
+    }
     const Target* at = nullptr;
     if (g_lock.on && g_lock.taps == 0) {
         const auto same =
@@ -549,12 +647,30 @@ void MoveLock(bool allowed, bool pause) {
             at = Nearest(targets, g_lock.target);
         } else if (at != nullptr && at->slider && (direction & (ButtonLeft | ButtonRight)) != 0) {
             g_slide = {*at->slider, direction == ButtonRight ? 1 : -1};
-        } else if (at != nullptr && direction == ButtonDown && Lowest(targets, *at)) {
-            leaves = true;
+        } else if (at != nullptr && g_sliders && (direction & (ButtonUp | ButtonDown)) != 0) {
+            const bool down = direction == ButtonDown;
+            const Target* const next = InList(targets, *at, down);
+            // The port's settings come after the last one.
+            leaves = next == nullptr && down;
+            at = next != nullptr ? next : at;
         } else if (at != nullptr) {
             const Target* const next = Toward(targets, *at, direction);
             at = next != nullptr ? next : at;
         }
+    }
+    const u64 pressed = pad + PadPressed;
+    if (confirms && !pause && HelpOpen()) {
+        // It closes the help, as its bubble says, wherever the pad is. A touch on the bubble does
+        // that, which is no target while it shows.
+        Write(pressed, Read<u32>(pressed) & ~ConfirmBit());
+        g_lock = {.on = true, .target = HelpBubble, .taps = TapFrames};
+        return;
+    }
+    // Where the pad is on nothing yet the button that confirms chooses the nearest target. The
+    // pause menu's own bubble takes it there.
+    if (!g_lock.on && !pause && confirms) {
+        Write(pressed, Read<u32>(pressed) & ~ConfirmBit());
+        at = at != nullptr ? at : Nearest(targets, g_lock.target);
     }
     if (at != nullptr) {
         g_lock.on = true;
@@ -566,10 +682,9 @@ void MoveLock(bool allowed, bool pause) {
         return;
     }
     // The button is the lock's alone, also while the lock waits for its target.
-    const u64 pressed = pad + PadPressed;
-    const bool confirms = (Read<u32>(pressed) & ConfirmBit()) != 0;
+    const bool taps = (Read<u32>(pressed) & ConfirmBit()) != 0;
     Write(pressed, Read<u32>(pressed) & ~ConfirmBit());
-    if (confirms && at != nullptr) {
+    if (taps && at != nullptr) {
         if (!at->slider) {
             g_lock.taps =
                 at->Holds(std::clamp(at->X(), 0.0f, 960.0f), std::clamp(at->Y(), 0.0f, 540.0f))
@@ -697,6 +812,25 @@ const u8* FindText(std::string_view key, u32 language) {
         }
         return Texts::Keep(Texts::Caption(prompts, like));
     }
+    // The American texts have some titles black and centred, on black and with no room for it. The
+    // British ones are white and start at their place, as the title of the last list does.
+    const bool list = key.starts_with("mission_list_title_type_");
+    if ((list || key.starts_with("dialog_title_type_")) && Load<u8>(MenuStyle) == 0) {
+        const u8* const own = Texts::Own(std::string{key}.c_str(), language);
+        if (own == nullptr) {
+            return nullptr;
+        }
+        Texts::Record record = Texts::Decode(own);
+        if (const u8* const last = Texts::Own("mission_list_title_type_02", language);
+            list && last != nullptr) {
+            record.layout = Texts::Decode(last).layout;
+        }
+        record.layout[0] = 0;
+        for (Texts::Run& run : record.runs) {
+            run.look[0] = 0;
+        }
+        return Texts::Keep(record);
+    }
     if (key != MapLabel && key != MapPrompt) {
         return nullptr;
     }
@@ -721,6 +855,9 @@ void DrawPrompts(std::string row) {
     if (!PromptPacks::HasMenuKeys()) {
         std::erase_if(row, [](char what) { return what == PromptDrag || what == PromptScroll; });
     }
+    if (Ask(WaitsForPin) || WaitsForTab()) {
+        std::erase_if(row, [](char what) { return what == PromptTabs || what == PromptClose; });
+    }
     // The game draws the bar after its texts. The page's own texts come last, and it takes them
     // while it is scrolled, here by nothing that shows.
     Screen::ShowBoxes(0.001f, {}, Screen::Menu::VitaOptions);
@@ -739,6 +876,110 @@ void DrawPrompts(std::string row) {
                 {1.0f, 1.0f, 1.0f, 1.0f}, key);
 }
 
+template <u64 Function>
+void PS4_SYSV_ABI TouchBox(float x, float y, u64 listener, u8 finger) {
+    // The window that starts a challenge is the same with the remastered menus.
+    if (Load<u8>(MenuStyle) != 0) {
+        return;
+    }
+    using Touch = void PS4_SYSV_ABI (*)(float, float, u64, u8);
+    reinterpret_cast<Touch>(g_base + Function - Hooks::CodeBase)(x, y, listener + BoxTouch, finger);
+}
+
+void PS4_SYSV_ABI BeforeBox(u32, const Hooks::Registers*, u64) {
+    const auto set = [](u64 bubble, u32 bit) {
+        Write(g_base + bubble + BubbleButton - Hooks::CodeBase, bit);
+    };
+    set(BubbleBack, Load<u32>(CancelButton));
+    for (const u64 bubble : BubblesRight) {
+        set(bubble, Load<u32>(ConfirmButton));
+    }
+}
+
+u64 PS4_SYSV_ABI Nothing() {
+    return 0;
+}
+
+// Stands in for the remastered select menu, whose size it has: its functions do nothing. The game
+// asks at 0x50 whether it is open.
+struct NoMenu {
+    const std::array<u64(PS4_SYSV_ABI*)(), 32>* functions;
+    std::array<u64, 9> unused;
+    s32 open;
+    std::array<u32, 39> rest;
+};
+static_assert(offsetof(NoMenu, open) == 0x50 && sizeof(NoMenu) == 0xf0);
+
+constexpr auto NoFunctions = [] {
+    std::array<u64(PS4_SYSV_ABI*)(), 32> functions;
+    functions.fill(&Nothing);
+    return functions;
+}();
+NoMenu g_no_menu{.functions = &NoFunctions};
+// Until when the select menu may take to open from Kat's home.
+Clock::time_point g_travel_until{};
+bool g_leaves_home = false;
+
+using MenuFunction = void PS4_SYSV_ABI (*)(NoMenu*, u64);
+MenuFunction g_open_rankings = nullptr;
+MenuFunction g_open_travel = nullptr;
+
+void PS4_SYSV_ABI OnOpenRankings(NoMenu* menu, u64 id) {
+    if (menu != &g_no_menu) {
+        g_open_rankings(menu, id);
+        return;
+    }
+    Write<u8>(g_base + RankingsShow - Hooks::CodeBase, 0);
+}
+
+// The PS Vita's map still travels where it opens from there.
+void PS4_SYSV_ABI OnOpenTravel(NoMenu* menu, u64 id) {
+    if (menu != &g_no_menu) {
+        g_open_travel(menu, id);
+        return;
+    }
+    using Ready = u8 PS4_SYSV_ABI (*)(const char*);
+    using Open = void PS4_SYSV_ABI (*)(const char*, u32);
+    if (reinterpret_cast<Ready>(g_base + IsReady - Hooks::CodeBase)("select") != 0) {
+        reinterpret_cast<Open>(g_base + OpenComic - Hooks::CodeBase)("select", 0);
+        g_travel_until = Clock::now() + std::chrono::seconds{1};
+        menu->open = 1;
+    }
+}
+
+void PS4_SYSV_ABI BeforeHome(u32, const Hooks::Registers* registers, u64) {
+    if (g_no_menu.open != 0) {
+        g_no_menu.open = ComicOpen("select") || Clock::now() < g_travel_until ? 1 : 0;
+        g_leaves_home = g_no_menu.open != 0 && Read<u8>(registers->rdi + HomeLeaves) != 0;
+    }
+}
+
+// The frame's time in 60 Hz ticks. The frame rate patch makes the menus' speeds fall by it.
+float FrameTicks() {
+    const float ticks = Load<float>(Grr::Clock::FrameTicks);
+    return ticks > 0.0f ? ticks : 1.0f;
+}
+
+// Scrolls the text of a pin's window by the wheel, or by up and down, which its bubbles in their
+// one row do not take.
+void ScrollBox() {
+    const u64 text = Load<u64>(BoxText);
+    if (text == 0 || Read<u32>(text + BoxTextState) >= 2 ||
+        Read<float>(text + BoxTextHeight) <= Read<float>(text + BoxTextShows)) {
+        return;
+    }
+    // The game adds the speed to the scroll once a frame, and keeps 0.85 of it for each tick.
+    const float ticks = FrameTicks();
+    const float push = 40.0f * (1.0f - std::pow(0.85f, ticks)) * MenuMouse::Now().wheel;
+    const u32 held = Read<u32>(Pad()) & (ButtonUp | ButtonDown);
+    const float stick = Read<std::array<float, 2>>(Pad() + PadStick)[1];
+    const bool up = held == ButtonUp || stick > 0.5f;
+    const bool down = held == ButtonDown || stick < -0.5f;
+    Write(text + BoxTextSpeed, up     ? 4.0f * ticks
+                               : down ? -4.0f * ticks
+                                      : Read<float>(text + BoxTextSpeed) + push);
+}
+
 void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     g_free = false;
     if (Load<u8>(MenuStyle) != 0) {
@@ -755,7 +996,9 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     if (!open) {
         g_lock = {};
     }
-    MoveLock(free && !SettingsPage::ShowsOwnRows(), pause && !select);
+    // The bubbles of a pin's window have buttons of their own.
+    const bool box = Load<u8>(BoxOpen) != 0;
+    MoveLock(free && !box && !SettingsPage::ShowsOwnRows(), pause && !select);
     // The options page takes the same button for its reset.
     FollowDesktop(free && pause && !select && !g_sliders);
     g_sliders.reset();
@@ -763,6 +1006,9 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     FollowMap(select, pause);
     if (!free) {
         return;
+    }
+    if (box) {
+        ScrollBox();
     }
     // The game's time stands still in the pause menu.
     if ((Read<u32>(Pad()) & Directions) == 0) {
@@ -775,7 +1021,7 @@ void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
         Set(pressed, CancelBit());
     }
     // The select menu closes on the touch pad alone.
-    if (select && (Read<u32>(pressed) & CancelBit()) != 0) {
+    if (select && !box && (g_leaves_home || (Read<u32>(pressed) & CancelBit()) != 0)) {
         Set(pressed, ButtonTouchPad);
     }
 }
@@ -954,12 +1200,6 @@ void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     }
 }
 
-// The frame's time in 60 Hz ticks. The frame rate patch makes the menus' speeds fall by it.
-float FrameTicks() {
-    const float ticks = Load<float>(Grr::Clock::FrameTicks);
-    return ticks > 0.0f ? ticks : 1.0f;
-}
-
 // The wheel makes the map larger or smaller by some 14% a notch, R2 and L2 fourfold in a second.
 void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
     static Clock::time_point last;
@@ -978,7 +1218,7 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
     if (!plain) {
         return;
     }
-    if (ring != 1 && !HelpOpen()) {
+    if (ring != 1 && !HelpOpen() && !WaitsForTab()) {
         AddPins(map, ring == 2);
     }
     if (zooms) {
@@ -1008,15 +1248,15 @@ float ListSpeed(float speed, float distance, float least) {
 // The wheel moves the column under the mouse by a card a notch.
 void PS4_SYSV_ABI BeforeMissions(u32, const Hooks::Registers* registers, u64) {
     const u64 page = registers->rdi;
+    Write(page + MissionsDragged, std::min(Read<u32>(page + MissionsDragged), MissionsColumns));
     if (!g_free || static_cast<u8>(registers->rsi) != 0 ||
         Read<s32>(page + MissionsState) != MissionsReady) {
         return;
     }
-    const bool opened = Read<u64>(page + MissionsOpened) != 0;
-    DrawPrompts(opened ? "sotc" : "sowtc");
-    if (opened) {
+    if (Read<u64>(page + MissionsOpened) != 0) {
         return;
     }
+    DrawPrompts("sowtc");
     if (!HelpOpen()) {
         AddCards(page);
     }
@@ -1039,7 +1279,16 @@ void PS4_SYSV_ABI BeforeMissions(u32, const Hooks::Registers* registers, u64) {
 void PS4_SYSV_ABI BeforeCustomize(u32, const Hooks::Registers* registers, u64) {
     const u64 page = registers->rdi;
     if (!g_free || Read<s32>(page + CustomizeState) != CustomizeReady ||
-        Read<s32>(page + CustomizeShows) != 1 || Read<u8>(page + CustomizeAsks) != 0) {
+        Read<s32>(page + CustomizeShows) != 1) {
+        return;
+    }
+    if (Read<u8>(page + CustomizeAsks) != 0) {
+        g_upgrades = true;
+        if ((Read<u32>(Pressed()) & CancelBit()) != 0 &&
+            Read<s32>(page + CustomizeStep) == CustomizeWaits && Load<s32>(UpgradeChosen) == 0 &&
+            Load<s32>(UpgradeBuys) == 0) {
+            Write(g_base + UpgradeChosen - Hooks::CodeBase, UpgradeLeaves);
+        }
         return;
     }
     DrawPrompts("sowtc");
@@ -1066,12 +1315,37 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const auto ok = [](Hooks::Result result) {
         return result == Hooks::Result::Hooked || result == Hooks::Result::Chained;
     };
+    Write(module_base + NewMenu - Hooks::CodeBase, &g_no_menu);
+    const auto replace = [&](const Hooks::Entry& entry, MenuFunction target, MenuFunction& kept) {
+        const void* original = nullptr;
+        const bool replaced = ok(Hooks::Replace(module_base, entry, c, capacity,
+                                                reinterpret_cast<const void*>(target), &original));
+        kept = reinterpret_cast<MenuFunction>(const_cast<void*>(original));
+        return replaced;
+    };
+    bool guarded = ok(Hooks::ObserveEntry(module_base, UpdateHome, c, capacity, &BeforeHome, 0)) &&
+                   replace(OpenRankings, &OnOpenRankings, g_open_rankings) &&
+                   replace(OpenTravel, &OnOpenTravel, g_open_travel);
+    if (const u64 at = module_base + AddRankings - Hooks::CodeBase;
+        Read<std::array<u8, 2>>(at) == IfChallenge) {
+        Write(at, Never);
+    } else {
+        guarded = false;
+    }
+    if (!guarded) {
+        LOG_ERROR(Input, "GRRport: the select menu's calls are not the expected code");
+    }
     if (!ok(Hooks::ObserveEntry(module_base, UpdateComics, c, capacity, &BeforeComics, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateOptions, c, capacity, &BeforeOptions, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, TestTouch, c, capacity, &OnTouchTest, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateMap, c, capacity, &BeforeMap, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateMissions, c, capacity, &BeforeMissions, 0)) ||
-        !ok(Hooks::ObserveEntry(module_base, UpdateCustomize, c, capacity, &BeforeCustomize, 0))) {
+        !ok(Hooks::ObserveEntry(module_base, UpdateCustomize, c, capacity, &BeforeCustomize, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, OpenBox, c, capacity, &BeforeBox, 0)) ||
+        !ok(Hooks::Replace(module_base, PressBox, c, capacity,
+                           reinterpret_cast<const void*>(&TouchBox<FingerDown>))) ||
+        !ok(Hooks::Replace(module_base, ReleaseBox, c, capacity,
+                           reinterpret_cast<const void*>(&TouchBox<FingerUp>)))) {
         LOG_ERROR(Input, "GRRport: the PS Vita menus are not the expected code");
         return;
     }
@@ -1090,7 +1364,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
                      {Square2Option, R1ToMap},
                      {OpenPause, PromptsOpenPause}},
                     {{"grrportOpenMap", &OpenMap}});
-    Scripts::Change(SelectScript, {{Forward, TabsForward}});
+    Scripts::Change(SelectScript, {{Forward, TabsForward}, {OpenPause, PromptsOpenSelect}});
 }
 
 } // namespace GrrPort::Grr::VitaMenus

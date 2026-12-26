@@ -47,10 +47,11 @@ constexpr u8 ButtonFont = 3;
 constexpr std::string_view MenuTexts[]{"map_screen_", "tutorial_screen_controls_",
                                        "custom_view_tutorial", "info_icon_custom"};
 constexpr std::string_view SettingsCaption = "map_screen_options_controls_";
-// Texts the game shows elsewhere too: a question's buttons, and "Press ... to continue" and "...
-// to turn help off", whose keys are known by their hash alone.
-constexpr std::string_view SharedTexts[]{"prompt_cross", "prompt_circle"};
-constexpr u32 SharedHashes[]{0xfd9212fe, 0x778a7a26};
+// Texts the game shows elsewhere too: a question's buttons, "... to turn help off", and "Press ...
+// to continue", whose key is known by its hash alone.
+constexpr std::string_view HelpText = "select_00";
+constexpr std::string_view SharedTexts[]{"prompt_cross", "prompt_circle", HelpText};
+constexpr u32 ContinueHash = 0xfd9212fe;
 // Before the name of a button's prompt, for texts of the port's scripts: the game looks some of
 // them up long before the menu shows.
 constexpr std::string_view OfMenu = "menu_";
@@ -113,14 +114,17 @@ const u8* FindText(std::string_view key, u32 language) {
             return Texts::Own(std::string(key).c_str(), language);
         }
     }
-    if (!PromptPacks::HasMenuKeys() || key.starts_with(SettingsCaption)) {
+    // The bubble that closes the Vita menus' help. The American text is white on white after its
+    // first word.
+    const bool help = key == HelpText && VitaMenus::Open();
+    if ((!PromptPacks::HasMenuKeys() && !help) || key.starts_with(SettingsCaption)) {
         return nullptr;
     }
     const bool of_menu = std::ranges::any_of(
         MenuTexts, [&](std::string_view start) { return key.starts_with(start); });
     const auto shared = [&] {
         return std::ranges::find(SharedTexts, key) != std::end(SharedTexts) ||
-               std::ranges::find(SharedHashes, HashOf(key)) != std::end(SharedHashes);
+               HashOf(key) == ContinueHash;
     };
     const auto vita = [&] {
         return VitaMenus::Open() && std::ranges::find(VitaTexts, key) != std::end(VitaTexts);
@@ -133,7 +137,8 @@ const u8* FindText(std::string_view key, u32 language) {
         return nullptr;
     }
     Texts::Record record = Texts::Decode(own);
-    for (const Texts::Run& run : record.runs) {
+    for (Texts::Run& run : record.runs) {
+        run.look[0] = help ? 1 : run.look[0];
         if (run.look[1] != ButtonFont) {
             continue;
         }
