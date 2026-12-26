@@ -75,6 +75,7 @@
 #include "graphics/grrport/grr/shaders/grr_sky_vert.h"
 #include "graphics/grrport/grr/shaders/grr_solid_shadow_vert.h"
 #include "graphics/grrport/grr/shaders/grr_solid_vert.h"
+#include "graphics/grrport/grr/shaders/grr_split_vert.h"
 #include "graphics/grrport/grr/ssao.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/grr/upscaler.h"
@@ -119,13 +120,14 @@ enum class Step : u32 {
     Solids,
     StandIns,
     Others,
+    Leaves,
     Characters,
     Shells,
     Count,
 };
 constexpr std::array<std::string_view, static_cast<u32>(Step::Count)> StepNames{
-    "cascade 0",        "cascade 1",     "cascade 2", "cascade 3",      "the walls",
-    "the other solids", "the stand-ins", "the rest",  "the characters", "the shells"};
+    "cascade 0",     "cascade 1", "cascade 2",  "cascade 3",      "the walls", "the other solids",
+    "the stand-ins", "the rest",  "the leaves", "the characters", "the shells"};
 constexpr u32 StepStamps = 64;
 constexpr u32 SlotStamps = Timestamps + StepStamps;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
@@ -158,6 +160,8 @@ constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 enum class Pass {
     Depth,
     Scene,
+    // The scene's, for the characters that split.vert splits.
+    Split,
     Shadow,
     Bloom,
     Composite,
@@ -263,6 +267,18 @@ struct Constants {
 };
 // Behind them lies the first draw of a command (draw.glsl).
 static_assert(sizeof(Constants) == 84);
+// Behind them in split.vert.
+struct SplitConstants {
+    u32 first_index;
+    s32 first_vertex;
+    u32 attributes;
+};
+// Where draw.glsl has a command's first draw.
+constexpr u32 CommandOffset = sizeof(Constants) + sizeof(SplitConstants);
+// split.vert's vertices of a triangle, its corners and then its edges' middles, as the four that
+// the game's geometry programs make of it, in the order of their strips.
+constexpr std::array<u32, 12> SplitPattern{0, 3, 5, 3, 4, 5, 5, 4, 2, 3, 1, 4};
+constexpr u32 SplitVertices = 6;
 
 struct Slot {
     vk::CommandBuffer cmd;
@@ -313,6 +329,8 @@ private:
     void RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                       const Constants& constants);
     bool CreatePipelines();
+    bool CreateSplit(std::span<const vk::PushConstantRange> ranges);
+    void PointSplit(u32 slot);
     bool CreateBloom();
     bool CreateComposite();
     bool CreateGain();
@@ -328,6 +346,10 @@ private:
                       Scene::CommandRange range);
     // Those of range among the commands at an offset of the ring.
     void DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range);
+    void DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                    Scene::CommandRange range);
+    void DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_draws,
+                    std::span<const Scene::Split> splits);
     void RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                          const Constants& constants);
     void RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
@@ -533,12 +555,19 @@ private:
     // The stages that read a command's first draw.
     vk::ShaderStageFlags command_stages;
     vk::Pipeline lines;
-    vk::Pipeline meshes;
-    // The characters' contour shells (Scene::Header::contours), the enemies' cores
-    // (Scene::Header::cores) and the characters the game splits (Scene::Header::characters): with a
-    // geometry stage where the device has one, which leaves out and splits their triangles as the
-    // game's does.
+    // The meshes of no other pipeline: all their faces, and without the back ones.
+    std::array<vk::Pipeline, 2> meshes{};
+    // The characters and the enemies' cores that the game splits (Scene::Split), with split.vert:
+    // its pipeline, its indices, and for each frame slot the set of the meshes' buffers. None where
+    // a stage may not read that many buffers: they go unsplit.
+    vk::PipelineLayout split_layout;
     vk::Pipeline split_meshes;
+    Buffer split_indices;
+    std::vector<vk::DescriptorSet> split_sets;
+    // The set of the frame being recorded, null when the meshes' buffers are too large for one.
+    vk::DescriptorSet split_set;
+    // The characters' contour shells (Scene::Header::contours): with a geometry stage where the
+    // device has one, which leaves out and splits their triangles as the game's does.
     vk::Pipeline split_contours;
     // The clouds, blended over after the sky (Scene::Header).
     vk::Pipeline clouds;
@@ -1081,7 +1110,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     // The scene's pass, its colour, mask and depth; the fog's pass, its colour; the pass over it,
     // its colour and depth read only; the sky pass's full-screen draws in the last two.
     const bool depth_only = target == Pass::Depth;
-    const bool scene = target == Pass::Scene;
+    const bool scene = target == Pass::Scene || target == Pass::Split;
     const bool fog = target == Pass::SkyFog;
     const bool overlay = target == Pass::SkyBehind || target == Pass::Over;
     const bool sky = fog || target == Pass::SkyBehind;
@@ -1154,8 +1183,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                   : target == Pass::Present && window_hdr           ? present_hdr_layout
                   : target == Pass::Bloom || target == Pass::AntiAliasing || target == Pass::Present
                       ? post_layout
-                  : sky ? sky_layout
-                        : layout,
+                  : sky                   ? sky_layout
+                  : target == Pass::Split ? split_layout
+                                          : layout,
         .renderPass = shadow                      ? shadow_pass
                       : depth_only                ? depth_pass
                       : scene                     ? render_pass
@@ -1194,6 +1224,89 @@ void Thread::CreateLater(vk::Pipeline& pipeline, std::span<const u32> vertex_cod
     });
 }
 
+// What split.vert reads besides the scene's: the buffers of the meshes, and its indices. True
+// without them where a vertex stage may not read as many buffers (it reads two, the frame set
+// three).
+bool Thread::CreateSplit(std::span<const vk::PushConstantRange> ranges) {
+    const auto& dl = d.dispatch;
+    if (d.gpu.getProperties(dl).limits.maxPerStageDescriptorStorageBuffers < 5) {
+        return true;
+    }
+    split_indices =
+        memory->CreateBuffer(u64{Scene::MaxSplitTriangles} * SplitPattern.size() * sizeof(u32),
+                             vk::BufferUsageFlagBits::eIndexBuffer, Placement::Upload);
+    if (split_indices.mapped == nullptr) {
+        return false;
+    }
+    auto* const indices = reinterpret_cast<u32*>(split_indices.mapped);
+    for (u32 i = 0; i < Scene::MaxSplitTriangles * SplitPattern.size(); i++) {
+        indices[i] =
+            i / SplitPattern.size() * SplitVertices + SplitPattern[i % SplitPattern.size()];
+    }
+    constexpr auto Type = vk::DescriptorType::eStorageBuffer;
+    const std::array bindings{
+        vk::DescriptorSetLayoutBinding{0, Type, 1, vk::ShaderStageFlagBits::eVertex},
+        vk::DescriptorSetLayoutBinding{1, Type, 1, vk::ShaderStageFlagBits::eVertex},
+    };
+    const vk::DescriptorSetLayout set_layout =
+        d.device
+            .createDescriptorSetLayout(
+                {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
+                nullptr, dl)
+            .value;
+    const vk::DescriptorPoolSize size{Type, slot_count * static_cast<u32>(bindings.size())};
+    const vk::DescriptorPool pool =
+        d.device
+            .createDescriptorPool({.maxSets = slot_count, .poolSizeCount = 1, .pPoolSizes = &size},
+                                  nullptr, dl)
+            .value;
+    if (!set_layout || !pool) {
+        return false;
+    }
+    const std::vector<vk::DescriptorSetLayout> layouts(slot_count, set_layout);
+    const auto [result, sets] = d.device.allocateDescriptorSets(
+        {.descriptorPool = pool, .descriptorSetCount = slot_count, .pSetLayouts = layouts.data()},
+        dl);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    split_sets.assign(sets.begin(), sets.end());
+    // As layout for the sets and constants before it, so that what is bound for one stays for both.
+    const std::array set_layouts{Textures::SetLayout(), frame_set_layout, set_layout};
+    split_layout = d.device
+                       .createPipelineLayout(
+                           {
+                               .setLayoutCount = static_cast<u32>(set_layouts.size()),
+                               .pSetLayouts = set_layouts.data(),
+                               .pushConstantRangeCount = static_cast<u32>(ranges.size()),
+                               .pPushConstantRanges = ranges.data(),
+                           },
+                           nullptr, dl)
+                       .value;
+    return static_cast<bool>(split_layout);
+}
+
+// Points the slot's set at the meshes' buffers, which a grown pool replaces.
+void Thread::PointSplit(u32 slot) {
+    split_set = nullptr;
+    if (split_sets.empty() || Meshes::LargestBuffer() > max_storage_range) {
+        return;
+    }
+    split_set = split_sets[slot];
+    const std::array buffers{
+        vk::DescriptorBufferInfo{Meshes::VertexBuffer(), 0, vk::WholeSize},
+        vk::DescriptorBufferInfo{Meshes::IndexBuffer(), 0, vk::WholeSize},
+    };
+    const vk::WriteDescriptorSet write{
+        .dstSet = split_set,
+        .dstBinding = 0,
+        .descriptorCount = static_cast<u32>(buffers.size()),
+        .descriptorType = vk::DescriptorType::eStorageBuffer,
+        .pBufferInfo = buffers.data(),
+    };
+    d.device.updateDescriptorSets(write, {}, d.dispatch);
+}
+
 bool Thread::CreatePipelines() {
     command_stages = vk::ShaderStageFlagBits::eFragment;
     if (d.geometry_shaders) {
@@ -1202,11 +1315,11 @@ bool Thread::CreatePipelines() {
     const std::array ranges{
         vk::PushConstantRange{
             .stageFlags = vk::ShaderStageFlagBits::eVertex,
-            .size = sizeof(Constants),
+            .size = CommandOffset,
         },
         vk::PushConstantRange{
             .stageFlags = command_stages,
-            .offset = sizeof(Constants),
+            .offset = CommandOffset,
             .size = sizeof(u32),
         },
     };
@@ -1221,6 +1334,9 @@ bool Thread::CreatePipelines() {
                      },
                      nullptr, d.dispatch)
                  .value;
+    if (!CreateSplit(ranges)) {
+        return false;
+    }
 
     // The markers are per-instance attributes read from the scene ring.
     const vk::VertexInputBindingDescription marker_binding{
@@ -1376,8 +1492,6 @@ bool Thread::CreatePipelines() {
         .vertexAttributeDescriptionCount = 5,
         .pVertexAttributeDescriptions = mesh_attributes.data(),
     };
-    meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
-                            vk::PrimitiveTopology::eTriangleList);
     // The faces that mesh.frag leaves out of all of a pipeline's draws are culled before it.
     PipelineStates scene_states{
         .blend = {.colorWriteMask =
@@ -1387,6 +1501,10 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
+    meshes = {CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                             vk::PrimitiveTopology::eTriangleList),
+              CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                             vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states)};
     const auto split = [&](std::span<const u32> vertex, std::span<const u32> fragment,
                            std::span<const u32> geometry) {
         return d.geometry_shaders ? CreatePipeline(vertex, fragment, mesh_input,
@@ -1396,7 +1514,14 @@ bool Thread::CreatePipelines() {
                                                    vk::PrimitiveTopology::eTriangleList,
                                                    Pass::Scene, &scene_states);
     };
-    split_meshes = split(GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, GRR_CONTOUR_GEOM);
+    if (split_layout) {
+        split_meshes =
+            CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+                           vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states);
+        if (!split_meshes) {
+            return false;
+        }
+    }
     scene_states.cull = vk::CullModeFlagBits::eFront;
     split_contours = split(GRR_SHELL_VERT, GRR_SHELL_FRAG, GRR_SHELL_GEOM);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
@@ -1438,7 +1563,7 @@ bool Thread::CreatePipelines() {
     solid_shadows =
         CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, caster_input,
                        vk::PrimitiveTopology::eTriangleList, Pass::Shadow, &caster_states);
-    if (!lines || !meshes || !split_meshes || !split_contours || !clouds || !solid_depths[0] ||
+    if (!lines || !meshes[0] || !meshes[1] || !split_contours || !clouds || !solid_depths[0] ||
         !solid_depths[1] || !solids[0] || !solids[1] || !main_solids[0] || !main_solids[1] ||
         !shadows || !solid_shadows || !CreateBloom() || !CreateComposite() || !CreateSky()) {
         return false;
@@ -3090,7 +3215,7 @@ void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         if (range.count != 1) {
             MarkStep(cmd, Step::StandIns);
         }
-        cmd.pushConstants(layout, command_stages, sizeof(Constants), sizeof(u32), &first_draw,
+        cmd.pushConstants(layout, command_stages, CommandOffset, sizeof(u32), &first_draw,
                           d.dispatch);
         DrawIndirect(cmd, packet.offset + packet.header->layout.commands, range);
         if (range.count != 1) {
@@ -3098,6 +3223,63 @@ void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         }
         range.first += range.count;
     }
+}
+
+// The queue's commands that no pipeline of their own draws.
+void Thread::DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                        Scene::CommandRange range) {
+    const SceneRing::Lists& lists = SceneRing::ListsOf(packet.slot);
+    const std::span<const Scene::Split> splits =
+        split_set ? std::span<const Scene::Split>{lists.splits} : std::span<const Scene::Split>{};
+    auto split = std::ranges::lower_bound(splits, range.first, {}, &Scene::Split::command);
+    const u32 end = range.first + range.count;
+    while (range.first != end) {
+        const auto first = split;
+        while (range.first != end && split != splits.end() && split->command == range.first) {
+            ++split;
+            range.first++;
+        }
+        if (split != first) {
+            DrawSplits(cmd, lists.first_draws, {first, split});
+            continue;
+        }
+        const bool culled = lists.culled[range.first] != 0;
+        const u32 stop = split != splits.end() ? std::min(end, split->command) : end;
+        range.count = 1;
+        while (range.first + range.count != stop &&
+               (lists.culled[range.first + range.count] != 0) == culled) {
+            range.count++;
+        }
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes[culled], d.dispatch);
+        DrawCommands(cmd, packet, range);
+        range.first += range.count;
+    }
+}
+
+// The draws of commands in a row that split.vert splits. They leave the meshes' indices bound.
+void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_draws,
+                        std::span<const Scene::Split> splits) {
+    const auto& dl = d.dispatch;
+    MarkStep(cmd, Step::Characters);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, split_meshes, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, split_layout, 2, split_set, {}, dl);
+    cmd.bindIndexBuffer(split_indices.buffer, 0, vk::IndexType::eUint32, dl);
+    for (const Scene::Split& split : splits) {
+        const SplitConstants constants{
+            .first_index = split.first_index,
+            .first_vertex = split.vertex_offset,
+            .attributes = static_cast<u32>(Meshes::AttributesOffset() / sizeof(u32)),
+        };
+        const u32& first_draw = first_draws[split.command];
+        cmd.pushConstants(split_layout, vk::ShaderStageFlagBits::eVertex, sizeof(Constants),
+                          sizeof(constants), &constants, dl);
+        cmd.pushConstants(split_layout, command_stages, CommandOffset, sizeof(u32), &first_draw,
+                          dl);
+        cmd.drawIndexed(split.index_count / 3 * static_cast<u32>(SplitPattern.size()), 1, 0, 0,
+                        first_draw, dl);
+    }
+    cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
+    MarkStep(cmd, Step::Others);
 }
 
 void Thread::DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range) {
@@ -3633,6 +3815,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     RecordDepths(cmd, packet, constants);
     Mark(cmd, CrashCatcher::Part::Culling);
     Cull::Record(cmd, slot_index, header, ring.buffer, packet.offset);
+    PointSplit(slot_index);
     Mark(cmd, CrashCatcher::Part::Sky);
     if (!sky_cleared) {
         RecordSkyTarget(cmd, packet, constants);
@@ -3646,7 +3829,6 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     };
     begin(render_pass, scene_framebuffer, clear);
     if (header.commands != 0) {
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
         BindMeshes(cmd, packet, constants);
         // The commands in order but the sky's, the clouds' and the distortion items', which passes
         // of their own draw.
@@ -3655,7 +3837,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             vk::Pipeline pipeline;
         };
         constexpr size_t Distortions = std::tuple_size_v<decltype(header.distortions)>;
-        constexpr size_t Others = 15 + Distortions * Scene::EffectDepthModes;
+        constexpr size_t Others = 12 + Distortions * Scene::EffectDepthModes;
         std::array<Apart, Others + Scene::MaxSolidRuns> apart{{
             {Within(header, header.occluders), {}},
             {Within(header, header.stones), {}},
@@ -3668,12 +3850,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
             {Within(header, header.contours), split_contours},
-            {Within(header, header.cores), split_meshes},
-            {Within(header, header.characters[0]), split_meshes},
-            {Within(header, header.characters[1]), split_meshes},
-            {Within(header, header.characters[2]), split_meshes},
+            {Within(header, header.leaves), meshes[0]},
         }};
-        size_t next_apart = 15;
+        size_t next_apart = 12;
         for (const auto& part : header.distortions) {
             for (const Scene::CommandRange range : part) {
                 apart[next_apart++] = {Within(header, range), {}};
@@ -3691,11 +3870,11 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                 continue;
             }
             MarkStep(cmd, Step::Others);
-            DrawCommands(cmd, packet, {next, a.range.first - next});
+            DrawMeshes(cmd, packet, {next, a.range.first - next});
             if (a.pipeline) {
                 MarkStep(cmd, std::ranges::contains(main_solids, a.pipeline) ? Step::Walls
                               : std::ranges::contains(solids, a.pipeline)    ? Step::Solids
-                              : a.pipeline == split_meshes                   ? Step::Characters
+                              : a.pipeline == meshes[0]                      ? Step::Leaves
                                                                              : Step::Shells);
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, a.pipeline, dl);
                 if (std::ranges::contains(main_solids, a.pipeline)) {
@@ -3703,12 +3882,11 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                 } else {
                     DrawCommands(cmd, packet, a.range);
                 }
-                cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes, dl);
             }
             next = a.range.first + a.range.count;
         }
         MarkStep(cmd, Step::Others);
-        DrawCommands(cmd, packet, {next, header.queue_commands - next});
+        DrawMeshes(cmd, packet, {next, header.queue_commands - next});
         MarkStep(cmd, Step::Count);
     }
     if (debug_lines) {

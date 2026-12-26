@@ -16,5 +16,5 @@ layout(set = 1, binding = 6, std430) readonly buffer Draws {
 } draws;
 // Behind the vertex programs' constants.
 layout(push_constant) uniform Command {
-    layout(offset = 84) uint first_draw;
+    layout(offset = 96) uint first_draw;
 } command;

@@ -90,6 +90,8 @@ u8* Begin(Scene::Layout& layout, bool keep) {
         Lists& lists = g_slots[i].lists;
         lists.movers.clear();
         lists.first_draws.clear();
+        lists.splits.clear();
+        lists.culled.clear();
         lists.particle_draws.clear();
         lists.screen_calls.clear();
         lists.queued_textures.clear();

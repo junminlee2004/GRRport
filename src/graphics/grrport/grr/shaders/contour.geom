@@ -5,7 +5,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 // The geometry programs of the characters (G_CH_Main_2_*gso) and the enemies' cores
-// (G_EN_Core_gso); the contour shells have shell.geom. With the draw's curve (Scene::Draw) each
+// (G_EN_Core_gso), for those the lists hold: the queue's have split.vert, and the contour shells
+// shell.geom. With the draw's curve (Scene::Draw) each
 // triangle becomes four, the new corners on the edges' middles pushed out by the corners' normals
 // (by a quarter of the curve), a character's only where the two corners' fourth position values add
 // up above 0; their other values are the corners' means, but a character's shadow lookup point,

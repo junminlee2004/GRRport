@@ -398,7 +398,8 @@ constexpr u64 VertexSize = sizeof(Position) + sizeof(Vertex);
 Pool g_vertices{"vertex",
                 vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eStorageBuffer,
                 VertexSize, 1, sizeof(Position)};
-Pool g_indices{"index", vk::BufferUsageFlagBits::eIndexBuffer, 1, 4};
+Pool g_indices{
+    "index", vk::BufferUsageFlagBits::eIndexBuffer | vk::BufferUsageFlagBits::eStorageBuffer, 1, 4};
 // The device's largest buffer, and largest single allocation.
 u64 g_max_buffer_bytes = 0;
 // The last frame a pool could not grow in.
@@ -1064,6 +1065,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
     };
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
                         vk::PipelineStageFlagBits::eVertexInput |
+                            vk::PipelineStageFlagBits::eVertexShader |
                             vk::PipelineStageFlagBits::eComputeShader,
                         {}, barrier, nullptr, nullptr, dl);
     // A mesh freed during the upload keeps its memory until it is retired.
@@ -1086,6 +1088,10 @@ vk::DeviceSize AttributesOffset() {
 
 vk::Buffer IndexBuffer() {
     return g_indices.buffer.buffer;
+}
+
+vk::DeviceSize LargestBuffer() {
+    return std::max(g_vertices.buffer.size, g_indices.buffer.size);
 }
 
 Stats TakeStats() {

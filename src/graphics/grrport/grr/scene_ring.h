@@ -41,6 +41,10 @@ struct Lists {
     /// The first draw of each command, or of an earlier one whose material it shares: commands in a
     /// row that name one draw go out as one.
     std::vector<u32> first_draws;
+    /// By their commands.
+    std::vector<Scene::Split> splits;
+    /// Whether the back faces of each of the queue's commands are left out.
+    std::vector<u8> culled;
     std::vector<Scene::ParticleDraw> particle_draws;
     std::vector<Scene::ScreenCall> screen_calls;
     /// The descriptors of the textures that the 2D draws need and that were queued as those were

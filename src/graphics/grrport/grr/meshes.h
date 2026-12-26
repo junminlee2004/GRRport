@@ -92,6 +92,8 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed);
 vk::Buffer VertexBuffer();
 vk::DeviceSize AttributesOffset();
 vk::Buffer IndexBuffer();
+/// The larger one's size.
+vk::DeviceSize LargestBuffer();
 
 struct Stats {
     u32 resident;

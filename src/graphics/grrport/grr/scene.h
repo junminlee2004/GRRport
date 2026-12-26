@@ -63,6 +63,16 @@ struct Mover {
     s32 vertex_offset;
     std::array<float, 3> anchor{};
 };
+/// A command of the queue that draws a character (G_CH_Main_2) or an enemy's core (G_EN_Core) whose
+/// geometry program splits each triangle in four (split.vert), and its mesh's range.
+struct Split {
+    u32 command;
+    u32 index_count;
+    u32 first_index;
+    s32 vertex_offset;
+};
+/// shortcut: a draw of more triangles goes unsplit; raise it if a character ever has as many.
+inline constexpr u32 MaxSplitTriangles = 32768;
 inline constexpr u32 NoConstants = ~0u;
 static_assert(sizeof(Draw) == 128);
 inline constexpr u32 DrawContour = 1u << 31;
@@ -593,14 +603,11 @@ struct Header {
     /// The enemies' contour shells (G_EN_Contour, category 0x3f), which the opaque pass draws
     /// after the bodies of category 0x24, their front faces culled.
     CommandRange enemy_contours;
+    /// The leaves cut by their texture (category 0x2a), for their time alone.
+    CommandRange leaves;
     /// The characters' contour shells (G_CH_Contour, category 0x1e), drawn with their geometry
     /// program where the GPU has geometry shaders.
     CommandRange contours;
-    /// The enemies' cores (G_EN_Core, category 0x35), split by a geometry program as the shells.
-    CommandRange cores;
-    /// The characters (G_CH_Main_2) of categories 0x1c, 0x1d and 0x2e that their geometry programs
-    /// split, each category's from its first to its last.
-    std::array<CommandRange, 3> characters;
     /// The distortion items (G_EF_Distortion), drawn after the particles: category 0x21's with
     /// the half-size copy of the scene the frame before made (FUN_00673a30), then, the scene
     /// copied, category 0x20's and the refraction items of category 0x22 with this frame's

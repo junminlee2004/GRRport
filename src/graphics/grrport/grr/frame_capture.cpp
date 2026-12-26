@@ -275,7 +275,9 @@ constexpr u32 ShadowBoxRow = 12;
 // The curve by which the characters' geometry programs (G_CH_Main_2_*gso) split each triangle in
 // four, in their vertex constants, and after it the switch for it (Scene::Draw).
 constexpr u64 CharacterSplit = 56 * sizeof(float);
-constexpr std::array<u32, 3> CharacterCategories{0x1c, 0x1d, 0x2e};
+// The queue's categories whose geometry programs split: the characters' and the enemies' cores
+// (EnemyCoreCategory).
+constexpr std::array<u32, 4> SplitCategories{0x1c, 0x1d, 0x2e, 0x35};
 // The mesh classes the effect lists hold, drawn among the effects by their own draws: the blended
 // characters (category 0x3a, FUN_01252220: G_CH_Main_2's programs without lights or reflection,
 // the pixel one its Blend, which takes the item's alpha from the constants at +0x98), their
@@ -999,6 +1001,8 @@ struct Output {
     u8* bone_rows;
     u8* pixel_rows;
     std::vector<u32>& first_draws;
+    std::vector<Scene::Split>& splits;
+    std::vector<u8>& culled;
     // The solid casters, captured before the others.
     u32 solid_casters = 0;
     // The last stand-ins' command, its flags and its texture.
@@ -1192,13 +1196,15 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
         (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
         (category == GStoneCategory && !Extend(header.stones, header.commands)) ||
+        (category == 0x2a && !Extend(header.leaves, header.commands)) ||
         // Their geometry program places a command's draws all by the first's matrix.
         (category == ContourCategory && header.draws - first_draw == 1 &&
-         !Extend(header.contours, header.commands)) ||
-        (category == EnemyCoreCategory && !Extend(header.cores, header.commands))) {
+         !Extend(header.contours, header.commands))) {
         header.scattered_commands++;
     }
     Scene::DrawCommand command = WriteCommand(out, range, first_draw);
+    const bool culled = (flags & Scene::DrawCull) != 0;
+    out.culled.push_back(culled);
     if (category == DummyCategory && (flags & VariantDither << Scene::DrawVariantShift) == 0) {
         // A stand-in's pixels read its flags and texture alone. A run of the same ones names one
         // first draw, so that they draw at once: in a city they are thousands.
@@ -1211,7 +1217,6 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     if (range.skinned || !IsSolid(category, flags)) {
         return;
     }
-    const bool culled = (flags & Scene::DrawCull) != 0;
     const u32 at = culled ? header.culled_solids++ : out.room.draws - ++header.other_solids;
     command.first_index = range.first_depth_index;
     std::memcpy(&out.solid_commands[at], &command, sizeof(command));
@@ -3053,6 +3058,8 @@ void Capture(u64 packet, u64 renderer) {
         .bone_rows = slot + layout.bones,
         .pixel_rows = slot + layout.pixels,
         .first_draws = SceneRing::NewLists().first_draws,
+        .splits = SceneRing::NewLists().splits,
+        .culled = SceneRing::NewLists().culled,
         .movers = Motion::Wanted() ? &SceneRing::NewLists().movers : nullptr,
     };
     g_drawn = {};
@@ -3266,12 +3273,10 @@ void Capture(u64 packet, u64 renderer) {
                 const Scene::Draw draw = AddDraw(out, world_view_proj, category, texture,
                                                  CaptureBones(out, item, range), extra, pixel);
                 AddMover(out, item, range, draw);
-                if (const auto character = std::ranges::find(CharacterCategories, category);
-                    character != CharacterCategories.end() && extra.fixed_depth != 0.0f) {
-                    Scene::CommandRange& split =
-                        header.characters[character - CharacterCategories.begin()];
-                    split.first = split.count == 0 ? header.commands : split.first;
-                    split.count = header.commands - split.first + 1;
+                if (Holds(SplitCategories, category) && extra.fixed_depth != 0.0f &&
+                    range.index_count <= Scene::MaxSplitTriangles * 3) {
+                    out.splits.push_back({header.commands, range.index_count, range.first_index,
+                                          range.vertex_offset});
                 }
                 AddCommand(out, range, first_draw, draw);
                 continue;
