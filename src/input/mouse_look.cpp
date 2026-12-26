@@ -12,8 +12,11 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// A camera that did not update for this long is no longer the one in use.
-constexpr auto Stale = std::chrono::milliseconds(100);
+// A camera that did not update for this long is no longer the one in use. A hitch is shorter: the
+// mouse must not push the stick in it.
+constexpr auto Stale = std::chrono::milliseconds(250);
+// For this long after the update of a camera that reads the stick, the mouse stays on it.
+constexpr auto Left = std::chrono::milliseconds(100);
 
 std::mutex g_mutex;
 float g_dx = 0.0f;
@@ -24,7 +27,7 @@ Clock::time_point g_left{};
 // With g_mutex held.
 bool InUse() {
     const auto now = Clock::now();
-    return now - g_taken <= Stale && now - g_left > Stale;
+    return now - g_taken <= Stale && now - g_left > Left;
 }
 
 } // namespace
