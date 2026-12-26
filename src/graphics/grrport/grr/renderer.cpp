@@ -185,7 +185,8 @@ constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 // written; the finished scene after the anti-aliasing, the scene's depth tested; the
 // anti-aliasing's source or the finished scene (both post_pass's format), from the composite; the
 // finished scene from the anti-aliasing, or the screen's target from the finished scene; the window
-// from the screen's target, or from the finished scene; the HDR window's gain image.
+// from the screen's target, from the finished scene, or from the composite; the HDR window's gain
+// image.
 enum class Pass {
     Depth,
     Scene,
@@ -210,6 +211,7 @@ enum class Pass {
     AntiAliasing,
     Present,
     Window,
+    WindowComposite,
     Gain,
 };
 
@@ -437,7 +439,8 @@ private:
     void ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent);
     void CopyScene(vk::CommandBuffer cmd);
     void CopyHeldFrame(vk::CommandBuffer cmd);
-    void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
+    void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                         vk::Framebuffer window = {});
     void RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordFiltered(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer framebuffer,
                         vk::Extent2D extent, vk::Pipeline pipeline, vk::DescriptorSet source);
@@ -588,10 +591,12 @@ private:
     vk::DescriptorSet scale_set;
     vk::DescriptorSet upscaled_set;
     vk::Pipeline scale;
-    // As scale, into the window's image itself, where the swapchain can have it
-    // (Swapchain::SrgbView); the two by one filtered read, for a source of up to twice the
-    // picture's size; the set they last read and its image's size; the last frame while the
-    // window's image alone holds its picture.
+    // As the composite, the anti-aliasing and the scale, into the window's image itself, where the
+    // swapchain can have it (Swapchain::SrgbView); the scales by one filtered read, for a source of
+    // up to twice the picture's size; the set they last read and its image's size; the last frame
+    // while the window's image alone holds its picture.
+    vk::Pipeline composite_window;
+    vk::Pipeline anti_aliasing_window;
     vk::Pipeline scale_window;
     vk::Pipeline scale_once;
     vk::Pipeline scale_window_once;
@@ -1349,16 +1354,17 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .pDepthStencilState = &depth_state,
         .pColorBlendState = &blend_state,
         .pDynamicState = &dynamic_state,
-        .layout = target == Pass::Composite || target == Pass::Post ? composite_layout
-                  : target == Pass::Gain                            ? gain_layout
-                  : target == Pass::Present && window_hdr           ? present_hdr_layout
-                  : target == Pass::Bloom || target == Pass::AntiAliasing ||
-                          target == Pass::Present || target == Pass::Window ||
-                          target == Pass::HalfDepth || target == Pass::HalfApply
-                      ? post_layout
-                  : sky                   ? sky_layout
-                  : target == Pass::Split ? split_layout
-                                          : layout,
+        .layout =
+            target == Pass::Composite || target == Pass::Post || target == Pass::WindowComposite
+                ? composite_layout
+            : target == Pass::Gain                  ? gain_layout
+            : target == Pass::Present && window_hdr ? present_hdr_layout
+            : target == Pass::Bloom || target == Pass::AntiAliasing || target == Pass::Present ||
+                    target == Pass::Window || target == Pass::HalfDepth || target == Pass::HalfApply
+                ? post_layout
+            : sky                   ? sky_layout
+            : target == Pass::Split ? split_layout
+                                    : layout,
         .renderPass = shadow       ? shadow_passes[target == Pass::HalfShadow]
                       : depth_only ? depth_pass
                       : scene      ? render_pass
@@ -1370,9 +1376,10 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                       : target == Pass::SkyTarget            ? sky_target_pass
                       : target == Pass::Bloom                ? bloom_pass
                       : target == Pass::Present              ? composite_pass
-                      : target == Pass::Window               ? Screen::WindowPass(true)
-                      : target == Pass::Gain                 ? gain_pass
-                                                             : post_pass,
+                      : target == Pass::Window || target == Pass::WindowComposite
+                          ? Screen::WindowPass(true)
+                      : target == Pass::Gain ? gain_pass
+                                             : post_pass,
     };
     const auto [result, pipeline] =
         d.device.createGraphicsPipeline(d.pipeline_cache, info, nullptr, dl);
@@ -2165,10 +2172,14 @@ bool Thread::CreateComposite() {
     const vk::PipelineVertexInputStateCreateInfo no_input{};
     composite = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_FRAG, no_input,
                                vk::PrimitiveTopology::eTriangleList, Pass::Composite);
+    composite_window = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_FRAG, no_input,
+                                      vk::PrimitiveTopology::eTriangleList, Pass::WindowComposite);
     composite_post = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_POST_FRAG, no_input,
                                     vk::PrimitiveTopology::eTriangleList, Pass::Post);
     anti_aliasing = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
                                    vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
+    anti_aliasing_window = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
+                                          vk::PrimitiveTopology::eTriangleList, Pass::Window);
     scale = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
     scale_window = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
@@ -2197,8 +2208,9 @@ bool Thread::CreateComposite() {
     gain_set = sets_post[3];
     upscaled_set = sets_post[4];
     generated_set = sets_post[5];
-    return composite && composite_post && anti_aliasing && scale && scale_window && scale_once &&
-           scale_window_once && present;
+    return composite && composite_window && composite_post && anti_aliasing &&
+           anti_aliasing_window && scale && scale_window && scale_once && scale_window_once &&
+           present;
 }
 
 // The gain image's pass, pipeline and layout, and the layout of the HDR present that reads it: each
@@ -3516,9 +3528,9 @@ vk::Pipeline Thread::ScalePipeline(vk::Extent2D extent, bool direct) const {
 }
 
 // Draws the last frame's picture, which the window's image alone holds, into the screen's target
-// too: from the finished scene, which stays until the next frame's, if it shows, and the 2D draws
-// of its packet, whose slot is still held. Waits for the GPU, as the next frame may free what they
-// read.
+// too: from the finished scene, or without a target for it what the composite makes it of, which
+// stay until the next frame's, if it shows, and the 2D draws of its packet, whose slot is still
+// held. Waits for the GPU, as the next frame may free what they read.
 void Thread::KeepPicture() {
     const SceneRing::Packet packet = *std::exchange(only_in_window, std::nullopt);
     if (WaitIdle() != vk::Result::eSuccess) {
@@ -3530,8 +3542,11 @@ void Thread::KeepPicture() {
     const u32 cover = Screen::Cover(packet);
     if (cover == 0 && ShowsNothing(*packet.header)) {
         RecordBlank(cmd);
+    } else if (cover == 0 && !finished_target.image) {
+        RecordComposite(cmd, packet);
     } else if (cover == 0) {
-        RecordFiltered(cmd, post_pass, screen_framebuffer, extent, scale, scaled_set);
+        RecordFiltered(cmd, post_pass, screen_framebuffer, extent, ScalePipeline(extent, false),
+                       scaled_set);
     }
     Screen::Record(cmd, packet, false, screen_load_framebuffer, extent, false, cover);
     (void)cmd.end(d.dispatch);
@@ -4083,12 +4098,15 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
                         !Motion::Wanted() && !FrameGeneration::Active();
     const bool hidden = unread && cover != 0;
     const bool empty = unread && ShowsNothing(header);
-    // The window's image takes a scaled picture, or one without a scene, itself, unless something
-    // else reads it: a capture, a screenshot, frame generation.
+    // The window's image takes the picture itself, unless something else reads it (a capture, a
+    // screenshot, frame generation) or the late effects draw over a scene of the window's size.
     const bool direct =
-        (alone ? cover != 0 : hidden || empty || finished_target.image) && header.capture == 0 &&
-        swapchain->SrgbView(image) && picture.extent == swapchain->Extent() && slot_count > 1 &&
-        !FrameGeneration::Active() && !Screenshot::Wanted() && Screen::CanRepeat(packet);
+        (alone ? cover != 0
+               : hidden || empty || finished_target.image ||
+                     Within(header, header.effects[Scene::LateEffects]).count == 0) &&
+        header.capture == 0 && swapchain->SrgbView(image) &&
+        picture.extent == swapchain->Extent() && slot_count > 1 && !FrameGeneration::Active() &&
+        !Screenshot::Wanted() && Screen::CanRepeat(packet);
     const vk::Framebuffer window = direct ? Framebuffer(image, true) : vk::Framebuffer{};
     only_in_window = direct ? std::optional{packet} : std::nullopt;
     if (empty) {
@@ -4464,7 +4482,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     if (hidden) {
         return;
     }
-    RecordComposite(cmd, packet);
+    RecordComposite(cmd, packet, window);
     Mark(cmd, CrashCatcher::Part::Late);
     RecordLate(cmd, packet, constants);
     gain_valid = window_hdr && gain.image;
@@ -4839,16 +4857,21 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
 }
 
 // The composite (FUN_00672380): the scene, its ink contours, bloom, exposure, tone and correction,
-// into the finished scene, or into the anti-aliasing's source when the frame runs it.
-void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet) {
+// into the finished scene, or into the anti-aliasing's source when the frame runs it. A window
+// takes the finished scene of its size itself.
+void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                             vk::Framebuffer window) {
     const auto& dl = d.dispatch;
-    const vk::Extent2D extent = scene_extent;
+    const vk::Extent2D extent = scene_colour.extent;
+    const bool direct = window && !finished_target.image;
+    const vk::RenderPass pass = direct ? Screen::WindowPass(true) : post_pass;
+    const vk::Framebuffer finished = direct ? window : finished_framebuffer;
     // A temporal upscaler smooths the edges itself.
     const bool post = packet.header->post_aa != 0 && (!Upscaler::Active() || Upscaler::Spatial());
     cmd.beginRenderPass(
         {
-            .renderPass = post_pass,
-            .framebuffer = post ? post_framebuffer : finished_framebuffer,
+            .renderPass = post ? post_pass : pass,
+            .framebuffer = post ? post_framebuffer : finished,
             .renderArea = {.extent = extent},
         },
         vk::SubpassContents::eInline, dl);
@@ -4859,14 +4882,18 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     };
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, post ? composite_post : composite, dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                     post     ? composite_post
+                     : direct ? composite_window
+                              : composite,
+                     dl);
     const u32 frame_offset = static_cast<u32>(packet.offset + packet.header->layout.frame);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0, composite_set,
                            frame_offset, dl);
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
     if (post) {
-        RecordFiltered(cmd, post_pass, finished_framebuffer, extent, anti_aliasing,
+        RecordFiltered(cmd, pass, finished, extent, direct ? anti_aliasing_window : anti_aliasing,
                        anti_aliasing_set);
     }
 }
