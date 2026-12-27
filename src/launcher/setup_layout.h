@@ -121,14 +121,14 @@ constexpr int StickMinTop = 306;
 constexpr int StickMaxTop = 348;
 constexpr int TriggerMinTop = 420;
 constexpr int TriggerMaxTop = 462;
-constexpr Area SensitivityGroup{18, 518, 577, 651};
+constexpr Area SensitivityGroup{18, 518, 577, 642};
 constexpr int AttackCameraTop = 536;
 constexpr int SlideCameraTop = 578;
-constexpr int SlideMotionTop = 627;
-constexpr int PadPromptsTop = 659;
-constexpr Area PadBindingsButton{433, 659, 577, 681};
-constexpr Area PadTestButton{433, 687, 577, 709};
-constexpr int ControllerPageBottom = 717;
+constexpr int SlideMotionTop = 618;
+constexpr int PadPromptsTop = 650;
+constexpr Area PadBindingsButton{433, 650, 577, 672};
+constexpr Area PadTestButton{433, 678, 577, 700};
+constexpr int ControllerPageBottom = 708;
 
 // The Mouse & Keyboard tab. The page scrolls down to MousePageBottom.
 constexpr Area FootGroup{18, 88, 290, 212};
