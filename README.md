@@ -76,7 +76,7 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 | | 720p 60 LOW PRESET | 800p 144 PS4 ORIGINAL PRESET | 1080p 1000 PS4 ORIGINAL PRESET | 4K 360 MAX PRESET |
 |---|---|---|---|---|
 | CPU | intel i3 8130u | STEAM DECK | Ryzen 5 5600x | ryzen 5 5600x |
-| GPU | intel UHD 620 | STEAM DECK | RTX 2080ti GB | RTX 5070 ti 16 GB |
+| GPU | intel UHD 620 | STEAM DECK | RTX 2080ti 11 GB | RTX 5070 ti 16 GB |
 | RAM | 6 GB (unified) | 16 GB (unified) | 8 GB | 8 GB |
 
 > [!NOTE]
