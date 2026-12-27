@@ -35,9 +35,9 @@
 // leaned view normal, faded in by how little it faces, plus the sun's highlight; alpha that facing.
 // G_BG_Mblend (0x1a) is lit as G_BG_Main, its texture mixed to a second by a mask, uncut.
 // With MAIN, G_BG_Main's plain category or its PL one, the program serves that one's draws alone,
-// those that cut nothing and have no normal map (Scene::SolidRun::main): most of the picture,
-// without the others' branches, and the plain ones without the lights' loop, whose registers let
-// AMD's GPUs run half as many pixels at once.
+// those that cut nothing and have a texture but no normal map (Scene::SolidRun::main): most of the
+// picture, without the others' branches, and the plain ones without the lights' loop, whose
+// registers let AMD's GPUs run half as many pixels at once.
 // With FOGGED the draw takes the fog. STONE: a gravity stone, drawn after the scene.
 
 #include "textures.glsl"
@@ -72,11 +72,11 @@ layout(set = 1, binding = 5) uniform texture2D scene_copy;
 // The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
 // half floats; then the first row of the draw's pixel constants in the frame's pixel rows
 // (Scene::NoConstants without) and their count, and a contour shell's cut. A command's draws share
-// these but for what vertex programs alone read. MAIN has them from its vertex program, as its
-// thousands of commands draw at once.
+// these but for what vertex programs alone read. MAIN has those it reads from its vertex program,
+// as its thousands of commands draw at once: the first three, then the first row.
 #ifdef MAIN
 layout(location = 2) flat in uvec4 material;
-layout(location = 4) flat in uvec3 pixel;
+uvec3 pixel = uvec3(material.w, 0u, 0u);
 #else
 uvec4 material = uvec4(draws.records[command.first_draw].material.xy,
                        draws.records[command.first_draw].pixel.zw);
@@ -217,31 +217,32 @@ float CascadeTaps(float layer, vec4 s, bool one) {
     }
     const vec4 crop = frame.cascade_texture[c];
     vec2 at = s.xy * crop.xy + crop.zw;
-    float depth = s.z;
-    if (c == frame.kept_cascade) {
-        at += s.yx * frame.kept_turn.xy;
-        // Past the depths of the frame that drew the layer, but within this one's, is light.
-        depth = min(s.z * frame.kept_turn.z + frame.kept_turn.w, max(s.z, 0.9999));
-    }
-    const bvec2 odd = greaterThan(fract(gl_FragCoord.xy * 0.5), vec2(0.35));
-    float k = float(odd.x) + float(odd.y);
-    k = k > 1.1 ? 0.0 : k;
-    const vec2 x = odd.x ? vec2(-0.5, 1.5) : vec2(-1.5, 0.5);
-    const vec2 y = vec2(k - 1.5, k + 0.5);
-    // A branch for each image: AMD's GPUs would loop over an index into them.
-    if (FarApart && c == 2u) {
-        return FarTaps(far_shadow_maps[0], at, x, y, depth, one);
-    }
-    if (FarApart && c == 3u) {
+    // 0.25 in an even pixel, 0.75 in an odd one.
+    const vec2 parity = fract(gl_FragCoord.xy * 0.5);
+    const float left = 2.0 * parity.x - 2.0;
+    const float low = 2.0 * abs(parity.x - parity.y) - 1.5;
+    const vec2 x = vec2(left, left + 2.0);
+    const vec2 y = vec2(low, low + 2.0);
+    if (FarApart && c >= 2u) {
+        float depth = s.z;
+        if (c == frame.kept_cascade) {
+            at += s.yx * frame.kept_turn.xy;
+            // Past the depths of the frame that drew the map, but within this one's, is light.
+            depth = min(s.z * frame.kept_turn.z + frame.kept_turn.w, max(s.z, 0.9999));
+        }
+        // A branch for each image: AMD's GPUs would loop over an index into them.
+        if (c == 2u) {
+            return FarTaps(far_shadow_maps[0], at, x, y, depth, one);
+        }
         return FarTaps(far_shadow_maps[1], at, x, y, depth, one);
     }
     if (one) {
-        return ShadowTap(vec4(at, layer, depth));
+        return ShadowTap(vec4(at, layer, s.z));
     }
     float lit = 0.0;
     for (int i = 0; i < 4; i++) {
         const vec2 offset = vec2(x[i & 1], y[i >> 1]) * frame.cascade_texel;
-        lit += ShadowTap(vec4(at + offset, layer, depth));
+        lit += ShadowTap(vec4(at + offset, layer, s.z));
     }
     return 0.25 * lit;
 }
@@ -629,15 +630,21 @@ void Shade() {
     // as it comes; nor do the Normal Specular Dither ones but the PT turn it. A mesh without
     // normals takes its face's, turned to the eye.
     const uint unturned = VariantNormal | VariantSpecular | VariantDither;
+#ifdef MAIN
+    const bool turned = true;
+#else
     const bool turned =
         main_material && (category == CutCategory || (variant & unturned) != unturned);
+#endif
     const vec3 to_eye = -from_eye;
     vec3 normal = world_normal;
-    if (dot(normal, normal) <= 1e-8) {
+    const float square = dot(normal, normal);
+    if (square <= 1e-8) {
         normal = normalize(cross(dFdx(from_eye), dFdy(from_eye)));
         normal = dot(normal, to_eye) < 0.0 ? -normal : normal;
     } else if (!opaque && (!mblend || (variant & MblendSpecular) != 0u)) {
-        normal = normalize(turned && !gl_FrontFacing ? -normal : normal);
+        const float unit = inversesqrt(square);
+        normal *= turned && !gl_FrontFacing ? -unit : unit;
     }
     // The Normal programs of G_BG_Main and of the characters (G_CH_Main_2_Normal_*): the normal
     // map's two channels, from -1 to 1 times the material's scale (G_BG_Main's row 1 z, a
@@ -656,9 +663,13 @@ void Shade() {
         character = 0.0;
         return;
     }
+#ifdef MAIN
+    const vec3 surface = base.rgb;
+#else
     const vec3 surface = texture_index == 0u
                              ? mix(vec3(0.8), CategoryColour(category), 0.35)
                              : base.rgb;
+#endif
     // A character with its material's constants (9 rows or more).
     if (opaque && HasPixelRow(8u)) {
         colour = vec4(Toon(vec4(surface, base.a), normal, facing, flags), 0.0);
@@ -731,7 +742,7 @@ void Shade() {
             lit = 0.2 * (fade.z * depth - fade.w + shadow * (fade.y - depth));
         }
         const vec3 sun = frame.light[4].rgb * lit;
-        light += sun * toward;
+        light += frame.light[4].rgb * (lit * toward);
         if (vblend) {
             const vec4 m2 = PixelRow(2u, vec4(0.0));
             const float first_strength =

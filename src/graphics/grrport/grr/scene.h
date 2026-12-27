@@ -521,8 +521,9 @@ struct CommandRange {
     u32 count = 0;
 };
 
-/// A run of solid commands; main when all are of G_BG_Main's plain or PL programs without a normal
-/// map (mesh.frag's MAIN), lit when those are the PL ones, culled when the back faces of all are.
+/// A run of solid commands; main when all are of G_BG_Main's plain or PL programs with a texture
+/// and without a normal map (mesh.frag's MAIN), lit when those are the PL ones, culled when the
+/// back faces of all are.
 struct SolidRun {
     CommandRange range;
     bool main;

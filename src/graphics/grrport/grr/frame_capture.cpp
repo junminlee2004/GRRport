@@ -1378,7 +1378,7 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     }
     const bool main = ((category == 0x13 && draw.pixel_rows >= MainRows) ||
                        (category == 0x14 && draw.pixel_rows >= PointLitRows)) &&
-                      (flags >> Scene::DrawVariantShift & MainNormal) == 0;
+                      (flags >> Scene::DrawVariantShift & MainNormal) == 0 && draw.texture != 0;
     const bool lit = main && category == 0x14;
     if (header.solid_runs != 0) {
         Scene::SolidRun& last = header.solids[header.solid_runs - 1];

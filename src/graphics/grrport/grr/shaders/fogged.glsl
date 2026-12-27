@@ -8,5 +8,7 @@ layout(set = 1, binding = 8) uniform sampler2D sky;
 #include "fog.glsl"
 
 vec4 DrawnFog() {
-    return frame.fog != 0u ? Fog(gl_FragCoord.z) : vec4(0.0);
+    // Before the branch: Ink takes the same distance.
+    const float z = Along(gl_FragCoord.z);
+    return frame.fog != 0u ? Fog(z) : vec4(0.0);
 }

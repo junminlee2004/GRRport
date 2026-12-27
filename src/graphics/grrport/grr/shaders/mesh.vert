@@ -74,7 +74,6 @@ layout(location = 1) out vec2 uv;
 #ifdef MAIN
 // As in mesh.frag.
 layout(location = 2) flat out uvec4 material;
-layout(location = 4) flat out uvec3 pixel;
 #endif
 layout(location = 3) out vec3 world_normal;
 // The second texture coordinates, and the tangent and binormal turned as the normal is.
@@ -158,8 +157,7 @@ void main() {
     shadow_point = ShadowPoint(place, clip.w);
 #endif
 #ifdef MAIN
-    material = uvec4(draw.xy, draw_pixel.zw);
-    pixel = uvec3(draw_pixel.xy, contour.z);
+    material = uvec4(draw.xy, draw_pixel.zx);
 #endif
     // World * ViewProj, then the way back from clip space, turns a direction as World does.
     world_normal = dot(normal, normal) > 0.0

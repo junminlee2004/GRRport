@@ -37,7 +37,7 @@ void main() {
 #if SKY == 0
     target = frame.sky_constants[3].x * textureLod(sky, gl_FragCoord.xy * frame.pixel, 0.0);
 #elif SKY == 1
-    const vec4 fog = Fog(1.0);
+    const vec4 fog = Fog(Along(1.0));
     target = vec4(mix(frame.clear_colour, fog.rgb, fog.a), 0.0);
     mask = 0.0;
 #else
@@ -54,7 +54,7 @@ void main() {
 #ifndef HALF
     const float drawn = texelFetch(character_mask, pixel, 0).r;
 #endif
-    const vec4 fog = Fog(texelFetch(depth, pixel, 0).r);
+    const vec4 fog = Fog(Along(texelFetch(depth, pixel, 0).r));
     const vec3 toned = Toned(fog.rgb, drawn);
     target = vec4(toned * (fog.a * (1.0 - light)), light);
 #endif

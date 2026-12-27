@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // The fog the game's sky pass lays over the scene (GfxRenderPassSkyFog_fso, FUN_006759f0), for a
-// pixel of the depth at: its colour, and how much of it covers the pixel. From the distance z along
-// the view: the fog's colour, mixed to the sky by how far z is past where the sky shows through;
-// the fog curve of how far z is past where the fog starts.
+// pixel at the distance z along the view: its colour, and how much of it covers the pixel. The
+// fog's colour, mixed to the sky by how far z is past where the sky shows through; the fog curve of
+// how far z is past where the fog starts.
 
-vec4 Fog(float at) {
+vec4 Fog(float z) {
     // Rows: the starts and the near plane; the reciprocal lengths and 1 - near / far; the fog's
     // colour; the sky's brightness, the characters' tone factor and the fog curve.
     const vec4 starts = frame.sky_constants[0];
     const vec4 lengths = frame.sky_constants[1];
     const vec4 sky_values = frame.sky_constants[3];
-    const float z = starts.w / (1.0 - at * lengths.w);
     const float fog = clamp(lengths.x * z - starts.x * lengths.x, 0.0, 1.0);
     if (fog == 0.0) {
         return vec4(0.0);

@@ -25,3 +25,8 @@ layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     vec3 clear_colour;
     uvec4 dither;
 } frame;
+
+// The distance along the view of a depth, by the near plane and 1 - near / far.
+float Along(float depth) {
+    return frame.sky_constants[0].w / (1.0 - depth * frame.sky_constants[1].w);
+}
