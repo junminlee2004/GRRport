@@ -502,7 +502,7 @@ constexpr Layout MakeLayout(const Capacities& c) {
     l.particle_draws = Align256(l.screen_data + u64{c.screen_words} * 4);
     l.particle_data = l.particle_draws + MaxParticleDraws * sizeof(ParticleDraw);
     // The shaders' range of draws (WriteRingDescriptors) also starts at the casters' draws.
-    l.bytes = Align256(std::max(l.particle_data + ParticleWords * 4ull,
+    l.bytes = Align256(std::max(l.particle_data + ParticleWords * u64{4},
                                 l.caster_draws + u64{c.draws} * sizeof(Draw)));
     return l;
 }
