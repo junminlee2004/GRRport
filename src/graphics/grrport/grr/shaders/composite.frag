@@ -98,9 +98,11 @@ void main() {
     const vec2 uv = gl_FragCoord.xy * pc.texel;
     // Every read first, so that they wait at once.
     const float mask = texelFetch(character_mask, pixel, 0).r;
-    const vec3 lit = texelFetch(scene, pixel, 0).rgb;
+    const vec4 here = texelFetch(scene, pixel, 0);
+#if !defined(TALL) && !defined(GAIN)
     // The alpha here (w), right of here (z), below (x) and below that right one (y).
     const vec4 near = textureGather(scene, uv + 0.5 * pc.texel, 3);
+#endif
     const vec3 halo = textureLod(bloom, uv, 0.0).rgb;
 
     // The alpha one of the game's 1080 lines away: between those four up to 1080 lines, which keeps
@@ -116,9 +118,9 @@ void main() {
     const float corner = mix(right, mix(near.x, near.y, pc.reach), pc.reach);
 #endif
     const float across = Unit(right) - Unit(below);
-    const float down = Unit(near.w) - Unit(corner);
+    const float down = Unit(here.a) - Unit(corner);
     const float edge = pc.ink.a * Unit(pc.strength * (across * across + down * down));
-    vec3 colour = max(lit, 0.0) * (pc.before - pc.before * edge) + pc.ink.rgb * edge;
+    vec3 colour = max(here.rgb, 0.0) * (pc.before - pc.before * edge) + pc.ink.rgb * edge;
 
     const bool character = mask > 0.5;
     const vec3 screened = pc.glow.rgb * halo * (character ? pc.glow.a : 1.0);
