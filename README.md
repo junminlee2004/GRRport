@@ -41,6 +41,12 @@ GRRport executes the x86-64 instructions in the Gravity Rush Remastered game exe
 
 </b>
 
+<img width="3840" height="2160" alt="rankings" src="https://github.com/user-attachments/assets/ab832f64-62b7-41f4-b03e-ad2c9825529d" /><b>
+
+<b>
+
+Create a shadnet account here to get access to online features: https://shadps4.net/shadnet/register/
+
 **Check out the following playlist if your dump is in .PKG format:**
 [https://www.youtube.com/watch?v=O8z6QPOaGDg&list=PLOgHncbXc__M&pp=sAgC](https://www.youtube.com/watch?v=rZ5jZToJVHE&list=PLOgHncbXc__M&index=9)
 
@@ -50,7 +56,7 @@ GRRport executes the x86-64 instructions in the Gravity Rush Remastered game exe
 
 -------
 
-<img width="3840" height="2160" alt="rankings" src="https://github.com/user-attachments/assets/ab832f64-62b7-41f4-b03e-ad2c9825529d" />
+
 
 
 # **System Requirements**
