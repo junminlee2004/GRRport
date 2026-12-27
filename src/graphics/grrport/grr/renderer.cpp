@@ -48,6 +48,7 @@
 #include "graphics/grrport/grr/shaders/grr_composite_tall_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_vert.h"
 #include "graphics/grrport/grr/shaders/grr_contour_geom.h"
+#include "graphics/grrport/grr/shaders/grr_cut_frag.h"
 #include "graphics/grrport/grr/shaders/grr_debug_frag.h"
 #include "graphics/grrport/grr/shaders/grr_debug_vert.h"
 #include "graphics/grrport/grr/shaders/grr_delay_comp.h"
@@ -370,6 +371,7 @@ struct PipelineStates {
     bool depth_test;
     bool depth_write;
     const Particles::HalfBlend* half{};
+    bool depth_equal = false;
 };
 
 // The push constants of composite.frag, which names them: the game's of a frame, with what a
@@ -822,8 +824,10 @@ private:
     // The stages that read a command's first draw.
     vk::ShaderStageFlags command_stages;
     vk::Pipeline lines;
-    // The meshes of no other pipeline: all their faces, and without the back ones.
-    std::array<vk::Pipeline, 2> meshes{};
+    // The meshes of no other pipeline, by their commands' states (SceneRing::Lists::states), and
+    // the depth of those that get it first: all their faces, and without the back ones.
+    std::array<vk::Pipeline, 4> meshes{};
+    std::array<vk::Pipeline, 2> cut_depths{};
     // The characters and the enemies' cores that the game splits (Scene::Split), with split.vert:
     // its pipeline, its indices, and for each frame slot the set of the meshes' buffers. None where
     // a stage may not read that many buffers: they go unsplit.
@@ -1515,8 +1519,9 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                                    target == Pass::Over,
         .depthWriteEnable = states != nullptr ? states->depth_write : shadow || scene,
         // The half depth is written whole over what was there.
-        .depthCompareOp =
-            target == Pass::HalfDepth ? vk::CompareOp::eAlways : vk::CompareOp::eLessOrEqual,
+        .depthCompareOp = target == Pass::HalfDepth                  ? vk::CompareOp::eAlways
+                          : states != nullptr && states->depth_equal ? vk::CompareOp::eEqual
+                                                                     : vk::CompareOp::eLessOrEqual,
     };
     const vk::PipelineColorBlendAttachmentState write_all{
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
@@ -1859,10 +1864,20 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
-    meshes = {CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
-                             vk::PrimitiveTopology::eTriangleList),
-              CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
-                             vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states)};
+    for (u32 state = 0; state < meshes.size(); state++) {
+        PipelineStates states = scene_states;
+        states.cull = (state & SceneRing::CullsBack) != 0 ? vk::CullModeFlagBits::eBack
+                                                          : vk::CullModeFlagBits::eNone;
+        if (state < cut_depths.size()) {
+            cut_depths[state] =
+                CreatePipeline(GRR_MESH_LEAF_VERT, GRR_CUT_FRAG, scene_input,
+                               vk::PrimitiveTopology::eTriangleList, Pass::Depth, &states);
+        }
+        states.depth_equal = (state & SceneRing::DepthFirst) != 0;
+        states.depth_write = !states.depth_equal;
+        meshes[state] = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
+                                       vk::PrimitiveTopology::eTriangleList, Pass::Scene, &states);
+    }
     leaves = CreatePipeline(GRR_MESH_LEAF_VERT, GRR_MESH_LEAF_FRAG, scene_input,
                             vk::PrimitiveTopology::eTriangleList);
     if (!leaves) {
@@ -1936,10 +1951,10 @@ bool Thread::CreatePipelines() {
             CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, solid_input,
                            vk::PrimitiveTopology::eTriangleList, pass, &caster_states);
     }
-    if (!lines || !meshes[0] || !meshes[1] || !split_contours || !clouds || !solid_depths[0] ||
-        !solid_depths[1] || !solids[0] || !solids[1] ||
-        std::ranges::contains(main_solids, vk::Pipeline{}) || !stand_ins ||
-        std::ranges::contains(shadows, vk::Pipeline{}) ||
+    if (!lines || std::ranges::contains(meshes, vk::Pipeline{}) || !cut_depths[0] ||
+        !cut_depths[1] || !split_contours || !clouds || !solid_depths[0] || !solid_depths[1] ||
+        !solids[0] || !solids[1] || std::ranges::contains(main_solids, vk::Pipeline{}) ||
+        !stand_ins || std::ranges::contains(shadows, vk::Pipeline{}) ||
         std::ranges::contains(solid_shadows, vk::Pipeline{}) || !CreateBloom() ||
         !CreateComposite() || !CreateSky()) {
         return false;
@@ -3930,6 +3945,14 @@ void Thread::DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet
     }
 }
 
+// Whether the draws cut by their texture get their depth before the scene. Close to a tree its
+// layers of leaves then shade the pixels in front alone; drawing small ones twice costs more than
+// it saves. A mesh that bones move may show where its box does not, so the largest decides for all.
+bool CutsFirst(const Scene::Header& header) {
+    constexpr float LargeCut = 0.05f;
+    return header.cut_cover > LargeCut;
+}
+
 // The queue's commands that no pipeline of their own draws.
 void Thread::DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                         Scene::CommandRange range) {
@@ -3937,6 +3960,7 @@ void Thread::DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     const std::span<const Scene::Split> splits =
         split_set ? std::span<const Scene::Split>{lists.splits} : std::span<const Scene::Split>{};
     auto split = std::ranges::lower_bound(splits, range.first, {}, &Scene::Split::command);
+    const u8 known = SceneRing::CullsBack | (CutsFirst(*packet.header) ? SceneRing::DepthFirst : 0);
     const u32 end = range.first + range.count;
     while (range.first != end) {
         const auto first = split;
@@ -3948,14 +3972,14 @@ void Thread::DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
             DrawSplits(cmd, lists.first_draws, {first, split});
             continue;
         }
-        const bool culled = lists.culled[range.first] != 0;
+        const u8 state = lists.states[range.first] & known;
         const u32 stop = split != splits.end() ? std::min(end, split->command) : end;
         range.count = 1;
         while (range.first + range.count != stop &&
-               (lists.culled[range.first + range.count] != 0) == culled) {
+               (lists.states[range.first + range.count] & known) == state) {
             range.count++;
         }
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes[culled], d.dispatch);
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, meshes[state], d.dispatch);
         DrawCommands(cmd, packet, range);
         range.first += range.count;
     }
@@ -4765,6 +4789,14 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         DrawIndirect(cmd, solid_commands, {first_other, header.other_solids});
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_depths[0], dl);
         DrawIndirect(cmd, solid_commands, {0, header.culled_solids});
+        const std::vector<u8>& states = SceneRing::ListsOf(packet.slot).states;
+        for (u32 i = 0; CutsFirst(header) && i < header.queue_commands; i++) {
+            if ((states[i] & SceneRing::DepthFirst) != 0) {
+                cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
+                                 cut_depths[states[i] & SceneRing::CullsBack], dl);
+                DrawCommands(cmd, packet, {i, 1});
+            }
+        }
     }
     cmd.endRenderPass(dl);
     // Some drivers rewrite a whole depth image here, before a shader may read it.

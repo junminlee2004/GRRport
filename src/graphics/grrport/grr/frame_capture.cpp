@@ -385,6 +385,7 @@ constexpr u32 VeinVertexBytes = 6 * 16;
 // Specular programs read the specular map in slot 2 (item +0x80), the Normal ones the normal map
 // in slot 4 (+0x88), as their input slots name them.
 constexpr std::array<u32, 4> MainCategories{0x13, 0x14, 0x15, 0x34};
+constexpr u32 CutCategory = 0x15;
 constexpr u32 BlendCategory = 0x34;
 // The enemies' bodies (G_EN_Main; the opaque pass walks 0x24 and 0x26, FUN_012cfe10 and
 // FUN_012d02c0, with the same programs). An item's vertex constants: World * ViewProj, the
@@ -1009,7 +1010,7 @@ struct Output {
     std::vector<u32>& first_draws;
     std::vector<Scene::Split>& splits;
     std::vector<u32>& large;
-    std::vector<u8>& culled;
+    std::vector<u8>& states;
     // The solid casters, captured before the others.
     u32 solid_casters = 0;
     // The last stand-ins' command, its flags and its texture.
@@ -1166,7 +1167,7 @@ Scene::DrawCommand WriteCommand(Output& out, const MeshRange& range, u32 first_d
     };
     std::memcpy(&out.commands[out.header.commands++], &command, sizeof(command));
     out.first_draws.push_back(first_draw);
-    out.culled.push_back(false);
+    out.states.push_back(0);
     return command;
 }
 
@@ -1351,7 +1352,7 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
         out.large.push_back(header.commands - 1);
     }
     const bool culled = (flags & Scene::DrawCull) != 0;
-    out.culled.back() = culled;
+    out.states.back() = culled ? SceneRing::CullsBack : 0;
     if (category == DummyCategory && culled && draw.texture == 0 && !range.skinned &&
         (flags & VariantDither << Scene::DrawVariantShift) == 0) {
         Extend(header.stand_ins, header.commands - 1);
@@ -1365,7 +1366,9 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
         out.stand_ins = {header.commands, flags, draw.texture};
     }
     header.queue_triangles += u64{command.index_count} / 3 * command.instance_count;
-    if (range.skinned || !IsSolid(category, flags)) {
+    const bool cut = category == CutCategory && command.instance_count == 1 &&
+                     draw.pixel_rows > 1 && (flags & VariantDither << Scene::DrawVariantShift) == 0;
+    if (!cut && (range.skinned || !IsSolid(category, flags))) {
         return;
     }
     // Its box's middle in clip space, and how far its corners reach from there.
@@ -1377,6 +1380,18 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
             middle[k] += m[i * 4 + k] * 0.5f * (range.box[0][i] + range.box[1][i]);
             reach[k] += std::abs(m[i * 4 + k] * 0.5f * (range.box[1][i] - range.box[0][i]));
         }
+    }
+    if (cut) {
+        // How much of the picture's width or height it covers, both 2 in clip space.
+        const auto cover = [&](u32 axis) {
+            const float least = std::max((middle[axis] - reach[axis]) / middle[3], -1.0f);
+            const float most = std::min((middle[axis] + reach[axis]) / middle[3], 1.0f);
+            return std::max(most - least, 0.0f) / 2.0f;
+        };
+        out.states.back() |= SceneRing::DepthFirst;
+        header.cut_cover =
+            std::max(header.cut_cover, middle[3] > reach[3] ? cover(0) * cover(1) : 1.0f);
+        return;
     }
     // By the clip w of the corner that lies farthest.
     const float depth = std::log2(middle[3] + reach[3]);
@@ -3327,7 +3342,7 @@ void Capture(u64 packet, u64 renderer) {
         .first_draws = SceneRing::NewLists().first_draws,
         .splits = SceneRing::NewLists().splits,
         .large = SceneRing::NewLists().large,
-        .culled = SceneRing::NewLists().culled,
+        .states = SceneRing::NewLists().states,
         .movers = Motion::Wanted() ? &SceneRing::NewLists().movers : nullptr,
     };
     g_drawn = {};

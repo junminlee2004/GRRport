@@ -40,6 +40,12 @@ bool TakenUp();
 /// frame is one the game captures.
 u8* Begin(Scene::Layout& layout, bool keep);
 
+/// Bits of a command's state (Lists::states): the pipeline may leave out its back faces; its depth
+/// may be drawn before the scene (Scene::Header::cut_cover), whose pass then draws the pixels at
+/// that depth alone.
+inline constexpr u8 CullsBack = 1;
+inline constexpr u8 DepthFirst = 2;
+
 /// What the render thread reads of a slot beside its header: the CPU reads the ring's memory
 /// slowly.
 struct Lists {
@@ -52,8 +58,8 @@ struct Lists {
     std::vector<Scene::Split> splits;
     /// The queue's commands of more than Scene::FewDraws draws.
     std::vector<u32> large;
-    /// Whether the pipeline may leave out each command's back faces, as first_draws by command.
-    std::vector<u8> culled;
+    /// Each command's state, as first_draws by command.
+    std::vector<u8> states;
     std::vector<Scene::ParticleDraw> particle_draws;
     std::vector<Scene::ScreenCall> screen_calls;
     /// The descriptors of the textures that the 2D draws need and that were queued as those were

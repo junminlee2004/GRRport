@@ -654,6 +654,9 @@ struct Header {
     /// The enemies' contour shells (G_EN_Contour, category 0x3f), which the opaque pass draws
     /// after the bodies of category 0x24, their front faces culled.
     CommandRange enemy_contours;
+    /// How much of the picture the draw cut by its texture's alpha (category 0x15) that covers the
+    /// most of it does, by the boxes of their meshes at rest.
+    float cut_cover = 0.0f;
     /// The leaves cut by their texture (category 0x2a), for their time alone.
     CommandRange leaves;
     /// The characters' contour shells (G_CH_Contour, category 0x1e), drawn with their geometry

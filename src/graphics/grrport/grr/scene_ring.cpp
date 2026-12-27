@@ -92,7 +92,7 @@ u8* Begin(Scene::Layout& layout, bool keep) {
         lists.first_draws.clear();
         lists.splits.clear();
         lists.large.clear();
-        lists.culled.clear();
+        lists.states.clear();
         lists.particle_draws.clear();
         lists.screen_calls.clear();
         lists.queued_textures.clear();

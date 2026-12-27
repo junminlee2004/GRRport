@@ -13,7 +13,7 @@
 // (contour.geom) also takes the vertex in the mesh's space. With MAIN the draws are the plain
 // background's alone (Scene::SolidRun::main), whose pixel program reads less; with STAND_IN the
 // plain stand-ins' (Scene::Header::stand_ins), whose pixel program (standin.frag) reads least; with
-// LEAF the leaves' (Scene::Header::leaves).
+// LEAF the leaves' (Scene::Header::leaves) and the cut draws' depth (cut.frag).
 
 layout(push_constant) uniform Constants {
     // Scene::Header::clip_to_world, in the game's order: rows load as columns, as the per-draw
