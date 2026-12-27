@@ -20,6 +20,7 @@
 #include <xxhash.h>
 
 #include "common/logging/log.h"
+#include "core/libraries/avplayer/avplayer.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "graphics/amdgpu/pixel_format.h"
 #include "graphics/amdgpu/resource.h"
@@ -311,6 +312,10 @@ struct Restore {
 };
 std::vector<Restore> g_restores;
 Stats g_counts{};
+// The memory of the last run-time copies uploaded, for the next: a movie takes megabytes each
+// frame, and new memory costs more time than the copy.
+constexpr size_t MostSpareCopies = 4;
+std::deque<std::vector<u8>> g_spare_copies;
 // The run-time textures by the game's serial: the serial of their current copy, 0 before the
 // first; the last copy drawn, drawn until the current one is resident; the hash of the copied
 // data, the T# it was copied from, and the frame it was last checked.
@@ -676,12 +681,26 @@ u32 Queued(u32 serial) {
     return static_cast<u32>(Load(serial) & HandleMask);
 }
 
+// Memory for a copy of size bytes, whose contents are undefined.
+std::vector<u8> CopyMemory(size_t size) {
+    {
+        std::scoped_lock lock{g_mutex};
+        const auto spare = std::ranges::find(g_spare_copies, size, &std::vector<u8>::size);
+        if (spare != g_spare_copies.end()) {
+            std::vector<u8> memory = std::move(*spare);
+            g_spare_copies.erase(spare);
+            return memory;
+        }
+    }
+    return std::vector<u8>(size);
+}
+
 // Queues a copy of a run-time texture's data under a serial of its own, which it returns; 0 when
 // it found no handle or table entry. A first one goes before the jobs that wait.
 u32 Copy(const Layout& layout, u64 data, bool first = false) {
     Job job{
         .layout = layout,
-        .data = std::vector<u8>(layout.size),
+        .data = CopyMemory(layout.size),
     };
     std::memcpy(job.data.data(), reinterpret_cast<const void*>(data), layout.size);
     const bool opaque = ReadsOpaque(layout, job.data);
@@ -1377,6 +1396,7 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
         return Describe(sharp, layout) == Kind::Converted ? Copy(layout, sharp.Address(), true)
                                                           : 0u;
     };
+    const auto start = std::chrono::steady_clock::now();
     const u32 owner = Read<u32>(chroma + SerialOffset);
     const u32 serial = Read<u32>(picture + SerialOffset);
     std::scoped_lock lock{g_picture_mutex};
@@ -1391,11 +1411,21 @@ void TakeMovieFrame(u64 chroma, u64 luma, u64 picture, u32 crop) {
         shown.frames.erase(shown.frames.begin() + MostMovieFrames / 2);
     }
     // The last queued uploads first (Copy): chroma's before luma's.
-    const u32 luma_copy = copy(luma);
-    auto frame = std::make_shared<MovieFrame>(copy(chroma), luma_copy, crop);
+    u32 luma_copy = 0;
+    u32 chroma_copy = 0;
+    Libraries::AvPlayer::ReadFrame(Read<AmdGpu::Image>(luma + TextureSharp).Address(), [&] {
+        luma_copy = copy(luma);
+        chroma_copy = copy(chroma);
+    });
+    auto frame = std::make_shared<MovieFrame>(chroma_copy, luma_copy, crop);
     if (frame->chroma != 0 && frame->luma != 0) {
         shown.frames.push_back(std::move(frame));
     }
+    const std::chrono::duration<float, std::milli> took = std::chrono::steady_clock::now() - start;
+    std::scoped_lock counts_lock{g_mutex};
+    g_counts.movie_frames++;
+    g_counts.movie_ms += took.count();
+    g_counts.longest_movie_ms = std::max(g_counts.longest_movie_ms, took.count());
 }
 
 MoviePlanes FindMovie(u64 texture) {
@@ -1926,6 +1956,14 @@ void UploadJobs(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
         const u64 value = Entry(upload.job->serial, upload.job->handle);
         g_table.Exchange(value, value | ReadyBit);
     }
+    for (Job& job : jobs) {
+        if (job.serial >= CopySerials && !job.data.empty()) {
+            g_spare_copies.push_back(std::move(job.data));
+        }
+    }
+    while (g_spare_copies.size() > MostSpareCopies) {
+        g_spare_copies.pop_front();
+    }
     g_counts.uploaded += static_cast<u32>(pending.size());
     g_counts.uploaded_bytes += bytes;
 }
@@ -2310,6 +2348,9 @@ Stats TakeStats() {
     g_counts.uploaded_bytes = 0;
     g_counts.runtime_copies = 0;
     g_counts.runtime_checks = 0;
+    g_counts.movie_frames = 0;
+    g_counts.movie_ms = 0.0f;
+    g_counts.longest_movie_ms = 0.0f;
     return stats;
 }
 

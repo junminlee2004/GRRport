@@ -14,6 +14,7 @@
 #include "core/libraries/videodec/video_utils.h"
 #include "core/memory.h"
 
+#include <map>
 #include <magic_enum/magic_enum.hpp>
 
 extern "C" {
@@ -34,6 +35,44 @@ namespace Libraries::AvPlayer {
 static std::chrono::high_resolution_clock::time_point Now() {
     using Clock = std::chrono::high_resolution_clock;
     return Clock::time_point{std::chrono::duration_cast<Clock::duration>(AudioOut::ClockTime())};
+}
+
+// The players' video frames, by their address, with their sizes. A game's draw thread may still
+// read one when its main thread stops the movie, which frees them.
+static std::mutex g_frames_mutex;
+static std::map<VAddr, u32> g_frames;
+
+bool ReadFrame(VAddr address, const std::function<void()>& read) {
+    std::scoped_lock lock{g_frames_mutex};
+    const auto next = g_frames.upper_bound(address);
+    if (next == g_frames.begin()) {
+        return false;
+    }
+    const auto& [frame, size] = *std::prev(next);
+    if (address >= frame + size) {
+        return false;
+    }
+    read();
+    return true;
+}
+
+u8* GuestBuffer::AllocateTexture(const AvPlayerMemAllocator& memory_replacement, u32 align,
+                                 u32 size) {
+    void* const data =
+        memory_replacement.allocate_texture(memory_replacement.object_ptr, align, size);
+    if (data != nullptr) {
+        std::scoped_lock lock{g_frames_mutex};
+        g_frames[reinterpret_cast<VAddr>(data)] = size;
+    }
+    return reinterpret_cast<u8*>(data);
+}
+
+void GuestBuffer::DeallocateTexture(const AvPlayerMemAllocator& memory_replacement, void* ptr) {
+    {
+        std::scoped_lock lock{g_frames_mutex};
+        g_frames.erase(reinterpret_cast<VAddr>(ptr));
+    }
+    memory_replacement.deallocate_texture(memory_replacement.object_ptr, ptr);
 }
 
 static AvPlayerStreamType CodecTypeToStreamType(AVMediaType codec_type) {
@@ -409,6 +448,8 @@ bool AvPlayerSource::GetVideoData(AvPlayerFrameInfo& video_info) {
 constexpr u64 MaxLoopedVideoLagMs = 100;
 
 bool AvPlayerSource::GetVideoData(AvPlayerFrameInfoEx& video_info) {
+    // Stop, on another thread, empties the queues.
+    std::unique_lock lock(m_state_mutex);
     if (!IsActive() || m_is_paused) {
         return false;
     }
@@ -470,6 +511,7 @@ bool AvPlayerSource::GetVideoData(AvPlayerFrameInfoEx& video_info) {
 }
 
 bool AvPlayerSource::GetAudioData(AvPlayerFrameInfo& audio_info) {
+    std::unique_lock lock(m_state_mutex);
     if (!IsActive() || m_is_paused) {
         return false;
     }

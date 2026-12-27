@@ -156,6 +156,10 @@ struct Stats {
     /// Since the last call: copies of run-time textures, and their checks.
     u32 runtime_copies;
     u32 runtime_checks;
+    /// The same: the movies' frames, the time their copies took and the longest of them.
+    u32 movie_frames;
+    float movie_ms;
+    float longest_movie_ms;
     /// Streaming's quality, 0 the best; the textures without their largest levels, those levels'
     /// bytes in system memory, and the bytes the textures may take.
     u32 quality;

@@ -7,6 +7,7 @@
 
 #include <cstdarg> // va_list
 #include <cstddef> // size_t
+#include <functional>
 
 namespace Core::Loader {
 class SymbolsResolver;
@@ -249,5 +250,9 @@ enum class AvPlayerAvSyncMode {
 };
 
 void RegisterLib(Core::Loader::SymbolsResolver* sym);
+
+/// GRRport: whether address lies in a video frame a player still has; if so, runs read, during
+/// which no player frees one.
+bool ReadFrame(VAddr address, const std::function<void()>& read);
 
 } // namespace Libraries::AvPlayer

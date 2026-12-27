@@ -94,15 +94,8 @@ private:
         memory_replacement.deallocate(memory_replacement.object_ptr, ptr);
     }
 
-    static u8* AllocateTexture(const AvPlayerMemAllocator& memory_replacement, u32 align,
-                               u32 size) {
-        return reinterpret_cast<u8*>(
-            memory_replacement.allocate_texture(memory_replacement.object_ptr, align, size));
-    }
-
-    static void DeallocateTexture(const AvPlayerMemAllocator& memory_replacement, void* ptr) {
-        memory_replacement.deallocate_texture(memory_replacement.object_ptr, ptr);
-    }
+    static u8* AllocateTexture(const AvPlayerMemAllocator& memory_replacement, u32 align, u32 size);
+    static void DeallocateTexture(const AvPlayerMemAllocator& memory_replacement, void* ptr);
 
     const AvPlayerMemAllocator& m_memory_replacement;
     u8* m_data = nullptr;

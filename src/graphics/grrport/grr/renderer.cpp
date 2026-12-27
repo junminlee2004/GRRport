@@ -5891,11 +5891,13 @@ void Thread::Report() {
              "last "
              "report ({:.1f} MB), {} waiting ({:.1f} MB); not taken: {} without memory, {} not 2D, "
              "{} in other formats or tilings, {} past their memory, {} without room, {} with a "
-             "resident serial; {} copies of run-time textures after {} checks; quality {} for a "
-             "limit of {} MB, {} without their first levels ({:.1f} MB in system memory)",
+             "resident serial; {} copies of run-time textures after {} checks; {} movie frames in "
+             "{:.2f} ms each, {:.2f} at most; quality {} for a limit of {} MB, {} without their "
+             "first levels ({:.1f} MB in system memory)",
              t.resident, t.descriptors - 1, t.image_bytes * Mb, t.uploaded, t.uploaded_bytes * Mb,
              t.waiting, t.waiting_bytes * Mb, t.no_data, t.not_2d, t.unsupported, t.past_memory,
-             t.no_room, t.collisions, t.runtime_copies, t.runtime_checks, t.quality,
+             t.no_room, t.collisions, t.runtime_copies, t.runtime_checks, t.movie_frames,
+             t.movie_ms / std::max(t.movie_frames, 1u), t.longest_movie_ms, t.quality,
              t.limit_bytes >> 20, t.reduced, t.saved_bytes * Mb);
     frames = generated_frames = 0;
     not_drawn = 0;

@@ -201,6 +201,10 @@ constexpr u32 Unknown = ~0u;
 constexpr u64 MovieProgram = 0x22f06f8;
 constexpr u64 MoviePicture = 0x2c8 - 0x100;
 constexpr u32 MovieCoordinates = 1;
+// Before it takes a frame, the player waits for the flip of the last picture, as the GPU could
+// still read the frame before (FUN_004155b0, called there alone). Here the frame is copied at once,
+// and with the wait a copy that took long made the picture miss its vblank.
+constexpr Hooks::Entry MovieFlipWait{0x4155b0, 6, Hooks::FramePrologueR14};
 
 // The game lays its 2D out for 16:9. How near the screen's edge a corner must be to reach it, from
 // where on a draw's outer corners stay there, and how uneven those of the menus' borders are.
@@ -1630,6 +1634,9 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         !ok(Hooks::ObserveEntry(module_base, DrawIndexed, c, capacity, &OnDraw, 1))) {
         LOG_ERROR(Render_Vulkan, "GRRport: the device wrapper's draws are not the expected code");
         return false;
+    }
+    if (!ok(Hooks::Return(module_base, MovieFlipWait))) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the movie player's flip wait is not the expected code");
     }
     using namespace Xbyak::util;
     g_target_scale = reinterpret_cast<float*>(const_cast<u8*>(c.getCurr()));

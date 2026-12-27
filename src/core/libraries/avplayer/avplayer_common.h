@@ -57,6 +57,7 @@ template <class T>
 class AvPlayerQueue {
 public:
     size_t Size() {
+        std::lock_guard guard(m_mutex);
         return m_queue.size();
     }
 
@@ -66,6 +67,7 @@ public:
     }
 
     T& Front() {
+        std::lock_guard guard(m_mutex);
         return m_queue.front();
     }
 
