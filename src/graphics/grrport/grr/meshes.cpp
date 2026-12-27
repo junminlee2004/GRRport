@@ -21,6 +21,7 @@
 #include "common/alignment.h"
 #include "common/logging/log.h"
 #include "graphics/grrport/grr/meshes.h"
+#include "graphics/grrport/grr/scene.h"
 #include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/grr/serial_table.h"
 #include "graphics/grrport/grr/textures.h"
@@ -65,6 +66,10 @@ constexpr u64 SkinBinding = 0x48;
 constexpr u32 WeightSlot = 1;
 constexpr u32 BoneSlot = 7;
 constexpr u64 MeshIndex32 = 0x174;
+
+// Of a drawn range, by how many triangles ScreensOf goes at least, where it has as many.
+constexpr u32 SharedTriangles = 16;
+
 // A buffer record: the address, then the size in bytes.
 constexpr u64 RecordBytes = 0x8;
 // A mesh's index lists, the draw objects of its items (FUN_00670750): their count and pointers.
@@ -953,6 +958,26 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return false;
     }
     return true;
+}
+
+float ScreensOf(u64 mesh, u32 first_index, u32 index_count,
+                const std::array<float, 16>& world_view_proj) {
+    const Sharp position = ReadSharp(mesh + MeshSharps);
+    const u64 indices = Read<u64>(Read<u64>(mesh + MeshIndexBuffer));
+    const bool wide = Read<u32>(mesh + MeshIndex32) != 0;
+    // By a few of its triangles, evenly apart.
+    const u32 step = std::max(index_count / 3 / SharedTriangles, 1u);
+    float screens = 0.0f;
+    for (u32 t = 0; t < index_count / 3; t += step) {
+        std::array<Position, 3> corners;
+        for (u32 k = 0; k < corners.size(); k++) {
+            const u64 i = u64{first_index} + t * 3 + k;
+            const u32 v = wide ? Read<u32>(indices + i * 4) : Read<u16>(indices + i * 2);
+            corners[k] = ReadPosition(position, v < position.records ? v : 0);
+        }
+        screens += Scene::ScreenShare(world_view_proj, corners);
+    }
+    return screens * step;
 }
 
 bool Find(u64 mesh, Resident& resident) {

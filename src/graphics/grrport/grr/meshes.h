@@ -80,6 +80,11 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 /// Threads that capture a frame: where the mesh at mesh lies. False while it is not resident.
 bool Find(u64 mesh, Resident& resident);
 
+/// Draw thread: how many times over a range of the triangles of a mesh it draws covers the screen,
+/// about, hidden parts and turned away ones too.
+float ScreensOf(u64 mesh, u32 first_index, u32 index_count,
+                const std::array<float, 16>& world_view_proj);
+
 /// Any thread: asks the memory for what Find reads, first its entry, then what that leads to.
 void FetchEntry(u64 mesh);
 void FetchResident(u64 mesh);

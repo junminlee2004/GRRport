@@ -315,6 +315,11 @@ constexpr u32 IntelEmptyDraws = IntelQueueLimit - IntelQueueSafe;
 // takes, the rest draws at full size; raise it if a scene's effects alternate more.
 constexpr u32 MaxHalfTimes = 4;
 
+// How many times over the effects cover the screen (Scene::Header::effect_screens) from where on
+// they draw at half the size, and below which no longer.
+constexpr float HalfScreens = 4.0f;
+constexpr float HalfScreensEnd = 3.0f;
+
 // Whether an effect of the state writes the depth.
 bool WritesDepth(u32 state) {
     state &= ~u32{Scene::EffectReadsScene};
@@ -854,6 +859,7 @@ private:
     vk::Framebuffer half_framebuffer;
     std::array<vk::DescriptorSet, 3> half_sets{};
     std::array<vk::Pipeline, EffectPipelines> half_effects{};
+    bool takes_half = false;
     vk::Pipeline half_depths;
     vk::Pipeline half_apply;
     vk::Pipeline half_ink_apply;
@@ -4096,6 +4102,10 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         BindMeshes(cmd, packet, constants, stones_read);
         DrawCommands(cmd, packet, stone_commands);
     }
+    // Half the size takes three passes more and a blend over the whole scene, which cost more than
+    // a few effects at the full one. From one measure to the other, so that it does not flicker.
+    takes_half = header.half_effects != 0 &&
+                 header.effect_screens > (takes_half ? HalfScreensEnd : HalfScreens);
     // Whether the pass that is open leaves the depth to be read; whether the half target is the
     // one drawn into, whether something there covers the ink contours' source, how often it was,
     // and whether its depth is the scene's.
@@ -4127,7 +4137,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         if (at_half) {
             return true;
         }
-        if (header.half_effects == 0 || half_times == MaxHalfTimes || !CreateHalfTargets()) {
+        if (!takes_half || half_times == MaxHalfTimes || !CreateHalfTargets()) {
             return false;
         }
         at_half = true;

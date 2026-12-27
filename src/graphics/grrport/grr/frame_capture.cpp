@@ -2670,6 +2670,11 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
     std::memcpy(&out.draws[header.draws++], &draw, sizeof(draw));
     Extend(header.effects[l], header.commands);
     WriteCommand(out, range, first_draw);
+    if (header.half_effects != 0) {
+        header.effect_screens += Meshes::ScreensOf(
+            Read<u64>(Read<u64>(item + ItemDrawObject) + DrawMesh),
+            range.first_index - range.first_mesh_index, range.index_count, world_view_proj);
+    }
     return true;
 }
 
@@ -3315,6 +3320,7 @@ void Capture(u64 packet, u64 renderer) {
     header.first_distortion_draws =
         Read<u32>(packet + CategoryCounts + RefractionCategory * 4) != 0 ? 2 : 1;
     header.half_effects = g_graphics.half_resolution_particles;
+    header.effect_screens = 0.0f;
     header.distorts = 0;
     if (g_graphics.distortion) {
         for (const u32 category : SceneCopyCategories) {

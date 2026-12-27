@@ -63,6 +63,8 @@ constexpr u64 ColourScale = 0x22fc190;
 constexpr u32 TriangleList = 4;
 constexpr u32 QuadIndexCount = 6;
 constexpr u32 QuadVertices = 4;
+// By how many of a draw's quads its share of the screen goes at least, where it has as many.
+constexpr u32 SharedQuads = 4;
 // The vertices (FUN_006a5600's layout, 32 bytes): the position and z offset as 4 floats, then the
 // colour as 4 snorm 16-bit values at 16, the texture coordinates as 2 floats at 24. The V#s'
 // formats: BUF_DATA_FORMAT 32_32_32_32, 16_16_16_16 and 32_32; BUF_NUM_FORMAT FLOAT and SNORM.
@@ -278,6 +280,21 @@ Lost Capture(u64 device, u32 primitive, u32 first, u32 count) {
     SceneRing::NewLists().particle_draws.push_back(draw);
     header.particle_draws++;
     g_quads += quads;
+    if (header.half_effects == 0 || g_distortion != 0) {
+        return Kept;
+    }
+    // By a few of its quads, evenly apart.
+    const auto matrix = Read<std::array<float, 16>>(Read<u64>(vertex_program + ProgramBlockData));
+    const u32 step = std::max(quads / SharedQuads, 1u);
+    for (u32 q = 0; q < quads; q += step) {
+        std::array<std::array<float, 3>, QuadVertices> at;
+        for (u32 v = 0; v < QuadVertices; v++) {
+            at[v] = Read<std::array<float, 3>>(
+                position.base + u64{first_vertex + q * QuadVertices + v} * VertexBytes);
+        }
+        header.effect_screens += step * (Scene::ScreenShare(matrix, {at[0], at[1], at[2]}) +
+                                         Scene::ScreenShare(matrix, {at[0], at[2], at[3]}));
+    }
     return Kept;
 }
 

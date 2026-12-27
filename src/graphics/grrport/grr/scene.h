@@ -3,8 +3,11 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
+#include <utility>
 #include "common/types.h"
 
 // One frame's scene, as the capture writes it for the renderer: the markers, the draws and their
@@ -731,8 +734,10 @@ struct Header {
     u32 queue_commands = 0;
     std::array<CommandRange, EffectLists> effects{};
     std::array<u8, MaxEffects> effect_states{};
-    /// The effects and particles draw at half the scene's size where they can.
+    /// The effects and particles may draw at half the scene's size; then how many times over they
+    /// cover the screen, about, hidden parts too.
     u32 half_effects = 0;
+    float effect_screens = 0.0f;
     u32 lost_effects = 0;
     /// The particles' draws and data words in the slot (ParticleDraw), and draws left out.
     u32 particle_draws = 0;
@@ -746,5 +751,54 @@ struct Header {
     u32 skinned_draws = 0;
     u32 lost_bones = 0;
 };
+
+/// How much of the screen a triangle covers, 0 to 1, whose corners the rows of matrix, times x, y,
+/// z and 1, take to clip space.
+inline float ScreenShare(const std::array<float, 16>& matrix,
+                         const std::array<std::array<float, 3>, 3>& corners) {
+    // Its x, y and w, cut at each edge of the screen in turn, which adds a corner at most.
+    std::array<std::array<float, 3>, 7> points;
+    u32 count = 0;
+    for (const auto& [x, y, z] : corners) {
+        const auto clip = [&](u32 column) {
+            return matrix[column] * x + matrix[4 + column] * y + matrix[8 + column] * z +
+                   matrix[12 + column];
+        };
+        points[count++] = {clip(0), clip(1), clip(3)};
+    }
+    for (u32 edge = 0; edge < 4; edge++) {
+        const auto inside = [edge](const std::array<float, 3>& p) {
+            return edge % 2 == 0 ? p[2] - p[edge / 2] : p[2] + p[edge / 2];
+        };
+        if (std::all_of(points.begin(), points.begin() + count,
+                        [&](const auto& p) { return inside(p) >= 0.0f; })) {
+            continue;
+        }
+        const auto from = points;
+        const u32 of = std::exchange(count, 0);
+        for (u32 i = 0; i < of; i++) {
+            const auto& a = from[i];
+            const auto& b = from[(i + 1) % of];
+            const float in_a = inside(a);
+            const float in_b = inside(b);
+            if (in_a >= 0.0f) {
+                points[count++] = a;
+            }
+            if ((in_a >= 0.0f) != (in_b >= 0.0f)) {
+                const float t = in_a / (in_a - in_b);
+                points[count++] = {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t,
+                                   a[2] + (b[2] - a[2]) * t};
+            }
+        }
+    }
+    float area = 0.0f;
+    for (u32 i = 0; i < count; i++) {
+        const auto& a = points[i];
+        const auto& b = points[(i + 1) % count];
+        area += (a[0] * b[1] - b[0] * a[1]) / std::max(a[2] * b[2], 1e-12f);
+    }
+    // Twice the area, of a screen 2 by 2.
+    return std::abs(area) / 8.0f;
+}
 
 } // namespace GrrPort::Grr::Scene
