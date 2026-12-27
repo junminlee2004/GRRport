@@ -433,10 +433,6 @@ struct SplitConstants {
 };
 // Where draw.glsl has a command's first draw.
 constexpr u32 CommandOffset = sizeof(Constants) + sizeof(SplitConstants);
-// split.vert's vertices of a triangle, its corners and then its edges' middles, as the four that
-// the game's geometry programs make of it, in the order of their strips.
-constexpr std::array<u32, 12> SplitPattern{0, 3, 5, 3, 4, 5, 5, 4, 2, 3, 1, 4};
-constexpr u32 SplitVertices = 6;
 
 struct Slot {
     vk::CommandBuffer cmd;
@@ -1529,16 +1525,16 @@ bool Thread::CreateSplit(std::span<const vk::PushConstantRange> ranges) {
     if (d.gpu.getProperties(dl).limits.maxPerStageDescriptorStorageBuffers < 5) {
         return true;
     }
-    split_indices =
-        memory->CreateBuffer(u64{Scene::MaxSplitTriangles} * SplitPattern.size() * sizeof(u32),
-                             vk::BufferUsageFlagBits::eIndexBuffer, Placement::Upload);
+    split_indices = memory->CreateBuffer(u64{Scene::MaxSplitTriangles} *
+                                             Scene::SplitPattern.size() * sizeof(u32),
+                                         vk::BufferUsageFlagBits::eIndexBuffer, Placement::Upload);
     if (split_indices.mapped == nullptr) {
         return false;
     }
     auto* const indices = reinterpret_cast<u32*>(split_indices.mapped);
-    for (u32 i = 0; i < Scene::MaxSplitTriangles * SplitPattern.size(); i++) {
-        indices[i] =
-            i / SplitPattern.size() * SplitVertices + SplitPattern[i % SplitPattern.size()];
+    for (u32 i = 0; i < Scene::MaxSplitTriangles * Scene::SplitPattern.size(); i++) {
+        indices[i] = i / Scene::SplitPattern.size() * Scene::SplitVertices +
+                     Scene::SplitPattern[i % Scene::SplitPattern.size()];
     }
     constexpr auto Type = vk::DescriptorType::eStorageBuffer;
     const std::array bindings{
@@ -3813,8 +3809,16 @@ void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_dra
     MarkStep(cmd, Step::Characters);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, split_meshes, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, split_layout, 2, split_set, {}, dl);
-    cmd.bindIndexBuffer(split_indices.buffer, 0, vk::IndexType::eUint32, dl);
+    bool shared = true;
     for (const Scene::Split& split : splits) {
+        if (shared != (split.first_split != 0)) {
+            shared = !shared;
+            if (shared) {
+                cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
+            } else {
+                cmd.bindIndexBuffer(split_indices.buffer, 0, vk::IndexType::eUint32, dl);
+            }
+        }
         const SplitConstants constants{
             .first_index = split.first_index,
             .first_vertex = split.vertex_offset,
@@ -3825,8 +3829,8 @@ void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_dra
                           sizeof(constants), &constants, dl);
         cmd.pushConstants(split_layout, command_stages, CommandOffset, sizeof(u32), &first_draw,
                           dl);
-        cmd.drawIndexed(split.index_count / 3 * static_cast<u32>(SplitPattern.size()), 1, 0, 0,
-                        first_draw, dl);
+        cmd.drawIndexed(split.index_count / 3 * static_cast<u32>(Scene::SplitPattern.size()), 1,
+                        split.first_split, 0, first_draw, dl);
     }
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
     MarkStep(cmd, Step::Others);

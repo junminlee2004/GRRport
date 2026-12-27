@@ -328,6 +328,8 @@ struct Job {
     u32 vertices;
     u32 indices;
     bool skinned;
+    // It has ShareSplits' list.
+    bool split;
     // The positions, then the indices.
     std::vector<u8> data;
     u32 tries = 0;
@@ -504,6 +506,50 @@ void MergePlaces(std::span<const Position> positions, std::span<const u16> indic
     std::ranges::transform(indices, merged, [&](u16 v) { return first[v]; });
 }
 
+// The numbers of split.vert's vertices of as many indices end below NoNumber.
+constexpr u32 MostSplitIndices = 32768;
+constexpr u16 NoNumber = 0xffff;
+
+// Behind a skinned mesh's two lists, the first of data's last ones, the four triangles that
+// split.vert makes of each, by the numbers of its vertices. A corner or an edge that triangles
+// share gets the number of the first to have it, so the GPU works it out once for all.
+void ShareSplits(std::vector<u8>& data, u32 indices) {
+    std::vector<u16> list(indices);
+    const size_t size = data.size();
+    std::memcpy(list.data(), data.data() + size - indices * 2 * sizeof(u16), indices * sizeof(u16));
+    // By the corner or the edge's two ends, the lower first.
+    struct Shared {
+        u32 ends = 0;
+        u16 number = NoNumber;
+    };
+    std::vector<Shared> table(std::bit_ceil(indices * 4));
+    const auto number = [&](u32 ends, u16 its) {
+        size_t at = XXH3_64bits(&ends, sizeof(ends)) & (table.size() - 1);
+        while (table[at].number != NoNumber && table[at].ends != ends) {
+            at = (at + 1) & (table.size() - 1);
+        }
+        if (table[at].number == NoNumber) {
+            table[at] = {ends, its};
+        }
+        return table[at].number;
+    };
+    std::vector<u16> split;
+    split.reserve(indices / 3 * Scene::SplitPattern.size());
+    for (u32 first = 0; first + 3 <= indices; first += 3) {
+        std::array<u16, Scene::SplitVertices> its;
+        for (u32 i = 0; i < its.size(); i++) {
+            const u32 a = list[first + i % 3];
+            const u32 b = i < 3 ? a : list[first + (i + 1) % 3];
+            its[i] = number(std::min(a, b) | std::max(a, b) << 16, static_cast<u16>(first * 2 + i));
+        }
+        for (const u32 i : Scene::SplitPattern) {
+            split.push_back(its[i]);
+        }
+    }
+    data.resize(size + split.size() * sizeof(u16));
+    std::memcpy(data.data() + size, split.data(), split.size() * sizeof(u16));
+}
+
 // Moves the first vertex of each place before the others, in the order the lists' second half
 // (MergePlaces) names them, so that a draw for depth alone fetches few positions it does not read.
 void PlacesFirst(std::span<Position> positions, std::span<Surface> surfaces,
@@ -653,6 +699,10 @@ void Register(u64 mesh) {
         {positions + BoxVertices, position.records}, {surfaces + BoxVertices, position.records},
         {reinterpret_cast<Vertex*>(surfaces + job.vertices) + BoxVertices, position.records},
         {list.data(), u64{indices} * 2});
+    job.split = skinned && indices <= MostSplitIndices;
+    if (job.split) {
+        ShareSplits(job.data, indices);
+    }
     if (bad != 0 && g_logged_rejects.fetch_add(1, std::memory_order_relaxed) < LoggedRejects) {
         LogMesh("not taken (indices)", mesh, serial, position, indices, wide);
         LOG_INFO(Render_Vulkan, "GRRport: {} drawn indices past the vertices, {} padding", bad,
@@ -1032,7 +1082,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
         const u32 vertex_bytes = job.vertices * static_cast<u32>(VertexSize);
         const u32 position_bytes = job.vertices * static_cast<u32>(sizeof(Position));
         const u32 surface_bytes = job.vertices * static_cast<u32>(sizeof(Surface));
-        const u32 index_bytes = job.indices * 2 * static_cast<u32>(sizeof(u16));
+        const u32 index_bytes = static_cast<u32>(job.data.size()) - vertex_bytes;
         Allocation allocation{.vertex_bytes = vertex_bytes, .index_bytes = index_bytes};
         u64 vertex_offset = 0;
         u64 index_offset = 0;
@@ -1084,6 +1134,7 @@ void Upload(vk::CommandBuffer cmd, u32 slot, u64 frame, u64 completed) {
             .first_index = static_cast<u32>(index_offset / sizeof(u16)),
             .index_count = job.indices,
             .skinned = job.skinned,
+            .split = job.split,
         };
         std::memcpy(&ResidentAt(job.handle).box, job.data.data(), sizeof(Resident::box));
         g_resident_count++;

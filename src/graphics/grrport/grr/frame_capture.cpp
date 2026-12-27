@@ -939,6 +939,10 @@ struct MeshRange {
     // The same triangles for depth alone.
     u32 first_depth_index;
     s32 vertex_offset;
+    // The mesh's first index, and the range's first of split.vert's vertices of the whole mesh, 0
+    // without.
+    u32 first_mesh_index;
+    u32 first_split;
     bool skinned;
     std::array<Meshes::Position, 2> box;
 };
@@ -970,6 +974,11 @@ Found FindMeshRange(u64 item, MeshRange& range) {
         .first_depth_index =
             resident.first_index + resident.index_count + static_cast<u32>(first_index),
         .vertex_offset = static_cast<s32>(resident.first_vertex),
+        .first_mesh_index = resident.first_index,
+        .first_split = resident.split && first_index % 3 == 0
+                           ? resident.first_index + resident.index_count * 2 +
+                                 static_cast<u32>(first_index) * 4
+                           : 0,
         .skinned = resident.skinned,
         .box = resident.box,
     };
@@ -3503,8 +3512,10 @@ void Capture(u64 packet, u64 renderer) {
                 AddMover(out, item, range, draw);
                 if (Holds(SplitCategories, category) && extra.fixed_depth != 0.0f &&
                     range.index_count <= Scene::MaxSplitTriangles * 3) {
-                    out.splits.push_back({header.commands, range.index_count, range.first_index,
-                                          range.vertex_offset});
+                    out.splits.push_back(
+                        {header.commands, range.index_count,
+                         range.first_split != 0 ? range.first_mesh_index : range.first_index,
+                         range.vertex_offset, range.first_split});
                 }
                 AddCommand(out, range, first_draw, draw);
                 continue;

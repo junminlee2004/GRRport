@@ -64,13 +64,20 @@ struct Mover {
     std::array<float, 3> anchor{};
 };
 /// A command of the queue that draws a character (G_CH_Main_2) or an enemy's core (G_EN_Core) whose
-/// geometry program splits each triangle in four (split.vert), and its mesh's range.
+/// geometry program splits each triangle in four (split.vert), and its mesh's range. With
+/// first_split, the first of its indices into split.vert's vertices, those are of the whole mesh's
+/// triangles, from first_index on.
 struct Split {
     u32 command;
     u32 index_count;
     u32 first_index;
     s32 vertex_offset;
+    u32 first_split;
 };
+/// split.vert's vertices of a triangle, its corners and then its edges' middles, as the four that
+/// the game's geometry programs make of it, in the order of their strips.
+inline constexpr std::array<u32, 12> SplitPattern{0, 3, 5, 3, 4, 5, 5, 4, 2, 3, 1, 4};
+inline constexpr u32 SplitVertices = 6;
 /// shortcut: a draw of more triangles goes unsplit; raise it if a character ever has as many.
 inline constexpr u32 MaxSplitTriangles = 32768;
 inline constexpr u32 NoConstants = ~0u;

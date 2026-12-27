@@ -59,10 +59,12 @@ u16 ToHalf(float value);
 struct Resident {
     u32 first_vertex;
     u32 first_index;
-    /// The indices of the game's mesh; as many for depth alone lie behind them.
+    /// The indices of the game's mesh; as many for depth alone lie behind them, and with split four
+    /// for each into the vertices that split.vert makes of its triangles.
     u32 index_count;
     /// Its vertices hold the bones and weights of its skin.
     bool skinned;
+    bool split;
     /// The least and the greatest of the positions its indices draw, the first above the second
     /// when they draw none.
     std::array<Position, 2> box;
