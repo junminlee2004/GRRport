@@ -31,7 +31,7 @@ void Resize(vk::Extent2D render, vk::Extent2D picture, vk::Image depth, vk::Imag
             vk::Image motion, vk::ImageView motion_view);
 
 /// Whether the next frame takes two of the swapchain's images, a generated frame's and its own: not
-/// in an HDR window, nor where VSync leaves no refresh for generated frames.
+/// in an HDR window.
 bool Presents(const Swapchain& swapchain);
 
 /// After a frame without a scene of its own, or one that the generated frames do not follow: the

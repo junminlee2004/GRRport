@@ -18,9 +18,9 @@ void SetRefreshRate(double rate);
 /// Render thread: whether the swapchain's presents wait for the monitor's refresh.
 void SetSynced(bool synced);
 
-/// Any thread: whether the window can show more frames than the game makes at frame_rate: without
-/// VSync, or on a monitor of a higher refresh rate.
-bool ShowsMoreThan(u32 frame_rate);
+/// Render thread: whether each of the renderer's frames takes two presents, the generated one's and
+/// its own.
+void SetTwoPresents(bool two);
 
 /// Any thread: the vblank's period for the game's frame rate.
 std::chrono::nanoseconds Period(u32 frame_rate);

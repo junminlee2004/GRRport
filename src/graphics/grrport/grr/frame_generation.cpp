@@ -18,7 +18,6 @@
 #include "graphics/grrport/grr/shaders/grr_frame_generation_comp.h"
 #include "graphics/grrport/settings.h"
 #include "graphics/grrport/swapchain.h"
-#include "graphics/grrport/vblank.h"
 
 // <vulkan/vulkan.h> must first be included through vk_common.h, which configures it.
 #include <ffx_vk_fsr3_3_1_5_bridge.h>
@@ -607,9 +606,6 @@ bool Presents(const Swapchain& swapchain) {
         paused = "the window is HDR";
     } else if (!swapchain.TakesTwo()) {
         paused = "the window has too few images";
-    } else if (!Vblank::ShowsMoreThan(g_frame_rate * 2 - g_frame_rate / 20)) {
-        // Each image takes a refresh. A monitor just short of twice the rate still counts.
-        paused = "with VSync the monitor shows too few frames for the generated ones";
     }
     static const char* logged = "";
     if (std::exchange(logged, paused) != paused) {

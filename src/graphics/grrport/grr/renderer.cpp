@@ -106,6 +106,7 @@
 #include "graphics/grrport/splash.h"
 #include "graphics/grrport/start_error.h"
 #include "graphics/grrport/swapchain.h"
+#include "graphics/grrport/vblank.h"
 #include "graphics/grrport/window.h"
 
 namespace GrrPort::Grr::Renderer {
@@ -940,6 +941,7 @@ private:
 
     // Since the last report.
     u32 frames = 0;
+    u32 generated_frames = 0;
     u64 not_drawn = 0;
     u32 markers = 0;
     u32 draws = 0;
@@ -969,6 +971,7 @@ private:
         std::chrono::steady_clock::time_point time{};
         u32 game_frames = 0;
         u32 frames = 0;
+        u32 generated = 0;
         u32 timed = 0;
         Ms cpu{};
         Ms wait{};
@@ -4437,6 +4440,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
         const bool made = interpolates && FrameGeneration::Record(cmd, frame, completed,
                                                                   screen_target.image, camera);
         RecordPresent(cmd, *generated, made);
+        generated_frames += made;
     }
     if (direct) {
         const vk::Extent2D extent = swapchain->Extent();
@@ -5606,7 +5610,9 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     // A generated frame takes a second image. The two show in the order they were acquired: AMD's
     // Windows driver answers a present out of that order with out of date.
     std::optional<u32> generated;
-    if (u32 first = 0; FrameGeneration::Presents(*swapchain)) {
+    const bool generates = FrameGeneration::Presents(*swapchain);
+    Vblank::SetTwoPresents(generates);
+    if (u32 first = 0; generates) {
         if (!swapchain->Acquire(slot.acquired_generated, first)) {
             Recreate(true);
             return false;
@@ -5703,18 +5709,19 @@ void Thread::PublishStats() {
         return;
     }
     const double drawn = frames - published.frames;
+    const u32 made = generated_frames - published.generated;
     const u32 measured = timed - published.timed;
     const Ms waited = wait - published.wait;
     const u32 game_frames = DebugState.GetFrameNum();
     FrameStats::Publish({
-        .fps = drawn / seconds,
+        .fps = (drawn + made) / seconds,
         .game_fps = (game_frames - published.game_frames) / seconds,
         .gpu_ms = measured != 0 ? (gpu_ms - published.gpu_ms) / measured : 0.0,
         .render_ms = (cpu - published.cpu - waited).count() / drawn,
         .wait_ms = waited.count() / drawn,
         .capture_ms = (capture_ms - published.capture_ms) / drawn,
     });
-    published = {now, game_frames, frames, timed, cpu, wait, gpu_ms, capture_ms};
+    published = {now, game_frames, frames, generated_frames, timed, cpu, wait, gpu_ms, capture_ms};
 }
 
 // RTSS opens only the display adapter that the renderer draws on.
@@ -5725,12 +5732,11 @@ void Thread::KeepOverlayOff() const {
 
 void Thread::Report() {
     LOG_INFO(Render_Vulkan,
-             "GRRport: renderer: {} frames drawn, {} captured frames not drawn, {} captures "
-             "skipped for want of a slot; render thread {:.3f} ms, GPU {:.3f} ms per frame, "
-             "{:.3f} ms of it before the scene, and {:.3f} ms without our work up to the next "
-             "frame's; {} mesh draws by {} commands in 1 indirect "
-             "draw, {} item crosses",
-             frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
+             "GRRport: renderer: {} frames drawn, {} generated, {} captured frames not drawn, {} "
+             "captures skipped for want of a slot; render thread {:.3f} ms, GPU {:.3f} ms per "
+             "frame, {:.3f} ms of it before the scene, and {:.3f} ms without our work up to the "
+             "next frame's; {} mesh draws by {} commands in 1 indirect draw, {} item crosses",
+             frames, generated_frames, not_drawn, SceneRing::Skipped(), cpu.count() / frames,
              timed != 0 ? gpu_ms / timed : 0.0, timed != 0 ? before_scene_ms / timed : 0.0,
              timed != 0 ? between_ms / timed : 0.0, draws, commands, markers);
     std::string parts;
@@ -5779,7 +5785,7 @@ void Thread::Report() {
              t.waiting, t.waiting_bytes * Mb, t.no_data, t.not_2d, t.unsupported, t.past_memory,
              t.no_room, t.collisions, t.runtime_copies, t.runtime_checks, t.quality,
              t.limit_bytes >> 20, t.reduced, t.saved_bytes * Mb);
-    frames = 0;
+    frames = generated_frames = 0;
     not_drawn = 0;
     cpu = wait = {};
     gpu_ms = before_scene_ms = between_ms = capture_ms = 0.0;
