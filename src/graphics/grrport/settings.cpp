@@ -64,7 +64,8 @@ constexpr std::pair<VSync, std::string_view> VSyncNames[] = {
 
 constexpr std::pair<Quality, std::string_view> QualityNames[] = {
     {Quality::Max, "max"},       {Quality::High, "high"}, {Quality::Original, "original"},
-    {Quality::Medium, "medium"}, {Quality::Low, "low"},   {Quality::Off, "off"},
+    {Quality::Medium, "medium"}, {Quality::Low, "low"},   {Quality::Lowest, "lowest"},
+    {Quality::Off, "off"},
 };
 
 constexpr std::pair<Upscaler, std::string_view> UpscalerNames[] = {
@@ -119,7 +120,11 @@ std::string NameOf(const std::pair<Choice, std::string_view> (&names)[N], Choice
 
 void ReadGraphics(const json& section, Graphics& graphics) {
     ReadName(section, "shadow_quality", QualityNames, graphics.shadows);
-    graphics.ambient_occlusion = ReadBool(section, "ambient_occlusion", graphics.ambient_occlusion);
+    // Older configs hold a switch.
+    if (!ReadBool(section, "ambient_occlusion", true)) {
+        graphics.ambient_occlusion = Quality::Off;
+    }
+    ReadName(section, "ambient_occlusion", QualityNames, graphics.ambient_occlusion);
     graphics.depth_of_field = ReadBool(section, "depth_of_field", graphics.depth_of_field);
     graphics.bloom = ReadBool(section, "bloom", graphics.bloom);
     graphics.antialiasing = ReadBool(section, "antialiasing", graphics.antialiasing);
@@ -261,7 +266,7 @@ json ToJson(const Values& values) {
         {"extras", std::move(extras)},
         {"texture_streaming_mb", values.texture_streaming_mb},
         {"shadow_quality", NameOf(QualityNames, graphics.shadows)},
-        {"ambient_occlusion", graphics.ambient_occlusion},
+        {"ambient_occlusion", NameOf(QualityNames, graphics.ambient_occlusion)},
         {"depth_of_field", graphics.depth_of_field},
         {"bloom", graphics.bloom},
         {"antialiasing", graphics.antialiasing},

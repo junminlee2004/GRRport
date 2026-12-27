@@ -103,8 +103,8 @@ At least 8 GB of RAM is recommended.
 - Field of view setting: 80% to 150% of the original camera view
 - Level of detail settings for the near environment and characters (25% to 250%) and for far districts (100% to 400%)
 - Object draw distance setting (25% to 250%) and screen shake setting (0% to 100%)
-- Outlines, distortion and half resolution particles settings
-- High and Max shadows above the PS4's own
+- Outlines, distortion, half resolution particles and half resolution ambient occlusion settings
+- High and Max shadows above the PS4's own, and Medium, Low and Lowest below them
 - Right stick or mouse tilts comics and the map when the pad has no gyro (or there is no pad)
 - Trophy list in game (F1, or L3 + R3 on a pad)
 - multiple hotkeys for in game QOL features (see below for details)

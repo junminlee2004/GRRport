@@ -12,6 +12,10 @@
 #include "graphics/grrport/grr/shaders/grr_ssao_blur_frag.h"
 #include "graphics/grrport/grr/shaders/grr_ssao_csz_frag.h"
 #include "graphics/grrport/grr/shaders/grr_ssao_gen_frag.h"
+#include "graphics/grrport/grr/shaders/grr_ssao_half_apply_frag.h"
+#include "graphics/grrport/grr/shaders/grr_ssao_half_blur_frag.h"
+#include "graphics/grrport/grr/shaders/grr_ssao_half_csz_frag.h"
+#include "graphics/grrport/grr/shaders/grr_ssao_half_gen_frag.h"
 #include "graphics/grrport/grr/shaders/grr_ssao_minify_frag.h"
 #include "graphics/grrport/grr/ssao.h"
 
@@ -24,6 +28,8 @@ namespace {
 // the blur's turns.
 constexpr vk::Format DepthFormat = vk::Format::eR32Sfloat;
 constexpr vk::Format OcclusionFormat = vk::Format::eR8G8B8A8Unorm;
+// The occlusion at half the size, its key a float.
+constexpr vk::Format HalfOcclusionFormat = vk::Format::eR16G16Sfloat;
 constexpr u32 Levels = 4;
 // The depth key's scale (GenCSZ's constant 24): z over a far of -500. The samples' radius cap, in
 // pixels of the game's 1080 lines.
@@ -60,19 +66,24 @@ Memory* g_memory = nullptr;
 vk::RenderPass g_depth_pass;
 vk::RenderPass g_whole_depth_pass;
 vk::RenderPass g_occlusion_pass;
+vk::RenderPass g_half_occlusion_pass;
 vk::RenderPass g_scene_pass;
 vk::Sampler g_sampler;
 vk::Sampler g_depth_sampler;
+vk::Sampler g_edge_sampler;
 vk::DescriptorSetLayout g_set_layout;
 vk::DescriptorPool g_pool;
 std::array<vk::DescriptorSet, SetCount> g_sets{};
 vk::PipelineLayout g_layout;
-vk::Pipeline g_create;
+// At the scene's size, and at half of it.
+std::array<vk::Pipeline, 2> g_create;
 vk::Pipeline g_minify;
-vk::Pipeline g_generate;
-vk::Pipeline g_blur;
-vk::Pipeline g_blur_apply;
+std::array<vk::Pipeline, 2> g_generate;
+std::array<vk::Pipeline, 2> g_blur;
+std::array<vk::Pipeline, 2> g_apply;
 vk::Extent2D g_extent{};
+// Whether the targets are those of half the size.
+bool g_half = false;
 Image g_depth;
 std::array<vk::ImageView, Levels - 1> g_level_views{};
 std::array<vk::Framebuffer, Levels - 1> g_level_framebuffers{};
@@ -203,7 +214,10 @@ vk::Pipeline CreatePipeline(std::span<const u32> fragment_code, vk::RenderPass p
 }
 
 void WriteSet(SetIndex set, vk::ImageView view, vk::ImageLayout layout) {
-    const vk::DescriptorImageInfo info{.sampler = set == SetDepth ? g_depth_sampler : g_sampler,
+    const bool to_edge = g_half && (set == SetOcclusion0 || set == SetOcclusion1);
+    const vk::DescriptorImageInfo info{.sampler = set == SetDepth ? g_depth_sampler
+                                                  : to_edge       ? g_edge_sampler
+                                                                  : g_sampler,
                                        .imageView = view,
                                        .imageLayout = layout};
     g_device->device.updateDescriptorSets(
@@ -244,6 +258,11 @@ vk::Extent2D LevelTarget(u32 level) {
             (g_extent.height + Last - 1) / Last * Last >> level};
 }
 
+// The occlusion's targets.
+vk::Extent2D OcclusionExtent() {
+    return LevelExtent(g_half ? 1 : 0);
+}
+
 // How far down GenCSZ reads the levels after the first, by its outermost sample at the radius cap.
 u32 LastLevel() {
     const float farthest = RadiusCap * static_cast<float>(g_extent.height) /
@@ -261,11 +280,15 @@ u32 LastLevel() {
 Constants FrameConstants(const Scene::Header& header) {
     const float w = static_cast<float>(g_extent.width);
     const float h = static_cast<float>(g_extent.height);
+    // The scene's pixels to one of the targets' along an axis; at half the size the middle of one
+    // stands for that of the first of its pixels, a quarter of it before.
+    const float step = g_half ? 2.0f : 1.0f;
+    const float back = g_half ? 0.5f : 0.0f;
     const std::array<std::array<float, 4>, 4> to_ndc{{
-        {2.0f / w, 0.0f, 0.0f, 0.0f},
-        {0.0f, -2.0f / h, 0.0f, 0.0f},
+        {2.0f * step / w, 0.0f, 0.0f, 0.0f},
+        {0.0f, -2.0f * step / h, 0.0f, 0.0f},
         {0.0f, 0.0f, 2.0f, 0.0f},
-        {-1.0f, 1.0f, -1.0f, 1.0f},
+        {-1.0f - 2.0f * back / w, 1.0f + 2.0f * back / h, -1.0f, 1.0f},
     }};
     std::array<std::array<float, 4>, 4> m{};
     for (u32 r = 0; r < 4; r++) {
@@ -281,14 +304,15 @@ Constants FrameConstants(const Scene::Header& header) {
     const float divisor = 1.0f + std::max(0.01f / (radius * radius), 0.001f);
     // Under any perspective z is m[3][2], -1, over a line in the depth: m[2][2] is 0.
     return {
-        .depth_terms = {1.0f / static_cast<float>(LevelTarget(0).width),
-                        1.0f / static_cast<float>(LevelTarget(0).height), m[2][3] / m[3][2],
+        .depth_terms = {step / static_cast<float>(LevelTarget(0).width),
+                        step / static_cast<float>(LevelTarget(0).height), m[2][3] / m[3][2],
                         m[3][3] / m[3][2]},
         .proj_info = {-m[0][0] / radius, -m[1][1] / radius, -m[3][0] / radius, -m[3][1] / radius},
         .sample_terms = {header.ssao_bias / radius, divisor, 1.0f / radius, 0.0f},
-        .scale = {h * header.projection_y * 0.5f * radius, KeyScale,
-                  RadiusCap * h / static_cast<float>(Scene::ScreenHeight), 0.0f},
-        .texel = {1.0f / w, 1.0f / h},
+        .scale = {h * header.projection_y * 0.5f * radius / step, KeyScale,
+                  RadiusCap * h / static_cast<float>(Scene::ScreenHeight) / step, 0.0f},
+        .texel = {1.0f / static_cast<float>(OcclusionExtent().width),
+                  1.0f / static_cast<float>(OcclusionExtent().height)},
     };
 }
 
@@ -304,6 +328,11 @@ Constants ApplyConstants(const Scene::Header& header) {
                             1.0f / (header.ssao_offset + 1.0f), header.ssao_edge};
     constants.scale[3] = Limit(header, 0);
     return constants;
+}
+
+// The occlusion that is applied: an odd number of blurs leaves it in the second target.
+SetIndex LastOcclusion() {
+    return g_half ? SetOcclusion0 : SetOcclusion1;
 }
 
 // Draws a pipeline over size inside a render pass.
@@ -333,6 +362,7 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
     g_depth_pass = CreatePass(DepthFormat, vk::AttachmentLoadOp::eClear);
     g_whole_depth_pass = CreatePass(DepthFormat, vk::AttachmentLoadOp::eDontCare);
     g_occlusion_pass = CreatePass(OcclusionFormat, vk::AttachmentLoadOp::eDontCare);
+    g_half_occlusion_pass = CreatePass(HalfOcclusionFormat, vk::AttachmentLoadOp::eDontCare);
     vk::SamplerCreateInfo sampler{
         .magFilter = vk::Filter::eNearest,
         .minFilter = vk::Filter::eNearest,
@@ -347,6 +377,9 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
     // Past the scene's depth lies the far plane.
     sampler.borderColor = vk::BorderColor::eFloatOpaqueWhite;
     g_depth_sampler = device.device.createSampler(sampler, nullptr, dl).value;
+    sampler.addressModeU = vk::SamplerAddressMode::eClampToEdge;
+    sampler.addressModeV = vk::SamplerAddressMode::eClampToEdge;
+    g_edge_sampler = device.device.createSampler(sampler, nullptr, dl).value;
     const vk::DescriptorSetLayoutBinding binding{
         .binding = 0,
         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
@@ -362,8 +395,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
                  .createDescriptorPool(
                      {.maxSets = SetCount, .poolSizeCount = 1, .pPoolSizes = &size}, nullptr, dl)
                  .value;
-    if (!g_depth_pass || !g_whole_depth_pass || !g_occlusion_pass || !g_sampler ||
-        !g_depth_sampler || !g_set_layout || !g_pool) {
+    if (!g_depth_pass || !g_whole_depth_pass || !g_occlusion_pass || !g_half_occlusion_pass ||
+        !g_sampler || !g_depth_sampler || !g_edge_sampler || !g_set_layout || !g_pool) {
         return false;
     }
     std::array<vk::DescriptorSetLayout, SetCount> layouts;
@@ -386,27 +419,33 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass) {
     if (!g_layout) {
         return false;
     }
-    g_create = CreatePipeline(GRR_SSAO_CSZ_FRAG, g_depth_pass, false);
+    g_create = {CreatePipeline(GRR_SSAO_CSZ_FRAG, g_depth_pass, false),
+                CreatePipeline(GRR_SSAO_HALF_CSZ_FRAG, g_depth_pass, false)};
     g_minify = CreatePipeline(GRR_SSAO_MINIFY_FRAG, g_depth_pass, false);
-    g_generate = CreatePipeline(GRR_SSAO_GEN_FRAG, g_occlusion_pass, false);
-    g_blur = CreatePipeline(GRR_SSAO_BLUR_FRAG, g_occlusion_pass, false);
-    g_blur_apply = CreatePipeline(GRR_SSAO_BLUR_APPLY_FRAG, g_scene_pass, true);
-    if (!g_create || !g_minify || !g_generate || !g_blur || !g_blur_apply) {
+    g_generate = {CreatePipeline(GRR_SSAO_GEN_FRAG, g_occlusion_pass, false),
+                  CreatePipeline(GRR_SSAO_HALF_GEN_FRAG, g_half_occlusion_pass, false)};
+    g_blur = {CreatePipeline(GRR_SSAO_BLUR_FRAG, g_occlusion_pass, false),
+              CreatePipeline(GRR_SSAO_HALF_BLUR_FRAG, g_half_occlusion_pass, false)};
+    g_apply = {CreatePipeline(GRR_SSAO_BLUR_APPLY_FRAG, g_scene_pass, true),
+               CreatePipeline(GRR_SSAO_HALF_APPLY_FRAG, g_scene_pass, true)};
+    const auto made = [](const std::array<vk::Pipeline, 2>& two) { return two[0] && two[1]; };
+    if (!made(g_create) || !g_minify || !made(g_generate) || !made(g_blur) || !made(g_apply)) {
         LOG_ERROR(Render_Vulkan, "GRRport: no pipelines for SSAO");
         return false;
     }
     return true;
 }
 
-bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
+bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, bool half) {
     const auto& dl = g_device->dispatch;
     g_extent = extent;
+    g_half = half;
     const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
     g_depth = g_memory->CreateImage(DepthFormat, LevelTarget(1), usage,
                                     vk::ImageAspectFlagBits::eColor, 1, LastLevel());
     for (Image& image : g_occlusion) {
-        image =
-            g_memory->CreateImage(OcclusionFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
+        image = g_memory->CreateImage(half ? HalfOcclusionFormat : OcclusionFormat,
+                                      OcclusionExtent(), usage, vk::ImageAspectFlagBits::eColor);
     }
     if (!g_depth.image || !g_occlusion[0].image || !g_occlusion[1].image) {
         return false;
@@ -431,7 +470,8 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     }
     for (u32 i = 0; i < g_occlusion.size(); i++) {
         g_occlusion_framebuffers[i] =
-            CreateFramebuffer(g_occlusion_pass, g_occlusion[i].view, extent);
+            CreateFramebuffer(half ? g_half_occlusion_pass : g_occlusion_pass, g_occlusion[i].view,
+                              OcclusionExtent());
         if (!g_occlusion_framebuffers[i]) {
             return false;
         }
@@ -468,6 +508,10 @@ bool Runs(const Scene::Header& header) {
     return header.ssao != 0 && g_depth.image;
 }
 
+bool Half() {
+    return g_half;
+}
+
 void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
     if (!Runs(header)) {
         return;
@@ -495,29 +539,36 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
         const vk::Extent2D target = LevelTarget(level);
         const vk::Extent2D size = LevelExtent(level);
         pass(size == target ? g_whole_depth_pass : g_depth_pass, g_level_framebuffers[level - 1],
-             target, size, level == 1 ? g_create : g_minify,
+             target, size, level == 1 ? g_create[g_half] : g_minify,
              static_cast<SetIndex>(SetDepth + level - 1));
     }
-    const u32 blurs = 2 * header.ssao_blurs;
+    // What reads the occlusion after GenCSZ: the blurs, and at half the size what applies it.
+    const u32 readers = 2 * header.ssao_blurs + (g_half ? 1 : 0);
+    const vk::RenderPass occlusion_pass = g_half ? g_half_occlusion_pass : g_occlusion_pass;
+    const vk::Extent2D extent = OcclusionExtent();
     // GenCSZ into the first occlusion target (FUN_006530b0).
-    constants.scale[3] = Limit(header, blurs);
+    constants.scale[3] = Limit(header, readers);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 1, g_sets[SetDepth], {}, dl);
-    pass(g_occlusion_pass, g_occlusion_framebuffers[0], g_extent, g_extent, g_generate, SetLevels);
+    pass(occlusion_pass, g_occlusion_framebuffers[0], extent, extent, g_generate[g_half],
+         SetLevels);
     // The blurs, across and down by turns, each from one target into the other (FUN_00653340), but
     // the last. The game sets one of each.
-    for (u32 i = 0; i + 1 < blurs; i++) {
+    for (u32 i = 0; i + 1 < readers; i++) {
         const u32 from = i & 1;
-        constants.scale[3] = Limit(header, blurs - 1 - i);
+        constants.scale[3] = Limit(header, readers - 1 - i);
         constants.pass_terms = {from == 0 ? 1.0f : 0.0f, from == 0 ? 0.0f : 1.0f, header.ssao_edge,
                                 0.0f};
-        pass(g_occlusion_pass, g_occlusion_framebuffers[from ^ 1], g_extent, g_extent, g_blur,
+        pass(occlusion_pass, g_occlusion_framebuffers[from ^ 1], extent, extent, g_blur[g_half],
              from == 0 ? SetOcclusion0 : SetOcclusion1);
     }
 }
 
-// The last blur and Apply, multiplied into the scene's colour (FUN_006534c0).
+// The last blur, but at half the size, and Apply, multiplied into the scene's colour
+// (FUN_006534c0).
 void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header) {
-    Draw(cmd, ApplyConstants(header), g_extent, g_blur_apply, SetOcclusion1);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 1, g_sets[SetDepth], {},
+                           g_device->dispatch);
+    Draw(cmd, ApplyConstants(header), g_extent, g_apply[g_half], LastOcclusion());
 }
 
 vk::DescriptorSetLayout SetLayout() {
@@ -530,7 +581,7 @@ vk::PushConstantRange PushRange() {
 
 void BindApply(vk::CommandBuffer cmd, const Scene::Header& header, vk::PipelineLayout layout) {
     const Constants constants = ApplyConstants(header);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 1, g_sets[SetOcclusion1], {},
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 1, g_sets[LastOcclusion()], {},
                            g_device->dispatch);
     cmd.pushConstants(layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants), &constants,
                       g_device->dispatch);

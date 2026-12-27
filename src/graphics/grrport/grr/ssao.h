@@ -16,15 +16,19 @@ namespace GrrPort::Grr::Ssao {
 bool Create(const Device& device, Memory& memory, vk::RenderPass scene_pass);
 
 /// Render thread, with the GPU idle: the targets for extent, reading the scene's depth through
-/// depth (in the depth read-only layout).
-bool CreateTargets(vk::Extent2D extent, vk::ImageView depth);
+/// depth (in the depth read-only layout). half: the occlusion at half the size, filtered up by the
+/// depth as it is applied.
+bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, bool half);
 void DestroyTargets();
+
+/// Whether the targets are those of half the size.
+bool Half();
 
 /// Whether the frame runs SSAO.
 bool Runs(const Scene::Header& header);
 
 /// Render thread, outside a render pass, after the scene's opaque pass, when the frame runs SSAO:
-/// all of it but its last blur, which RecordApply draws with Apply in scene_pass.
+/// all of it but Apply, and at the full size its last blur, which RecordApply draws in scene_pass.
 void Record(vk::CommandBuffer cmd, const Scene::Header& header);
 void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header);
 

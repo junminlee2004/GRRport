@@ -230,11 +230,15 @@ Row HudSwitch(std::string_view tip) {
 }
 
 constexpr u32 PresetCount = static_cast<u32>(Settings::Presets.size());
-constexpr std::array<Settings::Quality, 6> ShadowLevels{
-    Settings::Quality::Off,      Settings::Quality::Low,  Settings::Quality::Medium,
-    Settings::Quality::Original, Settings::Quality::High, Settings::Quality::Max};
-constexpr std::array<std::string_view, 6> ShadowNames{"Off",          "Low",  "Medium",
-                                                      "PS4 Original", "High", "Max"};
+constexpr std::array<Settings::Quality, 7> ShadowLevels{
+    Settings::Quality::Off,    Settings::Quality::Lowest,   Settings::Quality::Low,
+    Settings::Quality::Medium, Settings::Quality::Original, Settings::Quality::High,
+    Settings::Quality::Max};
+constexpr std::array<std::string_view, 7> ShadowNames{"Off",          "Lowest", "Low", "Medium",
+                                                      "PS4 Original", "High",   "Max"};
+constexpr std::array<Settings::Quality, 3> OcclusionLevels{
+    Settings::Quality::Off, Settings::Quality::Medium, Settings::Quality::Original};
+constexpr std::array<std::string_view, 3> OcclusionNames{"Off", "Half Resolution", "PS4 Original"};
 // In MB; 0 for the memory the driver gives.
 constexpr std::array<u32, 14> StreamingSizes{0,    1024,  1536,  2048,  3072,  4096,  6144,
                                              8192, 10240, 11264, 12288, 16384, 24576, 32768};
@@ -305,8 +309,12 @@ std::vector<Row> MakeRows() {
             "How sharp and how far away the shadows are. Lower settings run faster. High and Max "
             "need "
             "more video memory."},
-        GraphicsSwitch<&Settings::Graphics::ambient_occlusion>(
-            "Ambient Occlusion", "Darkens corners and creases where little light gets in."),
+        Row{"Ambient Occlusion", OcclusionLevels.size(),
+            IndexIn(OcclusionLevels, Settings::Quality::Original),
+            [](const Values& v) { return IndexIn(OcclusionLevels, v.graphics.ambient_occlusion); },
+            [](Values& v, u32 choice) { v.graphics.ambient_occlusion = OcclusionLevels[choice]; },
+            [](u32 choice) { return Say(OcclusionNames[choice]); }, false,
+            "Darkens corners and creases where little light gets in."},
         GraphicsSwitch<&Settings::Graphics::depth_of_field>(
             "Depth of Field", "Blurs what is far from the camera's focus."),
         GraphicsSwitch<&Settings::Graphics::bloom>(

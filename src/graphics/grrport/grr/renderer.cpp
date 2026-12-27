@@ -84,6 +84,7 @@
 #include "graphics/grrport/grr/shaders/grr_shell_vert.h"
 #include "graphics/grrport/grr/shaders/grr_sky_far_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_frag.h"
+#include "graphics/grrport/grr/shaders/grr_sky_half_occlusion_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_occlusion_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_vert.h"
 #include "graphics/grrport/grr/shaders/grr_solid_shadow_vert.h"
@@ -640,7 +641,8 @@ private:
     vk::Pipeline sky_meshes;
     vk::Pipeline sky_behind;
     vk::Pipeline sky_far;
-    vk::Pipeline sky_occlusion;
+    // With the occlusion at the scene's size, and at half of it.
+    std::array<vk::Pipeline, 2> sky_occlusion;
     // By the swapchain's images: for composite_pass and windows_pass, and for Screen::WindowPass.
     std::array<std::vector<vk::Framebuffer>, 2> framebuffers;
     // The bloom (FUN_00670e20): the scene down a quarter across, then down a quarter, and the
@@ -2462,10 +2464,13 @@ bool Thread::CreateSky() {
                                   vk::ColorComponentFlagBits::eB,
             },
     };
-    sky_occlusion =
-        CreatePipeline(GRR_COMPOSITE_VERT, GRR_SKY_OCCLUSION_FRAG, no_input,
-                       vk::PrimitiveTopology::eTriangleList, Pass::SkyOcclusion, &occlusion_states);
-    return sky_behind && sky_far && sky_occlusion;
+    sky_occlusion = {CreatePipeline(GRR_COMPOSITE_VERT, GRR_SKY_OCCLUSION_FRAG, no_input,
+                                    vk::PrimitiveTopology::eTriangleList, Pass::SkyOcclusion,
+                                    &occlusion_states),
+                     CreatePipeline(GRR_COMPOSITE_VERT, GRR_SKY_HALF_OCCLUSION_FRAG, no_input,
+                                    vk::PrimitiveTopology::eTriangleList, Pass::SkyOcclusion,
+                                    &occlusion_states)};
+    return sky_behind && sky_far && sky_occlusion[0] && sky_occlusion[1];
 }
 
 bool Thread::CreateShadows() {
@@ -2943,7 +2948,7 @@ bool Thread::CreateTargets() {
     Exposure::SetSource(bloom.view);
     post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
     if (!post_target.image || !Cull::CreateTargets(extent, depth.view) ||
-        !Ssao::CreateTargets(extent, depth.view) ||
+        !Ssao::CreateTargets(extent, depth.view, Ssao::Half()) ||
         !Dof::CreateTargets(extent, depth.view, scene_colour.view, Cull::Farthest())) {
         return false;
     }
@@ -3959,7 +3964,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         begin(shade_pass, shade_framebuffer);
         if (fog) {
             Ssao::BindApply(cmd, header, sky_layout);
-            DrawSky(cmd, packet, sky_occlusion);
+            DrawSky(cmd, packet, sky_occlusion[Ssao::Half()]);
         } else {
             Ssao::RecordApply(cmd, header);
         }
@@ -5449,6 +5454,13 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
                               : Scene::ShadowSides(packet.header->shadow_size);
         sides != shadow_sides && WaitIdle() == vk::Result::eSuccess && !SizeShadows(sides)) {
         return false;
+    }
+    if (const bool half = packet.header->ssao == Scene::HalfSsao;
+        packet.header->ssao != 0 && half != Ssao::Half() && WaitIdle() == vk::Result::eSuccess) {
+        Ssao::DestroyTargets();
+        if (!Ssao::CreateTargets(scene_extent, depth.view, half)) {
+            return false;
+        }
     }
     // A change of the picture's size leaves the held frame as it is until the next capture: the
     // game captures once, and a menu or a comic shows it for minutes.

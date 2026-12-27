@@ -9,6 +9,8 @@
 // pixels and the key past which the fog leaves nothing of the pass's work; a pass's own: the
 // blur's axis and edge factor, or Apply's strength, offset and 1 / (offset + 1) and its blur's edge
 // factor; and 1 / the targets' size, which costs less than asking the texture at every tap.
+// HALF: all of them but the scene's depth at half the scene's size, a texel for the first of its
+// four pixels.
 
 #ifndef SSAO_SET
 #define SSAO_SET 0

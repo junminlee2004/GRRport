@@ -40,7 +40,11 @@ void main() {
     mask = 0.0;
 #else
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
+#ifdef HALF
+    const float light = Light(pixel, texelFetch(depth, pixel, 0).r);
+#else
     const float light = Light(texelFetch(source, pixel, 0));
+#endif
     // One step of the occlusion's 8 bits shows on no screen, and most open ground holds it.
     if (light > 0.9965) {
         discard;

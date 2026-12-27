@@ -231,6 +231,7 @@ enum Control : int {
     IdPreset,
     IdShadowsLabel,
     IdShadows,
+    IdOcclusionLabel,
     IdOcclusion,
     IdDepthOfField,
     IdBloom,
@@ -517,8 +518,11 @@ constexpr std::array<const wchar_t*, 4> LowLatencyChoices{L"Off", L"NVIDIA Refle
 constexpr std::array GpuLists{IdUpscaler, IdFrameGeneration, IdLowLatency};
 
 // In the order of Settings::Quality.
-constexpr std::array<const wchar_t*, 6> QualityChoices{L"Max",    L"High", L"PS4 Original",
-                                                       L"Medium", L"Low",  L"Off"};
+constexpr std::array<const wchar_t*, 7> QualityChoices{
+    L"Max", L"High", L"PS4 Original", L"Medium", L"Low", L"Lowest", L"Off"};
+// In the order of Settings::OcclusionQualities.
+constexpr std::array<const wchar_t*, 3> OcclusionChoices{L"PS4 Original", L"Half Resolution",
+                                                         L"Off"};
 constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x",
@@ -570,6 +574,13 @@ constexpr std::array GraphicsRows{
         [](Settings::Values& values, int choice) {
             values.graphics.shadows = static_cast<Settings::Quality>(choice);
         }},
+    GraphicsRow{IdOcclusionLabel, IdOcclusion, L"Ambient Occlusion", OcclusionChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::OcclusionQualities, values.graphics.ambient_occlusion);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.ambient_occlusion = Settings::OcclusionQualities[choice];
+                }},
     GraphicsRow{IdAnisotropyLabel, IdAnisotropy, L"Anisotropic Filtering", AnisotropyChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::AnisotropyLevels,
@@ -653,7 +664,6 @@ struct GraphicsSwitch {
     bool Settings::Graphics::* setting;
 };
 constexpr std::array GraphicsSwitches{
-    GraphicsSwitch{IdOcclusion, L"Ambient Occlusion", &Settings::Graphics::ambient_occlusion},
     GraphicsSwitch{IdDepthOfField, L"Depth of Field", &Settings::Graphics::depth_of_field},
     GraphicsSwitch{IdBloom, L"Bloom", &Settings::Graphics::bloom},
     GraphicsSwitch{IdAntialias, L"Anti-Aliasing", &Settings::Graphics::antialiasing},

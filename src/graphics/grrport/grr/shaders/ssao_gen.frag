@@ -16,12 +16,16 @@
 // pixel's turn, half a turn on in its second row, and each pixel takes every other sample, its
 // neighbour across the rest: against a sum of 704 samples as close as the game's, at half the
 // reads.
+// HALF: at half the size, a pixel's own depth the first of source's levels, the nearest samples'
+// too, and the key in a 16-bit float.
 
 #include "ssao.glsl"
 
 // The scene's depth, which stands for the first level; source holds the others. Past the image it
 // reads 1, the far plane.
+#ifndef HALF
 layout(set = 1, binding = 0) uniform sampler2D depth;
+#endif
 
 layout(location = 0) out vec4 target;
 
@@ -32,6 +36,12 @@ const float TurnAngle = 43.9600029; // 7 turns, as the game's literal 0x422fd70b
 const float StepAngle = TurnAngle * 2.0 / float(Samples);
 const vec2 Step = vec2(cos(StepAngle), sin(StepAngle));
 const int LevelOffset = 3;
+// The level source's first is: HALF's pixels are twice as large, the first level's own.
+#ifdef HALF
+const int FirstLevel = 0;
+#else
+const int FirstLevel = 1;
+#endif
 // Eight of a float's steps below 16, from where on a sample reads a further level.
 const float FirstLevelEnd = 15.9999924;
 // How far apart in z, in radii, two pixels of one surface lie at most.
@@ -39,7 +49,11 @@ const float Near = 0.25;
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
+#ifdef HALF
+    const float z = texelFetch(source, pixel, 0).r;
+#else
     const float z = CameraZ(texelFetch(depth, pixel, 0).r);
+#endif
     const float depth_key = clamp(z * pc.scale.y, 0.0, 1.0);
     // A position in units of the radius: its pixel's slope times its z.
     const vec2 slope = gl_FragCoord.xy * pc.proj_info.xy + pc.proj_info.zw;
@@ -82,16 +96,19 @@ void main() {
             // past the radius as well and adds nothing either, nor does the further levels' 0, the
             // camera.
             float sample_z;
+#ifndef HALF
             if (r < FirstLevelEnd) {
                 sample_z = CameraZ(textureLod(depth, fma(offset, texel, uv), 0.0).r);
-            } else {
+            } else
+#endif
+            {
                 // The float's exponent is floor(log2(r)). Eight steps up, as GPUs whose divisions
                 // round down leave r just below the power of two it is at the cap. The sampler
                 // keeps to the levels there are.
                 const int level = (floatBitsToInt(r) + 8 >> 23) - 127 - LevelOffset;
-                sample_z =
-                    textureLod(source, fma(offset, pc.depth_terms.xy, level_uv), float(level - 1))
-                        .r;
+                sample_z = textureLod(source, fma(offset, pc.depth_terms.xy, level_uv),
+                                      float(level - FirstLevel))
+                               .r;
             }
             const vec3 v = vec3((offset * pc.proj_info.xy + slope) * sample_z - c.xy,
                                 sample_z * pc.sample_terms.z - c.z);
@@ -116,6 +133,10 @@ void main() {
     if (abs(dFdyCoarse(z)) < 0.02) {
         occlusion -= down * (float(pixel.y & 1) - 0.5);
     }
+#ifdef HALF
+    target = vec4(occlusion, depth_key, 0.0, 1.0);
+#else
     const float key = depth_key * 256.0;
     target = vec4(occlusion, floor(key) / 256.0, key - floor(key), 1.0);
+#endif
 }

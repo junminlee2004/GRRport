@@ -5,10 +5,21 @@
 
 #include "ssao.glsl"
 
-// The depth key a blurred texel keeps in green and blue.
+// The depth key a blurred texel keeps, in green and blue; HALF in a 16-bit float.
 float Key(vec4 texel) {
+#ifdef HALF
+    return texel.g;
+#else
     return texel.g * (256.0 / 257.0) + texel.b * (1.0 / 257.0);
+#endif
 }
+
+// The scene's pixels between two taps, in texels.
+#ifdef HALF
+const float TapStep = 1.0;
+#else
+const float TapStep = 2.0;
+#endif
 
 // The centre's occlusion with its taps' along the axis.
 float Blur(vec4 centre, vec2 axis, float edge_factor) {
@@ -21,7 +32,7 @@ float Blur(vec4 centre, vec2 axis, float edge_factor) {
     const vec2 pixel_along = axis * texel;
     for (int r = 1; r <= 4; r++) {
         for (int side = -1; side <= 1; side += 2) {
-            const vec4 tap = textureLod(source, uv + pixel_along * float(2 * r * side), 0.0);
+            const vec4 tap = textureLod(source, uv + pixel_along * (TapStep * float(r * side)), 0.0);
             const float edge = clamp(edge_factor * abs(Key(tap) - key), 0.0, 1.0);
             const float weight = weights[r - 1] * (1.0 - edge * edge);
             sum += weight * tap.r;
@@ -31,6 +42,30 @@ float Blur(vec4 centre, vec2 axis, float edge_factor) {
     return sum / (total + 0.0001);
 }
 
+// What the scene's colour is multiplied by for an occlusion.
+float Apply(float occlusion) {
+    return (clamp(pc.pass_terms.x * (occlusion - 1.0) + 1.0, 0.0, 1.0) + pc.pass_terms.y) *
+           pc.pass_terms.z;
+}
+
+#ifdef HALF
+// What the pixel's colour is multiplied by, from the four texels about it: their bilinear filter,
+// each weighed by how near its depth's key lies to the pixel's, as the blur's taps.
+float Light(ivec2 pixel, float depth) {
+    const float key = clamp(CameraZ(depth) * pc.scale.y, 0.0, 1.0);
+    if (key > pc.scale.w) {
+        return 1.0;
+    }
+    const vec2 corner = vec2((pixel >> 1) + 1) * pc.texel;
+    const vec4 occlusion = textureGather(source, corner, 0);
+    const vec4 edge = clamp(pc.pass_terms.w * abs(textureGather(source, corner, 1) - key), 0.0, 1.0);
+    // An even pixel is a texel's own; an odd one lies between two.
+    const vec2 past = vec2(pixel & 1) * 0.5;
+    const vec4 weights = vec4(1.0 - past.x, past.x, past.x, 1.0 - past.x) *
+                         vec4(past.y, past.y, 1.0 - past.y, 1.0 - past.y) * (1.0001 - edge * edge);
+    return Apply(dot(weights, occlusion) / dot(weights, vec4(1.0)));
+}
+#else
 // What the scene's colour is multiplied by where the occlusion before its last blur is centre.
 float Light(vec4 centre) {
     if (Key(centre) > pc.scale.w) {
@@ -39,6 +74,6 @@ float Light(vec4 centre) {
     // As the blur's 8-bit target would hold it.
     float occlusion = clamp(Blur(centre, vec2(0.0, 1.0), pc.pass_terms.w), 0.0, 1.0);
     occlusion = round(occlusion * 255.0) / 255.0;
-    return (clamp(pc.pass_terms.x * (occlusion - 1.0) + 1.0, 0.0, 1.0) + pc.pass_terms.y) *
-           pc.pass_terms.z;
+    return Apply(occlusion);
 }
+#endif

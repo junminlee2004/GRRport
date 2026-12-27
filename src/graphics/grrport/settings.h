@@ -81,6 +81,7 @@ enum class Quality : u32 {
     Original,
     Medium,
     Low,
+    Lowest,
     Off,
 };
 
@@ -145,6 +146,9 @@ inline constexpr u32 UpscaleSharpeningStep = 5;
 inline constexpr std::array<u32, 21> UpscaleSharpeningLevels{
     0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100};
 
+/// The choices of Graphics::ambient_occlusion, in the order the launchers list them.
+inline constexpr std::array<Quality, 3> OcclusionQualities{Quality::Original, Quality::Medium,
+                                                           Quality::Off};
 /// The choices of Graphics::anisotropic_filtering.
 inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
 /// The choices of Graphics::near_environment_detail and character_detail, within the range the
@@ -161,10 +165,12 @@ inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60
 /// What the renderer draws and how finely. Every one takes effect while the game runs, but for the
 /// object distance, the upscaler, the frame generation and the low latency.
 struct Graphics {
-    /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024, High 4096 and Max
-    /// 6144; Off draws none.
+    /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024, Lowest 512, High
+    /// 4096 and Max 6144; Off draws none. Lowest also leaves out the shadows of small and distant
+    /// objects.
     Quality shadows{Quality::Original};
-    bool ambient_occlusion{true};
+    /// An OcclusionQualities entry: Medium computes it at half the scene's size.
+    Quality ambient_occlusion{Quality::Original};
     bool depth_of_field{true};
     bool bloom{true};
     bool antialiasing{true};
@@ -214,7 +220,7 @@ struct Graphics {
 struct Preset {
     std::string_view name;
     Quality shadows;
-    bool ambient_occlusion;
+    Quality ambient_occlusion;
     bool depth_of_field;
     bool bloom;
     bool antialiasing;
@@ -240,7 +246,7 @@ struct Preset {
 inline constexpr std::array Presets{
     Preset{.name = "Lowest",
            .shadows = Quality::Off,
-           .ambient_occlusion = false,
+           .ambient_occlusion = Quality::Off,
            .depth_of_field = false,
            .bloom = false,
            .antialiasing = false,
@@ -254,7 +260,7 @@ inline constexpr std::array Presets{
            .texture_streaming_mb = 2048},
     Preset{.name = "Low",
            .shadows = Quality::Low,
-           .ambient_occlusion = false,
+           .ambient_occlusion = Quality::Off,
            .depth_of_field = false,
            .bloom = true,
            .antialiasing = false,
@@ -268,7 +274,7 @@ inline constexpr std::array Presets{
            .texture_streaming_mb = 2048},
     Preset{.name = "Steam Deck",
            .shadows = Quality::Low,
-           .ambient_occlusion = true,
+           .ambient_occlusion = Quality::Medium,
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = false,
@@ -283,7 +289,7 @@ inline constexpr std::array Presets{
            .handheld = true},
     Preset{.name = "Medium",
            .shadows = Quality::Medium,
-           .ambient_occlusion = true,
+           .ambient_occlusion = Quality::Medium,
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = true,
@@ -293,7 +299,7 @@ inline constexpr std::array Presets{
            .anisotropic_filtering = 8},
     Preset{.name = "PS4 Original",
            .shadows = Quality::Original,
-           .ambient_occlusion = true,
+           .ambient_occlusion = Quality::Original,
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = true,
@@ -303,7 +309,7 @@ inline constexpr std::array Presets{
            .anisotropic_filtering = 16},
     Preset{.name = "Max",
            .shadows = Quality::Max,
-           .ambient_occlusion = true,
+           .ambient_occlusion = Quality::Original,
            .depth_of_field = true,
            .bloom = true,
            .antialiasing = true,

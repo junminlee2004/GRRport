@@ -237,8 +237,11 @@ constexpr std::array<std::string_view, 4> LowLatencyChoices{"Off", "NVIDIA Refle
                                                             "AMD Anti-Lag 2", "Universal"};
 
 // In the order of Settings::Quality.
-constexpr std::array<std::string_view, 6> QualityChoices{"Max",    "High", "PS4 Original",
-                                                         "Medium", "Low",  "Off"};
+constexpr std::array<std::string_view, 7> QualityChoices{"Max", "High",   "PS4 Original", "Medium",
+                                                         "Low", "Lowest", "Off"};
+// In the order of Settings::OcclusionQualities.
+constexpr std::array<std::string_view, 3> OcclusionChoices{"PS4 Original", "Half Resolution",
+                                                           "Off"};
 constexpr std::array<std::string_view, 2> SwitchChoices{"On", "Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<std::string_view, 5> AnisotropyChoices{"Off", "2x", "4x", "8x", "16x (PS4)"};
@@ -285,6 +288,13 @@ constexpr std::array GraphicsRows{
         [](Settings::Values& values, int choice) {
             values.graphics.shadows = static_cast<Settings::Quality>(choice);
         }},
+    GraphicsRow{"Ambient Occlusion", OcclusionChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::OcclusionQualities, values.graphics.ambient_occlusion);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.ambient_occlusion = Settings::OcclusionQualities[choice];
+                }},
     GraphicsRow{"Anisotropic Filtering", AnisotropyChoices,
                 [](const Settings::Values& values) {
                     return IndexOf(Settings::AnisotropyLevels,
@@ -366,7 +376,6 @@ struct GraphicsSwitch {
     bool Settings::Graphics::* setting;
 };
 constexpr std::array GraphicsSwitches{
-    GraphicsSwitch{"Ambient Occlusion", &Settings::Graphics::ambient_occlusion},
     GraphicsSwitch{"Depth of Field", &Settings::Graphics::depth_of_field},
     GraphicsSwitch{"Bloom", &Settings::Graphics::bloom},
     GraphicsSwitch{"Anti-Aliasing", &Settings::Graphics::antialiasing},
@@ -374,7 +383,7 @@ constexpr std::array GraphicsSwitches{
     GraphicsSwitch{"Distortion", &Settings::Graphics::distortion},
 };
 // The index of Anti-Aliasing, which an upscaler replaces.
-constexpr size_t AntialiasSwitch = 3;
+constexpr size_t AntialiasSwitch = 2;
 
 // The extras with a check box of their own, by their names, which are its texts: the HUD's in the
 // Graphics tab's grey box, then the Trophies tab's and the screenshots'. The list of extras

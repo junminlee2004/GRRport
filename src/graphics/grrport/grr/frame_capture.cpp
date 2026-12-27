@@ -96,7 +96,7 @@ constexpr u64 CasterSlopeBias = 0x2a30;
 constexpr u64 ShadowSplit = 0x8a0;
 constexpr u64 CascadeTexture = 0x8f0;
 // The shadow maps' texels a side in the order of Settings::Quality.
-constexpr std::array<u32, 5> ShadowSizes{6144, 4096, Scene::ShadowSize, 1536, 1024};
+constexpr std::array<u32, 6> ShadowSizes{6144, 4096, Scene::ShadowSize, 1536, 1024, 512};
 constexpr u64 PointLightConstants = 0x2d10;
 constexpr u32 PointLightBytes = 0x420;
 constexpr u32 PointLightRecordBytes = 32;
@@ -1826,10 +1826,16 @@ u32 CascadesShowing(const Scene::Header& header, const std::array<Meshes::Positi
     if (past(2, 1.0, 0.0)) {
         return 0;
     }
+    // Reaches in a cascade below which a box is left out: at Lowest, two texels each way.
+    const double small = header.shadow_size == ShadowSizes.back()
+                             ? 4.0 / static_cast<double>(header.shadow_size)
+                             : 0.0;
     u32 showing = 0;
     for (u32 c = 0; c < header.cascades; c++) {
         const std::array<float, 4>& crop = header.cascade_crops[c];
-        showing |= past(0, crop[0], crop[2]) || past(1, crop[1], crop[3]) ? 0 : 1u << c;
+        const bool out = past(0, crop[0], crop[2]) || past(1, crop[1], crop[3]) ||
+                         (e[0] * std::abs(crop[0]) < small && e[1] * std::abs(crop[1]) < small);
+        showing |= out ? 0 : 1u << c;
     }
     return showing;
 }
@@ -2273,8 +2279,8 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::Header& header) {
 // FUN_00650080).
 void CaptureSsao(u64 packet, Scene::Header& header) {
     const auto global = [](u64 address) { return g_module_base + address - ImageBase; };
-    const bool ssao = g_graphics.ambient_occlusion && Read<u8>(global(SsaoOn)) != 0 &&
-                      Read<u8>(global(SsaoDepth)) != 0;
+    const bool ssao = g_graphics.ambient_occlusion != Settings::Quality::Off &&
+                      Read<u8>(global(SsaoOn)) != 0 && Read<u8>(global(SsaoDepth)) != 0;
     const bool dof = g_graphics.depth_of_field && Read<u8>(global(DofOn)) != 0;
     if (!ssao && !dof && !Motion::Wanted()) {
         return;
@@ -2295,7 +2301,9 @@ void CaptureSsao(u64 packet, Scene::Header& header) {
     header.ssao_edge = edge != 0 ? 65535.0f / static_cast<float>(edge) : 0.0f;
     header.ssao_strength = Read<float>(global(SsaoStrength));
     header.ssao_offset = Read<float>(global(SsaoOffset));
-    header.ssao = ssao ? 1 : 0;
+    header.ssao = !ssao                                                         ? 0
+                  : g_graphics.ambient_occlusion == Settings::Quality::Original ? 1
+                                                                                : Scene::HalfSsao;
     // As FUN_00650080: a range below 1 counts as 1.
     const float range = Read<float>(global(DofRange));
     header.dof_focus = Read<float>(global(DofFocus));

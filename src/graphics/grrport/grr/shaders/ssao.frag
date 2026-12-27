@@ -12,8 +12,14 @@
 // and Apply_fso in one (the occlusion's strength and offset, multiplied into the scene by the
 // blend).
 // The game's loads past an image read 0, as the sampler's border.
+// HALF: 0 keeps the first of the four pixels, so that the level's texels lie evenly; 2 is every
+// blur, and 3 Apply_fso alone.
 
 #include "ssao_blur.glsl"
+
+#if PASS == 3 && defined(HALF)
+layout(set = 1, binding = 0) uniform sampler2D depth;
+#endif
 
 #if PASS < 2
 layout(location = 0) out float target;
@@ -23,13 +29,19 @@ layout(location = 0) out vec4 target;
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
-#if PASS < 2
+#if PASS == 0 && defined(HALF)
+    target = CameraZ(texelFetch(source, pixel * 2, 0).r);
+#elif PASS < 2
     target = texelFetch(source, pixel * 2 + ivec2((pixel.y & 1) ^ 1, (pixel.x & 1) ^ 1), 0).r;
 #if PASS == 0
     target = CameraZ(target);
 #endif
 #else
+#if PASS == 3 && defined(HALF)
+    const float light = Light(pixel, texelFetch(depth, pixel, 0).r);
+#else
     const vec4 centre = texelFetch(source, pixel, 0);
+#endif
 #if PASS == 2
     if (Key(centre) > pc.scale.w) {
         target = centre;
@@ -37,7 +49,9 @@ void main() {
     }
     target = vec4(Blur(centre, pc.pass_terms.xy, pc.pass_terms.z), centre.gba);
 #else
+#ifndef HALF
     const float light = Light(centre);
+#endif
     if (light == 1.0) {
         discard; // the blend would change nothing
     }

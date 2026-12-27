@@ -231,6 +231,9 @@ constexpr u32 ShadowSides(u32 size) {
     return size < ShadowSize ? size + 8 : size;
 }
 
+/// Header::ssao where it runs at half the scene's size.
+inline constexpr u32 HalfSsao = 2;
+
 /// The rows of the frame's light (the game's frame pixel constants, frame packet +0x2cd0): the
 /// camera's forward axis; the near and far ends of the shadows' fade and its scale and offset; the
 /// fill light's colour; the ambient colour; the sun's colour; the direction the sun's light
@@ -679,11 +682,11 @@ struct Header {
     /// The frame draws the sky of another shot, the next frame's: that frame would show the old
     /// shot's sky if the renderer left this one out. Or the auto exposure needs its measure.
     u32 cut = 0;
-    /// SSAO (FUN_00652800) runs, from the camera-space depth (the game's 0x19e8310 and 0x19e8311
-    /// set): the inverse of the projection (frame packet +0xb0) in the game's order and the
-    /// projection's [1][1]; the radius and bias (0x19e8318, 0x19e831c); the blur's passes across
-    /// and down (0x19e8314) and its edge factor (65535 / 0x19e8328); Apply's strength and offset
-    /// (0x19e8320, 0x19e8324).
+    /// SSAO (FUN_00652800) runs, 1 or HalfSsao, from the camera-space depth (the game's 0x19e8310
+    /// and 0x19e8311 set): the inverse of the projection (frame packet +0xb0) in the game's order
+    /// and the projection's [1][1]; the radius and bias (0x19e8318, 0x19e831c); the blur's passes
+    /// across and down (0x19e8314) and its edge factor (65535 / 0x19e8328); Apply's strength and
+    /// offset (0x19e8320, 0x19e8324).
     u32 ssao = 0;
     /// The depth of field (FUN_00650080) runs (the game's 0x19e8338 set): its focus distance
     /// (0x19e833c) and 1 / its range (0x19e8340, 1 below 1). The inverse projection is captured
