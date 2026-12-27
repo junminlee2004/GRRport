@@ -256,6 +256,9 @@ enum class Pass {
     Window,
     WindowComposite,
     Gain,
+    // The generated picture into an HDR window, and the picture as that window shows it.
+    Generated,
+    Encoded,
 };
 
 // present_hdr.frag's push constants.
@@ -587,6 +590,8 @@ private:
                      std::optional<u32> generated);
     void RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index);
     void RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated = false);
+    void DrawHdr(vk::CommandBuffer cmd, vk::Pipeline pipeline);
+    void RecordEncoded(vk::CommandBuffer cmd);
     void DestroyTargets();
     bool CreateHeldFrame();
     bool RebuildWindow();
@@ -803,6 +808,12 @@ private:
     vk::Pipeline gain_pipeline;
     vk::DescriptorSet gain_set;
     vk::PipelineLayout present_hdr_layout;
+    // With an HDR window and frame generation: the picture as the window shows it, for the frames
+    // generated from it (gain_pass draws it too), and the pipeline that shows those.
+    Image encoded;
+    vk::Framebuffer encoded_framebuffer;
+    vk::Pipeline encode;
+    vk::Pipeline present_generated;
     vk::PipelineLayout layout;
     // The stages that read a command's first draw.
     vk::ShaderStageFlags command_stages;
@@ -1551,10 +1562,12 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .layout =
             target == Pass::Composite || target == Pass::Post || target == Pass::WindowComposite
                 ? composite_layout
-            : target == Pass::Gain                  ? gain_layout
-            : target == Pass::Present && window_hdr ? present_hdr_layout
+            : target == Pass::Gain ? gain_layout
+            : (target == Pass::Present && window_hdr) || target == Pass::Encoded
+                ? present_hdr_layout
             : target == Pass::Bloom || target == Pass::AntiAliasing || target == Pass::Present ||
-                    target == Pass::Window || target == Pass::HalfDepth || target == Pass::HalfApply
+                    target == Pass::Generated || target == Pass::Window ||
+                    target == Pass::HalfDepth || target == Pass::HalfApply
                 ? post_layout
             : sky                   ? sky_layout
             : target == Pass::Split ? split_layout
@@ -1563,17 +1576,17 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                       : depth_only ? depth_pass
                       : scene      ? render_passes[1][1]
                       : occlusion  ? shade_pass
-                      : overlay || target == Pass::HalfApply ? overlay_pass
-                      : target == Pass::Half                 ? half_pass
-                      : target == Pass::HalfDepth            ? half_depth_pass
-                      : target == Pass::Late                 ? late_pass
-                      : target == Pass::SkyTarget            ? sky_target_pass
-                      : target == Pass::Bloom                ? bloom_pass
-                      : target == Pass::Present              ? composite_pass
+                      : overlay || target == Pass::HalfApply                 ? overlay_pass
+                      : target == Pass::Half                                 ? half_pass
+                      : target == Pass::HalfDepth                            ? half_depth_pass
+                      : target == Pass::Late                                 ? late_pass
+                      : target == Pass::SkyTarget                            ? sky_target_pass
+                      : target == Pass::Bloom                                ? bloom_pass
+                      : target == Pass::Present || target == Pass::Generated ? composite_pass
                       : target == Pass::Window || target == Pass::WindowComposite
                           ? Screen::WindowPass(true)
-                      : target == Pass::Gain ? gain_pass
-                                             : post_pass,
+                      : target == Pass::Gain || target == Pass::Encoded ? gain_pass
+                                                                        : post_pass,
     };
     const auto [result, pipeline] =
         d.device.createGraphicsPipeline(d.pipeline_cache, info, nullptr, dl);
@@ -2396,12 +2409,21 @@ bool Thread::CreateGain() {
     const vk::PipelineVertexInputStateCreateInfo no_input{};
     gain_pipeline = CreatePipeline(GRR_COMPOSITE_VERT, GRR_GAIN_FRAG, no_input,
                                    vk::PrimitiveTopology::eTriangleList, Pass::Gain);
+    if (FrameGeneration::Active()) {
+        encode = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_HDR_FRAG, no_input,
+                                vk::PrimitiveTopology::eTriangleList, Pass::Encoded);
+    }
     return static_cast<bool>(gain_pipeline);
 }
 
-// The pipeline from the screen's target into the window as it is now.
+// The pipeline from the screen's target into the window as it is now, and with it the one that
+// shows an HDR window the generated pictures.
 vk::Pipeline Thread::CreatePresent() {
     const vk::PipelineVertexInputStateCreateInfo no_input{};
+    if (window_hdr && FrameGeneration::Active()) {
+        present_generated = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_FRAG, no_input,
+                                           vk::PrimitiveTopology::eTriangleList, Pass::Generated);
+    }
     return CreatePipeline(GRR_PICTURE_VERT,
                           window_hdr ? std::span<const u32>{GRR_PRESENT_HDR_FRAG}
                                      : std::span<const u32>{GRR_PRESENT_FRAG},
@@ -3138,8 +3160,8 @@ bool Thread::CreateTargets() {
     d.device.updateDescriptorSets(post_writes, {}, d.dispatch);
     PointPresent();
     if (FrameGeneration::Active()) {
-        FrameGeneration::Resize(extent, picture.extent, depth.image, depth.view, Motion::Target(),
-                                Motion::TargetView());
+        FrameGeneration::Resize(extent, picture.extent, window_hdr, depth.image, depth.view,
+                                Motion::Target(), Motion::TargetView());
     }
     // Null until FrameGeneration::Resize has made it.
     if (const vk::ImageView generated = FrameGeneration::GeneratedView()) {
@@ -3164,6 +3186,15 @@ bool Thread::CreateTargets() {
             return false;
         }
         gain_framebuffer = framebuffer_for(gain_pass, gain.view, extent);
+        if (FrameGeneration::Active()) {
+            encoded = memory->CreateImage(SceneFormat, picture.extent,
+                                          usage | vk::ImageUsageFlagBits::eTransferSrc,
+                                          vk::ImageAspectFlagBits::eColor);
+            if (!encoded.image) {
+                return false;
+            }
+            encoded_framebuffer = framebuffer_for(gain_pass, encoded.view, picture.extent);
+        }
         // shortcut: one filtered read, so a scene over twice the window's size loses the smallest
         // highlights; read it as present.frag's SCALE does if that shows.
         const vk::DescriptorImageInfo gain_info{
@@ -3618,14 +3649,26 @@ void Thread::RecordDelay(vk::CommandBuffer cmd, u32 iterations) {
 }
 
 void Thread::DestroyTargets() {
-    for (vk::Framebuffer* const framebuffer :
-         {&depth_framebuffer, &scene_turns[0].scene_framebuffer, &scene_turns[0].shade_framebuffer,
-          &scene_turns[0].overlay_framebuffer, &scene_turns[1].scene_framebuffer,
-          &scene_turns[1].shade_framebuffer, &scene_turns[1].overlay_framebuffer, &late_framebuffer,
-          &sky_framebuffer, &post_framebuffer, &finished_framebuffer, &screen_framebuffer,
-          &screen_load_framebuffer, &gain_framebuffer, &bloom_framebuffers[0],
-          &bloom_framebuffers[1], &bloom_framebuffers[2], &half_depth_framebuffer,
-          &half_framebuffer}) {
+    for (vk::Framebuffer* const framebuffer : {&depth_framebuffer,
+                                               &scene_turns[0].scene_framebuffer,
+                                               &scene_turns[0].shade_framebuffer,
+                                               &scene_turns[0].overlay_framebuffer,
+                                               &scene_turns[1].scene_framebuffer,
+                                               &scene_turns[1].shade_framebuffer,
+                                               &scene_turns[1].overlay_framebuffer,
+                                               &late_framebuffer,
+                                               &sky_framebuffer,
+                                               &post_framebuffer,
+                                               &finished_framebuffer,
+                                               &screen_framebuffer,
+                                               &screen_load_framebuffer,
+                                               &gain_framebuffer,
+                                               &encoded_framebuffer,
+                                               &bloom_framebuffers[0],
+                                               &bloom_framebuffers[1],
+                                               &bloom_framebuffers[2],
+                                               &half_depth_framebuffer,
+                                               &half_framebuffer}) {
         d.device.destroyFramebuffer(*framebuffer, nullptr, d.dispatch);
         *framebuffer = nullptr;
     }
@@ -3650,6 +3693,7 @@ void Thread::DestroyTargets() {
     d.device.destroyImageView(std::exchange(screen_bytes, nullptr), nullptr, d.dispatch);
     memory->Destroy(screen_target);
     memory->Destroy(gain);
+    memory->Destroy(encoded);
     gain_valid = false;
     screen_drawn = false;
     only_in_window.reset();
@@ -3659,7 +3703,8 @@ void Thread::DestroyTargets() {
 // it. Without them the next frame tries again.
 bool Thread::RebuildWindow() {
     d.device.destroyPipeline(present, nullptr, d.dispatch);
-    present = nullptr;
+    d.device.destroyPipeline(present_generated, nullptr, d.dispatch);
+    present = present_generated = nullptr;
     d.device.destroyRenderPass(composite_pass, nullptr, d.dispatch);
     d.device.destroyRenderPass(windows_pass, nullptr, d.dispatch);
     if (!CreateWindowPass() || !ImGuiRelay::Resize(composite_pass, window_hdr ? hdr_white : 0.0f)) {
@@ -4422,8 +4467,12 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     // over it. Any other frame shows twice.
     const bool interpolates = generated && !empty && header.screen_only == 0 &&
                               header.screen_held == 0 && header.capture == 0;
+    const vk::Image source = window_hdr ? encoded.image : screen_target.image;
     if (interpolates) {
-        FrameGeneration::CopyHudless(cmd, screen_target.image);
+        if (window_hdr) {
+            RecordEncoded(cmd);
+        }
+        FrameGeneration::CopyHudless(cmd, source);
     } else {
         FrameGeneration::Reset();
     }
@@ -4437,8 +4486,11 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     }
     Mark(cmd, CrashCatcher::Part::Present);
     if (generated) {
-        const bool made = interpolates && FrameGeneration::Record(cmd, frame, completed,
-                                                                  screen_target.image, camera);
+        if (interpolates && window_hdr) {
+            RecordEncoded(cmd);
+        }
+        const bool made =
+            interpolates && FrameGeneration::Record(cmd, frame, completed, source, camera);
         RecordPresent(cmd, *generated, made);
         generated_frames += made;
     }
@@ -5164,6 +5216,42 @@ void Thread::RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index) {
     screenshot_slot = slot_index;
 }
 
+// Draws the screen's target as an HDR window shows it.
+void Thread::DrawHdr(vk::CommandBuffer cmd, vk::Pipeline pipeline) {
+    const auto& dl = d.dispatch;
+    // Without a gain image the second set is the screen's target, which goes unread.
+    const std::array sets{present_set, gain_valid ? gain_set : present_set};
+    const PresentConstants constants{.white = hdr_white, .has_world = gain_valid ? 1u : 0u};
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, present_hdr_layout, 0, sets, {}, dl);
+    cmd.pushConstants(present_hdr_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
+                      &constants, dl);
+    cmd.draw(3, 1, 0, 0, dl);
+}
+
+// Draws the screen's target into encoded, once the scene is in it and again after the 2D pass.
+void Thread::RecordEncoded(vk::CommandBuffer cmd) {
+    const auto& dl = d.dispatch;
+    const vk::Extent2D extent = encoded.extent;
+    cmd.beginRenderPass(
+        {
+            .renderPass = gain_pass,
+            .framebuffer = encoded_framebuffer,
+            .renderArea = {.extent = extent},
+        },
+        vk::SubpassContents::eInline, dl);
+    cmd.setViewport(0,
+                    vk::Viewport{
+                        .width = static_cast<float>(extent.width),
+                        .height = static_cast<float>(extent.height),
+                        .maxDepth = 1.0f,
+                    },
+                    dl);
+    cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
+    DrawHdr(cmd, encode);
+    cmd.endRenderPass(dl);
+}
+
 // The screen's target into the window, encoded as sRGB, or as HDR10 with the scene's gain; or the
 // generated frame's picture, which only an SDR window shows.
 void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated) {
@@ -5188,20 +5276,15 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated) {
     };
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, picture, dl);
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, present, dl);
-    if (window_hdr) {
-        // Without a gain image the second set is the screen's target, which goes unread.
-        const std::array sets{present_set, gain_valid ? gain_set : present_set};
-        const PresentConstants constants{.white = hdr_white, .has_world = gain_valid ? 1u : 0u};
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, present_hdr_layout, 0, sets, {},
-                               dl);
-        cmd.pushConstants(present_hdr_layout, vk::ShaderStageFlagBits::eFragment, 0,
-                          sizeof(constants), &constants, dl);
+    if (window_hdr && !generated) {
+        DrawHdr(cmd, present);
     } else {
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, window_hdr ? present_generated : present,
+                         dl);
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, post_layout, 0,
                                generated ? generated_set : present_set, {}, dl);
+        cmd.draw(3, 1, 0, 0, dl);
     }
-    cmd.draw(3, 1, 0, 0, dl);
     ImGuiRelay::Record(cmd, extent);
     cmd.endRenderPass(dl);
 }

@@ -25,13 +25,13 @@ void Start(const Device& device, Memory& memory);
 /// Whether frames are generated: chosen, and the GPU runs it.
 bool Active();
 
-/// With the GPU idle: makes the contexts and images for the scene's size and the picture's, unless
-/// they are made for them already. depth and motion are the scene's, as Upscaler::Inputs has them.
-void Resize(vk::Extent2D render, vk::Extent2D picture, vk::Image depth, vk::ImageView depth_view,
-            vk::Image motion, vk::ImageView motion_view);
+/// With the GPU idle: makes the contexts and images for the scene's size, the picture's and whether
+/// that is HDR10, unless they are made for them already. depth and motion are the scene's, as
+/// Upscaler::Inputs has them.
+void Resize(vk::Extent2D render, vk::Extent2D picture, bool hdr, vk::Image depth,
+            vk::ImageView depth_view, vk::Image motion, vk::ImageView motion_view);
 
-/// Whether the next frame takes two of the swapchain's images, a generated frame's and its own: not
-/// in an HDR window.
+/// Whether the next frame takes two of the swapchain's images, a generated frame's and its own.
 bool Presents(const Swapchain& swapchain);
 
 /// After a frame without a scene of its own, or one that the generated frames do not follow: the
@@ -39,8 +39,9 @@ bool Presents(const Swapchain& swapchain);
 void Reset();
 
 /// Outside a render pass, once the scene is in the screen's target and before the 2D pass draws
-/// over it: keeps a copy. picture is an R8G8B8A8_SRGB image of mutable format, of the size Resize
-/// took, in the shader read layout before and after.
+/// over it: keeps a copy. picture is an R8G8B8A8_SRGB image of mutable format, or of
+/// R16G16B16A16_SFLOAT with HDR10's values, of the size Resize took, in the shader read layout
+/// before and after.
 void CopyHudless(vk::CommandBuffer cmd, vk::Image picture);
 
 /// After CopyHudless and the 2D pass, outside a render pass: makes the frame between the last one
@@ -50,8 +51,8 @@ void CopyHudless(vk::CommandBuffer cmd, vk::Image picture);
 bool Record(vk::CommandBuffer cmd, u64 frame, u64 completed, vk::Image picture,
             const Upscaler::View& view);
 
-/// The generated picture, in the shader read layout, the bytes of sRGB; made again by a Resize to
-/// another size, and null before the first.
+/// The generated picture, in the shader read layout, the bytes of sRGB or HDR10's values; made
+/// again by a Resize to another size, and null before the first.
 vk::ImageView GeneratedView();
 
 /// Has the thread of the paced presents show both images of a submitted frame, whose fence is done:

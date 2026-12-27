@@ -93,7 +93,7 @@ bool Swapchain::Create(u32 width, u32 height) {
         PickFormat(formats, hdr_wanted, d.mutable_swapchains);
     vsync = Settings::LiveVSync();
     vk::PresentModeKHR mode = PickMode(modes, vsync);
-    const bool two = two_wanted && surface_format.colorSpace != vk::ColorSpaceKHR::eHdr10St2084EXT;
+    const bool two = two_wanted;
     // With VSync each of a frame's two images takes a refresh of its own; Mailbox would drop one
     // when both land in the same.
     if (two && vsync != Settings::VSync::Off && mode == vk::PresentModeKHR::eMailbox) {

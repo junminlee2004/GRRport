@@ -29,8 +29,10 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// The picture as FSR 3.1 takes it: the sRGB bytes of the screen's target, not decoded.
-constexpr vk::Format ColourFormat = vk::Format::eR8G8B8A8Unorm;
+// The picture as FSR 3.1 takes it: the sRGB bytes of the screen's target, not decoded, or for an
+// HDR window its HDR10 values, as floats: FSR 3.1.6 takes no 10 bit format.
+constexpr vk::Format SdrFormat = vk::Format::eR8G8B8A8Unorm;
+constexpr vk::Format HdrFormat = vk::Format::eR16G16B16A16Sfloat;
 // The scene's depth and motion as frame_generation.comp writes them: FSR 3.1.6 takes no D32_SFLOAT.
 constexpr vk::Format DepthColourFormat = vk::Format::eR32Sfloat;
 constexpr vk::Format MotionFormat = vk::Format::eR16G16Sfloat;
@@ -70,6 +72,7 @@ FfxVkPortableFrameGenerationCreateInfo g_create{};
 // The scene's size and the picture's that they are made for, and the size of g_depth and g_motion.
 vk::Extent2D g_render;
 vk::Extent2D g_picture;
+bool g_hdr = false;
 vk::Extent2D g_size;
 Image g_depth;
 Image g_motion;
@@ -105,6 +108,15 @@ std::deque<PacedFrame> g_paced;
 
 bool Made() {
     return g_context_316 != nullptr || g_context != nullptr;
+}
+
+vk::Format ColourFormat() {
+    return g_hdr ? HdrFormat : SdrFormat;
+}
+
+// The luminance at the top of the picture's range, in nits for HDR10.
+float MaxLuminance() {
+    return g_hdr ? static_cast<float>(Settings::Get().display.hdr_peak_nits) : 1.0f;
 }
 
 // With the GPU idle: frees the context and the images.
@@ -199,7 +211,7 @@ bool MakeFsr316() {
         .maxRenderHeight = g_size.height,
         .displayWidth = g_picture.width,
         .displayHeight = g_picture.height,
-        .colorFormat = static_cast<VkFormat>(ColourFormat),
+        .colorFormat = static_cast<VkFormat>(ColourFormat()),
     };
     const FfxVkFsr3_3_1_6FrameGenerationResult result =
         ffxVkFsr3_3_1_6FrameGenerationContextCreate(&info, &g_context_316);
@@ -233,8 +245,8 @@ bool MakeFsr314() {
         .structSize = sizeof(FfxVkPortableFrameGenerationCreateInfo),
         .maxRenderSize = {g_size.width, g_size.height},
         .displaySize = {g_picture.width, g_picture.height},
-        .interpolationSourceFormat = static_cast<VkFormat>(ColourFormat),
-        .outputFormat = static_cast<VkFormat>(ColourFormat),
+        .interpolationSourceFormat = static_cast<VkFormat>(ColourFormat()),
+        .outputFormat = static_cast<VkFormat>(ColourFormat()),
     };
     const FfxVkPortableResult result =
         ffxVkPortableFrameGenerationContextCreate(&device_info, &g_create, &g_context);
@@ -250,11 +262,12 @@ bool MakeFsr314() {
 
 // With the GPU idle: makes a context, with all its pipelines, and the images for a scene of render
 // and a picture of picture.
-bool Make(vk::Extent2D render, vk::Extent2D picture) {
+bool Make(vk::Extent2D render, vk::Extent2D picture, bool hdr) {
     Free();
     const auto start = Clock::now();
     g_render = render;
     g_picture = picture;
+    g_hdr = hdr;
     // FSR 3.1.4 takes no scene larger than its picture, as in a window smaller than the game's.
     g_size = {std::min(render.width, picture.width), std::min(render.height, picture.height)};
     if (g_fsr316 && !MakeFsr316()) {
@@ -266,8 +279,8 @@ bool Make(vk::Extent2D render, vk::Extent2D picture) {
     constexpr auto Colour = vk::ImageAspectFlagBits::eColor;
     g_depth = g_memory->CreateImage(DepthColourFormat, g_size, StorageUsage, Colour);
     g_motion = g_memory->CreateImage(MotionFormat, g_size, StorageUsage, Colour);
-    g_hudless = g_memory->CreateImage(ColourFormat, picture, HudlessUsage, Colour);
-    g_output = g_memory->CreateImage(ColourFormat, picture, StorageUsage, Colour);
+    g_hudless = g_memory->CreateImage(ColourFormat(), picture, HudlessUsage, Colour);
+    g_output = g_memory->CreateImage(ColourFormat(), picture, StorageUsage, Colour);
     if (!g_depth.image || !g_motion.image || !g_hudless.image || !g_output.image) {
         LOG_ERROR(Render_Vulkan, "GRRport: frame generation: no images for a {}x{} picture",
                   picture.width, picture.height);
@@ -275,9 +288,9 @@ bool Make(vk::Extent2D render, vk::Extent2D picture) {
         return false;
     }
     g_failure_logged = false;
-    LOG_INFO(Render_Vulkan, "GRRport: frame generation: {} {}x{} -> {}x{}, made in {} ms",
+    LOG_INFO(Render_Vulkan, "GRRport: frame generation: {} {}x{} -> {}x{}{}, made in {} ms",
              g_fsr316 ? "FSR 3.1.6" : "FSR 3.1.4", g_size.width, g_size.height, picture.width,
-             picture.height,
+             picture.height, hdr ? " HDR10" : "",
              std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
     return true;
 }
@@ -322,12 +335,12 @@ bool RecordFsr316(vk::CommandBuffer cmd, vk::Image picture, const Upscaler::View
         };
     };
     const FfxVkFsr3_3_1_6FrameGenerationImage color =
-        image(picture, ColourFormat, g_picture, ReadOnly, PictureUsage);
+        image(picture, ColourFormat(), g_picture, ReadOnly, PictureUsage);
     const auto [motion_x, motion_y] = MotionScale();
     const FfxVkFsr3_3_1_6FrameGenerationPrepareInfo prepare{
         .commandBuffer = static_cast<VkCommandBuffer>(cmd),
         .color = color,
-        .hudlessColor = image(g_hudless.image, ColourFormat, g_picture, ReadOnly, HudlessUsage),
+        .hudlessColor = image(g_hudless.image, ColourFormat(), g_picture, ReadOnly, HudlessUsage),
         .depth = image(g_depth.image, DepthColourFormat, g_size, ReadOnly, StorageUsage),
         .motionVectors = image(g_motion.image, MotionFormat, g_size, ReadOnly, StorageUsage),
         .renderWidth = g_size.width,
@@ -338,8 +351,9 @@ bool RecordFsr316(vk::CommandBuffer cmd, vk::Image picture, const Upscaler::View
         .motionVectorScaleY = motion_y,
         .frameTimeMilliseconds = view.frame_ms,
         .minLuminance = 0.0f,
-        .maxLuminance = 1.0f,
-        .transferFunction = FFX_VK_FSR3_3_1_6_FRAMEGEN_TRANSFER_SRGB,
+        .maxLuminance = MaxLuminance(),
+        .transferFunction = g_hdr ? FFX_VK_FSR3_3_1_6_FRAMEGEN_TRANSFER_PQ
+                                  : FFX_VK_FSR3_3_1_6_FRAMEGEN_TRANSFER_SRGB,
         .cameraNear = view.near_plane,
         .cameraFar = view.far_plane,
         .viewSpaceToMeters = 1.0f,
@@ -352,8 +366,8 @@ bool RecordFsr316(vk::CommandBuffer cmd, vk::Image picture, const Upscaler::View
     const FfxVkFsr3_3_1_6FrameGenerationDispatchInfo dispatch{
         .commandBuffer = static_cast<VkCommandBuffer>(cmd),
         .color = color,
-        .output =
-            image(g_output.image, ColourFormat, g_picture, vk::ImageLayout::eGeneral, StorageUsage),
+        .output = image(g_output.image, ColourFormat(), g_picture, vk::ImageLayout::eGeneral,
+                        StorageUsage),
         .displayWidth = g_picture.width,
         .displayHeight = g_picture.height,
         .frameTimeMilliseconds = view.frame_ms,
@@ -362,8 +376,9 @@ bool RecordFsr316(vk::CommandBuffer cmd, vk::Image picture, const Upscaler::View
         .viewSpaceToMeters = 1.0f,
         .cameraVerticalFovRadians = view.fov,
         .minLuminance = 0.0f,
-        .maxLuminance = 1.0f,
-        .transferFunction = FFX_VK_FSR3_3_1_6_FRAMEGEN_TRANSFER_SRGB,
+        .maxLuminance = MaxLuminance(),
+        .transferFunction = g_hdr ? FFX_VK_FSR3_3_1_6_FRAMEGEN_TRANSFER_PQ
+                                  : FFX_VK_FSR3_3_1_6_FRAMEGEN_TRANSFER_SRGB,
         .frameId = g_frame_id,
         .reset = reset ? VK_TRUE : VK_FALSE,
     };
@@ -400,7 +415,7 @@ bool RecordFsr314(vk::CommandBuffer cmd, vk::Image picture, const Upscaler::View
     };
     constexpr auto Read = FFX_VK_PORTABLE_RESOURCE_STATE_COMPUTE_READ;
     const FfxVkPortableImage hudless =
-        image(g_hudless.image, ColourFormat, g_picture, HudlessUsage, Read);
+        image(g_hudless.image, ColourFormat(), g_picture, HudlessUsage, Read);
     const auto [motion_x, motion_y] = MotionScale();
     const FfxVkPortableFrameGenerationPrepareInfo prepare{
         .structSize = sizeof(FfxVkPortableFrameGenerationPrepareInfo),
@@ -416,19 +431,20 @@ bool RecordFsr314(vk::CommandBuffer cmd, vk::Image picture, const Upscaler::View
         .cameraVerticalFovRadians = view.fov,
         .viewSpaceToMeters = 1.0f,
         .minLuminance = 0.0f,
-        .maxLuminance = 1.0f,
-        .transferFunction = FFX_VK_PORTABLE_TRANSFER_FUNCTION_SRGB,
+        .maxLuminance = MaxLuminance(),
+        .transferFunction =
+            g_hdr ? FFX_VK_PORTABLE_TRANSFER_FUNCTION_PQ : FFX_VK_PORTABLE_TRANSFER_FUNCTION_SRGB,
         .reset = reset ? VK_TRUE : VK_FALSE,
         .frameId = g_frame_id,
     };
     const FfxVkPortableFrameGenerationDispatchInfo dispatch{
         .structSize = sizeof(FfxVkPortableFrameGenerationDispatchInfo),
         .commandBuffer = static_cast<VkCommandBuffer>(cmd),
-        .currentColor = image(picture, ColourFormat, g_picture, PictureUsage, Read),
+        .currentColor = image(picture, ColourFormat(), g_picture, PictureUsage, Read),
         .hudlessColor = hudless,
         // Absent images still carry their size.
         .distortionField = {.structSize = sizeof(FfxVkPortableImage)},
-        .output = image(g_output.image, ColourFormat, g_picture, StorageUsage,
+        .output = image(g_output.image, ColourFormat(), g_picture, StorageUsage,
                         FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS),
         .displaySize = {g_picture.width, g_picture.height},
         .interpolationRect = {0, 0, g_picture.width, g_picture.height},
@@ -438,8 +454,9 @@ bool RecordFsr314(vk::CommandBuffer cmd, vk::Image picture, const Upscaler::View
         .cameraVerticalFovRadians = view.fov,
         .viewSpaceToMeters = 1.0f,
         .minLuminance = 0.0f,
-        .maxLuminance = 1.0f,
-        .transferFunction = FFX_VK_PORTABLE_TRANSFER_FUNCTION_SRGB,
+        .maxLuminance = MaxLuminance(),
+        .transferFunction =
+            g_hdr ? FFX_VK_PORTABLE_TRANSFER_FUNCTION_PQ : FFX_VK_PORTABLE_TRANSFER_FUNCTION_SRGB,
         .reset = reset ? VK_TRUE : VK_FALSE,
         .frameId = g_frame_id,
     };
@@ -550,10 +567,10 @@ bool Active() {
     return g_active;
 }
 
-void Resize(vk::Extent2D render, vk::Extent2D picture, vk::Image, vk::ImageView depth_view,
-            vk::Image, vk::ImageView motion_view) {
-    if (!g_active ||
-        ((!Made() || render != g_render || picture != g_picture) && !Make(render, picture))) {
+void Resize(vk::Extent2D render, vk::Extent2D picture, bool hdr, vk::Image,
+            vk::ImageView depth_view, vk::Image, vk::ImageView motion_view) {
+    if (!g_active || ((!Made() || render != g_render || picture != g_picture || hdr != g_hdr) &&
+                      !Make(render, picture, hdr))) {
         return;
     }
     g_reset = true;
@@ -602,9 +619,7 @@ bool Presents(const Swapchain& swapchain) {
         return false;
     }
     const char* paused = nullptr;
-    if (swapchain.Hdr()) {
-        paused = "the window is HDR";
-    } else if (!swapchain.TakesTwo()) {
+    if (!swapchain.TakesTwo()) {
         paused = "the window has too few images";
     }
     static const char* logged = "";
