@@ -23,26 +23,26 @@ layout(push_constant) uniform Constants {
 } pc;
 
 layout(location = 0) in vec3 position;
-layout(location = 1) in vec4 world_view_proj0;
-layout(location = 2) in vec4 world_view_proj1;
-layout(location = 3) in vec4 world_view_proj2;
-layout(location = 4) in vec4 world_view_proj3;
-// The draw's queue category and flags, texture descriptor, first bone row and bone count.
-layout(location = 5) in uvec4 draw;
 // The first texture coordinates and the second.
 layout(location = 6) in vec4 texcoord;
 layout(location = 7) in uvec4 bone_index;
 layout(location = 8) in vec4 bone_weight;
-// A contour shell's plane in the mesh's space; its two widths and cut, as bits.
-layout(location = 9) in vec4 contour_plane;
-layout(location = 10) in uvec4 contour;
 layout(location = 11) in vec4 vertex_normal;
-// The first row of the draw's pixel constants in the frame's pixel rows and their count, and a
-// contour shell's colour in four half floats.
-layout(location = 12) in uvec4 draw_pixel;
 layout(location = 13) in vec4 vertex_colour;
 layout(location = 14) in vec4 vertex_tangent;
 layout(location = 15) in vec4 vertex_binormal;
+
+#define OF_VERTEX
+#include "draw.glsl"
+mat4 world_view_proj = draws.records[gl_InstanceIndex].world_view_proj;
+// The draw's queue category and flags, texture descriptor, first bone row and bone count.
+uvec4 draw = draws.records[gl_InstanceIndex].material;
+// A contour shell's plane in the mesh's space; its two widths and cut, as bits.
+vec4 contour_plane = draws.records[gl_InstanceIndex].contour_plane;
+uvec4 contour = draws.records[gl_InstanceIndex].contour;
+// The first row of the draw's pixel constants in the frame's pixel rows and their count, and a
+// contour shell's colour in four half floats.
+uvec4 draw_pixel = draws.records[gl_InstanceIndex].pixel;
 
 // Scene::DrawContour, Scene::DrawOpaque, Scene::DrawFixedDepth and Scene::DrawLeaf; a leaf's
 // variant bit Scene::LeafSlide.
@@ -100,8 +100,6 @@ layout(location = 12) flat out uint draw_index;
 invariant gl_Position;
 
 void main() {
-    const mat4 world_view_proj =
-        mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);
     vec3 posed = position;
     vec3 normal = vertex_normal.xyz;
     vec3 tangent = vertex_tangent.xyz;

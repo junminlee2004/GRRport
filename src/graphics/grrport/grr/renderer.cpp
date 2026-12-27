@@ -1869,6 +1869,17 @@ bool Thread::CreatePipelines() {
         .vertexAttributeDescriptionCount = 5,
         .pVertexAttributeDescriptions = mesh_attributes.data(),
     };
+    // The scene's vertex programs take their draw from the draws' buffer (draw.glsl).
+    const std::array vertex_bindings{mesh_bindings[0], mesh_bindings[2], mesh_bindings[3]};
+    const std::array vertex_attributes{
+        mesh_attributes[0],  mesh_attributes[6],  mesh_attributes[7],  mesh_attributes[8],
+        mesh_attributes[11], mesh_attributes[13], mesh_attributes[14], mesh_attributes[15]};
+    const vk::PipelineVertexInputStateCreateInfo scene_input{
+        .vertexBindingDescriptionCount = static_cast<u32>(vertex_bindings.size()),
+        .pVertexBindingDescriptions = vertex_bindings.data(),
+        .vertexAttributeDescriptionCount = static_cast<u32>(vertex_attributes.size()),
+        .pVertexAttributeDescriptions = vertex_attributes.data(),
+    };
     // The faces that mesh.frag leaves out of all of a pipeline's draws are culled before it.
     PipelineStates scene_states{
         .blend = {.colorWriteMask =
@@ -1878,22 +1889,22 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
-    meshes = {CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
+    meshes = {CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
                              vk::PrimitiveTopology::eTriangleList),
-              CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
+              CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states)};
     const auto split = [&](std::span<const u32> vertex, std::span<const u32> fragment,
                            std::span<const u32> geometry) {
-        return d.geometry_shaders ? CreatePipeline(vertex, fragment, mesh_input,
+        return d.geometry_shaders ? CreatePipeline(vertex, fragment, scene_input,
                                                    vk::PrimitiveTopology::eTriangleList,
                                                    Pass::Scene, &scene_states, geometry)
-                                  : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
+                                  : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
                                                    vk::PrimitiveTopology::eTriangleList,
                                                    Pass::Scene, &scene_states);
     };
     if (split_layout) {
         split_meshes =
-            CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
+            CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_FOGGED_FRAG, {},
                            vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states);
         if (!split_meshes) {
             return false;
@@ -1901,7 +1912,7 @@ bool Thread::CreatePipelines() {
     }
     scene_states.cull = vk::CullModeFlagBits::eFront;
     split_contours = split(GRR_SHELL_VERT, GRR_SHELL_FOGGED_FRAG, GRR_SHELL_GEOM);
-    clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+    clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, scene_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
     PipelineStates solid_states{.depth_test = true, .depth_write = true};
@@ -1916,17 +1927,17 @@ bool Thread::CreatePipelines() {
     for (u32 culled = 0; culled < solids.size(); culled++) {
         scene_states.cull = culled != 0 ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone;
         solids[culled] =
-            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
+            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
         main_solids[culled] =
-            CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_FRAG, mesh_input,
+            CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_FRAG, scene_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
         main_solids[2 + culled] =
-            CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_LIT_FRAG, mesh_input,
+            CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_LIT_FRAG, scene_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
     }
     scene_states.depth_write = true;
-    stand_ins = CreatePipeline(GRR_STANDIN_VERT, GRR_STANDIN_FRAG, mesh_input,
+    stand_ins = CreatePipeline(GRR_STANDIN_VERT, GRR_STANDIN_FRAG, scene_input,
                                vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
     // The casters read World where the meshes read World * ViewProj. The shadow pass culls their
     // back faces (FUN_00674b30: cull value 2 with the game's HiRes shadows, 0x19e82c1, on unless
@@ -1957,7 +1968,7 @@ bool Thread::CreatePipelines() {
         !CreateComposite() || !CreateSky()) {
         return false;
     }
-    sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+    sky_meshes = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, scene_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::SkyTarget);
     // The transparents' blend mode 0 and cull value 2 (FUN_00676120).
     const PipelineStates blended_states{
@@ -1977,7 +1988,7 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = false,
     };
-    blended = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+    blended = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, scene_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Over, &blended_states);
     // Blend mode 3, nothing culled (FUN_00676120 leaves the cull value 0 from the item before).
     PipelineStates glasses_states = blended_states;
@@ -1988,7 +1999,7 @@ bool Thread::CreatePipelines() {
     glasses_states.blend.dstAlphaBlendFactor = EffectBlends[3].alpha_target;
     glasses_states.blend.alphaBlendOp = EffectBlends[3].alpha;
     glasses_states.cull = vk::CullModeFlagBits::eNone;
-    glasses = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+    glasses = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, scene_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Over, &glasses_states);
     // The opaque pass culls the enemies' back faces (FUN_00673c90, the game's 0x19e8304 set).
     const PipelineStates enemy_states{
@@ -1998,21 +2009,21 @@ bool Thread::CreatePipelines() {
         .depth_write = true,
     };
     enemies = d.geometry_shaders ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FOGGED_FRAG,
-                                                  mesh_input, vk::PrimitiveTopology::eTriangleList,
+                                                  scene_input, vk::PrimitiveTopology::eTriangleList,
                                                   Pass::Scene, &enemy_states, GRR_ENEMY_GEOM)
-                                 : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FOGGED_FRAG, mesh_input,
-                                                  vk::PrimitiveTopology::eTriangleList, Pass::Scene,
-                                                  &enemy_states);
+                                 : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FOGGED_FRAG,
+                                                  scene_input, vk::PrimitiveTopology::eTriangleList,
+                                                  Pass::Scene, &enemy_states);
     // The gravity stones in the same states (FUN_006747f0), over the scene.
-    stones = CreatePipeline(GRR_MESH_VERT, GRR_MESH_STONE_FRAG, mesh_input,
+    stones = CreatePipeline(GRR_MESH_VERT, GRR_MESH_STONE_FRAG, scene_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over, &enemy_states);
     PipelineStates enemy_contour_states = enemy_states;
     enemy_contour_states.cull = vk::CullModeFlagBits::eFront;
     enemy_contours = d.geometry_shaders
-                         ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FOGGED_FRAG, mesh_input,
+                         ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FOGGED_FRAG, scene_input,
                                           vk::PrimitiveTopology::eTriangleList, Pass::Scene,
                                           &enemy_contour_states, GRR_ENEMY_GEOM)
-                         : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FOGGED_FRAG, mesh_input,
+                         : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FOGGED_FRAG, scene_input,
                                           vk::PrimitiveTopology::eTriangleList, Pass::Scene,
                                           &enemy_contour_states);
     if (!d.geometry_shaders) {
@@ -2098,17 +2109,17 @@ bool Thread::CreatePipelines() {
                                std::span<const u32> fragment, const PipelineStates& states,
                                std::span<const u32> geometry) {
             if (d.geometry_shaders) {
-                CreateLater(list(state), vertex, fragment, mesh_input, pass, states, geometry);
+                CreateLater(list(state), vertex, fragment, scene_input, pass, states, geometry);
             } else {
-                CreateLater(list(state), GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input, pass, states);
+                CreateLater(list(state), GRR_MESH_VERT, GRR_MESH_FRAG, scene_input, pass, states);
             }
         };
         const auto enemy = [&](u32 state, const PipelineStates& states) {
             if (d.geometry_shaders) {
-                CreateLater(list(state), GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input, pass,
+                CreateLater(list(state), GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, scene_input, pass,
                             states, GRR_ENEMY_GEOM);
             } else {
-                CreateLater(list(state), GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input, pass, states);
+                CreateLater(list(state), GRR_ENEMY_VERT, GRR_ENEMY_FRAG, scene_input, pass, states);
             }
         };
         split(Scene::ListCharacterState, GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, list_states,

@@ -24,14 +24,13 @@ layout(push_constant) uniform Constants {
 } pc;
 
 // As in mesh.vert.
-layout(location = 1) in vec4 world_view_proj0;
-layout(location = 2) in vec4 world_view_proj1;
-layout(location = 3) in vec4 world_view_proj2;
-layout(location = 4) in vec4 world_view_proj3;
-layout(location = 5) in uvec4 draw;
+#define OF_VERTEX
+#include "draw.glsl"
+mat4 world_view_proj = draws.records[gl_InstanceIndex].world_view_proj;
+uvec4 draw = draws.records[gl_InstanceIndex].material;
 // The shadow box's direction and its corner, and the split's curve as the last word.
-layout(location = 9) in vec4 contour_plane;
-layout(location = 10) in uvec4 contour;
+vec4 contour_plane = draws.records[gl_InstanceIndex].contour_plane;
+uvec4 contour = draws.records[gl_InstanceIndex].contour;
 
 layout(set = 2, binding = 0, std430) readonly buffer Vertices {
     uint words[];
@@ -84,7 +83,7 @@ vec4 Floats(uint at) {
 
 // The vertex at an index from the first one on, a Meshes::Position, a Meshes::Surface and a
 // Meshes::Vertex.
-Corner Load(uint index, mat4 world_view_proj) {
+Corner Load(uint index) {
     index += pc.first_index;
     const uint vertex = uint(pc.first_vertex) +
                         bitfieldExtract(indices.words[index >> 1], int(index & 1u) * 16, 16);
@@ -121,15 +120,13 @@ Corner Load(uint index, mat4 world_view_proj) {
 }
 
 void main() {
-    const mat4 world_view_proj =
-        mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3);
     const bool opaque = (draw.x & DrawOpaque) != 0u;
     // A triangle's six: its corners, then the middles from 0 to 1, from 1 to 2 and from 2 to 0.
     const uint first = uint(gl_VertexIndex) / 6u * 3u;
     const uint which = uint(gl_VertexIndex) % 6u;
-    Corner c = Load(first + which % 3u, world_view_proj);
+    Corner c = Load(first + which % 3u);
     if (which >= 3u) {
-        const Corner b = Load(first + (which + 1u) % 3u, world_view_proj);
+        const Corner b = Load(first + (which + 1u) % 3u);
         const float curve = uintBitsToFloat(contour.w);
         const vec3 edge = b.position.xyz - c.position.xyz;
         const float flat_to = !opaque || c.position.w + b.position.w > 0.0 ? 1.0 : 0.0;

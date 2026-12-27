@@ -9,15 +9,18 @@
 // mesh.vert draws one where there are no geometry programs.
 
 layout(location = 0) in vec3 position;
-// The draw's queue category and flags, texture descriptor, first bone row and bone count.
-layout(location = 5) in uvec4 draw;
 layout(location = 6) in vec4 texcoord;
 layout(location = 7) in uvec4 bone_index;
 layout(location = 8) in vec4 bone_weight;
-// The plane in the mesh's space; the two widths and the cut, as bits.
-layout(location = 9) in vec4 contour_plane;
-layout(location = 10) in uvec4 contour;
 layout(location = 11) in vec4 vertex_normal;
+
+#define OF_VERTEX
+#include "draw.glsl"
+// The draw's queue category and flags, texture descriptor, first bone row and bone count.
+uvec4 draw = draws.records[gl_InstanceIndex].material;
+// The plane in the mesh's space; the two widths and the cut, as bits.
+vec4 contour_plane = draws.records[gl_InstanceIndex].contour_plane;
+uvec4 contour = draws.records[gl_InstanceIndex].contour;
 
 #include "skin.glsl"
 

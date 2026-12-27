@@ -27,19 +27,16 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 } pixel_rows;
 
 layout(location = 0) in vec3 position;
-layout(location = 1) in vec4 world_view_proj0;
-layout(location = 2) in vec4 world_view_proj1;
-layout(location = 3) in vec4 world_view_proj2;
-layout(location = 4) in vec4 world_view_proj3;
-// The draw's queue category and flags, texture descriptor, first bone row and bone count.
-layout(location = 5) in uvec4 draw;
 layout(location = 6) in vec4 texcoord;
 layout(location = 7) in uvec4 bone_index;
 layout(location = 8) in vec4 bone_weight;
 layout(location = 11) in vec4 vertex_normal;
-// The first row of the draw's pixel constants.
-layout(location = 12) in uvec4 draw_pixel;
 layout(location = 13) in vec4 vertex_colour;
+
+#define OF_VERTEX
+#include "draw.glsl"
+// The draw's queue category and flags, texture descriptor, first bone row and bone count.
+uvec4 draw = draws.records[gl_InstanceIndex].material;
 
 #include "skin.glsl"
 #include "transform.glsl"
@@ -56,7 +53,7 @@ layout(location = 1) out vec3 normal;
 #endif
 
 void main() {
-    const uint row = draw_pixel.x;
+    const uint row = draws.records[gl_InstanceIndex].pixel.x;
     const vec4 across = pixel_rows.rows[row + 1u];
     const vec4 down = pixel_rows.rows[row + 2u];
     const vec4 origin = pixel_rows.rows[row + 3u];
@@ -96,8 +93,7 @@ void main() {
 #else
     to_eye = eye.xyz - posed;
     normal = leaned;
-    vec4 clip = Transform(
-        mat4(world_view_proj0, world_view_proj1, world_view_proj2, world_view_proj3), posed);
+    vec4 clip = Transform(draws.records[gl_InstanceIndex].world_view_proj, posed);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = ViewportDepth(clip);
     gl_Position = clip;
