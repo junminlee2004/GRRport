@@ -559,6 +559,7 @@ DrawQuestionFunction g_draw_question = nullptr;
 // The game's thread: the port's row that is selected, none for one of the game's, how far down the
 // list is scrolled and how far it goes, in the screen's rows.
 std::optional<u32> g_row;
+bool g_holds = false;
 float g_scroll = 0.0f;
 float g_scroll_to = 0.0f;
 Clock::time_point g_last_frame;
@@ -1089,8 +1090,13 @@ void MoveRow(const Pad& pad, bool reset, bool switched, Clock::time_point now) {
     u32 choice = before;
     if (reset) {
         choice = row.original;
-    } else if (switched) {
-        choice = row.IsSwitch() ? 1 - before : before;
+    } else if (switched && row.IsSwitch()) {
+        choice = 1 - before;
+    } else if (switched && WithVitaMenus()) {
+        PlaySelect();
+        g_holds = !g_holds;
+    } else if (WithVitaMenus() && !g_holds) {
+        return;
     } else if (direction == ButtonLeft) {
         choice -= choice != 0 ? 1 : 0;
     } else if (direction == ButtonRight) {
@@ -1420,6 +1426,7 @@ constexpr Colour Plain{1.0f, 1.0f, 1.0f, 1.0f};
 constexpr Colour Dark{0.13321f, 0.13321f, 0.13321f, 1.0f};
 constexpr Colour Blue{0.078057f, 0.35865f, 0.58597f, 1.0f};
 constexpr Colour Lit = Linear(0.19f, 0.19f, 0.19f);
+constexpr Colour Held = Linear(0.1f, 0.28f, 0.42f);
 constexpr Colour Light = Linear(0.92f, 0.92f, 0.92f);
 
 // Adds a plate with round corners. Its art is the right half of one, whose empty rows above and
@@ -1469,7 +1476,8 @@ void AddBar(std::vector<Screen::Box>& boxes, u32 art, float left, float right, f
 
 // The plate behind the row that is selected.
 void AddRowPlate(std::vector<Screen::Box>& boxes, u32 art, float left, float right, float middle) {
-    AddPlate(boxes, art, {left, middle - PlateUp, right, middle + PlateDown}, Lit, 1.5f);
+    AddPlate(boxes, art, {left, middle - PlateUp, right, middle + PlateDown}, g_holds ? Held : Lit,
+             1.5f);
 }
 
 float Height() {
@@ -1687,6 +1695,7 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
     const bool reset = PauseMenu::Take(PauseMenu::Request::Default) && active;
     if (!active) {
         g_row.reset();
+        g_holds = false;
         g_stays = false;
         g_grabbed.reset();
         g_scroll_to = 0.0f;
@@ -1699,14 +1708,16 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
             *reinterpret_cast<u32*>(page + Pressed) = PressedBack;
         }
     } else {
+        const std::optional<u32> last = g_row;
         TakeMouse(page, MenuMouse::Now());
         const std::optional<u32> before = g_row;
         if (g_row) {
             const Pad& pad = ReadPad();
             const u32 confirm = 1u << (Load<u32>(Data(ConfirmButton)) & 31);
-            // The confirming button switches here, as a tap does.
+            // The confirming button switches here, as a tap does, or takes hold of a slider.
             MoveRow(pad, reset, switched || (pad.pressed & confirm) != 0, now);
         }
+        g_holds = g_holds && g_row == last;
         if (g_row && g_row != before) {
             const float top = PageHeight + static_cast<float>(*g_row) * Step;
             g_scroll_to = std::clamp(g_scroll_to, top + Step - PageHeight, top);
@@ -1818,6 +1829,14 @@ void EnterOwnRows() {
         g_row = 0;
         g_scroll_to = PageHeight;
     }
+}
+
+bool Holds() {
+    return g_holds;
+}
+
+void Hold(bool holds) {
+    g_holds = holds;
 }
 
 u32 Resumed() {

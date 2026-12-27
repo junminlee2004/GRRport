@@ -26,6 +26,11 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 bool ShowsOwnRows();
 void EnterOwnRows();
 
+/// The game's thread: whether the button that confirms took hold of the slider selected on the PS
+/// Vita's options page, one of the page's own or of the port's. Only then left and right move it.
+bool Holds();
+void Hold(bool holds);
+
 /// The game's thread: whether the next question about the title asks for the desktop instead.
 void AskForDesktop(bool asks);
 

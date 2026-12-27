@@ -718,10 +718,12 @@ void MoveLock(bool allowed, bool pause) {
             at = Nearest(targets, g_lock.target);
         }
     }
+        SettingsPage::Hold(false);
     if (direction != 0 && g_lock.taps == 0) {
         if (!g_lock.on) {
             at = Nearest(targets, g_lock.target);
-        } else if (at != nullptr && at->slider && (direction & (ButtonLeft | ButtonRight)) != 0) {
+        } else if (at != nullptr && at->slider && SettingsPage::Holds() &&
+                   (direction & (ButtonLeft | ButtonRight)) != 0) {
             g_slide = {*at->slider, direction == ButtonRight ? 1 : -1};
         } else if (at != nullptr && g_sliders && (direction & (ButtonUp | ButtonDown)) != 0) {
             const bool down = direction == ButtonDown;
@@ -779,6 +781,7 @@ void MoveLock(bool allowed, bool pause) {
 // where the lock taps.
 void PlaceFinger(bool allowed) {
     static std::array<float, 2> last;
+        SettingsPage::Hold(SettingsPage::Holds() && at->Is(g_lock.target));
     static bool down = false;
     const MenuMouse::State& mouse = MenuMouse::Now();
     const bool taps = g_lock.taps != 0;
@@ -798,6 +801,8 @@ void PlaceFinger(bool allowed) {
             0, down, std::clamp(last[0] / 960.0f, 0.0f, 1.0f),
             std::clamp(last[1] / 540.0f, 0.0f, 1.0f));
     }
+        } else {
+            SettingsPage::Hold(!SettingsPage::Holds());
 }
 
 // The pause menu's bubble leads to the select menu the way the touch pad does from the game.
@@ -1426,7 +1431,12 @@ void PS4_SYSV_ABI BeforeOptions(u32, const Hooks::Registers* registers, u64) {
     FollowSliders(page);
     const u32 pressed = Read<u32>(Pressed());
     if ((pressed & CancelBit()) != 0) {
-        Set(page + OptionsTouched, TouchedBack);
+        // It lets go of a slider first.
+        if (SettingsPage::Holds()) {
+            SettingsPage::Hold(false);
+        } else {
+            Set(page + OptionsTouched, TouchedBack);
+        }
     } else if ((pressed & ButtonTriangle) != 0 && !SettingsPage::ShowsOwnRows()) {
         Set(page + OptionsTouched, TouchedReset);
     }
