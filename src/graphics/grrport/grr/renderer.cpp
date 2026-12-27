@@ -40,6 +40,7 @@
 #include "graphics/grrport/grr/screen.h"
 #include "graphics/grrport/grr/shaders/grr_bloom_across_frag.h"
 #include "graphics/grrport/grr/shaders/grr_bloom_blur_frag.h"
+#include "graphics/grrport/grr/shaders/grr_bloom_blur_twice_frag.h"
 #include "graphics/grrport/grr/shaders/grr_bloom_down_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_post_frag.h"
@@ -658,6 +659,7 @@ private:
     vk::Pipeline bloom_down_across;
     vk::Pipeline bloom_down;
     vk::Pipeline bloom_blur;
+    vk::Pipeline bloom_blur_twice;
     // The composite's set (the scene's targets, read by texel, the frame's constants and the bloom,
     // filtered), its layout and pipeline.
     vk::Sampler bloom_sampler;
@@ -2177,6 +2179,8 @@ bool Thread::CreateBloom() {
                                 vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     bloom_blur = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_BLUR_FRAG, no_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
+    bloom_blur_twice = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_BLUR_TWICE_FRAG, no_input,
+                                      vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     constexpr auto All = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
     const PipelineStates half_depth_states{
@@ -2208,8 +2212,8 @@ bool Thread::CreateBloom() {
     half_ink_apply =
         CreatePipeline(GRR_COMPOSITE_VERT, GRR_HALF_INK_FRAG, no_input,
                        vk::PrimitiveTopology::eTriangleList, Pass::HalfApply, &half_apply_states);
-    return bloom_down_across && bloom_down && bloom_blur && half_depths && half_apply &&
-           half_ink_apply;
+    return bloom_down_across && bloom_down && bloom_blur && bloom_blur_twice && half_depths &&
+           half_apply && half_ink_apply;
 }
 
 bool Thread::CreateComposite() {
@@ -5086,10 +5090,13 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
           .span = static_cast<float>(scene_colour.extent.height) / bloom.extent.height});
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
     Exposure::Record(cmd, slot_index, header.exposure_result, packet.frame, header.exposure[0]);
+    // The game's turns are a blur across and one down each, which may change places: two turns are
+    // one of blurs twice as strong.
     const std::array<float, 2> texel{1.0f / bloom.extent.width, 1.0f / bloom.extent.height};
-    for (u32 i = 0; i < header.bloom_blurs; i++) {
-        pass(2, bloom_blurred, bloom_blur, 2, {.texel = texel, .step = {texel[0], 0.0f}});
-        pass(1, bloom, bloom_blur, 3, {.texel = texel, .step = {0.0f, texel[1]}});
+    for (u32 left = header.bloom_blurs; left != 0; left -= std::min(left, 2u)) {
+        const vk::Pipeline blur = left != 1 ? bloom_blur_twice : bloom_blur;
+        pass(2, bloom_blurred, blur, 2, {.texel = texel, .step = {texel[0], 0.0f}});
+        pass(1, bloom, blur, 3, {.texel = texel, .step = {0.0f, texel[1]}});
     }
 }
 
