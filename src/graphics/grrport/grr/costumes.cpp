@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <span>
@@ -137,6 +138,67 @@ constexpr u32 Hash(std::string_view name) {
     return hash;
 }
 
+// Shifting fades the colour, outline and glow of six parts of Kat's shifting model, which the game
+// knows by name. Raven's model has the same six under other names, so she got her look at once.
+struct FadingPart {
+    u32 values;
+    std::string_view kat;
+    std::string_view raven;
+};
+constexpr std::array FadingParts{FadingPart{7, "/kit_bodySG", "/cro_bodySG"},
+                                 FadingPart{7, "/kit_upper_bodySG", "/cro_clothSG"},
+                                 FadingPart{6, "/kit_mouthSG", "/cro_mouthSG"},
+                                 FadingPart{7, "/kit_eyeSG", "/cro_eyeSG"},
+                                 FadingPart{7, "/kit_hairSG", "/cro_hairSG"},
+                                 FadingPart{1, "/kit_innerSG", "/cro_innerSG"}};
+constexpr size_t FadingValues = 35;
+// The part and the name of each value, then its normal and its shifted amount.
+constexpr u64 FadingNames = 0x2308da0;
+constexpr u64 Fades = 0x13c6750;
+struct Fade {
+    float normal;
+    float shifted;
+};
+// The amounts of Raven's shifting model. Normally her hair's outline is as dark as the others.
+constexpr std::array<float, FadingValues> RavenShifted{
+    0.1f,    0.7f,   1.2f, 0.76f, 0.6156f, 0.671f, 1,       1,       4,       6,    0.76f, 0.6156f,
+    0.671f,  1,      0.1f, 0.7f,  1.2f,    0.76f,  0.6156f, 0.671f,  0.1f,    0.7f, 1.2f,  0.76f,
+    0.6156f, 0.671f, 1,    3,     2,       0,      0.8157f, 0.7529f, 0.8039f, 1,    1};
+constexpr size_t HairOutline = 30;
+constexpr size_t BodyGlow = 6;
+// Makes the list of a model's values that change, as (list, model, names, count), and sets them.
+constexpr Hooks::Entry ListValues{0x42ca10, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry SetValues{0x667170, 6, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55}};
+
+// The shades of her hair change as well, dark red to pale. They have no names, but the values a
+// model is drawn with are a list that finds each by its place in the material.
+struct Property {
+    u32 unknown;
+    u32 offset;
+    u32 stride;
+    u32 name;
+};
+struct ModelValue {
+    ModelValue* next;
+    const Property* property;
+    u64 material;
+    float value;
+    float other;
+};
+static_assert(sizeof(ModelValue) == 0x20);
+constexpr u32 ModelMaterials = 0x44;
+constexpr u32 ModelValues = 0x178;
+struct Shade {
+    Property property;
+    Fade fade;
+};
+constexpr std::array HairShades{
+    Shade{{0, 0x78, 0xa8}, {0.3879f, 0.8038f}}, Shade{{0, 0x7c, 0xa8}, {0.1424f, 0.8964f}},
+    Shade{{0, 0x80, 0xa8}, {0.1452f, 0.8943f}}, Shade{{0, 0x84, 0xa8}, {0, 0.3f}},
+    Shade{{0, 0x88, 0xa8}, {0, 0.0703f}},       Shade{{0, 0x8c, 0xa8}, {0, 0.1254f}},
+    Shade{{0, 0x90, 0xa8}, {0, 0.1865f}},       Shade{{0, 0x94, 0xa8}, {0.05f, 0.1f}},
+    Shade{{0, 0xa0, 0xa8}, {0.003f, 0.1f}}};
+
 // Kat's motions name the pictures of her face they show, and on Raven's model they painted Kat's
 // eyes and mouth over hers. These are Raven's pictures for each of Kat's, by number: she has 17,
 // drawn in another order, and none that look up or are worried or in pain without anger.
@@ -240,6 +302,10 @@ std::unordered_map<u32, u32> g_kat_faces;
 
 using TopSheetFunction = Sheet* PS4_SYSV_ABI (*)(u64 handle);
 TopSheetFunction g_top_sheet{};
+u64 g_fading_names{};
+Fade* g_fades{};
+std::array<Fade, FadingValues> g_kat_fades;
+std::array<ModelValue, HairShades.size()> g_hair_values;
 
 Row* FindRow(const Sheet* sheet, std::string_view name) {
     for (s32 i = 0; sheet != nullptr && i < sheet->rows; ++i) {
@@ -414,6 +480,67 @@ void PS4_SYSV_ABI OnMapBones(u32, const Hooks::Arguments* arguments, u64) {
     }
 }
 
+u64 Material(u64 model, u32 name) {
+    const u64 materials = Read<u64>(model + 0x90) + Read<s32>(model + ModelMaterials + 4);
+    for (u32 i = 0; i < Read<u32>(model + ModelMaterials); ++i) {
+        const u64 material = Read<u64>(materials + i * 8);
+        if (Read<u32>(material) == name) {
+            return material;
+        }
+    }
+    return 0;
+}
+
+void PS4_SYSV_ABI OnListValues(u32, const Hooks::Registers* registers, u64) {
+    if (registers->rdx != g_fading_names) {
+        return;
+    }
+    // Kat's other outfits keep her names.
+    const u64 hair = Material(registers->rsi, Hash("/cro_hairSG"));
+    std::array<Fade, FadingValues> fades = g_kat_fades;
+    if (hair != 0) {
+        for (size_t i = 0; i < fades.size(); ++i) {
+            fades[i].shifted = RavenShifted[i];
+        }
+        for (size_t i = HairOutline; i < HairOutline + 3; ++i) {
+            fades[i].normal = 0.1f;
+        }
+    }
+    std::memcpy(g_fades, &fades, sizeof(fades));
+    u64 name = g_fading_names;
+    for (const FadingPart& part : FadingParts) {
+        for (u32 i = 0; i < part.values; ++i, name += 2 * sizeof(u32)) {
+            *reinterpret_cast<u32*>(name) = Hash(hair != 0 ? part.raven : part.kat);
+        }
+    }
+    auto** const list = reinterpret_cast<ModelValue**>(registers->rsi + ModelValues);
+    const auto listed = [list] {
+        for (const ModelValue* value = *list; value != nullptr; value = value->next) {
+            if (value == g_hair_values.data()) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (hair == 0 || listed()) {
+        return;
+    }
+    for (size_t i = g_hair_values.size(); i-- > 0;) {
+        const Shade& shade = HairShades[i];
+        g_hair_values[i] = {*list, &shade.property, hair, shade.fade.normal,
+                            Read<float>(hair + shade.property.offset)};
+        *list = &g_hair_values[i];
+    }
+}
+
+void PS4_SYSV_ABI OnSetValues(u32, const Hooks::Registers* registers, u64) {
+    const float shifted = Read<float>(registers->rsi + BodyGlow * sizeof(float));
+    for (size_t i = 0; i < g_hair_values.size(); ++i) {
+        const Fade& fade = HairShades[i].fade;
+        g_hair_values[i].value = std::lerp(fade.normal, fade.shifted, shifted);
+    }
+}
+
 template <typename T>
 void Resolve(VAddr module_base, u64 address, T& function) {
     function = reinterpret_cast<T>(module_base + address - Hooks::CodeBase);
@@ -431,6 +558,15 @@ void InstallScarf(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 void InstallRaven(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
+    g_fading_names = module_base + FadingNames - Hooks::CodeBase;
+    Resolve(module_base, Fades, g_fades);
+    std::memcpy(&g_kat_fades, g_fades, sizeof(g_kat_fades));
+    if (Hooks::ObserveEntry(module_base, ListValues, c, capacity, &OnListValues, 0) !=
+            Hooks::Result::Hooked ||
+        Hooks::ObserveEntry(module_base, SetValues, c, capacity, &OnSetValues, 0) !=
+            Hooks::Result::Hooked) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the fade of a shift is not the expected code");
+    }
     for (u32 number = 1; number <= RavenEyes.size(); ++number) {
         for (const std::string_view drawing : {"", "_02", "_03"}) {
             g_kat_faces[Hash(fmt::format("kit01_face_{:02}{}", number, drawing))] = number;
