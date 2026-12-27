@@ -106,7 +106,7 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 | <img width="683" height="384" alt="GRR ps4" src="https://github.com/user-attachments/assets/fd53eb78-d888-4358-a3a6-d6e863318098" /> | PS4 remastered style in game graphics menu (default). |
 | <img width="683" height="384" alt="GRR vita settings" src="https://github.com/user-attachments/assets/77c8c04b-d86b-4c50-ade5-0bdddc0194a5" /> | PS VITA style in game graphics menu for those who prefer the classic feel. |
 | <img width="3810" height="2141" alt="GRR map" src="https://github.com/user-attachments/assets/18e46c51-ae6b-40ba-93d6-f0e70643354a" /> | PS4 remastered style menu ui (default). |
-| <img width="3840" height="2160" alt="GRR vita menu" src="https://github.com/user-attachments/assets/7b4f0524-dbc4-484c-8ee9-06fb7b42fa7a" /> | PS VITA original style menu ui (default). |
+| <img width="3840" height="2160" alt="GRR vita menu" src="https://github.com/user-attachments/assets/7b4f0524-dbc4-484c-8ee9-06fb7b42fa7a" /> | PS VITA original style menu ui. |
 
 - Trophy list in game (F1, or L3 + R3 on a pad)
 - Graphics settings in the pause menu's Settings tab, with changes applied live whenever possible
