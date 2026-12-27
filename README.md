@@ -157,6 +157,7 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 |-------------|-------------|
 F10 | FPS Counter (press repeatedly to cycle through off, small, medium, large font size)
 F12 | Screenshot (saved to userdata/screenshots)
+PrtScr | Screenshot, also copied to the clipboard
 F11 | Fullscreen
 F1 | Trophy list
 F9 | Pause game
