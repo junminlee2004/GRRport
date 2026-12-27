@@ -957,6 +957,8 @@ private:
     u32 first_stamp = 0;
     std::array<double, Timestamps> part_ms{};
     std::array<double, StepNames.size()> step_ms{};
+    // The frames that drew both far cascades (KeepCascade).
+    u32 both_far = 0;
     u32 parts_timed = 0;
     // Those of the slot being recorded.
     std::vector<Step>* steps = nullptr;
@@ -4637,6 +4639,7 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
     };
     // The map kept, a far cascade's, stays readable.
     const std::optional<u32> kept = KeepCascade(packet);
+    both_far += !kept && (header.cascades_with_casters >> 2) == 3 ? 1 : 0;
     u32 count = 1;
     for (u32 i = 0; i < maps.size() && header.cascades_with_casters != 0; i++) {
         if (maps[i] && (i == 0 || i + 1 != kept)) {
@@ -5741,7 +5744,9 @@ void Thread::Report() {
         parts +=
             fmt::format("{}{} {:.2f}", i != 0 ? ", " : "", StepNames[i], step_ms[i] / parts_timed);
     }
-    LOG_INFO(Render_Vulkan, "GRRport: GPU ms within the parts: {}", parts);
+    LOG_INFO(Render_Vulkan,
+             "GRRport: GPU ms within the parts: {}; both far shadow maps drawn in {} of {} frames",
+             parts, both_far, frames);
     LOG_INFO(Render_Vulkan, "GRRport: {}", LowLatency::Report());
     // An overlay can enter the process after the renderer started.
     KeepOverlayOff();
@@ -5779,6 +5784,7 @@ void Thread::Report() {
     gpu_ms = before_scene_ms = between_ms = capture_ms = 0.0;
     part_ms = {};
     step_ms = {};
+    both_far = 0;
     timed = parts_timed = 0;
     published = {.time = std::chrono::steady_clock::now(), .game_frames = DebugState.GetFrameNum()};
 }
