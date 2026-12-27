@@ -85,21 +85,17 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 
 # **Included Features**
 
+- A fully native renderer built from the ground up pass by pass
+- 30-1000fps supported, with gameplay timing remaining constant at framerates lower and above 60 fps 
+- 544p-8k resolution supported
+- Ultrawide (21:10, 21:9, 2.39:1, 32:10, 32:9), 4:3, 3:2, and 16:10 supported, without stretched UI, comics or movies
 - Texture Streaming controls VRAM budget from 1 GB up to 32 GB
 - Support for older/weaker GPUs with fewer features (no geometry shaders, no 64-bit integers in shaders)
 - Support for Intel CPUs as old as Sandy Bridge (no AVX2, BMI1, F16C, MOVBE)
-- Support for AMD CPUs as old as Bulldozer (no AVX2, BMI1, F16C, MOVBE) 
-- Fully game region-agnostic (Asia, China, Europe, USA, Japan regions all supported)
-- The game in all 16 of its languages, regardless of the region your copy is from
-- Launcher GUI contains all 31 console region languages, fully navigable via controller input.
-- Native mouse input (controls camera, menus, the map and comics)
-- Fully bindable gamepad and keyboard bindings and button prompts
-- launcher sliders for special attack and gravity slide controller sensitivity
-- audio volume slider up to 500%
+- Support for AMD CPUs as old as Bulldozer (no AVX2, BMI1, F16C, MOVBE)
+- Gravity Slide Motion Steering: use a controller's motion sensor to steer when gravity sliding (off by default)
+- Touch screen gestures: pinch to zoom the map, hold two fingers for a gravity slide, swipe to evade or to turn comic panels, tap a boss's marker for the finishing move (see below for details)
 - Fully customizable graphics presets
-- graphics settings to hide health bar, gravity meter, and crosshair
-- Exit to Desktop on the title screen and in the pause menu
-- Graphics settings in the pause menu's Settings tab, with changes applied live whenever possible
 - Menu Style: you can customize the menu UI of the game to either have the default PS4 remastered UI or the Vita UI for the classic look
 
 | | |
@@ -109,25 +105,29 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 | <img width="3810" height="2141" alt="GRR map" src="https://github.com/user-attachments/assets/18e46c51-ae6b-40ba-93d6-f0e70643354a" /> | PS4 remastered style menu ui (default). |
 | <img width="3840" height="2160" alt="GRR vita menu" src="https://github.com/user-attachments/assets/7b4f0524-dbc4-484c-8ee9-06fb7b42fa7a" /> | PS VITA original style menu ui (default). |
 
+- Trophy list in game (F1, or L3 + R3 on a pad)
+- Graphics settings in the pause menu's Settings tab, with changes applied live whenever possible
 - Field of view setting: 80% to 150% of the original camera view
 - Level of detail settings for the near environment and characters (25% to 250%) and for far districts (100% to 400%)
 - Object draw distance setting (25% to 250%) and screen shake setting (0% to 100%)
 - Pedestrian density setting: the PS4's crowds, half or a quarter of them
 - Outlines, distortion, half resolution particles and half resolution ambient occlusion settings
 - High and Max shadows above the PS4 original setting and Medium, Low and Lowest below them
+- graphics settings to hide health bar, gravity meter, and crosshair
+- Fully game region-agnostic (Asia, China, Europe, USA, Japan regions all supported)
+- The game in all 16 of its languages, regardless of the region your copy is from
+- Launcher GUI contains all 31 console region languages, fully navigable via controller input.
+- Native mouse input (controls camera, menus, the map and comics)
+- Fully bindable gamepad and keyboard bindings and button prompts
+- launcher sliders for special attack and gravity slide controller sensitivity
+- audio volume slider up to 500%
+- Exit to Desktop on the title screen and in the pause menu
 - Right stick or mouse tilts comics and the map when the pad has no gyro (or there is no pad)
-- Gravity Slide Motion Steering: use a controller's motion sensor to steer when gravity sliding (off by default)
-- Touch screen gestures: pinch to zoom the map, hold two fingers for a gravity slide, swipe to evade or to turn comic panels, tap a boss's marker for the finishing move (see below for details)
-- Trophy list in game (F1, or L3 + R3 on a pad)
 - multiple hotkeys for in game QOL features (see below for details)
 - Archives that differ from a good dump are named at start (USA, Asia and mainland China versions). Loose-file dumps (extracted archives) are accepted but not compared
 - Verify Game Files under Options > Paths: reads the five archives in full and compares them with a good dump
 - Import Save under Options > Paths: takes over your saves from shadPS4 or GR2fork
 - Steam Deck preset
-- A fully native renderer built from the ground up pass by pass
-- 30-1000fps supported, with gameplay timing remaining constant at framerates lower and above 60 fps 
-- 544p-8k resolution supported
-- Ultrawide (21:10, 21:9, 2.39:1, 32:10, 32:9), 4:3, 3:2, and 16:10 supported, without stretched UI, comics or movies
 - HDR support
 - Online rankings and trophies through shadNet
 - Cheats & Extras: unlock every costume, swap Kat as Queen Alua or Raven, infinite gems, gravity and special attacks, invincibility, no low gravity alert sound, Skip Intro
