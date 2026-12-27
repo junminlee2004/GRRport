@@ -47,6 +47,8 @@ enum SetIndex : u32 {
     SetBlurAcross,
     SetBlurDown,
     SetApply,
+    // SetAcross with the scene's other image.
+    SetAcrossTurned,
     SetCount,
 };
 
@@ -372,8 +374,8 @@ bool Create(const Device& device, Memory& memory, vk::RenderPass overlay_pass) {
     return true;
 }
 
-bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, vk::ImageView colour,
-                   vk::Buffer farthest) {
+bool CreateTargets(vk::Extent2D extent, vk::ImageView depth,
+                   const std::array<vk::ImageView, 2>& colours, vk::Buffer farthest) {
     g_extent = extent;
     const auto usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
     const auto aspect = vk::ImageAspectFlagBits::eColor;
@@ -398,7 +400,8 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, vk::ImageView colou
     const auto read = vk::ImageLayout::eShaderReadOnlyOptimal;
     const auto depth_read = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
     WriteSet(SetCoc, depth, depth_read, depth, depth_read, g_point);
-    WriteSet(SetAcross, colour, read, g_coc_target.view, read, g_point);
+    WriteSet(SetAcross, colours[0], read, g_coc_target.view, read, g_point);
+    WriteSet(SetAcrossTurned, colours[1], read, g_coc_target.view, read, g_point);
     WriteSet(SetDown, g_across_target.view, read, g_across_target.view, read, g_point);
     WriteSet(SetBlurAcross, g_quarter.view, read, g_quarter.view, read, g_point);
     WriteSet(SetBlurDown, g_blurred.view, read, g_blurred.view, read, g_point);
@@ -427,7 +430,7 @@ void DestroyTargets() {
     g_memory->Destroy(g_blurred);
 }
 
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, bool farthest_written) {
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, bool farthest_written, u32 turn) {
     if (header.dof == 0 || !g_coc_target.image) {
         return;
     }
@@ -463,7 +466,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, bool farthest_wr
         cmd.endRenderPass(dl);
     };
     pass(g_coc_pass, 0, g_extent, g_coc, SetCoc);
-    pass(g_colour_pass, 1, AcrossExtent(), g_across, SetAcross);
+    pass(g_colour_pass, 1, AcrossExtent(), g_across, turn == 0 ? SetAcross : SetAcrossTurned);
     pass(g_colour_pass, 2, QuarterExtent(), g_down, SetDown);
     const float across = 1.0f / QuarterExtent().width;
     const float down = 1.0f / QuarterExtent().height;

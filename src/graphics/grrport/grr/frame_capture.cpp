@@ -3315,15 +3315,16 @@ void Capture(u64 packet, u64 renderer) {
     header.first_distortion_draws =
         Read<u32>(packet + CategoryCounts + RefractionCategory * 4) != 0 ? 2 : 1;
     header.half_effects = g_graphics.half_resolution_particles;
-    header.scene_copy = Read<u32>(packet + CategoryCounts + GStoneCategory * 4);
+    header.distorts = 0;
     if (g_graphics.distortion) {
         for (const u32 category : SceneCopyCategories) {
-            header.scene_copy |= Read<u32>(packet + CategoryCounts + category * 4);
+            header.distorts |= Read<u32>(packet + CategoryCounts + category * 4);
         }
         for (const u64 particles : DistortionParticles) {
-            header.scene_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
+            header.distorts |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
         }
     }
+    header.scene_copy = header.distorts | Read<u32>(packet + CategoryCounts + GStoneCategory * 4);
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;
     const float last_turned = std::exchange(g_turned, 0.0f);
     u32 sky_items = 0;

@@ -16,15 +16,16 @@ namespace GrrPort::Grr::Dof {
 bool Create(const Device& device, Memory& memory, vk::RenderPass overlay_pass);
 
 /// Render thread, with the GPU idle: the targets for extent, reading the scene's depth (depth
-/// read-only layout) and colour (shader-read layout) through depth and colour. farthest holds the
-/// farthest depths of the scene's tiles (Cull::Farthest).
-bool CreateTargets(vk::Extent2D extent, vk::ImageView depth, vk::ImageView colour,
-                   vk::Buffer farthest);
+/// read-only layout) and its two colour images (shader-read layout) through depth and colours.
+/// farthest holds the farthest depths of the scene's tiles (Cull::Farthest).
+bool CreateTargets(vk::Extent2D extent, vk::ImageView depth,
+                   const std::array<vk::ImageView, 2>& colours, vk::Buffer farthest);
 void DestroyTargets();
 
 /// Render thread, outside a render pass, the scene's colour readable: the passes before the blend,
 /// which leave out what is in focus where the farthest depths are this frame's (farthest_written).
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, bool farthest_written);
+/// They read colours[turn].
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, bool farthest_written, u32 turn);
 
 /// Render thread, inside overlay_pass's kind: the blend into the scene's colour.
 void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header);

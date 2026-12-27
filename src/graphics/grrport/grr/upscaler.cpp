@@ -1129,8 +1129,14 @@ Offset Jitter() {
     return g_jitter;
 }
 
-void Record(vk::CommandBuffer cmd) {
-    if (!Active() || !g_picture.image) {
+float Sharpening() {
+    return static_cast<float>(Settings::LiveGraphics().upscale_sharpening) / 100.0f;
+}
+
+void Record(vk::CommandBuffer cmd, float sharpening, bool leaves_last) {
+    const bool sharpened = sharpening > 0.0f;
+    // FSR 1's enlarging alone reads the finished scene as it is.
+    if (!Active() || !g_picture.image || (leaves_last && !sharpened)) {
         return;
     }
     const auto& dl = g_device->dispatch;
@@ -1160,9 +1166,6 @@ void Record(vk::CommandBuffer cmd) {
     constexpr auto DepthRead = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
     constexpr auto ShaderRead = vk::ImageLayout::eShaderReadOnlyOptimal;
     constexpr auto General = vk::ImageLayout::eGeneral;
-    const float sharpening =
-        static_cast<float>(Settings::LiveGraphics().upscale_sharpening) / 100.0f;
-    const bool sharpened = sharpening > 0.0f;
     const Image& target = sharpened ? g_upscaled : g_picture;
 
     // The scene's passes come first, and the last frame's reads of the target, which DLSS may have
@@ -1203,7 +1206,7 @@ void Record(vk::CommandBuffer cmd) {
         break;
     }
     g_reset = false;
-    if (sharpened) {
+    if (sharpened && !leaves_last) {
         const std::array ready{
             move(g_upscaled.image, Colour, General, General, Write, Read),
             move(g_picture.image, Colour, vk::ImageLayout::eUndefined, General, {}, Write),
@@ -1212,7 +1215,8 @@ void Record(vk::CommandBuffer cmd) {
         UpscalePasses::RecordSharpen(cmd, sharpening);
     }
     const std::array after{
-        move(g_picture.image, Colour, General, ShaderRead, Write, Read),
+        move(leaves_last ? target.image : g_picture.image, Colour, General, ShaderRead, Write,
+             Read),
         move(g_inputs.depth, Depth, ShaderRead, DepthRead, {},
              vk::AccessFlagBits::eDepthStencilAttachmentRead | Read),
     };
@@ -1226,6 +1230,10 @@ vk::Image OutputImage() {
 
 vk::ImageView OutputView() {
     return g_picture.view;
+}
+
+vk::ImageView UnsharpenedView() {
+    return g_upscaled.view;
 }
 
 } // namespace GrrPort::Grr::Upscaler

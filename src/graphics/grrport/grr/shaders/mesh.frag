@@ -60,8 +60,12 @@ layout(constant_id = 2) const bool FarApart = false;
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
 } pixel_rows;
-// The scene's colour at half its size as the frame before copied it (renderer.cpp, CopyScene).
+// The scene's colour at half its size as the frame before copied it (renderer.cpp, CopyScene), or
+// for the stones that frame's scene itself.
 layout(set = 1, binding = 5) uniform texture2D scene_copy;
+#ifdef STONE
+#define WHOLE (textureSize(sampler2D(scene_copy, samplers[0]), 0).x * frame.pixel.x > 0.75)
+#endif
 #include "scene_copy.glsl"
 #include "draw.glsl"
 
@@ -447,7 +451,8 @@ vec4 GStone(bool blended) {
         return vec4(lit * m2.y, m2.y);
     }
     // The game divides by its 1920 by 1080 target; the copy is half the scene's size.
-    const vec2 scene_size = vec2(2 * textureSize(sampler2D(scene_copy, samplers[0]), 0));
+    const vec2 scene_size =
+        vec2((WHOLE ? 1 : 2) * textureSize(sampler2D(scene_copy, samplers[0]), 0));
     // The push is for a 16:9 scene; the patches for other shapes scale it with the shape.
     const float shape = (16.0 / 9.0) * scene_size.y / scene_size.x;
     const vec2 at =

@@ -499,6 +499,10 @@ bool Rebind(vk::Buffer ring, u32 bone_rows) {
     return true;
 }
 
+void Forget() {
+    g_time = {};
+}
+
 Upscaler::View Begin(const Scene::Header& header) {
     const auto time = std::chrono::steady_clock::now();
     const float ms = std::chrono::duration<float, std::milli>(time - g_time).count();

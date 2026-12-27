@@ -30,6 +30,9 @@ bool Rebind(vk::Buffer ring, u32 bone_rows);
 /// whether it shows another shot than that one.
 Upscaler::View Begin(const Scene::Header& header);
 
+/// Render thread, for a frame whose motion is not drawn: the next one drawn shows another shot.
+void Forget();
+
 /// Render thread, outside a render pass, after Begin and the scene's last draw: the motion of
 /// packet's scene, whose draws took jitter, for fragment and compute shaders in the general layout.
 void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, vk::Buffer ring,

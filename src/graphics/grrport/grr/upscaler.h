@@ -93,13 +93,18 @@ void BeginFrame(u64 frame, u64 completed, const View& view);
 /// The jitter of the frame's scene draws; zero without a temporal upscaler.
 Offset Jitter();
 
-/// Outside a render pass, after the scene is finished: upscales it, sharpened by the live
-/// upscale_sharpening setting, and leaves OutputView's image in the shader read layout for
-/// fragment and compute shaders.
-void Record(vk::CommandBuffer cmd);
+/// The live upscale_sharpening setting, from 0 to 1.
+float Sharpening();
+
+/// Outside a render pass, after the scene is finished: upscales it, sharpened by sharpening, and
+/// leaves OutputView's image in the shader read layout for fragment and compute shaders. With
+/// leaves_last the caller draws the last filter itself: the sharpening, of UnsharpenedView's image
+/// in that layout, or without one FSR 1's enlarging, of the finished scene.
+void Record(vk::CommandBuffer cmd, float sharpening, bool leaves_last);
 
 /// The upscaled picture at the output size: toned light, R16G16B16A16_SFLOAT.
 vk::Image OutputImage();
 vk::ImageView OutputView();
+vk::ImageView UnsharpenedView();
 
 } // namespace GrrPort::Grr::Upscaler

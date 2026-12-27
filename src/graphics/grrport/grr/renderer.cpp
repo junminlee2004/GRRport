@@ -92,6 +92,8 @@
 #include "graphics/grrport/grr/shaders/grr_split_vert.h"
 #include "graphics/grrport/grr/shaders/grr_standin_frag.h"
 #include "graphics/grrport/grr/shaders/grr_standin_vert.h"
+#include "graphics/grrport/grr/shaders/grr_upscale_easu_frag.h"
+#include "graphics/grrport/grr/shaders/grr_upscale_sharpen_frag.h"
 #include "graphics/grrport/grr/ssao.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/grr/upscaler.h"
@@ -359,6 +361,18 @@ struct BloomConstants {
     float span;
 };
 
+// What brings the finished scene to the picture's size: the plain scale with one tap a pixel or
+// with several, or the upscaler's last filter, which the picture takes itself where it has the
+// output's size.
+enum Scale : u32 { ScaleOnce, ScaleTaps, ScaleEasu, ScaleSharpen, ScaleCount };
+
+// upscale_easu.frag's and upscale_sharpen.frag's Constants.
+struct FilterConstants {
+    float sharpening;
+    u32 unused;
+    std::array<u32, 2> size;
+};
+
 using Ms = std::chrono::duration<double, std::milli>;
 
 // Where a frame's shadow coordinates (Scene::Header::character_shadow) lie in a cascade's layer
@@ -502,7 +516,7 @@ private:
     bool CreateDelay();
     void RecordDelay(vk::CommandBuffer cmd, u32 iterations);
     void BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
-                    const Constants& constants);
+                    const Constants& constants, vk::DescriptorSet set = {});
     void DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                       Scene::CommandRange range);
     // Those of range among the commands at an offset of the ring.
@@ -548,10 +562,11 @@ private:
     vk::Result WaitIdle();
     bool Recreate(bool keep_picture);
     void WriteRingDescriptors();
+    void ShareFrameSet(std::initializer_list<u32> bindings);
     Placement RingPlacement() const;
     bool GrowRing(const Scene::Capacities& wanted);
     vk::Framebuffer Framebuffer(u32 image, bool direct = false);
-    vk::Pipeline ScalePipeline(vk::Extent2D extent, bool direct) const;
+    void RecordScaled(vk::CommandBuffer cmd, vk::Extent2D extent, vk::Framebuffer window);
     void KeepPicture();
     void Await(const Slot& slot);
     bool Frame(const SceneRing::Packet& packet);
@@ -603,18 +618,27 @@ private:
     // its opaque draws, the pass of the occlusion over its colour, and the one over it with its
     // depth tested, and their framebuffers; the pass that composites them into the window, and a
     // framebuffer per swapchain image.
-    Image scene_colour;
+    // The colour has two images, for a frame whose stones read the one before's (stones_read). The
+    // others draw into the last one drawn into (scene_turn).
+    struct SceneTurn {
+        Image colour;
+        vk::Framebuffer scene_framebuffer;
+        vk::Framebuffer shade_framebuffer;
+        vk::Framebuffer overlay_framebuffer;
+        // The composite's set that reads it, and the frame set that has it in the copy's place.
+        vk::DescriptorSet composite_set;
+        vk::DescriptorSet stone_set;
+    };
+    std::array<SceneTurn, 2> scene_turns{};
+    u32 scene_turn = 0;
     Image scene_mask;
     vk::Framebuffer depth_framebuffer;
-    vk::Framebuffer scene_framebuffer;
     vk::RenderPass depth_pass;
     // The scene's, by whether a shader read its depth before it (Cull::Runs) and whether one will
     // after it (ReadsDepthBetween): some drivers rewrite a whole depth image before a shader may.
     std::array<std::array<vk::RenderPass, 2>, 2> render_passes;
     vk::RenderPass shade_pass;
-    vk::Framebuffer shade_framebuffer;
     vk::RenderPass overlay_pass;
-    vk::Framebuffer overlay_framebuffer;
     // The pass over it for a frame in which nothing reads the depth between the two
     // (ReadsDepthBetween).
     vk::RenderPass kept_overlay_pass;
@@ -660,7 +684,7 @@ private:
     std::array<vk::Framebuffer, 3> bloom_framebuffers{};
     vk::DescriptorSetLayout post_set_layout;
     vk::DescriptorPool post_pool;
-    std::array<vk::DescriptorSet, 4> post_sets{};
+    std::array<vk::DescriptorSet, 5> post_sets{};
     vk::PipelineLayout post_layout;
     vk::Pipeline bloom_down_across;
     vk::Pipeline bloom_down;
@@ -674,7 +698,6 @@ private:
     vk::Sampler ink_sampler;
     vk::DescriptorSetLayout composite_set_layout;
     vk::DescriptorPool composite_pool;
-    vk::DescriptorSet composite_set;
     vk::PipelineLayout composite_layout;
     // By whether the scene has more than 1080 lines.
     std::array<vk::Pipeline, 2> composite{};
@@ -687,26 +710,27 @@ private:
     vk::DescriptorSet anti_aliasing_set;
     vk::Pipeline anti_aliasing;
     // The finished scene, which the composite or the anti-aliasing writes (post_pass): the screen's
-    // target, or a target of its own when the picture has another size or is upscaled, which the
-    // scale pipeline reads through its set into the screen's, or through the other set the
-    // upscaler's picture.
+    // target, or a target of its own when the picture has another size or is upscaled, which a
+    // scale reads through its set into the screen's, or through the others the upscaler's picture,
+    // with or without its sharpening.
     Image finished_target;
     vk::Framebuffer finished_framebuffer;
     vk::DescriptorSet scale_set;
     vk::DescriptorSet upscaled_set;
-    vk::Pipeline scale;
-    // As the composite, the anti-aliasing and the scale, into the window's image itself, where the
-    // swapchain can have it (Swapchain::SrgbView); the scales by one filtered read, for a source of
-    // up to twice the picture's size; the set they last read and its image's size; the last frame
-    // while the window's image alone holds its picture.
+    vk::DescriptorSet unsharpened_set;
+    // Each scale into the screen's target and into the window's image itself.
+    std::array<std::array<vk::Pipeline, 2>, ScaleCount> scales{};
+    // As the composite and the anti-aliasing, into the window's image itself, where the swapchain
+    // can have it (Swapchain::SrgbView); the last frame's scale, the set it read and the strength
+    // of its sharpening; that frame while the window's image alone holds its picture.
     std::array<vk::Pipeline, 2> composite_window{};
     vk::Pipeline anti_aliasing_window;
-    vk::Pipeline scale_window;
-    vk::Pipeline scale_once;
-    vk::Pipeline scale_window_once;
     vk::DescriptorSet scaled_set;
-    vk::Extent2D scaled_extent;
+    Scale scaled = ScaleOnce;
+    float sharpening = 0.0f;
     std::optional<SceneRing::Packet> only_in_window;
+    // Whether the frame's motion is drawn.
+    bool follows = false;
     // The screen's target, of the picture's size and sRGB as the game's back buffer: the 2D pass
     // draws over the scene in it (Screen::LoadPass), and the present pipeline reads it through its
     // set into the window.
@@ -812,6 +836,10 @@ private:
     Image scene_copy;
     bool scene_copy_cleared = false;
     bool scene_copy_valid = false;
+    // The copy is still to be made, from the scene as the frame before left it; the set of the
+    // stones, for which that scene does.
+    bool scene_copy_waits = false;
+    vk::DescriptorSet stones_read;
     // The effect lists' items, over the scene: by blend mode, culling and depth test
     // (EffectPipeline).
     std::array<vk::Pipeline, ListPipelines> effects{};
@@ -2155,7 +2183,7 @@ bool Thread::CreateBloom() {
         d.device.createDescriptorSetLayout({.bindingCount = 1, .pBindings = &binding}, nullptr, dl)
             .value;
     const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler,
-                                      static_cast<u32>(post_sets.size() + half_sets.size()) + 6};
+                                      static_cast<u32>(post_sets.size() + half_sets.size()) + 7};
     post_pool = d.device
                     .createDescriptorPool(
                         {.maxSets = size.descriptorCount, .poolSizeCount = 1, .pPoolSizes = &size},
@@ -2269,24 +2297,25 @@ bool Thread::CreateComposite() {
                 {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
                 nullptr, dl)
             .value;
-    const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler, 3};
+    const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler, 3 * 2};
     composite_pool = d.device
                          .createDescriptorPool(
-                             {.maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size}, nullptr, dl)
+                             {.maxSets = 2, .poolSizeCount = 1, .pPoolSizes = &size}, nullptr, dl)
                          .value;
     if (!target_sampler || !blur_sampler || !ink_sampler || !composite_set_layout ||
         !composite_pool) {
         return false;
     }
-    const auto [result, sets] =
-        d.device.allocateDescriptorSets({.descriptorPool = composite_pool,
-                                         .descriptorSetCount = 1,
-                                         .pSetLayouts = &composite_set_layout},
-                                        dl);
+    const std::array set_layouts{composite_set_layout, composite_set_layout};
+    const auto [result, sets] = d.device.allocateDescriptorSets({.descriptorPool = composite_pool,
+                                                                 .descriptorSetCount = 2,
+                                                                 .pSetLayouts = set_layouts.data()},
+                                                                dl);
     if (result != vk::Result::eSuccess) {
         return false;
     }
-    composite_set = sets[0];
+    scene_turns[0].composite_set = sets[0];
+    scene_turns[1].composite_set = sets[1];
     const vk::PushConstantRange range{
         .stageFlags = vk::ShaderStageFlagBits::eFragment,
         .size = sizeof(CompositeConstants),
@@ -2319,20 +2348,25 @@ bool Thread::CreateComposite() {
                                    vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
     anti_aliasing_window = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
                                           vk::PrimitiveTopology::eTriangleList, Pass::Window);
-    scale = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
-                           vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
-    scale_window = CreatePipeline(GRR_PICTURE_VERT, GRR_SCALE_FRAG, no_input,
-                                  vk::PrimitiveTopology::eTriangleList, Pass::Window);
-    scale_once = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_FRAG, no_input,
-                                vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
-    scale_window_once = CreatePipeline(GRR_PICTURE_VERT, GRR_PRESENT_FRAG, no_input,
-                                       vk::PrimitiveTopology::eTriangleList, Pass::Window);
+    const std::array<std::span<const u32>, ScaleCount> scale_code{
+        GRR_PRESENT_FRAG, GRR_SCALE_FRAG, GRR_UPSCALE_EASU_FRAG, GRR_UPSCALE_SHARPEN_FRAG};
+    for (u32 i = 0; i < (Upscaler::Active() ? ScaleCount : ScaleEasu); i++) {
+        for (u32 direct = 0; direct < 2; direct++) {
+            scales[i][direct] = CreatePipeline(GRR_PICTURE_VERT, scale_code[i], no_input,
+                                               vk::PrimitiveTopology::eTriangleList,
+                                               direct != 0 ? Pass::Window : Pass::AntiAliasing);
+            if (!scales[i][direct]) {
+                return false;
+            }
+        }
+    }
     if (hdr && !CreateGain()) {
         return false;
     }
     present = CreatePresent();
     const std::array post_layouts{post_set_layout, post_set_layout, post_set_layout,
-                                  post_set_layout, post_set_layout, post_set_layout};
+                                  post_set_layout, post_set_layout, post_set_layout,
+                                  post_set_layout};
     const auto [set_result, sets_post] = d.device.allocateDescriptorSets(
         {.descriptorPool = post_pool,
          .descriptorSetCount = static_cast<u32>(post_layouts.size()),
@@ -2347,8 +2381,8 @@ bool Thread::CreateComposite() {
     gain_set = sets_post[3];
     upscaled_set = sets_post[4];
     generated_set = sets_post[5];
-    return anti_aliasing && anti_aliasing_window && scale && scale_window && scale_once &&
-           scale_window_once && present;
+    unsharpened_set = sets_post[6];
+    return anti_aliasing && anti_aliasing_window && present;
 }
 
 // The gain image's pass, pipeline and layout, and the layout of the HDR present that reads it: each
@@ -2613,14 +2647,17 @@ bool Thread::CreateShadows() {
                 {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
                 nullptr, dl)
             .value;
+    // The frame set and the stones' two.
+    const std::array set_layouts{frame_set_layout, frame_set_layout, frame_set_layout};
+    constexpr u32 Sets = static_cast<u32>(set_layouts.size());
     const std::array sizes{
-        vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 4},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 3},
-        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 2},
+        vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1 * Sets},
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 4 * Sets},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 3 * Sets},
+        vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 2 * Sets},
     };
     frame_pool = d.device
-                     .createDescriptorPool({.maxSets = 1,
+                     .createDescriptorPool({.maxSets = Sets,
                                             .poolSizeCount = static_cast<u32>(sizes.size()),
                                             .pPoolSizes = sizes.data()},
                                            nullptr, dl)
@@ -2630,13 +2667,16 @@ bool Thread::CreateShadows() {
         !frame_set_layout || !frame_pool) {
         return false;
     }
-    const auto [result, sets] = d.device.allocateDescriptorSets(
-        {.descriptorPool = frame_pool, .descriptorSetCount = 1, .pSetLayouts = &frame_set_layout},
-        dl);
+    const auto [result, sets] = d.device.allocateDescriptorSets({.descriptorPool = frame_pool,
+                                                                 .descriptorSetCount = Sets,
+                                                                 .pSetLayouts = set_layouts.data()},
+                                                                dl);
     if (result != vk::Result::eSuccess) {
         return false;
     }
     frame_set = sets[0];
+    scene_turns[0].stone_set = sets[1];
+    scene_turns[1].stone_set = sets[2];
     return SizeShadows(ShadowSize);
 }
 
@@ -2738,7 +2778,24 @@ bool Thread::SizeShadows(u32 sides) {
     others.descriptorCount = 2;
     others.pImageInfo = &infos[1];
     d.device.updateDescriptorSets({first, others}, {}, dl);
+    ShareFrameSet({1, 7});
     return true;
+}
+
+// Gives the stones' sets what the frame set has in these bindings.
+void Thread::ShareFrameSet(std::initializer_list<u32> bindings) {
+    for (const SceneTurn& turn : scene_turns) {
+        for (const u32 binding : bindings) {
+            const vk::CopyDescriptorSet copy{
+                .srcSet = frame_set,
+                .srcBinding = binding,
+                .dstSet = turn.stone_set,
+                .dstBinding = binding,
+                .descriptorCount = binding == 7 ? 2u : 1u,
+            };
+            d.device.updateDescriptorSets({}, copy, d.dispatch);
+        }
+    }
 }
 
 // Points every set that reads the scene ring at it, with ranges its layout's rooms need.
@@ -2765,6 +2822,7 @@ void Thread::WriteRingDescriptors() {
         buffer(sky_set, 3, Type::eUniformBufferDynamic, frame_info),
     };
     d.device.updateDescriptorSets(writes, {}, d.dispatch);
+    ShareFrameSet({0, 2, 3, 6});
     Screen::Rebind(ring.buffer, ring_layout);
     Particles::Rebind(ring.buffer);
     if (Motion::Wanted() && !Motion::Rebind(ring.buffer, ring_layout.size.bone_rows)) {
@@ -2918,15 +2976,18 @@ bool Thread::CreateTargets() {
                                 vk::ImageAspectFlagBits::eDepth);
     const vk::ImageUsageFlags usage =
         vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled;
-    scene_colour =
-        memory->CreateImage(SceneFormat, extent, usage | vk::ImageUsageFlagBits::eTransferSrc,
-                            vk::ImageAspectFlagBits::eColor);
+    for (SceneTurn& turn : scene_turns) {
+        turn.colour =
+            memory->CreateImage(SceneFormat, extent, usage | vk::ImageUsageFlagBits::eTransferSrc,
+                                vk::ImageAspectFlagBits::eColor);
+    }
     scene_copy = memory->CreateImage(
         SceneFormat, {std::max(extent.width / 2, 1u), std::max(extent.height / 2, 1u)},
         vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
         vk::ImageAspectFlagBits::eColor);
     scene_copy_cleared = false;
     scene_copy_valid = false;
+    scene_copy_waits = false;
     scene_mask = memory->CreateImage(MaskFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
     sky_target = memory->CreateImage(BloomFormat, SkySize, usage, vk::ImageAspectFlagBits::eColor);
     if (!sky_target.image) {
@@ -2953,15 +3014,18 @@ bool Thread::CreateTargets() {
     bloom = memory->CreateImage(BloomFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
     bloom_blurred =
         memory->CreateImage(BloomFormat, quarter, usage, vk::ImageAspectFlagBits::eColor);
-    if (!depth.image || !scene_colour.image || !scene_copy.image || !scene_mask.image ||
-        !bloom_across.image || !bloom.image || !bloom_blurred.image) {
+    if (!depth.image || !scene_turns[0].colour.image || !scene_turns[1].colour.image ||
+        !scene_copy.image || !scene_mask.image || !bloom_across.image || !bloom.image ||
+        !bloom_blurred.image) {
         return false;
     }
     Exposure::SetSource(bloom.view);
     post_target = memory->CreateImage(PostFormat, extent, usage, vk::ImageAspectFlagBits::eColor);
     if (!post_target.image || !Cull::CreateTargets(extent, depth.view) ||
         !Ssao::CreateTargets(extent, depth.view, Ssao::Half()) ||
-        !Dof::CreateTargets(extent, depth.view, scene_colour.view, Cull::Farthest())) {
+        !Dof::CreateTargets(extent, depth.view,
+                            {scene_turns[0].colour.view, scene_turns[1].colour.view},
+                            Cull::Farthest())) {
         return false;
     }
     post_framebuffer = d.device
@@ -3020,20 +3084,23 @@ bool Thread::CreateTargets() {
                          });
     }
     if (Upscaler::Active()) {
-        const vk::DescriptorImageInfo upscaled{
-            .sampler = bloom_sampler,
-            .imageView = Upscaler::OutputView(),
-            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-        };
-        d.device.updateDescriptorSets(
-            vk::WriteDescriptorSet{
-                .dstSet = upscaled_set,
-                .dstBinding = 0,
-                .descriptorCount = 1,
-                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-                .pImageInfo = &upscaled,
-            },
-            {}, d.dispatch);
+        for (const auto& [set, view] : {std::pair{upscaled_set, Upscaler::OutputView()},
+                                        std::pair{unsharpened_set, Upscaler::UnsharpenedView()}}) {
+            const vk::DescriptorImageInfo upscaled{
+                .sampler = bloom_sampler,
+                .imageView = view,
+                .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            };
+            d.device.updateDescriptorSets(
+                vk::WriteDescriptorSet{
+                    .dstSet = set,
+                    .dstBinding = 0,
+                    .descriptorCount = 1,
+                    .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                    .pImageInfo = &upscaled,
+                },
+                {}, d.dispatch);
+        }
     }
     const auto framebuffer_for = [&](vk::RenderPass pass, vk::ImageView view, vk::Extent2D size) {
         return d.device
@@ -3140,13 +3207,14 @@ bool Thread::CreateTargets() {
                                         nullptr, d.dispatch)
                                     .value;
     }
-    // The bloom's sources: the scene, then each target by texel.
-    const std::array<const Image*, 4> sources{&scene_colour, &bloom_across, &bloom, &bloom_blurred};
-    std::array<vk::DescriptorImageInfo, 4> source_infos{};
-    std::array<vk::WriteDescriptorSet, 4> source_writes{};
+    // The bloom's sources: the scene, then each target by texel, then the scene's other image.
+    const std::array<const Image*, 5> sources{&scene_turns[0].colour, &bloom_across, &bloom,
+                                              &bloom_blurred, &scene_turns[1].colour};
+    std::array<vk::DescriptorImageInfo, 5> source_infos{};
+    std::array<vk::WriteDescriptorSet, 5> source_writes{};
     for (size_t i = 0; i < sources.size(); i++) {
         source_infos[i] = {
-            .sampler = i < 2 ? target_sampler : blur_sampler,
+            .sampler = i == 2 || i == 3 ? blur_sampler : target_sampler,
             .imageView = sources[i]->view,
             .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
         };
@@ -3180,6 +3248,7 @@ bool Thread::CreateTargets() {
                                .pImageInfo = &copy_info},
     };
     d.device.updateDescriptorSets(frame_writes, {}, d.dispatch);
+    ShareFrameSet({4});
     Particles::BindCopy(scene_copy.view);
     depth_framebuffer = d.device
                             .createFramebuffer(
@@ -3193,44 +3262,41 @@ bool Thread::CreateTargets() {
                                 },
                                 nullptr, d.dispatch)
                             .value;
-    const std::array views{scene_colour.view, scene_mask.view, depth.view};
-    scene_framebuffer = d.device
-                            .createFramebuffer(
-                                {
-                                    .renderPass = render_passes[1][1],
-                                    .attachmentCount = static_cast<u32>(views.size()),
-                                    .pAttachments = views.data(),
-                                    .width = extent.width,
-                                    .height = extent.height,
-                                    .layers = 1,
-                                },
-                                nullptr, d.dispatch)
-                            .value;
-    shade_framebuffer = d.device
-                            .createFramebuffer(
-                                {
-                                    .renderPass = shade_pass,
-                                    .attachmentCount = 1,
-                                    .pAttachments = &scene_colour.view,
-                                    .width = extent.width,
-                                    .height = extent.height,
-                                    .layers = 1,
-                                },
-                                nullptr, d.dispatch)
-                            .value;
-    const std::array overlay_views{scene_colour.view, depth.view};
-    overlay_framebuffer = d.device
-                              .createFramebuffer(
-                                  {
-                                      .renderPass = overlay_pass,
-                                      .attachmentCount = static_cast<u32>(overlay_views.size()),
-                                      .pAttachments = overlay_views.data(),
-                                      .width = extent.width,
-                                      .height = extent.height,
-                                      .layers = 1,
-                                  },
-                                  nullptr, d.dispatch)
-                              .value;
+    for (SceneTurn& turn : scene_turns) {
+        const auto framebuffer = [&](vk::RenderPass pass,
+                                     std::initializer_list<vk::ImageView> views) {
+            return d.device
+                .createFramebuffer(
+                    {
+                        .renderPass = pass,
+                        .attachmentCount = static_cast<u32>(views.size()),
+                        .pAttachments = views.begin(),
+                        .width = extent.width,
+                        .height = extent.height,
+                        .layers = 1,
+                    },
+                    nullptr, d.dispatch)
+                .value;
+        };
+        turn.scene_framebuffer =
+            framebuffer(render_passes[1][1], {turn.colour.view, scene_mask.view, depth.view});
+        turn.shade_framebuffer = framebuffer(shade_pass, {turn.colour.view});
+        turn.overlay_framebuffer = framebuffer(overlay_pass, {turn.colour.view, depth.view});
+        if (!turn.scene_framebuffer || !turn.shade_framebuffer || !turn.overlay_framebuffer) {
+            return false;
+        }
+        const vk::DescriptorImageInfo colour_info{
+            .imageView = turn.colour.view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        d.device.updateDescriptorSets(
+            vk::WriteDescriptorSet{.dstSet = turn.stone_set,
+                                   .dstBinding = 5,
+                                   .descriptorCount = 1,
+                                   .descriptorType = vk::DescriptorType::eSampledImage,
+                                   .pImageInfo = &colour_info},
+            {}, d.dispatch);
+    }
     const std::array late_views{finished, depth.view};
     late_framebuffer = d.device
                            .createFramebuffer(
@@ -3273,49 +3339,51 @@ bool Thread::CreateTargets() {
     drawn_sky_write.dstBinding = 8;
     drawn_sky_write.descriptorCount = 1;
     d.device.updateDescriptorSets({sky_write, drawn_sky_write}, {}, d.dispatch);
-    const std::array images{
-        vk::DescriptorImageInfo{
-            .sampler = ink_sampler,
-            .imageView = scene_colour.view,
-            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-        },
-        vk::DescriptorImageInfo{
-            .sampler = target_sampler,
-            .imageView = scene_mask.view,
-            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-        },
-        vk::DescriptorImageInfo{
-            .sampler = bloom_sampler,
-            .imageView = bloom.view,
-            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
-        },
-    };
-    const std::array writes{
-        vk::WriteDescriptorSet{
-            .dstSet = composite_set,
-            .dstBinding = 0,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-            .pImageInfo = &images[0],
-        },
-        vk::WriteDescriptorSet{
-            .dstSet = composite_set,
-            .dstBinding = 1,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-            .pImageInfo = &images[1],
-        },
-        vk::WriteDescriptorSet{
-            .dstSet = composite_set,
-            .dstBinding = 3,
-            .descriptorCount = 1,
-            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
-            .pImageInfo = &images[2],
-        },
-    };
-    d.device.updateDescriptorSets(writes, {}, d.dispatch);
-    return depth_framebuffer && scene_framebuffer && shade_framebuffer && overlay_framebuffer &&
-           sky_framebuffer;
+    ShareFrameSet({8});
+    for (const SceneTurn& turn : scene_turns) {
+        const std::array images{
+            vk::DescriptorImageInfo{
+                .sampler = ink_sampler,
+                .imageView = turn.colour.view,
+                .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            },
+            vk::DescriptorImageInfo{
+                .sampler = target_sampler,
+                .imageView = scene_mask.view,
+                .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            },
+            vk::DescriptorImageInfo{
+                .sampler = bloom_sampler,
+                .imageView = bloom.view,
+                .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+            },
+        };
+        const std::array writes{
+            vk::WriteDescriptorSet{
+                .dstSet = turn.composite_set,
+                .dstBinding = 0,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &images[0],
+            },
+            vk::WriteDescriptorSet{
+                .dstSet = turn.composite_set,
+                .dstBinding = 1,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &images[1],
+            },
+            vk::WriteDescriptorSet{
+                .dstSet = turn.composite_set,
+                .dstBinding = 3,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &images[2],
+            },
+        };
+        d.device.updateDescriptorSets(writes, {}, d.dispatch);
+    }
+    return depth_framebuffer && sky_framebuffer;
 }
 
 bool Thread::Init() {
@@ -3562,9 +3630,11 @@ void Thread::RecordDelay(vk::CommandBuffer cmd, u32 iterations) {
 
 void Thread::DestroyTargets() {
     for (vk::Framebuffer* const framebuffer :
-         {&depth_framebuffer, &scene_framebuffer, &shade_framebuffer, &overlay_framebuffer,
-          &late_framebuffer, &sky_framebuffer, &post_framebuffer, &finished_framebuffer,
-          &screen_framebuffer, &screen_load_framebuffer, &gain_framebuffer, &bloom_framebuffers[0],
+         {&depth_framebuffer, &scene_turns[0].scene_framebuffer, &scene_turns[0].shade_framebuffer,
+          &scene_turns[0].overlay_framebuffer, &scene_turns[1].scene_framebuffer,
+          &scene_turns[1].shade_framebuffer, &scene_turns[1].overlay_framebuffer, &late_framebuffer,
+          &sky_framebuffer, &post_framebuffer, &finished_framebuffer, &screen_framebuffer,
+          &screen_load_framebuffer, &gain_framebuffer, &bloom_framebuffers[0],
           &bloom_framebuffers[1], &bloom_framebuffers[2], &half_depth_framebuffer,
           &half_framebuffer}) {
         d.device.destroyFramebuffer(*framebuffer, nullptr, d.dispatch);
@@ -3575,7 +3645,8 @@ void Thread::DestroyTargets() {
     Ssao::DestroyTargets();
     Dof::DestroyTargets();
     memory->Destroy(depth);
-    memory->Destroy(scene_colour);
+    memory->Destroy(scene_turns[0].colour);
+    memory->Destroy(scene_turns[1].colour);
     memory->Destroy(scene_copy);
     memory->Destroy(half_depth);
     memory->Destroy(half_colour);
@@ -3712,15 +3783,16 @@ vk::Framebuffer Thread::Framebuffer(u32 image, bool direct) {
     return made[image];
 }
 
-// The pipeline that scales scaled_set's image to extent, into the window's image itself if direct.
-vk::Pipeline Thread::ScalePipeline(vk::Extent2D extent, bool direct) const {
-    // Where present.frag's SCALE takes one tap.
-    const bool once =
-        scaled_extent.width <= 2 * extent.width && scaled_extent.height <= 2 * extent.height;
-    if (direct) {
-        return once ? scale_window_once : scale_window;
-    }
-    return once ? scale_once : scale;
+// The finished scene, as the frame's scaled and scaled_set say, over a picture of extent: the
+// window's image itself, or without its framebuffer the screen's target.
+void Thread::RecordScaled(vk::CommandBuffer cmd, vk::Extent2D extent, vk::Framebuffer window) {
+    const FilterConstants constants{.sharpening = sharpening,
+                                    .size = {extent.width, extent.height}};
+    cmd.pushConstants(post_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants),
+                      &constants, d.dispatch);
+    RecordFiltered(cmd, window ? Screen::WindowPass(true) : post_pass,
+                   window ? window : screen_framebuffer, extent, scales[scaled][window ? 1 : 0],
+                   scaled_set);
 }
 
 // Draws the last frame's picture, which the window's image alone holds, into the screen's target
@@ -3736,13 +3808,12 @@ void Thread::KeepPicture() {
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, d.dispatch);
     const vk::Extent2D extent = screen_target.extent;
     const u32 cover = Screen::Cover(packet);
-    if (cover == 0 && ShowsNothing(*packet.header)) {
+    if (cover == 0 && (packet.header->screen_only != 0 || ShowsNothing(*packet.header))) {
         RecordBlank(cmd);
     } else if (cover == 0 && !finished_target.image) {
         RecordComposite(cmd, packet);
     } else if (cover == 0) {
-        RecordFiltered(cmd, post_pass, screen_framebuffer, extent, ScalePipeline(extent, false),
-                       scaled_set);
+        RecordScaled(cmd, extent, {});
     }
     Screen::Record(cmd, packet, false, screen_load_framebuffer, extent, false, cover);
     (void)cmd.end(d.dispatch);
@@ -3759,10 +3830,10 @@ Scene::CommandRange Within(const Scene::Header& header, Scene::CommandRange rang
 // Binds what the mesh pipelines read: the textures and the frame's set, the vertices and the
 // frame's draws, the indices, and the camera.
 void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
-                        const Constants& constants) {
+                        const Constants& constants, vk::DescriptorSet set) {
     const auto& dl = d.dispatch;
     const Scene::Layout& where = packet.header->layout;
-    const std::array sets{Textures::Set(), frame_set};
+    const std::array sets{Textures::Set(), set ? set : frame_set};
     const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
                                            static_cast<u32>(packet.offset + where.bones),
                                            static_cast<u32>(packet.offset + where.pixels),
@@ -3978,7 +4049,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     // None after a frame that made no copy of the scene, as the game.
     const bool stones_shown = stone_commands.count != 0 && scene_copy_valid;
     if (Ssao::Runs(header)) {
-        begin(shade_pass, shade_framebuffer);
+        begin(shade_pass, scene_turns[scene_turn].shade_framebuffer);
         if (fog) {
             Ssao::BindApply(cmd, header, sky_layout);
             DrawSky(cmd, packet, sky_occlusion[Ssao::Half()]);
@@ -3991,10 +4062,10 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     begin(dof                         ? overlay_first_pass
           : ReadsDepthBetween(header) ? overlay_pass
                                       : kept_overlay_pass,
-          overlay_framebuffer);
+          scene_turns[scene_turn].overlay_framebuffer);
     if (stones_shown) {
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, stones, dl);
-        BindMeshes(cmd, packet, constants);
+        BindMeshes(cmd, packet, constants, stones_read);
         DrawCommands(cmd, packet, stone_commands);
     }
     // Whether the pass that is open leaves the depth to be read; whether the half target is the
@@ -4074,7 +4145,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             return;
         }
         cmd.endRenderPass(dl);
-        begin(overlay_resume_pass, overlay_framebuffer);
+        begin(overlay_resume_pass, scene_turns[scene_turn].overlay_framebuffer);
         cmd.setViewport(0,
                         vk::Viewport{.width = static_cast<float>(extent.width),
                                      .height = static_cast<float>(extent.height),
@@ -4136,7 +4207,13 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         // before's copy of the scene, when it made one; then the scene copied, the others with
         // this frame's. A frame that needs none makes no copy.
         if (l == 2) {
-            if (header.scene_copy != 0) {
+            // For the next frame it is left to that one, whose stones can read this scene itself:
+            // nothing draws over it after the particles.
+            // shortcut: not from a scene of odd size, whose copy's texels are no means of four.
+            scene_copy_waits = header.scene_copy != 0 && header.distorts == 0 &&
+                               header.effects[l].count == 0 &&
+                               (extent.width | extent.height) % 2 == 0;
+            if (header.scene_copy != 0 && !scene_copy_waits) {
                 to_full();
                 BindMeshes(cmd, packet, constants);
                 for (u32 i = 0; scene_copy_valid && i < header.first_distortion_draws; i++) {
@@ -4147,7 +4224,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                 }
                 cmd.endRenderPass(dl);
                 CopyScene(cmd);
-                begin(overlay_resume_pass, overlay_framebuffer);
+                begin(overlay_resume_pass, scene_turns[scene_turn].overlay_framebuffer);
                 BindMeshes(cmd, packet, constants);
                 distort(1);
                 distort(2);
@@ -4163,8 +4240,8 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             if (!std::exchange(leaves_depth_read, false)) {
                 depth_from(depth_drawn, depth_read);
             }
-            Dof::Record(cmd, header, Cull::FarthestWritten());
-            begin(overlay_second_pass, overlay_framebuffer);
+            Dof::Record(cmd, header, Cull::FarthestWritten(), scene_turn);
+            begin(overlay_second_pass, scene_turns[scene_turn].overlay_framebuffer);
             Dof::RecordApply(cmd, header);
             cmd.setViewport(0, viewport, dl);
             if (effect_draws) {
@@ -4305,23 +4382,27 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     const bool alone = header.screen_only != 0;
     const u32 cover = Screen::Cover(packet);
     const bool keeps = alone && screen_drawn && scene_drawn && header.screen_held == 0;
-    // The finished scene is not needed under a page that covers it, nor any of an empty one (the
-    // title's), unless something else reads it.
-    const bool unread = !alone && header.capture == 0 && !window_hdr && !Upscaler::Active() &&
-                        !Motion::Wanted() && !FrameGeneration::Active();
-    const bool hidden = unread && cover != 0;
+    // A temporal upscaler and a generated frame follow the scene from one frame to the next.
+    follows = generated.has_value() || (Upscaler::Active() && !Upscaler::Spatial());
+    // The finished scene is not needed under a page that covers it, unless they read it, nor any of
+    // an empty one (the title's).
+    const bool unread = !alone && header.capture == 0;
+    const bool hidden = unread && cover != 0 && !follows;
     const bool empty = unread && ShowsNothing(header);
     // The window's image takes the picture itself, unless something else reads it (a capture, a
     // screenshot, frame generation) or the late effects draw over a scene of the window's size.
     const bool direct =
-        (alone ? cover != 0
+        (alone ? cover != 0 || !keeps
                : hidden || empty || finished_target.image ||
                      Within(header, header.effects[Scene::LateEffects]).count == 0) &&
         header.capture == 0 && swapchain->SrgbView(image) &&
-        picture.extent == swapchain->Extent() && slot_count > 1 && !FrameGeneration::Active() &&
+        picture.extent == swapchain->Extent() && slot_count > 1 && !generated &&
         !Screenshot::Wanted() && Screen::CanRepeat(packet);
     const vk::Framebuffer window = direct ? Framebuffer(image, true) : vk::Framebuffer{};
     only_in_window = direct ? std::optional{packet} : std::nullopt;
+    if (Motion::Wanted() && !alone && (empty || !follows)) {
+        Motion::Forget();
+    }
     if (empty) {
         Exposure::Black(slot_index, header.exposure_result, packet.frame, header.exposure[0]);
         scene_copy_valid = false;
@@ -4338,8 +4419,8 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     Mark(cmd, CrashCatcher::Part::Screen);
     // The generated frame is made from two scenes on end, and the 2D pass's drawing stays in place
     // over it. Any other frame shows twice.
-    const bool interpolates =
-        generated && header.screen_only == 0 && header.screen_held == 0 && header.capture == 0;
+    const bool interpolates = generated && !empty && header.screen_only == 0 &&
+                              header.screen_held == 0 && header.capture == 0;
     if (interpolates) {
         FrameGeneration::CopyHudless(cmd, screen_target.image);
     } else {
@@ -4638,7 +4719,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     frame_constants.pixel = {1.0f / extent.width, 1.0f / extent.height};
     frame_constants.clear_colour = header.clear_colour;
     frame_constants.fog = fog;
-    if (Motion::Wanted()) {
+    if (follows) {
         camera = Motion::Begin(header);
     }
     if (Upscaler::Active()) {
@@ -4659,6 +4740,15 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     };
+    stones_read = frame_set;
+    if (std::exchange(scene_copy_waits, false) && scene_copy_valid) {
+        if (header.distorts != 0) {
+            CopyScene(cmd);
+        } else if (header.scene_copy != 0) {
+            stones_read = scene_turns[scene_turn].stone_set;
+            scene_turn ^= 1;
+        }
+    }
     RecordDepths(cmd, packet, constants);
     Mark(cmd, CrashCatcher::Part::Culling);
     Cull::Record(cmd, slot_index, packet, ring);
@@ -4674,7 +4764,8 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             header.clear_colour[0], header.clear_colour[1], header.clear_colour[2], 0.0f}}},
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{}}},
     };
-    begin(render_passes[Cull::Runs(header)][ReadsDepthBetween(header)], scene_framebuffer, clear);
+    begin(render_passes[Cull::Runs(header)][ReadsDepthBetween(header)],
+          scene_turns[scene_turn].scene_framebuffer, clear);
     if (header.commands != 0) {
         BindMeshes(cmd, packet, constants);
         // The commands in order but the sky's, the clouds' and the distortion items', which passes
@@ -4765,17 +4856,17 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     Mark(cmd, CrashCatcher::Part::Bloom);
     RecordBloom(cmd, slot_index, packet);
     Mark(cmd, CrashCatcher::Part::Composite);
+    gain_valid = window_hdr && gain.image && !hidden;
     if (hidden) {
         return;
     }
     RecordComposite(cmd, packet, window);
     Mark(cmd, CrashCatcher::Part::Late);
     RecordLate(cmd, packet, constants);
-    gain_valid = window_hdr && gain.image;
     if (gain_valid) {
         RecordGain(cmd, packet);
     }
-    if (Motion::Wanted()) {
+    if (follows) {
         // The depth as the last pass over the scene left it, for the motion and its readers.
         const vk::ImageMemoryBarrier read{
             .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
@@ -4792,15 +4883,26 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                             {}, {}, {}, read, dl);
         Motion::Record(cmd, slot_index, packet, ring.buffer, Upscaler::Jitter());
     }
-    if (Upscaler::Active()) {
-        Upscaler::Record(cmd);
+    const bool upscales = Upscaler::Active();
+    const vk::Extent2D upscaled = upscales ? output_extent : scene_extent;
+    // Where present.frag's SCALE takes one tap.
+    scaled =
+        upscaled.width <= 2 * picture.extent.width && upscaled.height <= 2 * picture.extent.height
+            ? ScaleOnce
+            : ScaleTaps;
+    scaled_set = upscales ? upscaled_set : scale_set;
+    if (upscales) {
+        sharpening = Upscaler::Sharpening();
+        const bool filters =
+            picture.extent == upscaled && (sharpening > 0.0f || Upscaler::Spatial());
+        Upscaler::Record(cmd, sharpening, filters);
+        if (filters) {
+            scaled = sharpening > 0.0f ? ScaleSharpen : ScaleEasu;
+            scaled_set = sharpening > 0.0f ? unsharpened_set : scale_set;
+        }
     }
     if (finished_target.image) {
-        scaled_set = Upscaler::Active() ? upscaled_set : scale_set;
-        scaled_extent = Upscaler::Active() ? output_extent : scene_extent;
-        RecordFiltered(cmd, window ? Screen::WindowPass(true) : post_pass,
-                       window ? window : screen_framebuffer, picture.extent,
-                       ScalePipeline(picture.extent, static_cast<bool>(window)), scaled_set);
+        RecordScaled(cmd, picture.extent, window);
     }
     if (header.capture != 0 && held_frame.extent == picture.extent) {
         CopyHeldFrame(cmd);
@@ -4849,7 +4951,7 @@ void Thread::CopyScene(vk::CommandBuffer cmd) {
             .dstAccessMask = vk::AccessFlagBits::eTransferRead,
             .oldLayout = read_only,
             .newLayout = vk::ImageLayout::eTransferSrcOptimal,
-            .image = scene_colour.image,
+            .image = scene_turns[scene_turn].colour.image,
             .subresourceRange = range,
         },
         vk::ImageMemoryBarrier{
@@ -4870,8 +4972,8 @@ void Thread::CopyScene(vk::CommandBuffer cmd) {
         return vk::Offset3D{static_cast<s32>(width), static_cast<s32>(height), 1};
     };
     cmd.blitImage(
-        scene_colour.image, vk::ImageLayout::eTransferSrcOptimal, scene_copy.image,
-        vk::ImageLayout::eTransferDstOptimal,
+        scene_turns[scene_turn].colour.image, vk::ImageLayout::eTransferSrcOptimal,
+        scene_copy.image, vk::ImageLayout::eTransferDstOptimal,
         vk::ImageBlit{
             .srcSubresource = layers,
             .srcOffsets = std::array{vk::Offset3D{}, corner(extent.width, extent.height)},
@@ -4889,7 +4991,7 @@ void Thread::CopyScene(vk::CommandBuffer cmd) {
                              vk::AccessFlagBits::eShaderRead,
             .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
             .newLayout = read_only,
-            .image = scene_colour.image,
+            .image = scene_turns[scene_turn].colour.image,
             .subresourceRange = range,
         },
         vk::ImageMemoryBarrier{
@@ -5127,12 +5229,10 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         cmd.endRenderPass(dl);
     };
     const float exposure = header.exposure[1];
-    pass(0, bloom_across, bloom_down_across, 0,
-         {.scale = exposure,
-          .span = static_cast<float>(scene_colour.extent.width) / bloom.extent.width});
+    pass(0, bloom_across, bloom_down_across, scene_turn == 0 ? 0 : 4,
+         {.scale = exposure, .span = static_cast<float>(scene_extent.width) / bloom.extent.width});
     pass(1, bloom, bloom_down, 1,
-         {.scale = 1.0f,
-          .span = static_cast<float>(scene_colour.extent.height) / bloom.extent.height});
+         {.scale = 1.0f, .span = static_cast<float>(scene_extent.height) / bloom.extent.height});
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
     Exposure::Record(cmd, slot_index, header.exposure_result, packet.frame, header.exposure[0]);
     // The game's turns are a blur across and one down each, which may change places: two turns are
@@ -5151,7 +5251,7 @@ void Thread::PushComposite(vk::CommandBuffer cmd, vk::PipelineLayout pushed,
     const auto& c = header.composite_constants;
     const auto on = [&](u32 variant) { return (header.composite & variant) != 0; };
     const float after = c[0][0];
-    const vk::Extent2D extent = scene_colour.extent;
+    const vk::Extent2D extent = scene_extent;
     CompositeConstants constants{
         .ink = c[1],
         .strength = c[0][2],
@@ -5186,7 +5286,7 @@ void Thread::PushComposite(vk::CommandBuffer cmd, vk::PipelineLayout pushed,
 void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                              vk::Framebuffer window) {
     const auto& dl = d.dispatch;
-    const vk::Extent2D extent = scene_colour.extent;
+    const vk::Extent2D extent = scene_extent;
     const bool direct = window && !finished_target.image;
     const vk::RenderPass pass = direct ? Screen::WindowPass(true) : post_pass;
     const vk::Framebuffer finished = direct ? window : finished_framebuffer;
@@ -5211,8 +5311,8 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& pac
                       : direct ? composite_window
                                : composite)[extent.height > 1080],
                      dl);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0, composite_set, {},
-                           dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0,
+                           scene_turns[scene_turn].composite_set, {}, dl);
     PushComposite(cmd, composite_layout, packet);
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
@@ -5243,7 +5343,7 @@ void Thread::RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet) 
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, gain_pipeline, dl);
     // The scale's set reads the finished scene, whether it has a target of its own or not.
-    const std::array sets{composite_set, scale_set};
+    const std::array sets{scene_turns[scene_turn].composite_set, scale_set};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, gain_layout, 0, sets, {}, dl);
     PushComposite(cmd, gain_layout, packet);
     cmd.draw(3, 1, 0, 0, dl);
