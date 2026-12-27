@@ -21,6 +21,10 @@ void Blend(uvec4 index, vec4 weight, uint first, uint count, precise out vec4 ro
     row2 = vec4(0.0);
     for (int k = 0; k < 4; k++) {
         const int i = Order[k];
+        // Half the bones of the game's vertices have no weight.
+        if (weight[i] == 0.0) {
+            continue;
+        }
         const uint row = first + min(index[i], count - 1u) * 3u;
         row0 += weight[i] * bones.rows[row];
         row1 += weight[i] * bones.rows[row + 1u];
