@@ -742,7 +742,8 @@ void ImportSave(const Dialog& dialog) {
     const Titles titles{Common::GravityRushRemasteredSerials.begin(),
                         Common::GravityRushRemasteredSerials.end()};
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    const std::filesystem::path found = FindSaveData(PathOf(folder), ShadPs4Folder(), titles);
+    const std::filesystem::path found =
+        FindUserData(PathOf(folder), ShadPs4Folder(), "savedata", titles);
     QApplication::restoreOverrideCursor();
     if (found.empty()) {
         Tell(dialog, "No savedata found.", "Import Save");
@@ -768,6 +769,39 @@ void ImportSave(const Dialog& dialog) {
                                  ? Tr("The save was imported.")
                                  : Tr("The save was imported. Your earlier saves are in\n{0}",
                                       {Common::FS::PathToUTF8String(*backup)}));
+}
+
+// Asks for a shadPS4 or GR2fork folder and, on the player's word, adds the trophies earned there
+// to GRRport's.
+void ImportTrophies(const Dialog& dialog) {
+    const QString folder = QFileDialog::getExistingDirectory(
+        dialog.window, Tr("Choose your shadPS4 or GR2fork folder"));
+    if (folder.isEmpty()) {
+        return;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const std::filesystem::path found =
+        FindUserData(PathOf(folder), ShadPs4Folder(), "trophy", Trophies::ProgressFiles());
+    QApplication::restoreOverrideCursor();
+    if (found.empty()) {
+        Tell(dialog, "No trophy data found.", "Import Trophies");
+        return;
+    }
+    if (QMessageBox::question(
+            dialog.window, Tr("Import Trophies"),
+            Tr("Import trophies?\n{0}\n\nTrophies you have already earned are kept.",
+               {Common::FS::PathToUTF8String(found)}),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) {
+        return;
+    }
+    const std::optional<size_t> added = Trophies::Import(found);
+    if (!added) {
+        Tell(dialog, "The trophies could not be imported.", "Import Trophies");
+        return;
+    }
+    QMessageBox::information(dialog.window, Tr("Import Trophies"),
+                             *added == 0 ? Tr("There are no new trophies to import.")
+                                         : Tr("Trophies imported: {0}", {std::to_string(*added)}));
 }
 
 Deadzones DefaultDeadzones() {
@@ -2038,6 +2072,8 @@ void BuildPaths(Dialog& dialog, QWidget* page) {
               Place(page, LabelLeft, PathsNoteTop, right - LabelLeft, InfoHeight));
     QPushButton* const import_save =
         MakeButton(dialog, page, "Import Save from shadPS4 or GR2fork", ImportSaveButton);
+    QPushButton* const import_trophies =
+        MakeButton(dialog, page, "Import Trophies from shadPS4 or GR2fork", ImportTrophiesButton);
     MakeGroup(dialog, page, "Game Files", VerifyGroup);
     dialog.verify = MakeButton(dialog, page, "Verify Game Files", VerifyButton);
     const bool loose_files = GameCheck::LooseFiles();
@@ -2072,6 +2108,8 @@ void BuildPaths(Dialog& dialog, QWidget* page) {
     });
     QObject::connect(import_save, &QPushButton::clicked, dialog.window,
                      [&dialog] { ImportSave(dialog); });
+    QObject::connect(import_trophies, &QPushButton::clicked, dialog.window,
+                     [&dialog] { ImportTrophies(dialog); });
 }
 
 // Ok saves everything the dialog shows.

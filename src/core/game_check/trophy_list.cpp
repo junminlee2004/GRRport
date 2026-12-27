@@ -73,17 +73,22 @@ std::map<s32, u64> Earned(const std::filesystem::path& progress_file) {
     return earned;
 }
 
-} // namespace
-
-void Extract() {
+// The IDs of the game's trophy lists.
+std::vector<std::string> ListIds() {
     const std::vector<std::vector<u8>> bindings = GameCheck::Files("sce_sys/npbind.dat");
     NPBindFile npbind;
     if (bindings.empty() || !npbind.Load(std::span<const u8>{bindings.front()})) {
         LOG_WARNING(Loader, "Trophies: the game's npbind.dat cannot be read");
-        return;
+        return {};
     }
+    return npbind.GetNpCommIds();
+}
+
+} // namespace
+
+void Extract() {
     const std::filesystem::path trophies = Common::FS::GetUserPath(Common::FS::PathType::TrophyDir);
-    const std::vector<std::string> ids = npbind.GetNpCommIds();
+    const std::vector<std::string> ids = ListIds();
     for (size_t index = 0; index < ids.size(); ++index) {
         std::error_code ec;
         // A failed extraction removes the folder, so one that is there stays untouched.
@@ -92,6 +97,73 @@ void Extract() {
             LOG_ERROR(Loader, "Trophies: trophy file {} cannot be extracted", index);
         }
     }
+}
+
+std::vector<std::string> ProgressFiles() {
+    std::vector<std::string> files = ListIds();
+    for (std::string& file : files) {
+        file += ".xml";
+    }
+    return files;
+}
+
+std::optional<size_t> Import(const std::filesystem::path& from) {
+    const std::filesystem::path trophies = Common::FS::GetUserPath(Common::FS::PathType::TrophyDir);
+    size_t added = 0;
+    for (const std::string& name : ProgressFiles()) {
+        std::error_code ec;
+        if (!std::filesystem::exists(from / name, ec)) {
+            continue;
+        }
+        pugi::xml_document theirs;
+        if (!theirs.load_file((from / name).native().c_str()) ||
+            !theirs.child("trophyconf").child("trophy")) {
+            return std::nullopt;
+        }
+        // The game's first start makes the player's file, a copy of the trophy list. Before it,
+        // theirs with nothing earned is that copy.
+        const std::filesystem::path file = trophies / name;
+        pugi::xml_document ours;
+        const bool started =
+            ours.load_file(file.native().c_str()) && ours.child("trophyconf").child("trophy");
+        if (!started) {
+            ours.reset(theirs);
+            for (pugi::xml_node node : ours.child("trophyconf").children("trophy")) {
+                node.remove_attribute("unlockstate");
+                node.remove_attribute("timestamp");
+            }
+        }
+        size_t fresh = 0;
+        for (const pugi::xml_node& node : theirs.child("trophyconf").children("trophy")) {
+            pugi::xml_node own =
+                ours.child("trophyconf")
+                    .find_child_by_attribute("trophy", "id", node.attribute("id").value());
+            if (!own || !node.attribute("unlockstate").as_bool() ||
+                own.attribute("unlockstate").as_bool()) {
+                continue;
+            }
+            for (const char* const key : {"unlockstate", "timestamp"}) {
+                own.remove_attribute(key);
+                own.append_attribute(key) = node.attribute(key).value();
+            }
+            ++fresh;
+        }
+        if (fresh == 0) {
+            continue;
+        }
+        // Whole or not at all: a file cut short would lose every trophy.
+        std::filesystem::path written = file;
+        written += ".tmp";
+        if (!ours.save_file(written.native().c_str())) {
+            return std::nullopt;
+        }
+        std::filesystem::rename(written, file, ec);
+        if (ec) {
+            return std::nullopt;
+        }
+        added += fresh;
+    }
+    return added;
 }
 
 std::vector<List> Read(s32 console_language) {

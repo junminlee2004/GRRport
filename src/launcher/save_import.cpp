@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -13,36 +14,38 @@ namespace fs = std::filesystem;
 
 namespace {
 
+using Names = std::vector<std::string>;
+
 constexpr int SearchDepth = 5;
 // The search runs in the launcher's own thread, so a whole drive must not hold it for long.
 constexpr size_t SearchFolders = 20000;
 
-// Whether a savedata folder holds saves of the title.
-bool HoldsTitle(const fs::path& saves, const std::string& title) {
+// Whether a folder holds a folder or a file of the name that is not empty.
+bool Holds(const fs::path& folder, const std::string& name) {
     std::error_code ec;
-    return fs::is_directory(saves / title, ec) && !fs::is_empty(saves / title, ec);
+    return fs::exists(folder / name, ec) && !fs::is_empty(folder / name, ec) && !ec;
 }
 
-// The savedata folder of a user folder, when it holds saves of one of the titles.
-fs::path SavesOf(const fs::path& user, const Titles& titles) {
-    const fs::path saves = user / "home" / "1000" / "savedata";
-    for (const std::string& title : titles) {
-        if (HoldsTitle(saves, title)) {
-            return saves;
+// The folder of the kind in a user folder, when it holds one of the names.
+fs::path DataOf(const fs::path& user, std::string_view kind, const Names& names) {
+    const fs::path data = user / "home" / "1000" / kind;
+    for (const std::string& name : names) {
+        if (Holds(data, name)) {
+            return data;
         }
     }
     return {};
 }
 
-// The saves of the user folder nearest to top, in it or up to SearchDepth folders below it.
-fs::path FindBelow(const fs::path& top, const Titles& titles) {
+// The data of the user folder nearest to top, in it or up to SearchDepth folders below it.
+fs::path FindBelow(const fs::path& top, std::string_view kind, const Names& names) {
     std::vector<fs::path> level{top};
     size_t searched = 0;
     for (int depth = 0; depth <= SearchDepth && !level.empty(); ++depth) {
         std::vector<fs::path> below;
         for (const fs::path& folder : level) {
-            if (fs::path saves = SavesOf(folder / "user", titles); !saves.empty()) {
-                return saves;
+            if (fs::path data = DataOf(folder / "user", kind, names); !data.empty()) {
+                return data;
             }
             if (++searched == SearchFolders) {
                 return {};
@@ -79,22 +82,23 @@ bool Within(fs::path folder, const fs::path& above) {
 
 } // namespace
 
-fs::path FindSaveData(const fs::path& picked, const fs::path& account, const Titles& titles) {
+fs::path FindUserData(const fs::path& picked, const fs::path& account, std::string_view kind,
+                      const Names& names) {
     std::error_code ec;
     fs::path folder = fs::absolute(picked, ec).lexically_normal();
     if (!folder.has_filename()) {
         folder = folder.parent_path();
     }
-    if (fs::path saves = FindBelow(folder, titles); !saves.empty()) {
-        return saves;
+    if (fs::path data = FindBelow(folder, kind, names); !data.empty()) {
+        return data;
     }
     for (int depth = 0; depth < SearchDepth && folder != folder.parent_path(); ++depth) {
         folder = folder.parent_path();
-        if (fs::path saves = SavesOf(folder / "user", titles); !saves.empty()) {
-            return saves;
+        if (fs::path data = DataOf(folder / "user", kind, names); !data.empty()) {
+            return data;
         }
     }
-    return account.empty() ? fs::path{} : SavesOf(account, titles);
+    return account.empty() ? fs::path{} : DataOf(account, kind, names);
 }
 
 std::optional<fs::path> ImportSaveData(const fs::path& found, const fs::path& saves,
@@ -111,7 +115,7 @@ std::optional<fs::path> ImportSaveData(const fs::path& found, const fs::path& sa
     bool copied = false;
     fs::create_directories(staged, ec);
     for (const std::string& title : titles) {
-        if (!ec && HoldsTitle(found, title)) {
+        if (!ec && Holds(found, title)) {
             fs::copy(found / title, staged / title, fs::copy_options::recursive, ec);
             copied = true;
         }

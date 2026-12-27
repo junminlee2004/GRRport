@@ -130,6 +130,7 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 - Archives that differ from a good dump are named at start (USA, Asia and mainland China versions). Loose-file dumps (extracted archives) are accepted but not compared
 - Verify Game Files under Options > Paths: reads the five archives in full and compares them with a good dump
 - Import Save under Options > Paths: takes over your saves from shadPS4 or GR2fork
+- Import Trophies under Options > Paths: adds the trophies you earned in shadPS4 or GR2fork
 - Steam Deck preset
 - HDR support
 - Online rankings and trophies through shadNet

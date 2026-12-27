@@ -281,6 +281,7 @@ enum Control : int {
     IdGlobalPath,
     IdPathsNote,
     IdImportSave,
+    IdImportTrophies,
     IdVerifyGroup,
     IdVerify,
     IdVerifyNote,
@@ -1112,7 +1113,7 @@ void ImportSave(HWND window) {
     const HCURSOR arrow = SetCursor(LoadCursorA(nullptr, IDC_WAIT));
     const Titles titles{Common::GravityRushRemasteredSerials.begin(),
                         Common::GravityRushRemasteredSerials.end()};
-    const std::filesystem::path found = FindSaveData(*folder, ShadPs4Folder(), titles);
+    const std::filesystem::path found = FindUserData(*folder, ShadPs4Folder(), "savedata", titles);
     SetCursor(arrow);
     if (found.empty()) {
         Tell(window, L"No savedata found.", L"Import Save", MB_OK | MB_ICONWARNING);
@@ -1142,6 +1143,46 @@ void ImportSave(HWND window) {
             window,
             Language::Text(L"The save was imported. Your earlier saves are in\n{0}", kept).c_str(),
             title.c_str(), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+// Asks for a shadPS4 or GR2fork folder and, on the player's word, adds the trophies earned there
+// to GRRport's.
+void ImportTrophies(HWND window) {
+    const std::optional<std::filesystem::path> folder =
+        PickFolder(window, Language::Text(L"Choose your shadPS4 or GR2fork folder"));
+    if (!folder) {
+        return;
+    }
+    const HCURSOR arrow = SetCursor(LoadCursorA(nullptr, IDC_WAIT));
+    const std::filesystem::path found =
+        FindUserData(*folder, ShadPs4Folder(), "trophy", Trophies::ProgressFiles());
+    SetCursor(arrow);
+    if (found.empty()) {
+        Tell(window, L"No trophy data found.", L"Import Trophies", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    const std::wstring title = Language::Text(L"Import Trophies");
+    const std::array<std::wstring, 1> from{found.wstring()};
+    if (MessageBoxW(
+            window,
+            Language::Text(L"Import trophies?\n{0}\n\nTrophies you have already earned are kept.",
+                           from)
+                .c_str(),
+            title.c_str(), MB_YESNO | MB_ICONQUESTION) != IDYES) {
+        return;
+    }
+    const std::optional<size_t> added = Trophies::Import(found);
+    if (!added) {
+        Tell(window, L"The trophies could not be imported.", L"Import Trophies",
+             MB_OK | MB_ICONWARNING);
+    } else if (*added == 0) {
+        Tell(window, L"There are no new trophies to import.", L"Import Trophies",
+             MB_OK | MB_ICONINFORMATION);
+    } else {
+        const std::array<std::wstring, 1> count{std::to_wstring(*added)};
+        MessageBoxW(window, Language::Text(L"Trophies imported: {0}", count).c_str(), title.c_str(),
+                    MB_OK | MB_ICONINFORMATION);
     }
 }
 
@@ -2736,6 +2777,11 @@ void BuildPaths(Dialog& dialog, POINT page_origin) {
                     IdImportSave, ImportSaveButton.left, ImportSaveButton.top,
                     ImportSaveButton.right - ImportSaveButton.left,
                     ImportSaveButton.bottom - ImportSaveButton.top),
+        MakeControl(dialog, paths_page, page_origin, WC_BUTTONW,
+                    L"Import Trophies from shadPS4 or GR2fork", BS_PUSHBUTTON | WS_TABSTOP,
+                    IdImportTrophies, ImportTrophiesButton.left, ImportTrophiesButton.top,
+                    ImportTrophiesButton.right - ImportTrophiesButton.left,
+                    ImportTrophiesButton.bottom - ImportTrophiesButton.top),
         MakeControl(dialog, paths_page, page_origin, WC_BUTTONW, L"Game Files", BS_GROUPBOX,
                     IdVerifyGroup, VerifyGroup.left, VerifyGroup.top,
                     VerifyGroup.right - VerifyGroup.left, VerifyGroup.bottom - VerifyGroup.top),
@@ -3084,6 +3130,11 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
     case IdImportSave:
         if (code == BN_CLICKED) {
             ImportSave(window);
+        }
+        break;
+    case IdImportTrophies:
+        if (code == BN_CLICKED) {
+            ImportTrophies(window);
         }
         break;
     case IdVerify:

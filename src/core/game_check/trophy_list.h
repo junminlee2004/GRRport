@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 #include "common/types.h"
@@ -32,6 +33,13 @@ struct List {
 /// Extracts the trophy lists of the game GameCheck::Find found that the user folder lacks, as the
 /// game's start does. The player's progress files stay as they are.
 void Extract();
+
+/// The names of the files that keep the player's progress in the game's trophy lists.
+std::vector<std::string> ProgressFiles();
+
+/// Adds the trophies earned in the progress files of a folder to the player's own, which stay.
+/// Returns how many were new, or nothing when a file cannot be read or written.
+std::optional<size_t> Import(const std::filesystem::path& from);
 
 /// The trophy lists in the user folder, with the names and descriptions of a console language
 /// where the game has them.

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "common/path_util.h"
 
@@ -19,12 +20,13 @@ inline std::filesystem::path ShadPs4Folder() {
 
 using Titles = std::vector<std::string>;
 
-/// The savedata folder of a shadPS4 or GR2fork user folder that holds saves of one of the titles,
-/// each in a folder named by its title ID. The user folder is looked for in picked, then up to
-/// five folders below it, then up to five above it, and at last in account. Empty when none is
-/// found.
-std::filesystem::path FindSaveData(const std::filesystem::path& picked,
-                                   const std::filesystem::path& account, const Titles& titles);
+/// The folder of a kind, savedata or trophy, in a shadPS4 or GR2fork user folder, where it holds
+/// one of the names: title IDs for saves, files of trophy progress for trophies. The user folder
+/// is looked for in picked, then up to five folders below it, then up to five above it, and at
+/// last in account. Empty when none is found.
+std::filesystem::path FindUserData(const std::filesystem::path& picked,
+                                   const std::filesystem::path& account, std::string_view kind,
+                                   const std::vector<std::string>& names);
 
 /// Puts a copy of the titles' folders of found in the place of saves, GRRport's savedata folder.
 /// The saves it held stay beside it as savedata.old, numbered when that name is taken. Returns
