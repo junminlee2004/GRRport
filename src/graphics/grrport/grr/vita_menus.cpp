@@ -181,6 +181,36 @@ constexpr u64 BoxTextState = 0x8;
 constexpr u64 BoxTextHeight = 0x40;
 constexpr u64 BoxTextSpeed = 0x4c;
 constexpr u64 BoxTextShows = 0x54;
+// void FUN_005b7fe0(model): a frame of a comic's model. It poses the parts that its channels move,
+// each by its speed or, once after the game set its time, at that time.
+constexpr Hooks::Entry UpdateModel{0x5b7fe0, 6, Hooks::FramePrologue};
+constexpr u64 ModelData = 0x80;
+constexpr u64 ModelParts = 0x88;
+constexpr u64 ModelChannels = 0xb0;
+constexpr u64 DataChannelCount = 0x28;
+constexpr u64 ChannelBytes = 0x50;
+constexpr u64 ChannelData = 0x8;
+constexpr u64 ChannelPosed = 0x18;
+constexpr u64 ChannelTime = 0x40;
+constexpr u64 ChannelPart = 0x10;
+constexpr u64 ChannelFrames = 0x2c;
+constexpr double ChannelRate = 30.0;
+constexpr u64 PartBytes = 0xe0;
+constexpr u64 PartHeight = 0x64;
+constexpr u64 PartData = 0xd8;
+constexpr u64 PartParent = 0x10;
+constexpr u64 PartName = 0x14;
+// The scrollbar's channels for the lengths of its bar and its base, the parts that they scale
+// (loc_bar_scale, loc_base_scale), and the parts with the meshes.
+struct ScrollbarLength {
+    u32 channel;
+    u32 name;
+    u32 mesh;
+    u32 mesh_name;
+};
+constexpr u32 ScrollbarChannels = 4;
+constexpr std::array<ScrollbarLength, 2> ScrollbarLengths{
+    {{0, 0xcab9a6a2, 7, 0x6fe240f2}, {2, 0x30128eb6, 8, 0x77ed8d7c}}};
 // How many questions wait for an answer.
 constexpr u64 Questions = 0x2308f50;
 
@@ -1228,6 +1258,34 @@ void ScrollBox() {
                                       : Read<float>(text + BoxTextSpeed) + push);
 }
 
+// The PS4's scrollbar always had its whole length and stood still: its meshes are beside the parts
+// that move, not on them, and the curves of both lengths are flat. The game sets their times, with
+// the whole length at the end.
+void PS4_SYSV_ABI BeforeModel(u32, const Hooks::Registers* registers, u64) {
+    const u64 model = registers->rdi;
+    if (Read<u32>(Read<u64>(model + ModelData) + DataChannelCount) != ScrollbarChannels) {
+        return;
+    }
+    const u64 parts = Read<u64>(model + ModelParts);
+    for (const ScrollbarLength& length : ScrollbarLengths) {
+        const u64 channel = Read<u64>(model + ModelChannels) + length.channel * ChannelBytes;
+        const u64 data = Read<u64>(channel + ChannelData);
+        const u32 index = Read<u32>(data + ChannelPart);
+        const u64 part = parts + index * PartBytes;
+        if (Read<u32>(Read<u64>(part + PartData) + PartName) != length.name) {
+            return;
+        }
+        const u64 mesh = Read<u64>(parts + length.mesh * PartBytes + PartData);
+        if (Read<u32>(mesh + PartName) != length.mesh_name) {
+            return;
+        }
+        Write(mesh + PartParent, index);
+        const double frame = Read<double>(channel + ChannelTime) * ChannelRate;
+        Write(part + PartHeight, static_cast<float>(frame / Read<u32>(data + ChannelFrames)));
+        Write<u32>(channel + ChannelPosed, 1);
+    }
+}
+
 void PS4_SYSV_ABI BeforeComics(u32, const Hooks::Registers*, u64) {
     g_free = false;
     if (Load<u8>(MenuStyle) != 0) {
@@ -1605,6 +1663,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     if (!ok(Hooks::ObserveEntry(module_base, UpdateComics, c, capacity, &BeforeComics, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateOptions, c, capacity, &BeforeOptions, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, TestTouch, c, capacity, &OnTouchTest, 0)) ||
+        !ok(Hooks::ObserveEntry(module_base, UpdateModel, c, capacity, &BeforeModel, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateMap, c, capacity, &BeforeMap, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateMissions, c, capacity, &BeforeMissions, 0)) ||
         !ok(Hooks::ObserveEntry(module_base, UpdateCustomize, c, capacity, &BeforeCustomize, 0)) ||
