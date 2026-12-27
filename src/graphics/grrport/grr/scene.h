@@ -261,7 +261,9 @@ struct FrameConstants {
     u32 cascades_with_casters;
     /// The shadow's mode (frame packet +0x430): 2 for four cascades.
     u32 shadow_mode;
-    alignas(16) std::array<std::array<float, 4>, LightRows> light;
+    /// Whether the draws take the fog (fogged.glsl), from the render thread.
+    u32 fog;
+    std::array<std::array<float, 4>, LightRows> light;
     std::array<std::array<float, 4>, SkyRows> sky_constants;
     std::array<u32, 4> point_lights;
     /// The characters' shadow (G_CH_Main_2's programs): the matrix from the world to the
@@ -280,6 +282,10 @@ struct FrameConstants {
     u32 kept_cascade;
     /// The texel of every layer: the game's four are of one size (its table at 0x13c0420).
     float cascade_texel;
+    /// A pixel of the scene's targets as a part of them, which the render thread adds.
+    std::array<float, 2> pixel;
+    /// From the render thread too: the colour where nothing is drawn.
+    std::array<float, 3> clear_colour;
     /// The descriptor of the pattern the Dither programs cut by (frame packet +0x2ce8, slot 6).
     alignas(16) std::array<u32, 4> dither;
 };

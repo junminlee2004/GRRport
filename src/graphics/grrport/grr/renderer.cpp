@@ -53,6 +53,7 @@
 #include "graphics/grrport/grr/shaders/grr_effect_frag.h"
 #include "graphics/grrport/grr/shaders/grr_effect_half_frag.h"
 #include "graphics/grrport/grr/shaders/grr_effect_vert.h"
+#include "graphics/grrport/grr/shaders/grr_enemy_fogged_frag.h"
 #include "graphics/grrport/grr/shaders/grr_enemy_frag.h"
 #include "graphics/grrport/grr/shaders/grr_enemy_geom.h"
 #include "graphics/grrport/grr/shaders/grr_enemy_split_vert.h"
@@ -62,11 +63,13 @@
 #include "graphics/grrport/grr/shaders/grr_half_apply_frag.h"
 #include "graphics/grrport/grr/shaders/grr_half_depth_frag.h"
 #include "graphics/grrport/grr/shaders/grr_half_ink_frag.h"
+#include "graphics/grrport/grr/shaders/grr_mesh_fogged_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_lit_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_vert.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_split_vert.h"
+#include "graphics/grrport/grr/shaders/grr_mesh_stone_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_vert.h"
 #include "graphics/grrport/grr/shaders/grr_picture_vert.h"
 #include "graphics/grrport/grr/shaders/grr_present_frag.h"
@@ -74,12 +77,13 @@
 #include "graphics/grrport/grr/shaders/grr_scale_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shadow_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shadow_vert.h"
+#include "graphics/grrport/grr/shaders/grr_shell_fogged_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shell_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shell_geom.h"
 #include "graphics/grrport/grr/shaders/grr_shell_vert.h"
-#include "graphics/grrport/grr/shaders/grr_sky_fog_frag.h"
+#include "graphics/grrport/grr/shaders/grr_sky_far_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_frag.h"
-#include "graphics/grrport/grr/shaders/grr_sky_shaded_fog_frag.h"
+#include "graphics/grrport/grr/shaders/grr_sky_occlusion_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_vert.h"
 #include "graphics/grrport/grr/shaders/grr_solid_shadow_vert.h"
 #include "graphics/grrport/grr/shaders/grr_solid_vert.h"
@@ -183,7 +187,7 @@ constexpr vk::Extent2D DefaultSceneExtent{1920, 1080};
 
 // Where a pipeline draws: the scene with its mask and depth, a
 // shadow cascade, a bloom target, the window, or the sky's target without depth; then over the
-// scene after its opaque draws: the sky behind its depth, the fog blended over without depth, the
+// scene after its opaque draws: the sky behind its depth, the occlusion blended without depth, the
 // scene's alpha faded by the source's alpha, or colour blended over with depth tested, not
 // written; the finished scene after the anti-aliasing, the scene's depth tested; the
 // anti-aliasing's source or the finished scene (both post_pass's format), from the composite; the
@@ -202,7 +206,9 @@ enum class Pass {
     Composite,
     SkyTarget,
     SkyBehind,
-    SkyFog,
+    // Where nothing is drawn, in the scene's pass.
+    SkyFar,
+    SkyOcclusion,
     Over,
     // The effects' targets at half the scene's size: the effects, their depth, and the targets over
     // the scene.
@@ -506,6 +512,7 @@ private:
                     std::span<const Scene::Split> splits);
     void RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                          const Constants& constants);
+    void DrawSky(vk::CommandBuffer cmd, const SceneRing::Packet& packet, vk::Pipeline pipeline);
     void RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                        const Constants& constants);
     void DrawEffects(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
@@ -592,7 +599,7 @@ private:
     Image depth;
     // The scene's targets and their framebuffers, the pass that draws the solid draws' depth and
     // the one that draws the scene into them; after
-    // its opaque draws, the pass of the fog over its colour, and the pass over its colour with its
+    // its opaque draws, the pass of the occlusion over its colour, and the one over it with its
     // depth tested, and their framebuffers; the pass that composites them into the window, and a
     // framebuffer per swapchain image.
     Image scene_colour;
@@ -601,8 +608,8 @@ private:
     vk::Framebuffer scene_framebuffer;
     vk::RenderPass depth_pass;
     vk::RenderPass render_pass;
-    vk::RenderPass fog_pass;
-    vk::Framebuffer fog_framebuffer;
+    vk::RenderPass shade_pass;
+    vk::Framebuffer shade_framebuffer;
     vk::RenderPass overlay_pass;
     vk::Framebuffer overlay_framebuffer;
     // The pass over the scene split around the depth of field: up to the effects drawn after the
@@ -632,8 +639,8 @@ private:
     vk::PipelineLayout sky_layout;
     vk::Pipeline sky_meshes;
     vk::Pipeline sky_behind;
-    vk::Pipeline sky_fog;
-    vk::Pipeline sky_shaded_fog;
+    vk::Pipeline sky_far;
+    vk::Pipeline sky_occlusion;
     // By the swapchain's images: for composite_pass and windows_pass, and for Screen::WindowPass.
     std::array<std::vector<vk::Framebuffer>, 2> framebuffers;
     // The bloom (FUN_00670e20): the scene down a quarter across, then down a quarter, and the
@@ -792,7 +799,8 @@ private:
     vk::Pipeline half_depths;
     vk::Pipeline half_apply;
     vk::Pipeline half_ink_apply;
-    // The gravity stones (Scene::Header::stones), over the scene before its fog, and their pass.
+    // The gravity stones (Scene::Header::stones), over the scene after the occlusion, and their
+    // pass.
     vk::RenderPass stone_pass;
     vk::Pipeline stones;
     Image scene_copy;
@@ -1006,9 +1014,10 @@ bool Thread::CreateRenderPass() {
         nullptr, d.dispatch);
     depth_pass = first_pass;
 
-    // The fog over the scene after its opaque draws: its colour, kept for the pass after. Its depth
-    // is read by the shaders alone: as an attachment, the store would write it while they read it.
-    const vk::AttachmentDescription fog_attachment{
+    // The occlusion over the scene after its opaque draws: its colour, kept for the pass after. The
+    // depth is read by the shaders alone: as an attachment, the store would write it while they
+    // read it.
+    const vk::AttachmentDescription shade_attachment{
         .format = SceneFormat,
         .samples = vk::SampleCountFlagBits::e1,
         .loadOp = vk::AttachmentLoadOp::eLoad,
@@ -1018,26 +1027,26 @@ bool Thread::CreateRenderPass() {
         .initialLayout = vk::ImageLayout::eColorAttachmentOptimal,
         .finalLayout = vk::ImageLayout::eColorAttachmentOptimal,
     };
-    const vk::AttachmentReference fog_colour{
+    const vk::AttachmentReference shade_colour{
         .attachment = 0,
         .layout = vk::ImageLayout::eColorAttachmentOptimal,
     };
-    const vk::SubpassDescription fog_subpass{
+    const vk::SubpassDescription shade_subpass{
         .pipelineBindPoint = vk::PipelineBindPoint::eGraphics,
         .colorAttachmentCount = 1,
-        .pColorAttachments = &fog_colour,
+        .pColorAttachments = &shade_colour,
     };
-    const auto [fog_result, fog] = d.device.createRenderPass(
+    const auto [shade_result, shade] = d.device.createRenderPass(
         {
             .attachmentCount = 1,
-            .pAttachments = &fog_attachment,
+            .pAttachments = &shade_attachment,
             .subpassCount = 1,
-            .pSubpasses = &fog_subpass,
+            .pSubpasses = &shade_subpass,
             .dependencyCount = static_cast<u32>(dependencies.size()),
             .pDependencies = dependencies.data(),
         },
         nullptr, d.dispatch);
-    fog_pass = fog;
+    shade_pass = shade;
 
     // Then over the scene: its colour, kept and then read, and its depth, tested and written by
     // the effects that write it, kept for the effects after the anti-aliasing.
@@ -1152,7 +1161,7 @@ bool Thread::CreateRenderPass() {
                               },
                               nullptr, d.dispatch)
                           .value;
-    // The gravity stones, into the colour and the depth the fog's pass takes next.
+    // The gravity stones, into the colour and the depth the pass over the scene takes next.
     split = overlay_attachments;
     split[0].finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
     split[1].finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
@@ -1218,7 +1227,7 @@ bool Thread::CreateRenderPass() {
         nullptr, d.dispatch);
     post_pass = post_render_pass;
     return result == vk::Result::eSuccess && depth_result == vk::Result::eSuccess &&
-           fog_result == vk::Result::eSuccess && overlay_result == vk::Result::eSuccess &&
+           shade_result == vk::Result::eSuccess && overlay_result == vk::Result::eSuccess &&
            CreateWindowPass() && post_result == vk::Result::eSuccess && overlay_first_pass &&
            overlay_second_pass && overlay_resume_pass && half_pass && half_depth_pass &&
            stone_pass && late_pass;
@@ -1381,13 +1390,13 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const vk::PipelineInputAssemblyStateCreateInfo assembly{.topology = topology};
     const vk::PipelineViewportStateCreateInfo viewport{.viewportCount = 1, .scissorCount = 1};
     const bool shadow = target == Pass::Shadow || target == Pass::HalfShadow;
-    // The scene's pass, its colour, mask and depth; the fog's pass, its colour; the pass over it,
+    // The scene's pass, its colour, mask and depth; the occlusion's, its colour; the pass over it,
     // its colour and depth read only; the sky pass's full-screen draws in the last two.
     const bool depth_only = target == Pass::Depth;
-    const bool scene = target == Pass::Scene || target == Pass::Split;
-    const bool fog = target == Pass::SkyFog;
+    const bool scene = target == Pass::Scene || target == Pass::Split || target == Pass::SkyFar;
+    const bool occlusion = target == Pass::SkyOcclusion;
     const bool overlay = target == Pass::SkyBehind || target == Pass::Over;
-    const bool sky = fog || target == Pass::SkyBehind;
+    const bool sky = occlusion || target == Pass::SkyBehind || target == Pass::SkyFar;
     // Shadow casters move their depth away from the light by a constant and a slope.
     const vk::PipelineRasterizationStateCreateInfo raster{
         .polygonMode = vk::PolygonMode::eFill,
@@ -1426,7 +1435,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .colorWriteMask = write_all.colorWriteMask,
     };
     // Without the independentBlend feature both of a pass's targets take the same state.
-    const bool over = target == Pass::SkyFog || target == Pass::Over;
+    const bool over = target == Pass::SkyOcclusion || target == Pass::Over;
     const vk::PipelineColorBlendAttachmentState first = states != nullptr ? states->blend
                                                         : over            ? blend_over
                                                                           : write_all;
@@ -1471,7 +1480,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
         .renderPass = shadow       ? shadow_passes[target == Pass::HalfShadow]
                       : depth_only ? depth_pass
                       : scene      ? render_pass
-                      : fog        ? fog_pass
+                      : occlusion  ? shade_pass
                       : overlay || target == Pass::HalfApply ? overlay_pass
                       : target == Pass::Half                 ? half_pass
                       : target == Pass::HalfDepth            ? half_depth_pass
@@ -1792,29 +1801,29 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
-    meshes = {CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+    meshes = {CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList),
-              CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+              CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states)};
     const auto split = [&](std::span<const u32> vertex, std::span<const u32> fragment,
                            std::span<const u32> geometry) {
         return d.geometry_shaders ? CreatePipeline(vertex, fragment, mesh_input,
                                                    vk::PrimitiveTopology::eTriangleList,
                                                    Pass::Scene, &scene_states, geometry)
-                                  : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+                                  : CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
                                                    vk::PrimitiveTopology::eTriangleList,
                                                    Pass::Scene, &scene_states);
     };
     if (split_layout) {
         split_meshes =
-            CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_FRAG, mesh_input,
+            CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states);
         if (!split_meshes) {
             return false;
         }
     }
     scene_states.cull = vk::CullModeFlagBits::eFront;
-    split_contours = split(GRR_SHELL_VERT, GRR_SHELL_FRAG, GRR_SHELL_GEOM);
+    split_contours = split(GRR_SHELL_VERT, GRR_SHELL_FOGGED_FRAG, GRR_SHELL_GEOM);
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
@@ -1830,7 +1839,7 @@ bool Thread::CreatePipelines() {
     for (u32 culled = 0; culled < solids.size(); culled++) {
         scene_states.cull = culled != 0 ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone;
         solids[culled] =
-            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+            CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, mesh_input,
                            vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states);
         main_solids[culled] =
             CreatePipeline(GRR_MESH_MAIN_VERT, GRR_MESH_MAIN_FRAG, mesh_input,
@@ -1911,22 +1920,22 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
-    enemies = d.geometry_shaders ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
-                                                  vk::PrimitiveTopology::eTriangleList, Pass::Scene,
-                                                  &enemy_states, GRR_ENEMY_GEOM)
-                                 : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
+    enemies = d.geometry_shaders ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FOGGED_FRAG,
+                                                  mesh_input, vk::PrimitiveTopology::eTriangleList,
+                                                  Pass::Scene, &enemy_states, GRR_ENEMY_GEOM)
+                                 : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FOGGED_FRAG, mesh_input,
                                                   vk::PrimitiveTopology::eTriangleList, Pass::Scene,
                                                   &enemy_states);
     // The gravity stones in the same states (FUN_006747f0), over the scene.
-    stones = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, mesh_input,
+    stones = CreatePipeline(GRR_MESH_VERT, GRR_MESH_STONE_FRAG, mesh_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over, &enemy_states);
     PipelineStates enemy_contour_states = enemy_states;
     enemy_contour_states.cull = vk::CullModeFlagBits::eFront;
     enemy_contours = d.geometry_shaders
-                         ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FRAG, mesh_input,
+                         ? CreatePipeline(GRR_ENEMY_SPLIT_VERT, GRR_ENEMY_FOGGED_FRAG, mesh_input,
                                           vk::PrimitiveTopology::eTriangleList, Pass::Scene,
                                           &enemy_contour_states, GRR_ENEMY_GEOM)
-                         : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FRAG, mesh_input,
+                         : CreatePipeline(GRR_ENEMY_VERT, GRR_ENEMY_FOGGED_FRAG, mesh_input,
                                           vk::PrimitiveTopology::eTriangleList, Pass::Scene,
                                           &enemy_contour_states);
     if (!d.geometry_shaders) {
@@ -2425,10 +2434,18 @@ bool Thread::CreateSky() {
     const vk::PipelineVertexInputStateCreateInfo no_input{};
     sky_behind = CreatePipeline(GRR_SKY_VERT, GRR_SKY_FRAG, no_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::SkyBehind);
-    sky_fog = CreatePipeline(GRR_COMPOSITE_VERT, GRR_SKY_FOG_FRAG, no_input,
-                             vk::PrimitiveTopology::eTriangleList, Pass::SkyFog);
+    // The far plane, where the depth is still what it was cleared to.
+    const PipelineStates far_states{
+        .blend = {.colorWriteMask =
+                      vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                      vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA},
+        .depth_test = true,
+        .depth_write = false,
+    };
+    sky_far = CreatePipeline(GRR_COMPOSITE_VERT, GRR_SKY_FAR_FRAG, no_input,
+                             vk::PrimitiveTopology::eTriangleList, Pass::SkyFar, &far_states);
     // Its colour and the scene's times its alpha, the scene's alpha kept.
-    const PipelineStates shaded_states{
+    const PipelineStates occlusion_states{
         .blend =
             {
                 .blendEnable = VK_TRUE,
@@ -2439,10 +2456,10 @@ bool Thread::CreateSky() {
                                   vk::ColorComponentFlagBits::eB,
             },
     };
-    sky_shaded_fog =
-        CreatePipeline(GRR_COMPOSITE_VERT, GRR_SKY_SHADED_FOG_FRAG, no_input,
-                       vk::PrimitiveTopology::eTriangleList, Pass::SkyFog, &shaded_states);
-    return sky_behind && sky_fog && sky_shaded_fog;
+    sky_occlusion =
+        CreatePipeline(GRR_COMPOSITE_VERT, GRR_SKY_OCCLUSION_FRAG, no_input,
+                       vk::PrimitiveTopology::eTriangleList, Pass::SkyOcclusion, &occlusion_states);
+    return sky_behind && sky_far && sky_occlusion;
 }
 
 bool Thread::CreateShadows() {
@@ -2551,6 +2568,13 @@ bool Thread::CreateShadows() {
             .descriptorCount = 2,
             .stageFlags = vk::ShaderStageFlagBits::eFragment,
         },
+        // The sky's target, for the fog.
+        vk::DescriptorSetLayoutBinding{
+            .binding = 8,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        },
     };
     frame_set_layout =
         d.device
@@ -2560,7 +2584,7 @@ bool Thread::CreateShadows() {
             .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
-        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 3},
+        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 4},
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 3},
         vk::DescriptorPoolSize{vk::DescriptorType::eSampledImage, 2},
     };
@@ -3151,18 +3175,18 @@ bool Thread::CreateTargets() {
                                 },
                                 nullptr, d.dispatch)
                             .value;
-    fog_framebuffer = d.device
-                          .createFramebuffer(
-                              {
-                                  .renderPass = fog_pass,
-                                  .attachmentCount = 1,
-                                  .pAttachments = &scene_colour.view,
-                                  .width = extent.width,
-                                  .height = extent.height,
-                                  .layers = 1,
-                              },
-                              nullptr, d.dispatch)
-                          .value;
+    shade_framebuffer = d.device
+                            .createFramebuffer(
+                                {
+                                    .renderPass = shade_pass,
+                                    .attachmentCount = 1,
+                                    .pAttachments = &scene_colour.view,
+                                    .width = extent.width,
+                                    .height = extent.height,
+                                    .layers = 1,
+                                },
+                                nullptr, d.dispatch)
+                            .value;
     const std::array overlay_views{scene_colour.view, depth.view};
     overlay_framebuffer = d.device
                               .createFramebuffer(
@@ -3213,7 +3237,11 @@ bool Thread::CreateTargets() {
         .descriptorType = vk::DescriptorType::eCombinedImageSampler,
         .pImageInfo = sky_images.data(),
     };
-    d.device.updateDescriptorSets(sky_write, {}, d.dispatch);
+    vk::WriteDescriptorSet drawn_sky_write = sky_write;
+    drawn_sky_write.dstSet = frame_set;
+    drawn_sky_write.dstBinding = 8;
+    drawn_sky_write.descriptorCount = 1;
+    d.device.updateDescriptorSets({sky_write, drawn_sky_write}, {}, d.dispatch);
     const std::array images{
         vk::DescriptorImageInfo{
             .sampler = ink_sampler,
@@ -3255,7 +3283,7 @@ bool Thread::CreateTargets() {
         },
     };
     d.device.updateDescriptorSets(writes, {}, d.dispatch);
-    return depth_framebuffer && scene_framebuffer && fog_framebuffer && overlay_framebuffer &&
+    return depth_framebuffer && scene_framebuffer && shade_framebuffer && overlay_framebuffer &&
            sky_framebuffer;
 }
 
@@ -3323,7 +3351,7 @@ bool Thread::Init() {
     std::optional<Splash> splash{std::in_place, d, *memory, *swapchain};
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
         (Motion::Wanted() && !Motion::Create(d, *memory, slot_count)) ||
-        !Ssao::Create(d, *memory, fog_pass) || !Dof::Create(d, *memory, overlay_pass) ||
+        !Ssao::Create(d, *memory, shade_pass) || !Dof::Create(d, *memory, overlay_pass) ||
         !Particles::Create(d, overlay_pass, half_pass) ||
         !ImGuiRelay::Start(d, *memory, composite_pass, window_hdr ? hdr_white : 0.0f) ||
         !CreatePipelines() || !CreateTargets()) {
@@ -3503,7 +3531,7 @@ void Thread::RecordDelay(vk::CommandBuffer cmd, u32 iterations) {
 
 void Thread::DestroyTargets() {
     for (vk::Framebuffer* const framebuffer :
-         {&depth_framebuffer, &scene_framebuffer, &fog_framebuffer, &overlay_framebuffer,
+         {&depth_framebuffer, &scene_framebuffer, &shade_framebuffer, &overlay_framebuffer,
           &late_framebuffer, &sky_framebuffer, &post_framebuffer, &finished_framebuffer,
           &screen_framebuffer, &screen_load_framebuffer, &gain_framebuffer, &bloom_framebuffers[0],
           &bloom_framebuffers[1], &bloom_framebuffers[2], &half_depth_framebuffer,
@@ -3867,11 +3895,22 @@ void Thread::RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     cmd.endRenderPass(dl);
 }
 
-// Over the scene after its opaque draws and its ambient occlusion, as FUN_00428de0 goes on: the
-// gravity stones (FUN_006747f0); the sky pass (FUN_006759f0), the fog and the ink contours' fade,
-// or the sky behind the scene's depth; then the clouds (FUN_006769c0), and the effect lists after
-// the clouds, the transparents and the distortion, each run of effects of one state with its
-// pipeline.
+// A full-screen draw of the sky pass.
+void Thread::DrawSky(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                     vk::Pipeline pipeline) {
+    const auto& dl = d.dispatch;
+    const u32 frame_offset = static_cast<u32>(packet.offset + packet.header->layout.frame);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, sky_layout, 0, sky_set, frame_offset,
+                           dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
+    cmd.draw(3, 1, 0, 0, dl);
+}
+
+// Over the scene after its opaque draws, which took the fog of the sky pass (FUN_006759f0), as
+// FUN_00428de0 goes on: the ambient occlusion; the gravity stones (FUN_006747f0), with their fog;
+// without fog, the sky behind the scene's depth; then the clouds (FUN_006769c0), and the effect
+// lists after the clouds, the transparents and the distortion, each run of effects of one state
+// with its pipeline.
 void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                            const Constants& constants) {
     const auto& dl = d.dispatch;
@@ -3879,7 +3918,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const vk::Extent2D extent = scene_extent;
     const vk::Viewport viewport = SceneViewport();
     const bool sky = (header.sky_pass & Scene::SkyPass) != 0;
-    const bool fog = sky && (header.sky_pass & Scene::SkyFog) != 0;
+    const bool fog = header.sky_pass == (Scene::SkyPass | Scene::SkyFog);
     const auto begin = [&](vk::RenderPass pass, vk::Framebuffer framebuffer) {
         cmd.beginRenderPass(
             {
@@ -3891,23 +3930,17 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.setViewport(0, viewport, dl);
         cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     };
-    const auto draw_sky = [&](vk::Pipeline pipeline) {
-        const u32 frame_offset = static_cast<u32>(packet.offset + header.layout.frame);
-        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, sky_layout, 0, sky_set,
-                               frame_offset, dl);
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
-        cmd.draw(3, 1, 0, 0, dl);
-    };
     const Scene::CommandRange stone_commands = Within(header, header.stones);
     // None after a frame that made no copy of the scene, as the game.
     const bool stones_shown = stone_commands.count != 0 && scene_copy_valid;
-    // The occlusion and the fog in one draw, the scene's colour read and written once: sky.frag
-    // knows the stones, which the occlusion leaves out, by their depth.
-    const bool occlusion = Ssao::Runs(header);
-    const bool joined = occlusion && fog;
-    if (occlusion && !joined) {
-        begin(fog_pass, fog_framebuffer);
-        Ssao::RecordApply(cmd, header);
+    if (Ssao::Runs(header)) {
+        begin(shade_pass, shade_framebuffer);
+        if (fog) {
+            Ssao::BindApply(cmd, header, sky_layout);
+            DrawSky(cmd, packet, sky_occlusion);
+        } else {
+            Ssao::RecordApply(cmd, header);
+        }
         cmd.endRenderPass(dl);
     }
     if (stones_shown) {
@@ -3915,14 +3948,6 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, stones, dl);
         BindMeshes(cmd, packet, constants);
         DrawCommands(cmd, packet, stone_commands);
-        cmd.endRenderPass(dl);
-    }
-    if (fog) {
-        begin(fog_pass, fog_framebuffer);
-        if (joined) {
-            Ssao::BindApply(cmd, header, sky_layout);
-        }
-        draw_sky(joined ? sky_shaded_fog : sky_fog);
         cmd.endRenderPass(dl);
     }
     const bool dof = header.dof != 0;
@@ -4024,7 +4049,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         BindMeshes(cmd, packet, constants);
     };
     if (sky && !fog) {
-        draw_sky(sky_behind);
+        DrawSky(cmd, packet, sky_behind);
     }
     const Scene::CommandRange cloud_commands = Within(header, header.clouds);
     if (cloud_commands.count != 0) {
@@ -4558,6 +4583,12 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     const Scene::Header& header = *packet.header;
     const vk::Extent2D extent = scene_extent;
     const Constants constants{.matrix = header.clip_to_world, .eye = header.eye};
+    const bool fog = header.sky_pass == (Scene::SkyPass | Scene::SkyFog);
+    auto& frame_constants = *reinterpret_cast<Scene::FrameConstants*>(ring.mapped + packet.offset +
+                                                                      header.layout.frame);
+    frame_constants.pixel = {1.0f / extent.width, 1.0f / extent.height};
+    frame_constants.clear_colour = header.clear_colour;
+    frame_constants.fog = fog;
     if (Motion::Wanted()) {
         camera = Motion::Begin(header);
     }
@@ -4672,6 +4703,9 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                               &line_constants, dl);
             cmd.draw(CrossVertices, header.markers, 0, 0, dl);
         }
+    }
+    if (fog) {
+        DrawSky(cmd, packet, sky_far);
     }
     cmd.endRenderPass(dl);
     Mark(cmd, CrashCatcher::Part::Occlusion);

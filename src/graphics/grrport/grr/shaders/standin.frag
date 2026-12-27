@@ -12,6 +12,7 @@
 #define FRAME_BINDING 0
 #include "frame.glsl"
 #include "ink.glsl"
+#include "fogged.glsl"
 
 // As mesh.vert's.
 layout(location = 0) in vec3 from_eye;
@@ -28,6 +29,7 @@ void main() {
         normal = dot(normal, to_eye) < 0.0 ? -normal : normal;
     }
     const float facing = max(dot(normalize(normal), normalize(to_eye)), 0.0);
-    colour = vec4(vec3(facing), Ink(facing));
+    const vec4 fog = DrawnFog();
+    colour = vec4(mix(vec3(facing), fog.rgb, fog.a), Ink(facing));
     character = 0.0;
 }

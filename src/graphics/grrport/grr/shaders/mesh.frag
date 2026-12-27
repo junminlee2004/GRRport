@@ -38,6 +38,7 @@
 // those that cut nothing and have no normal map (Scene::SolidRun::main): most of the picture,
 // without the others' branches, and the plain ones without the lights' loop, whose registers let
 // AMD's GPUs run half as many pixels at once.
+// With FOGGED the draw takes the fog. STONE: a gravity stone, drawn after the scene.
 
 #include "textures.glsl"
 
@@ -45,6 +46,12 @@
 #define FRAME_BINDING 0
 #include "frame.glsl"
 #include "ink.glsl"
+#ifdef FOGGED
+#include "fogged.glsl"
+#endif
+#ifdef STONE
+layout(set = 1, binding = 4) uniform texture2D scene_mask;
+#endif
 layout(set = 1, binding = 1) uniform sampler2DArrayShadow shadow_map;
 // The two far cascades', where they have images of their own (Thread::SizeShadows).
 layout(set = 1, binding = 7) uniform sampler2DShadow far_shadow_maps[2];
@@ -758,8 +765,26 @@ void Shade() {
 }
 
 void main() {
+    // Before the shading in the programs that hold few registers then: more would let a GPU run
+    // fewer pixels at once.
+#ifdef MAIN
+    const vec4 fog = DrawnFog();
+#endif
     Shade();
+#if defined(FOGGED) && !defined(MAIN)
+    const vec4 fog = DrawnFog();
+#endif
+#ifdef STONE
+    // It leaves the mask, by which the composite tones it like what is behind.
+    const float mask =
+        texelFetch(sampler2D(scene_mask, samplers[0]), ivec2(gl_FragCoord.xy), 0).r;
+#else
+    const float mask = character;
+#endif
     if (cut) {
         discard;
     }
+#ifdef FOGGED
+    colour.rgb = mix(colour.rgb, Toned(fog.rgb, mask), fog.a);
+#endif
 }

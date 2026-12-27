@@ -9,6 +9,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     uint cascades;
     uint cascades_with_casters;
     uint shadow_mode;
+    uint fog;
     vec4 light[9];
     vec4 sky_constants[4];
     uvec4 point_lights;
@@ -19,5 +20,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     vec4 kept_turn;
     uint kept_cascade;
     float cascade_texel;
+    vec2 pixel;
+    vec3 clear_colour;
     uvec4 dither;
 } frame;

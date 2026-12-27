@@ -17,6 +17,9 @@
 #define FRAME_BINDING 0
 #include "frame.glsl"
 #include "ink.glsl"
+#ifdef FOGGED
+#include "fogged.glsl"
+#endif
 // The pixel constants of the frame's items (Scene::PixelOffset), an enemy's as Scene::EnemyRows.
 layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
     vec4 rows[];
@@ -41,7 +44,7 @@ vec3 Unit(vec3 v) {
     return v * inversesqrt(max(dot(v, v), 1e-37));
 }
 
-void main() {
+void Shade() {
     // The draw's flags and texture descriptor.
     const uvec2 material = draws.records[command.first_draw].material.xy;
     const vec4 scale = pixel_rows.rows[draws.records[command.first_draw].pixel.x];
@@ -56,4 +59,12 @@ void main() {
     colour = (material.x & DrawBlend) != 0u ? vec4(ramp * scale.y, scale.y)
                                             : vec4(ramp, Ink(facing));
     mask = (material.x & 0xffu) == MarkedCategory ? EnemyMask : 0.0;
+}
+
+void main() {
+    Shade();
+#ifdef FOGGED
+    const vec4 fog = DrawnFog();
+    colour.rgb = mix(colour.rgb, fog.rgb, fog.a);
+#endif
 }

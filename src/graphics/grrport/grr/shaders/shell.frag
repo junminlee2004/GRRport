@@ -11,6 +11,12 @@
 
 #include "textures.glsl"
 #include "draw.glsl"
+#ifdef FOGGED
+#define FRAME_SET 1
+#define FRAME_BINDING 0
+#include "frame.glsl"
+#include "fogged.glsl"
+#endif
 
 layout(location = 0) in vec2 uv;
 
@@ -30,4 +36,8 @@ void main() {
     const uvec2 halves = draws.records[command.first_draw].pixel.zw;
     colour = vec4(unpackHalf2x16(halves.x), unpackHalf2x16(halves.y).x, 0.0);
     character = CharacterMask;
+#ifdef FOGGED
+    const vec4 fog = DrawnFog();
+    colour.rgb = mix(colour.rgb, Toned(fog.rgb, character), fog.a);
+#endif
 }
