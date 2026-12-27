@@ -31,6 +31,11 @@
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Disable F12 Screenshot Popup" Category="Essentials" Note="Saves a screenshot without a notice." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
         <PatchList/>
     </Metadata>
+    <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Disable Low Gravity Alert Sound" Category="Essentials" Note="No beeps when the gravity gauge runs low. The gauge itself still shows it." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
+        <PatchList>
+            <Line Type="bytes" Address="0x0048173d" Value="0f1f440000"/>
+        </PatchList>
+    </Metadata>
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Infinite Precious Gems" Category="Cheats and unlocks" Note="Upgrades and generators take no gems. You still need enough of them to buy. Gems you find count as usual, and no made-up number is saved." Author="Junmin Lee" PatchVer="1.0" AppVer="01.00" AppElf="eboot.bin" isEnabled="false">
         <PatchList>
             <Line Type="bytes" Address="0x00504711" Value="85d27e05011301530c"/>

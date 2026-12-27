@@ -126,7 +126,7 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 - Ultrawide (21:10, 21:9, 2.39:1, 32:10, 32:9), 4:3, 3:2, and 16:10 supported, without stretched UI, comics or movies
 - HDR support
 - Online rankings and trophies through shadNet
-- Cheats & Extras: unlock every costume, swap Kat as Queen Alua or Raven, infinite gems, gravity and special attacks, invincibility, Skip Intro
+- Cheats & Extras: unlock every costume, swap Kat as Queen Alua or Raven, infinite gems, gravity and special attacks, invincibility, no low gravity alert sound, Skip Intro
 - SGSR 2 + FSR 1 upscaling
 - FSR 3.1 + FSR 4.1 + DLSS support (Windows + Linux) + XeSS support (Windows Only)
 - FSR 3.1 Frame Generation
