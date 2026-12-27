@@ -126,6 +126,9 @@ constexpr u32 MaxDelayMicroseconds = 500'000;
 // Small shadow maps' texels: half as much memory to pass, and a step of them (the light's depth
 // over 65535) moves the casters far enough that the ground shades itself less than with 32 bits.
 constexpr vk::Format HalfDepthFormat = vk::Format::eD16Unorm;
+// The others' on a discrete GPU that has it: NVIDIA's fill it faster than DepthFormat, whose steps
+// over most of the light's depth are no finer.
+constexpr vk::Format FastDepthFormat = vk::Format::eX8D24UnormPack32;
 // Timestamps per frame: one where each of its parts begins, the last at its end. Only every
 // PartsEvery-th frame has them all: writing one takes GPU time too. An odd one, to time the far
 // cascades' turns (Thread::KeepCascade) alike.
@@ -820,8 +823,10 @@ private:
     std::array<Image, 2> far_shadow_maps;
     // Its sides as they were asked for.
     u32 shadow_sides = 0;
-    // Whether its texels are of HalfDepthFormat: maps smaller than the game's.
+    // Whether its texels are of HalfDepthFormat: maps smaller than the game's. Their formats, the
+    // passes and the pipelines, by it.
     bool half_shadows = false;
+    std::array<vk::Format, 2> shadow_formats{DepthFormat, HalfDepthFormat};
     std::array<vk::ImageView, Scene::MaxCascades> shadow_layers{};
     std::array<vk::Framebuffer, Scene::MaxCascades> shadow_framebuffers{};
     std::array<vk::RenderPass, 2> shadow_passes{};
@@ -2468,6 +2473,14 @@ bool Thread::CreateShadows() {
     // Filling the far cascades takes a tenth of an integrated GPU's frame.
     SceneRing::far_cascades_kept =
         d.gpu.getProperties(dl).deviceType == vk::PhysicalDeviceType::eIntegratedGpu;
+    constexpr vk::FormatFeatureFlags drawn_and_read =
+        vk::FormatFeatureFlagBits::eDepthStencilAttachment |
+        vk::FormatFeatureFlagBits::eSampledImageFilterLinear;
+    if (!SceneRing::far_cascades_kept &&
+        (d.gpu.getFormatProperties(FastDepthFormat, dl).optimalTilingFeatures & drawn_and_read) ==
+            drawn_and_read) {
+        shadow_formats[0] = FastDepthFormat;
+    }
     vk::AttachmentDescription attachment{
         .samples = vk::SampleCountFlagBits::e1,
         .storeOp = vk::AttachmentStoreOp::eStore,
@@ -2491,7 +2504,7 @@ bool Thread::CreateShadows() {
         .pSubpasses = &subpass,
     };
     for (const bool half : {false, true}) {
-        attachment.format = half ? HalfDepthFormat : DepthFormat;
+        attachment.format = shadow_formats[half];
         attachment.loadOp = vk::AttachmentLoadOp::eClear;
         shadow_clear_passes[half] = d.device.createRenderPass(info, nullptr, dl).value;
         attachment.loadOp = vk::AttachmentLoadOp::eLoad;
@@ -2628,7 +2641,7 @@ bool Thread::SizeShadows(u32 sides) {
     shadow_layout_set = false;
     drawn_cascades = {};
     half_shadows = sides < ShadowSize;
-    const vk::Format format = half_shadows ? HalfDepthFormat : DepthFormat;
+    const vk::Format format = shadow_formats[half_shadows];
     const u32 most = d.gpu.getProperties(dl).limits.maxImageDimension2D;
     const bool apart = SceneRing::far_cascades_kept;
     const u32 layers = apart ? 2 : Scene::MaxCascades;
