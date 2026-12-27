@@ -15,6 +15,7 @@
 #include "graphics/grrport/grr/shaders/grr_cull_comp.h"
 #include "graphics/grrport/grr/shaders/grr_cull_few_comp.h"
 #include "graphics/grrport/grr/shaders/grr_farthest_comp.h"
+#include "graphics/grrport/grr/shaders/grr_farthest_together_comp.h"
 
 namespace GrrPort::Grr::Cull {
 
@@ -141,7 +142,9 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     if (!g_layout) {
         return false;
     }
-    g_farthest = CreatePipeline(GRR_FARTHEST_COMP);
+    g_farthest = device.driver_id == vk::DriverId::eNvidiaProprietary
+                     ? CreatePipeline(GRR_FARTHEST_TOGETHER_COMP)
+                     : CreatePipeline(GRR_FARTHEST_COMP);
     g_cull = CreatePipeline(GRR_CULL_COMP);
     g_cull_few = CreatePipeline(GRR_CULL_FEW_COMP);
     return g_farthest && g_cull && g_cull_few;

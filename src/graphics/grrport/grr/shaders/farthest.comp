@@ -5,7 +5,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 // The farthest depth in each tile of the scene's: a group of 8 by 8 tiles, then the three levels
-// above them.
+// above them. TOGETHER: for NVIDIA's GPUs, the group's lanes read a part of 16 by 16 pixels at a
+// time, neighbours at once, and hand what they read to the lane of its tile.
 
 #include "farthest.glsl"
 
@@ -18,10 +19,29 @@ layout(push_constant) uniform Constants {
 } pc;
 
 shared float below[8][8];
+#ifdef TOGETHER
+shared float parts[16][64];
+#endif
 
 void main() {
     const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy);
     float farthest = 0.0;
+#ifdef TOGETHER
+    for (int part = 0; part < 16; part++) {
+        const ivec2 at =
+            (tile - local) * TileSize + ivec2(part & 3, part >> 2) * 16 + local * 2 + 1;
+        const vec4 four = textureGather(depth, vec2(at) / vec2(pc.extent));
+        parts[part][gl_LocalInvocationIndex] = max(max(four.x, four.y), max(four.z, four.w));
+    }
+    barrier();
+    // A tile is a quarter of a part, which 4 by 4 lanes read.
+    const int part = (local.y >> 1) * 4 + (local.x >> 1);
+    const int first = (local.y & 1) * 32 + (local.x & 1) * 4;
+    for (int i = 0; i < 16; i++) {
+        farthest = max(farthest, parts[part][first + (i >> 2) * 8 + (i & 3)]);
+    }
+#else
     for (int y = 1; y < TileSize; y += 2) {
         for (int x = 1; x < TileSize; x += 2) {
             const vec2 corner = vec2(tile * TileSize + ivec2(x, y)) / vec2(pc.extent);
@@ -29,9 +49,9 @@ void main() {
             farthest = max(farthest, max(max(four.x, four.y), max(four.z, four.w)));
         }
     }
+#endif
     const ivec2 tiles = Tiles(pc.extent);
     tiles_farthest[TileAt(tiles, 0, tile)] = farthest;
-    const ivec2 local = ivec2(gl_LocalInvocationID.xy);
     below[local.y][local.x] = farthest;
     for (int level = 1; level < Levels; level++) {
         barrier();
