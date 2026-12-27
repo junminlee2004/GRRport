@@ -239,6 +239,9 @@ constexpr std::array<std::string_view, 7> ShadowNames{"Off",          "Lowest", 
 constexpr std::array<Settings::Quality, 3> OcclusionLevels{
     Settings::Quality::Off, Settings::Quality::Medium, Settings::Quality::Original};
 constexpr std::array<std::string_view, 3> OcclusionNames{"Off", "Half Resolution", "PS4 Original"};
+constexpr std::array<Settings::Quality, 3> PedestrianLevels{
+    Settings::Quality::Lowest, Settings::Quality::Low, Settings::Quality::Original};
+constexpr std::array<std::string_view, 3> PedestrianNames{"Lowest", "Low", "PS4 Original"};
 // In MB; 0 for the memory the driver gives.
 constexpr std::array<u32, 14> StreamingSizes{0,    1024,  1536,  2048,  3072,  4096,  6144,
                                              8192, 10240, 11264, 12288, 16384, 24576, 32768};
@@ -383,6 +386,14 @@ std::vector<Row> MakeRows() {
             },
             [](u32 choice) { return Percent(Settings::DetailLevels[choice]); }, true,
             "How far away people, props, gems and elevators are drawn."},
+        Row{"Pedestrian Density", PedestrianLevels.size(),
+            IndexIn(PedestrianLevels, Settings::Quality::Original),
+            [](const Values& v) {
+                return IndexIn(PedestrianLevels, v.graphics.pedestrian_density);
+            },
+            [](Values& v, u32 choice) { v.graphics.pedestrian_density = PedestrianLevels[choice]; },
+            [](u32 choice) { return Say(PedestrianNames[choice]); }, true,
+            "How many people walk the streets. Low halves the crowds, Lowest leaves a quarter."},
         Row{"Upscaler", static_cast<u32>(Upscalers().size()), 0,
             [](const Values& v) { return IndexIn(Upscalers(), v.graphics.upscaler); },
             [](Values& v, u32 choice) { v.graphics.upscaler = Upscalers()[choice]; },

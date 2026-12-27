@@ -256,6 +256,8 @@ enum Control : int {
     IdCharacterDetail,
     IdObjectDistanceLabel,
     IdObjectDistance,
+    IdPedestriansLabel,
+    IdPedestrians,
     IdFieldOfViewLabel,
     IdFieldOfView,
     IdScreenShakeLabel,
@@ -523,6 +525,8 @@ constexpr std::array<const wchar_t*, 7> QualityChoices{
 // In the order of Settings::OcclusionQualities.
 constexpr std::array<const wchar_t*, 3> OcclusionChoices{L"PS4 Original", L"Half Resolution",
                                                          L"Off"};
+// In the order of Settings::PedestrianDensities.
+constexpr std::array<const wchar_t*, 3> PedestrianChoices{L"PS4 Original", L"Low", L"Lowest"};
 constexpr std::array<const wchar_t*, 2> SwitchChoices{L"On", L"Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<const wchar_t*, 5> AnisotropyChoices{L"Off", L"2x", L"4x", L"8x",
@@ -640,6 +644,14 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.graphics.object_distance =
                         Settings::DetailLevels[DetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{IdPedestriansLabel, IdPedestrians, L"Pedestrian Density", PedestrianChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::PedestrianDensities,
+                                   values.graphics.pedestrian_density);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.pedestrian_density = Settings::PedestrianDensities[choice];
                 }},
     GraphicsRow{IdFieldOfViewLabel, IdFieldOfView, L"Field of View", FieldOfViewChoices,
                 [](const Settings::Values& values) {

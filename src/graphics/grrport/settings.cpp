@@ -146,6 +146,7 @@ void ReadGraphics(const json& section, Graphics& graphics) {
     choice("character_detail", DetailLevels, graphics.character_detail);
     choice("far_environment_detail", FarDetailLevels, graphics.far_environment_detail);
     choice("object_distance", DetailLevels, graphics.object_distance);
+    ReadName(section, "pedestrian_density", QualityNames, graphics.pedestrian_density);
     choice("field_of_view", FieldOfViewLevels, graphics.field_of_view);
     choice("screen_shake", ScreenShakeLevels, graphics.screen_shake);
     ReadName(section, "upscaler", UpscalerNames, graphics.upscaler);
@@ -278,6 +279,7 @@ json ToJson(const Values& values) {
         {"character_detail", graphics.character_detail},
         {"far_environment_detail", graphics.far_environment_detail},
         {"object_distance", graphics.object_distance},
+        {"pedestrian_density", NameOf(QualityNames, graphics.pedestrian_density)},
         {"field_of_view", graphics.field_of_view},
         {"screen_shake", graphics.screen_shake},
         {"upscaler", NameOf(UpscalerNames, graphics.upscaler)},
@@ -324,6 +326,7 @@ Values WithPreset(Values values, const Preset& preset) {
     graphics.character_detail = preset.character_detail;
     graphics.far_environment_detail = preset.far_environment_detail;
     graphics.object_distance = preset.object_distance;
+    graphics.pedestrian_density = preset.pedestrian_density;
     values.texture_streaming_mb = preset.texture_streaming_mb;
     if (!preset.aspect.empty()) {
         values.game.aspect = preset.aspect;

@@ -242,6 +242,8 @@ constexpr std::array<std::string_view, 7> QualityChoices{"Max", "High",   "PS4 O
 // In the order of Settings::OcclusionQualities.
 constexpr std::array<std::string_view, 3> OcclusionChoices{"PS4 Original", "Half Resolution",
                                                            "Off"};
+// In the order of Settings::PedestrianDensities.
+constexpr std::array<std::string_view, 3> PedestrianChoices{"PS4 Original", "Low", "Lowest"};
 constexpr std::array<std::string_view, 2> SwitchChoices{"On", "Off"};
 // In the order of Settings::AnisotropyLevels.
 constexpr std::array<std::string_view, 5> AnisotropyChoices{"Off", "2x", "4x", "8x", "16x (PS4)"};
@@ -353,6 +355,14 @@ constexpr std::array GraphicsRows{
                 [](Settings::Values& values, int choice) {
                     values.graphics.object_distance =
                         Settings::DetailLevels[DetailChoices.size() - 1 - choice];
+                }},
+    GraphicsRow{"Pedestrian Density", PedestrianChoices,
+                [](const Settings::Values& values) {
+                    return IndexOf(Settings::PedestrianDensities,
+                                   values.graphics.pedestrian_density);
+                },
+                [](Settings::Values& values, int choice) {
+                    values.graphics.pedestrian_density = Settings::PedestrianDensities[choice];
                 }},
     GraphicsRow{"Field of View", FieldOfViewChoices,
                 [](const Settings::Values& values) {

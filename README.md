@@ -112,6 +112,7 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 - Field of view setting: 80% to 150% of the original camera view
 - Level of detail settings for the near environment and characters (25% to 250%) and for far districts (100% to 400%)
 - Object draw distance setting (25% to 250%) and screen shake setting (0% to 100%)
+- Pedestrian density setting: the PS4's crowds, half or a quarter of them
 - Outlines, distortion, half resolution particles and half resolution ambient occlusion settings
 - High and Max shadows above the PS4's own, and Medium, Low and Lowest below them
 - Right stick or mouse tilts comics and the map when the pad has no gyro (or there is no pad)

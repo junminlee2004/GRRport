@@ -95,8 +95,8 @@ constexpr int SwitchWidth = 197;
 constexpr int SwitchStep = 20;
 constexpr Area HudBox{364, 230, 577, 302};
 constexpr int HudInset = 8;
-constexpr int GraphicsNoteTop = 414;
-constexpr int GraphicsPageBottom = 526;
+constexpr int GraphicsNoteTop = 440;
+constexpr int GraphicsPageBottom = 552;
 // The Texture Streaming list is wider than its combo box, to show the GPU's name.
 constexpr int TextureStreamingListWidth = 330;
 

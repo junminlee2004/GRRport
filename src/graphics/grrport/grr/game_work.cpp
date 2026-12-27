@@ -164,6 +164,18 @@ constexpr float OwnDetail = 2.0f;
 float g_world_detail = OwnDetail;
 float g_character_detail = OwnDetail;
 
+// Where the crowd (MobSystem) reads how many people a street is to have, at +0x1a of its record:
+// FUN_007395a0, which adds the missing ones, and FUN_00739cc0, which looks for them each second at
+// the street nearest to the player, then at the others.
+struct PedestrianCount {
+    Hooks::Entry entry;
+    Xbyak::Reg64 count;
+};
+const std::array PedestrianCounts{
+    PedestrianCount{{0x7395e2, 5, {0x49, 0x0f, 0xbf, 0x5f, 0x1a}}, Xbyak::util::rbx},
+    PedestrianCount{{0x73a517, 6, {0x43, 0x0f, 0xbf, 0x44, 0x3e, 0x1a}}, Xbyak::util::rax},
+    PedestrianCount{{0x73a674, 6, {0x43, 0x0f, 0xbf, 0x44, 0x2e, 0x1a}}, Xbyak::util::rax}};
+
 // FUN_004fe000 registers the box, at r14, in which the player sees a district's detailed models:
 // its models' bounds, larger on each side by half their size and a metre.
 constexpr Hooks::Entry DistrictBox{0x4fe70f, 8, {0x4a, 0x8d, 0xb4, 0x2b, 0xd0, 0x00, 0x00, 0x00}};
@@ -1394,6 +1406,23 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         c.mov(rcx, reinterpret_cast<u64>(&g_character_detail));
         c.L(world);
     });
+    const Settings::Quality density = Settings::Get().graphics.pedestrian_density;
+    for (const auto& [entry, count] : PedestrianCounts) {
+        if (density == Settings::Quality::Original) {
+            break;
+        }
+        const u8* const code = c.getCurr();
+        for (u32 i = 0; i < entry.size; i++) {
+            c.db(entry.bytes[i]);
+        }
+        // Half or a quarter, rounded up, which keeps the people who stand alone.
+        c.neg(count.cvt32());
+        c.sar(count.cvt32(), density == Settings::Quality::Lowest ? 2 : 1);
+        c.neg(count.cvt32());
+        c.jmp(reinterpret_cast<const void*>(Image(entry.address + entry.size)),
+              Xbyak::CodeGenerator::T_NEAR);
+        replace(entry, code);
+    }
     before(DistrictBox, [&] {
         c.mov(rdi, r14);
         c.mov(rax, reinterpret_cast<u64>(&OnDistrictBox));

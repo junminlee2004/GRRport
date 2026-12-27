@@ -156,6 +156,9 @@ inline constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
 inline constexpr std::array<u32, 7> DetailLevels{25, 50, 75, 100, 150, 200, 250};
 /// The choices of Graphics::far_environment_detail: the game's own range first.
 inline constexpr std::array<u32, 4> FarDetailLevels{100, 150, 200, 400};
+/// The choices of Graphics::pedestrian_density, in the order the launchers list them.
+inline constexpr std::array<Quality, 3> PedestrianDensities{Quality::Original, Quality::Low,
+                                                            Quality::Lowest};
 /// The choices of Graphics::field_of_view, from the narrowest.
 inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 105, 110, 115,
                                                        120, 125, 130, 135, 140, 145, 150};
@@ -163,9 +166,9 @@ inline constexpr std::array<u32, 15> FieldOfViewLevels{80,  85,  90,  95,  100, 
 inline constexpr std::array<u32, 11> ScreenShakeLevels{0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
 
 /// What the renderer draws and how finely. Every one takes effect while the game runs, but for the
-/// object distance, the upscaler, the frame generation and the low latency.
+/// object distance, the pedestrian density, the upscaler, the frame generation and the low latency.
 struct Graphics {
-    /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 1024, Lowest 512, High
+    /// The sun's shadow maps: Original 2048 texels a side, Medium 1536, Low 512, Lowest 128, High
     /// 4096 and Max 6144; Off draws none. Lowest also leaves out the shadows of small and distant
     /// objects.
     Quality shadows{Quality::Original};
@@ -194,6 +197,9 @@ struct Graphics {
     /// How far away the game shows people, props, their effects, gems and elevators, in percent of
     /// its distances, a DetailLevels entry. It takes effect at the next start.
     u32 object_distance{100};
+    /// How many people each street has, a PedestrianDensities entry: Low half as many as the game,
+    /// Lowest a quarter. It takes effect at the next start, as a street keeps the people it has.
+    Quality pedestrian_density{Quality::Original};
     /// The field of view of the player's cameras, in percent of the game's own, a
     /// FieldOfViewLevels entry. Presets leave it.
     u32 field_of_view{100};
@@ -233,6 +239,7 @@ struct Preset {
     u32 character_detail{100};
     u32 far_environment_detail{100};
     u32 object_distance{100};
+    Quality pedestrian_density{Quality::Original};
     /// The aspect and render size the preset also sets, or empty to leave them.
     std::string_view aspect;
     std::string_view render_size;
@@ -257,6 +264,7 @@ inline constexpr std::array Presets{
            .near_environment_detail = 25,
            .character_detail = 25,
            .object_distance = 25,
+           .pedestrian_density = Quality::Lowest,
            .texture_streaming_mb = 2048},
     Preset{.name = "Low",
            .shadows = Quality::Low,
@@ -271,6 +279,7 @@ inline constexpr std::array Presets{
            .near_environment_detail = 25,
            .character_detail = 25,
            .object_distance = 25,
+           .pedestrian_density = Quality::Low,
            .texture_streaming_mb = 2048},
     Preset{.name = "Steam Deck",
            .shadows = Quality::Low,
