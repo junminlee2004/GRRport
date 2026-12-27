@@ -580,6 +580,11 @@ bool FadedOut(u32 vertex, u32 pixel, u32 blend, const Block& block,
     if (map && none(constants[4])) {
         return true;
     }
+    // The alphas of a ramp's three colours: the glows about the life gauge hold 0 at full health.
+    if (kind == Scene::ScreenPixelRamp && none(constants[7]) && none(constants[11]) &&
+        none(constants[15])) {
+        return true;
+    }
     // The colour the vertices' is multiplied by, whose alpha Map1 may leave aside.
     const bool moved =
         vertex == Scene::ScreenVertex3DMap1Color || vertex == Scene::ScreenVertex3DMap1ColorSkin;
