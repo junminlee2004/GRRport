@@ -5584,8 +5584,9 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         sides != shadow_sides && WaitIdle() == vk::Result::eSuccess && !SizeShadows(sides)) {
         return false;
     }
-    if (const bool half = packet.header->ssao == Scene::HalfSsao;
-        packet.header->ssao != 0 && half != Ssao::Half() && WaitIdle() == vk::Result::eSuccess) {
+    if (const bool half = !again && packet.header->ssao == Scene::HalfSsao;
+        !again && packet.header->ssao != 0 && half != Ssao::Half() &&
+        WaitIdle() == vk::Result::eSuccess) {
         Ssao::DestroyTargets();
         if (!Ssao::CreateTargets(scene_extent, depth.view, half)) {
             return false;
