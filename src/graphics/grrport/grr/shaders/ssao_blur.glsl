@@ -43,6 +43,11 @@ float Blur(vec4 centre, vec2 axis, float edge_factor) {
     return sum / (total + 0.0001);
 }
 
+#ifndef UNSEEN
+// The light above which the blend changes nothing.
+#define UNSEEN 0.9999999
+#endif
+
 // What the scene's colour is multiplied by for an occlusion.
 float Apply(float occlusion) {
     return (clamp(pc.pass_terms.x * (occlusion - 1.0) + 1.0, 0.0, 1.0) + pc.pass_terms.y) *
@@ -51,14 +56,20 @@ float Apply(float occlusion) {
 
 #ifdef HALF
 // What the pixel's colour is multiplied by, from the four texels about it: their bilinear filter,
-// each weighed by how near its depth's key lies to the pixel's, as the blur's taps.
-float Light(ivec2 pixel, float depth) {
-    const float key = clamp(CameraZ(depth) * pc.scale.y, 0.0, 1.0);
-    if (key > pc.scale.w) {
-        return 1.0;
-    }
+// each weighed by how near its depth's key lies to the pixel's, as the blur's taps. A pixel it
+// leaves as it is ends here.
+float Light(ivec2 pixel, sampler2D depth) {
     const vec2 corner = vec2((pixel >> 1) + 1) * pc.texel;
     const vec4 occlusion = textureGather(source, corner, 0);
+    // The filter lies between the four: where the darkest is not seen, no depth makes it so.
+    const vec2 darker = min(occlusion.xy, occlusion.zw);
+    if (Apply(min(darker.x, darker.y)) > UNSEEN) {
+        discard;
+    }
+    const float key = clamp(CameraZ(texelFetch(depth, pixel, 0).r) * pc.scale.y, 0.0, 1.0);
+    if (key > pc.scale.w) {
+        discard;
+    }
     const vec4 keys = textureGather(source, corner, 1);
     const vec4 edge = clamp(pc.pass_terms.w * abs(keys - key), 0.0, 1.0);
     // An even pixel is a texel's own; an odd one lies between two.

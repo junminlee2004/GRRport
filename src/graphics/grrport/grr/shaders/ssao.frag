@@ -38,7 +38,7 @@ void main() {
 #endif
 #else
 #if PASS == 3 && defined(HALF)
-    const float light = Light(pixel, texelFetch(depth, pixel, 0).r);
+    const float light = Light(pixel, depth);
 #else
     const vec4 centre = texelFetch(source, pixel, 0);
 #endif

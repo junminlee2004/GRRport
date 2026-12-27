@@ -23,6 +23,8 @@ layout(set = 0, binding = 2) uniform sampler2D character_mask;
 #include "fog.glsl"
 #if SKY == 2
 #define SSAO_SET 1
+// One step of the occlusion's 8 bits shows on no screen, and most open ground holds it.
+#define UNSEEN 0.9965
 #include "ssao_blur.glsl"
 #endif
 
@@ -41,12 +43,11 @@ void main() {
 #else
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
 #ifdef HALF
-    const float light = Light(pixel, texelFetch(depth, pixel, 0).r);
+    const float light = Light(pixel, depth);
 #else
     const float light = Light(texelFetch(source, pixel, 0));
 #endif
-    // One step of the occlusion's 8 bits shows on no screen, and most open ground holds it.
-    if (light > 0.9965) {
+    if (light > UNSEEN) {
         discard;
     }
     const vec4 fog = Fog(texelFetch(depth, pixel, 0).r);
