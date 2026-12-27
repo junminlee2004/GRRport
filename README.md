@@ -96,8 +96,6 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 - Fully bindable gamepad and keyboard bindings and button prompts
 - launcher sliders for special attack and gravity slide controller sensitivity
 - audio volume slider up to 500%
-- play as Raven (Cheats and extras tab)
-- play as Queen Alua (Cheats and extras tab)
 - Fully customizable graphics presets
 - graphics settings to hide health bar, gravity meter, and crosshair
 - Exit to Desktop on the title screen and in the pause menu
