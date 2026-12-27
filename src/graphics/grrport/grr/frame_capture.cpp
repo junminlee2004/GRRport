@@ -1224,6 +1224,10 @@ struct DepthOrder {
     }
 };
 
+// A solid whose box covers less than this squared of the picture, of its command's first instance,
+// is small: of the values tried on an RTX A2000 at 1080p and 1440p the fastest.
+constexpr float SmallSolid = 0.15f;
+
 // The solid draws of the depth before the scene, those with their back faces culled and the others.
 std::array<DepthOrder, 2> g_solid_orders;
 
@@ -1363,14 +1367,22 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     if (range.skinned || !IsSolid(category, flags)) {
         return;
     }
-    // By the clip w of the corner of its box that lies farthest.
+    // Its box's middle in clip space, and how far its corners reach from there.
     const Matrix& m = draw.world_view_proj;
-    float far_w = m[15];
+    std::array<float, 4> middle{m[12], m[13], m[14], m[15]};
+    std::array<float, 4> reach{};
     for (u32 i = 0; i < 3; i++) {
-        far_w += std::max(m[i * 4 + 3] * range.box[0][i], m[i * 4 + 3] * range.box[1][i]);
+        for (u32 k = 0; k < 4; k++) {
+            middle[k] += m[i * 4 + k] * 0.5f * (range.box[0][i] + range.box[1][i]);
+            reach[k] += std::abs(m[i * 4 + k] * 0.5f * (range.box[1][i] - range.box[0][i]));
+        }
     }
-    const float depth = std::log2(far_w);
-    if (command.instance_count == 1) {
+    // By the clip w of the corner that lies farthest.
+    const float depth = std::log2(middle[3] + reach[3]);
+    if (SceneRing::small_solids_once && middle[3] > reach[3] &&
+        reach[0] * reach[1] < SmallSolid * SmallSolid * middle[3] * middle[3]) {
+        // The scene pass gives it its depth.
+    } else if (command.instance_count == 1) {
         g_solid_lists.Add(m, range, culled, first_draw, depth);
     } else {
         command.first_index = range.first_depth_index;

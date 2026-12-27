@@ -25,6 +25,9 @@ inline constexpr u32 Slots = 5;
 /// Whether the renderer keeps a far cascade for a second frame (Scene::Header::far_caster_moved).
 inline std::atomic<bool> far_cascades_kept{false};
 
+/// Whether the solids that are small on screen get no depth before the scene.
+inline std::atomic<bool> small_solids_once{false};
+
 /// Render thread: a ring of Slots slots of layout.bytes, mapped at cpu, for the draw thread to
 /// take up at its next Begin. Not again before TakenUp.
 void Offer(u8* cpu, const Scene::Layout& layout);

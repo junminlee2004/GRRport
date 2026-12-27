@@ -1886,7 +1886,10 @@ bool Thread::CreatePipelines() {
     solid_depths[0] =
         CreatePipeline(GRR_SOLID_VERT, {}, solid_input, vk::PrimitiveTopology::eTriangleList,
                        Pass::Depth, &solid_states);
-    scene_states.depth_write = false;
+    // NVIDIA's GPUs draw the small solids at once: what they hide costs less than drawing them
+    // twice. The scene's solids then write the depth.
+    SceneRing::small_solids_once = d.driver_id == vk::DriverId::eNvidiaProprietary;
+    scene_states.depth_write = SceneRing::small_solids_once;
     for (u32 culled = 0; culled < solids.size(); culled++) {
         scene_states.cull = culled != 0 ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone;
         solids[culled] =
