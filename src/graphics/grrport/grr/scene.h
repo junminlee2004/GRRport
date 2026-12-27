@@ -63,6 +63,8 @@ struct Mover {
     s32 vertex_offset;
     std::array<float, 3> anchor{};
 };
+/// cull.comp's Few: a command of more draws takes a group of its own.
+inline constexpr u32 FewDraws = 4;
 /// A command of the queue that draws a character (G_CH_Main_2) or an enemy's core (G_EN_Core) whose
 /// geometry program splits each triangle in four (split.vert), and its mesh's range. With
 /// first_split, the first of its indices into split.vert's vertices, those are of the whole mesh's

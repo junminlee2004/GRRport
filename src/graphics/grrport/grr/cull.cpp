@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <span>
 #include <vector>
 
@@ -49,6 +50,8 @@ bool g_culled = false;
 struct Constants {
     vk::Extent2D extent;
     u32 commands;
+    // The word at which the large commands' numbers start.
+    u32 large;
 };
 
 vk::Pipeline CreatePipeline(std::span<const u32> code) {
@@ -167,8 +170,9 @@ bool FarthestWritten() {
     return g_culled;
 }
 
-void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Buffer ring,
-            u64 offset) {
+void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring) {
+    const Scene::Header& header = *packet.header;
+    const u64 offset = packet.offset;
     const u64 positions = Meshes::SurfacesOffset();
     g_culled = header.queue_triangles >= LeastTriangles && positions <= g_max_range;
     if (!g_culled) {
@@ -176,6 +180,11 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     }
     const auto& dl = g_device->dispatch;
     const Scene::Layout& where = header.layout;
+    // Behind the commands, whose room is one a draw: these leave more of it than they take.
+    const std::vector<u32>& large = SceneRing::ListsOf(packet.slot).large;
+    const u64 command_bytes = header.commands * sizeof(Scene::DrawCommand);
+    const u64 large_bytes = large.size() * sizeof(u32);
+    std::memcpy(ring.mapped + offset + where.commands + command_bytes, large.data(), large_bytes);
     const vk::DescriptorImageInfo depth{
         .sampler = g_sampler,
         .imageView = g_depth,
@@ -184,9 +193,9 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     const std::array buffers{
         vk::DescriptorBufferInfo{g_tiles.buffer, 0, g_tiles.size},
         vk::DescriptorBufferInfo{Meshes::VertexBuffer(), 0, positions},
-        vk::DescriptorBufferInfo{ring, offset + where.draws, header.draws * sizeof(Scene::Draw)},
-        vk::DescriptorBufferInfo{ring, offset + where.commands,
-                                 header.commands * sizeof(Scene::DrawCommand)},
+        vk::DescriptorBufferInfo{ring.buffer, offset + where.draws,
+                                 header.draws * sizeof(Scene::Draw)},
+        vk::DescriptorBufferInfo{ring.buffer, offset + where.commands, command_bytes + large_bytes},
     };
     const vk::DescriptorSet set = g_sets[slot];
     const std::array writes{
@@ -207,7 +216,8 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     };
     g_device->device.updateDescriptorSets(writes, {}, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, g_layout, 0, set, {}, dl);
-    const Constants constants{g_extent, header.queue_commands};
+    const Constants constants{g_extent, header.queue_commands,
+                              static_cast<u32>(command_bytes / sizeof(u32))};
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants), &constants,
                       dl);
     // The tiles once the frame before has read them, then their readers, then the draws.
@@ -229,10 +239,12 @@ void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Bu
     wait(vk::PipelineStageFlagBits::eComputeShader, shader);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_cull_few, dl);
     cmd.dispatch((header.queue_commands + GroupLanes - 1) / GroupLanes, 1, 1, dl);
-    // A larger command may be left with few draws, which no lane may take for its own.
-    wait(vk::PipelineStageFlagBits::eComputeShader, shader);
-    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_cull, dl);
-    cmd.dispatch(std::min(header.queue_commands, MaxGroups), 1, 1, dl);
+    if (!large.empty()) {
+        // A larger command may be left with few draws, which no lane may take for its own.
+        wait(vk::PipelineStageFlagBits::eComputeShader, shader);
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_cull, dl);
+        cmd.dispatch(std::min(static_cast<u32>(large.size()), MaxGroups), 1, 1, dl);
+    }
     // The host writes the slot again for a later frame.
     wait(vk::PipelineStageFlagBits::eAllGraphics | vk::PipelineStageFlagBits::eHost,
          vk::AccessFlagBits::eIndirectCommandRead | vk::AccessFlagBits::eVertexAttributeRead |

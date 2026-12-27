@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include "graphics/grrport/grr/scene.h"
+#include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/memory.h"
 
 // Leaves out of the frame's commands the draws that the scene's depth hides (cull.comp).
@@ -23,8 +23,7 @@ vk::Buffer Farthest();
 bool FarthestWritten();
 
 /// Render thread, outside a render pass, once the solid draws' depth is written: lowers the counts
-/// of the frame's commands, which lie in ring from offset on, and moves their draws together.
-void Record(vk::CommandBuffer cmd, u32 slot, const Scene::Header& header, vk::Buffer ring,
-            u64 offset);
+/// of the frame's commands, which lie in ring, and moves their draws together.
+void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring);
 
 } // namespace GrrPort::Grr::Cull

@@ -4620,7 +4620,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     };
     RecordDepths(cmd, packet, constants);
     Mark(cmd, CrashCatcher::Part::Culling);
-    Cull::Record(cmd, slot_index, header, ring.buffer, packet.offset);
+    Cull::Record(cmd, slot_index, packet, ring);
     PointSplit(slot_index);
     Mark(cmd, CrashCatcher::Part::Sky);
     if (!sky_cleared) {

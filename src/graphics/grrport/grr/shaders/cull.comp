@@ -32,8 +32,11 @@ layout(std430, set = 0, binding = 4) buffer Commands {
 layout(push_constant) uniform Constants {
     ivec2 extent;
     uint commands;
+    // Where the numbers of the commands of more draws than Few start.
+    uint large;
 } pc;
 
+// Scene::FewDraws.
 const uint Few = 4;
 
 // Scene::NoBones, Scene::DrawWind and Scene::CategoryBits.
@@ -166,11 +169,8 @@ void main() {
 }
 #else
 void main() {
-    const uint command = gl_WorkGroupID.x * CommandWords;
+    const uint command = commands[pc.large + gl_WorkGroupID.x] * CommandWords;
     const uint count = commands[command + 1];
-    if (count <= Few) {
-        return;
-    }
     const int mesh = int(commands[command + 3]);
     const uint first = commands[command + 4];
     const vec3 low = PositionAt(mesh - 2);

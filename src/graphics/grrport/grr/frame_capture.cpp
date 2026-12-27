@@ -1007,6 +1007,7 @@ struct Output {
     u8* pixel_rows;
     std::vector<u32>& first_draws;
     std::vector<Scene::Split>& splits;
+    std::vector<u32>& large;
     std::vector<u8>& culled;
     // The solid casters, captured before the others.
     u32 solid_casters = 0;
@@ -1340,6 +1341,9 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
         header.scattered_commands++;
     }
     Scene::DrawCommand command = WriteCommand(out, range, first_draw);
+    if (command.instance_count > Scene::FewDraws) {
+        out.large.push_back(header.commands - 1);
+    }
     const bool culled = (flags & Scene::DrawCull) != 0;
     out.culled.back() = culled;
     if (category == DummyCategory && culled && draw.texture == 0 && !range.skinned &&
@@ -3288,6 +3292,7 @@ void Capture(u64 packet, u64 renderer) {
         .pixel_rows = slot + layout.pixels,
         .first_draws = SceneRing::NewLists().first_draws,
         .splits = SceneRing::NewLists().splits,
+        .large = SceneRing::NewLists().large,
         .culled = SceneRing::NewLists().culled,
         .movers = Motion::Wanted() ? &SceneRing::NewLists().movers : nullptr,
     };
