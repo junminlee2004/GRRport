@@ -866,12 +866,14 @@ void ExtendDevice(vk::Instance instance, vk::PhysicalDevice gpu,
     const auto offered = gpu.enumerateDeviceExtensionProperties(nullptr, dispatch);
     g_extensions.assign(info.ppEnabledExtensionNames,
                         info.ppEnabledExtensionNames + info.enabledExtensionCount);
+    const auto offers = [&offered](const char* name) {
+        return std::ranges::any_of(offered.value, [name](const vk::ExtensionProperties& extension) {
+            return std::string_view{extension.extensionName.data()} == name;
+        });
+    };
     // Lists an extension if the GPU offers it.
-    const auto enable = [&offered](const char* name) {
-        const bool found =
-            std::ranges::any_of(offered.value, [name](const vk::ExtensionProperties& extension) {
-                return std::string_view{extension.extensionName.data()} == name;
-            });
+    const auto enable = [&offers](const char* name) {
+        const bool found = offers(name);
         if (found) {
             g_extensions.push_back(name);
         }
@@ -932,8 +934,11 @@ void ExtendDevice(vk::Instance instance, vk::PhysicalDevice gpu,
             Chain(features, g_dot_product);
         }
         // Cooperative vector modules use the Vulkan memory model, and products of signed bytes.
+        // AMD's Windows driver reports the feature without the extension, and Vulkan's loader ends
+        // the process at the query below when the driver does not have it.
         const auto& vectors = supported.get<vk::PhysicalDeviceCooperativeVectorFeaturesNV>();
-        if (vectors.cooperativeVector == VK_TRUE && has12.vulkanMemoryModel == VK_TRUE &&
+        if (offers(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME) &&
+            vectors.cooperativeVector == VK_TRUE && has12.vulkanMemoryModel == VK_TRUE &&
             has12.vulkanMemoryModelDeviceScope == VK_TRUE) {
             const auto combinations = gpu.getCooperativeVectorPropertiesNV(dispatch);
             const bool bytes = std::ranges::any_of(
@@ -944,7 +949,8 @@ void ExtendDevice(vk::Instance instance, vk::PhysicalDevice gpu,
                            types.biasInterpretation == vk::ComponentTypeKHR::eSint32 &&
                            types.resultType == vk::ComponentTypeKHR::eSint32;
                 });
-            if (bytes && enable(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME)) {
+            if (bytes) {
+                g_extensions.push_back(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME);
                 g_cooperative_vector.cooperativeVector = VK_TRUE;
                 Chain(features, g_cooperative_vector);
                 features12.vulkanMemoryModel = VK_TRUE;
