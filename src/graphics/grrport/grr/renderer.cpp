@@ -60,6 +60,7 @@
 #include "graphics/grrport/grr/shaders/grr_enemy_split_vert.h"
 #include "graphics/grrport/grr/shaders/grr_enemy_vert.h"
 #include "graphics/grrport/grr/shaders/grr_fxaa_frag.h"
+#include "graphics/grrport/grr/shaders/grr_fxaa_quad_frag.h"
 #include "graphics/grrport/grr/shaders/grr_gain_frag.h"
 #include "graphics/grrport/grr/shaders/grr_half_apply_frag.h"
 #include "graphics/grrport/grr/shaders/grr_half_depth_frag.h"
@@ -2344,9 +2345,13 @@ bool Thread::CreateComposite() {
             return false;
         }
     }
-    anti_aliasing = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
+    // Its rounding is NVIDIA's; another filter's would move single pixels.
+    const std::span<const u32> filter = d.driver_id == vk::DriverId::eNvidiaProprietary
+                                            ? std::span<const u32>{GRR_FXAA_QUAD_FRAG}
+                                            : std::span<const u32>{GRR_FXAA_FRAG};
+    anti_aliasing = CreatePipeline(GRR_COMPOSITE_VERT, filter, no_input,
                                    vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
-    anti_aliasing_window = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
+    anti_aliasing_window = CreatePipeline(GRR_COMPOSITE_VERT, filter, no_input,
                                           vk::PrimitiveTopology::eTriangleList, Pass::Window);
     const std::array<std::span<const u32>, ScaleCount> scale_code{
         GRR_PRESENT_FRAG, GRR_SCALE_FRAG, GRR_UPSCALE_EASU_FRAG, GRR_UPSCALE_SHARPEN_FRAG};
