@@ -2686,9 +2686,15 @@ bool CaptureEffect(Output& out, u64 item, u32 l, const Inverse& inverse, u64 blo
         std::memcpy(rows + (Scene::DeformRows - 1) * 16ull + 4, &descriptor, sizeof(descriptor));
     }
     header.pixel_rows += row_count;
-    const u32 programs = smoke    ? (smoke_programs & SmokeProgramBits) | Scene::DrawSmoke
-                         : deform ? DeformPixelPrograms | Scene::DrawDeform
-                                  : Read<u8>(item + EffectPrograms);
+    // Each with its depth mode where the material's own programs have it.
+    const u32 programs =
+        smoke ? (smoke_programs & SmokeProgramBits) | Scene::DrawSmoke |
+                    smoke_programs >> SmokeDepthShift << EffectDepthShift
+        : deform
+            ? DeformPixelPrograms | Scene::DrawDeform |
+                  (Read<u8>(item + DeformPrograms) >> DeformDepthShift) % Scene::EffectDepthModes
+                      << EffectDepthShift
+            : Read<u8>(item + EffectPrograms);
     const Bones bones = CaptureBones(out, item, range);
     header.skinned_draws += bones.first != Scene::NoBones ? 1 : 0;
     const Scene::Draw draw{

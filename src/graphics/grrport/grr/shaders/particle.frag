@@ -36,6 +36,11 @@ void main() {
     const float reference = abs(colour.a - corner_alpha) < 1e-5 ? corner_alpha : colour.a;
     const float alpha =
         d.program == 1u ? (texel.a >= reference ? 1.0 : 0.0) : texel.a * colour.a;
+    // Those of Scene::ParticleBlends that take the source by its alpha, the first three, leave the
+    // scene as it is with alpha 0: dropped, such a pixel costs no blending.
+    if (alpha == 0.0 && d.blend < 3u) {
+        discard;
+    }
     const vec3 rgb = (texel.rgb * colour.rgb + added) * d.scale;
 #ifdef HALF
     WriteHalf(vec4(rgb * alpha, alpha));

@@ -62,6 +62,8 @@ const uint Tex = 2u;
 const uint Fresnel = 4u;
 const uint AlphaStep = 8u;
 const uint Discard = 16u;
+// The depth modes that write the depth, 6 and 7, have both these bits (WritesDepth).
+const uint DepthWritten = 192u;
 // Scene::DrawSmoke and the smoke's bits.
 const uint Smoke = 1u << 21;
 const uint SmokeNormal = 2u;
@@ -92,6 +94,14 @@ float Fade(vec4 eye_row, float low, float high) {
     // Clamped as the game's clamp takes it, NaN to 0.
     t = t > 0.0 ? min(t, 1.0) : 0.0;
     return t * t * (3.0 - 2.0 * t);
+}
+
+// With alpha 0 every blend leaves the scene as it is, and a pixel dropped costs no blending. One
+// that writes the depth stays.
+void DropEmpty(uint programs, float alpha) {
+    if (alpha == 0.0 && (programs & DepthWritten) != DepthWritten) {
+        discard;
+    }
 }
 
 void DrawSmoke(uint programs, uint first) {
@@ -125,6 +135,7 @@ void DrawSmoke(uint programs, uint first) {
         alpha = constants.y <= alpha ? 1.0 : 0.0;
     }
     target = vec4(rgb * line_colour.w * alpha, alpha);
+    DropEmpty(programs, alpha);
 }
 
 // Kat's veins show where the mask marks her own stencil reference (the game's 0x81). An enemy's
@@ -212,6 +223,7 @@ void DrawItem() {
         discard;
     }
     target = vec4(c.rgb * constants.w * alpha, alpha);
+    DropEmpty(programs, alpha);
 }
 
 void main() {
