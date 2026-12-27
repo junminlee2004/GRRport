@@ -1226,7 +1226,8 @@ struct DepthOrder {
 };
 
 // A solid whose box covers less than this squared of the picture, of its command's first instance,
-// is small: of the values tried on an RTX A2000 at 1080p and 1440p the fastest.
+// is small: what it hides cost less than drawing it twice on an RTX A2000, where of the values
+// tried at 1080p and 1440p this was the fastest.
 constexpr float SmallSolid = 0.15f;
 
 // The solid draws of the depth before the scene, those with their back faces culled and the others.
@@ -1395,7 +1396,7 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     }
     // By the clip w of the corner that lies farthest.
     const float depth = std::log2(middle[3] + reach[3]);
-    if (SceneRing::small_solids_once && middle[3] > reach[3] &&
+    if (middle[3] > reach[3] &&
         reach[0] * reach[1] < SmallSolid * SmallSolid * middle[3] * middle[3]) {
         // The scene pass gives it its depth.
     } else if (command.instance_count == 1) {
