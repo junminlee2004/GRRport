@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "graphics/grrport/grr/scene.h"
 #include "graphics/grrport/memory.h"
 
@@ -27,9 +29,14 @@ bool Half();
 /// Whether the frame runs SSAO.
 bool Runs(const Scene::Header& header);
 
+/// What Record draws one after the other.
+enum class Stage { Levels, Samples, Blurs };
+
 /// Render thread, outside a render pass, after the scene's opaque pass, when the frame runs SSAO:
 /// all of it but Apply, and at the full size its last blur, which RecordApply draws in scene_pass.
-void Record(vk::CommandBuffer cmd, const Scene::Header& header);
+/// begins is called before each stage.
+void Record(vk::CommandBuffer cmd, const Scene::Header& header,
+            const std::function<void(Stage)>& begins);
 void RecordApply(vk::CommandBuffer cmd, const Scene::Header& header);
 
 /// The layout of the set and the push constants that ssao_blur.glsl's Light reads, for a pipeline

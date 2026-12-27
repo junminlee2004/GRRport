@@ -512,7 +512,8 @@ bool Half() {
     return g_half;
 }
 
-void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
+void Record(vk::CommandBuffer cmd, const Scene::Header& header,
+            const std::function<void(Stage)>& begins) {
     if (!Runs(header)) {
         return;
     }
@@ -535,6 +536,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
         cmd.endRenderPass(dl);
     };
     // Each further level from the one above, the first from the scene's depth (FUN_00652d90).
+    begins(Stage::Levels);
     for (u32 level = 1; level <= LastLevel(); level++) {
         const vk::Extent2D target = LevelTarget(level);
         const vk::Extent2D size = LevelExtent(level);
@@ -547,12 +549,14 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header) {
     const vk::RenderPass occlusion_pass = g_half ? g_half_occlusion_pass : g_occlusion_pass;
     const vk::Extent2D extent = OcclusionExtent();
     // GenCSZ into the first occlusion target (FUN_006530b0).
+    begins(Stage::Samples);
     constants.scale[3] = Limit(header, readers);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, g_layout, 1, g_sets[SetDepth], {}, dl);
     pass(occlusion_pass, g_occlusion_framebuffers[0], extent, extent, g_generate[g_half],
          SetLevels);
     // The blurs, across and down by turns, each from one target into the other (FUN_00653340), but
     // the last. The game sets one of each.
+    begins(Stage::Blurs);
     for (u32 i = 0; i + 1 < readers; i++) {
         const u32 from = i & 1;
         constants.scale[3] = Limit(header, readers - 1 - i);

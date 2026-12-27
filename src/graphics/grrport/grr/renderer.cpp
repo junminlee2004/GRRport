@@ -137,8 +137,8 @@ constexpr vk::Format FastDepthFormat = vk::Format::eX8D24UnormPack32;
 // cascades' turns (Thread::KeepCascade) alike.
 constexpr u32 Timestamps = static_cast<u32>(CrashCatcher::Part::Count);
 constexpr u32 PartsEvery = 31;
-// What the shadows, the depth and the scene of such a frame split into, timed from where each
-// begins to the next stamp. Count ends the last.
+// What the parts of such a frame split into, timed from where each begins to the next stamp. Count
+// ends the last.
 enum class Step : u32 {
     FirstCascade,
     Occluders = FirstCascade + Scene::MaxCascades,
@@ -151,6 +151,19 @@ enum class Step : u32 {
     Leaves,
     Characters,
     Shells,
+    OcclusionLevels,
+    OcclusionSamples = OcclusionLevels + static_cast<u32>(Ssao::Stage::Samples),
+    OcclusionBlurs = OcclusionLevels + static_cast<u32>(Ssao::Stage::Blurs),
+    OcclusionBlend,
+    Clouds,
+    HalfDepth,
+    HalfEffects,
+    HalfBlend,
+    Effects,
+    SkyTarget,
+    BloomDown,
+    Exposure,
+    BloomBlurs,
     Count,
 };
 constexpr std::array<std::string_view, static_cast<u32>(Step::Count)> StepNames{
@@ -167,8 +180,21 @@ constexpr std::array<std::string_view, static_cast<u32>(Step::Count)> StepNames{
     "the rest",
     "the leaves",
     "the characters",
-    "the shells"};
-constexpr u32 StepStamps = 64;
+    "the shells",
+    "the occlusion's levels",
+    "its samples",
+    "its blurs",
+    "its blend",
+    "the stones and clouds",
+    "the half-size depth",
+    "the half-size effects",
+    "their blend",
+    "the other effects",
+    "the sky's target",
+    "the bloom's down-sample",
+    "the exposure's measure",
+    "the bloom's blurs"};
+constexpr u32 StepStamps = 96;
 constexpr u32 SlotStamps = Timestamps + StepStamps;
 // The grid's 101 lines in both directions and the three axes, two vertices each (debug.vert).
 constexpr u32 GridVertices = 2 * 2 * 101 + 2 * 3;
@@ -4049,6 +4075,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     // None after a frame that made no copy of the scene, as the game.
     const bool stones_shown = stone_commands.count != 0 && scene_copy_valid;
     if (Ssao::Runs(header)) {
+        MarkStep(cmd, Step::OcclusionBlend);
         begin(shade_pass, scene_turns[scene_turn].shade_framebuffer);
         if (fog) {
             Ssao::BindApply(cmd, header, sky_layout);
@@ -4059,6 +4086,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.endRenderPass(dl);
     }
     const bool dof = header.dof != 0;
+    MarkStep(cmd, Step::Clouds);
     begin(dof                         ? overlay_first_pass
           : ReadsDepthBetween(header) ? overlay_pass
                                       : kept_overlay_pass,
@@ -4108,6 +4136,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         cmd.endRenderPass(dl);
         if (!half_depth_made) {
             half_depth_made = true;
+            MarkStep(cmd, Step::HalfDepth);
             if (!std::exchange(leaves_depth_read, true)) {
                 depth_from(depth_drawn, depth_read);
             }
@@ -4117,6 +4146,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         if (std::exchange(leaves_depth_read, false)) {
             depth_from(depth_read, depth_drawn);
         }
+        MarkStep(cmd, Step::HalfEffects);
         const std::array clear{
             vk::ClearValue{vk::ClearColorValue{std::array{0.0f, 0.0f, 0.0f, 1.0f}}},
             vk::ClearValue{},
@@ -4145,6 +4175,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             return;
         }
         cmd.endRenderPass(dl);
+        MarkStep(cmd, Step::HalfBlend);
         begin(overlay_resume_pass, scene_turns[scene_turn].overlay_framebuffer);
         cmd.setViewport(0,
                         vk::Viewport{.width = static_cast<float>(extent.width),
@@ -4161,6 +4192,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                    {}, dl);
             cmd.draw(3, 1, 0, 0, dl);
         }
+        MarkStep(cmd, Step::Effects);
         cmd.setViewport(0, viewport, dl);
         BindMeshes(cmd, packet, constants);
     };
@@ -4187,6 +4219,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
             }
         }
     };
+    MarkStep(cmd, Step::Effects);
     if (effect_draws) {
         BindMeshes(cmd, packet, constants);
     }
@@ -4302,6 +4335,7 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     }
     to_full();
     cmd.endRenderPass(dl);
+    MarkStep(cmd, Step::Count);
 }
 
 // An effect list's commands, each run of one state with its pipeline.
@@ -4849,9 +4883,14 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     }
     cmd.endRenderPass(dl);
     Mark(cmd, CrashCatcher::Part::Occlusion);
-    Ssao::Record(cmd, header);
+    Ssao::Record(cmd, header, [&](Ssao::Stage stage) {
+        MarkStep(cmd, static_cast<Step>(static_cast<u32>(Step::OcclusionLevels) +
+                                        static_cast<u32>(stage)));
+    });
+    MarkStep(cmd, Step::Count);
     Mark(cmd, CrashCatcher::Part::Overlay);
     RecordOverlay(cmd, packet, constants);
+    MarkStep(cmd, Step::SkyTarget);
     RecordSkyTarget(cmd, packet, constants);
     Mark(cmd, CrashCatcher::Part::Bloom);
     RecordBloom(cmd, slot_index, packet);
@@ -5229,12 +5268,15 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         cmd.endRenderPass(dl);
     };
     const float exposure = header.exposure[1];
+    MarkStep(cmd, Step::BloomDown);
     pass(0, bloom_across, bloom_down_across, scene_turn == 0 ? 0 : 4,
          {.scale = exposure, .span = static_cast<float>(scene_extent.width) / bloom.extent.width});
     pass(1, bloom, bloom_down, 1,
          {.scale = 1.0f, .span = static_cast<float>(scene_extent.height) / bloom.extent.height});
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
+    MarkStep(cmd, Step::Exposure);
     Exposure::Record(cmd, slot_index, header.exposure_result, packet.frame, header.exposure[0]);
+    MarkStep(cmd, Step::BloomBlurs);
     // The game's turns are a blur across and one down each, which may change places: two turns are
     // one of blurs twice as strong.
     const std::array<float, 2> texel{1.0f / bloom.extent.width, 1.0f / bloom.extent.height};
@@ -5243,6 +5285,7 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
         pass(2, bloom_blurred, blur, 2, {.texel = texel, .step = {texel[0], 0.0f}});
         pass(1, bloom, blur, 3, {.texel = texel, .step = {0.0f, texel[1]}});
     }
+    MarkStep(cmd, Step::Count);
 }
 
 void Thread::PushComposite(vk::CommandBuffer cmd, vk::PipelineLayout pushed,
@@ -5737,8 +5780,7 @@ void Thread::Report() {
         parts +=
             fmt::format("{}{} {:.2f}", i != 0 ? ", " : "", StepNames[i], step_ms[i] / parts_timed);
     }
-    LOG_INFO(Render_Vulkan, "GRRport: GPU ms within the shadows, the depth and the scene: {}",
-             parts);
+    LOG_INFO(Render_Vulkan, "GRRport: GPU ms within the parts: {}", parts);
     LOG_INFO(Render_Vulkan, "GRRport: {}", LowLatency::Report());
     // An overlay can enter the process after the renderer started.
     KeepOverlayOff();
