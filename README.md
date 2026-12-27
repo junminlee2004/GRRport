@@ -118,7 +118,8 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 - Right stick or mouse tilts comics and the map when the pad has no gyro (or there is no pad)
 - Trophy list in game (F1, or L3 + R3 on a pad)
 - multiple hotkeys for in game QOL features (see below for details)
-- Archives that differ from a good dump are named at start (USA version). Loose-file dumps (extracted archives) are accepted but not compared
+- Archives that differ from a good dump are named at start (USA, Asia and mainland China versions). Loose-file dumps (extracted archives) are accepted but not compared
+- Verify Game Files under Options > Paths: reads the five archives in full and compares them with a good dump
 - Import Save under Options > Paths: takes over your saves from shadPS4 or GR2fork
 - Steam Deck preset
 - A fully native renderer built from the ground up pass by pass

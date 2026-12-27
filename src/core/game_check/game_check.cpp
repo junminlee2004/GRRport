@@ -61,6 +61,7 @@ constexpr std::string_view PkgNote =
 
 // Set by Find before anything reads it.
 std::string g_title_id;
+std::string g_version;
 bool g_loose_files = false;
 // The roots of the game Find found, the update's first.
 std::vector<std::filesystem::path> g_roots;
@@ -223,6 +224,7 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     // Without an update beside the game, an update copied over it shows in its version.
     const std::optional<std::string> version = AppVersion(update != nullptr ? *update : *game);
     g_title_id = id;
+    g_version = version.value_or("");
     g_roots.clear();
     if (update_root) {
         g_roots.push_back(*update_root);
@@ -238,7 +240,7 @@ std::optional<Game> Check(const std::string& id, const std::optional<std::filesy
     if (g_loose_files) {
         LOG_INFO(Loader, "GRRport: the archives are extracted; their files are not compared");
     } else if (const std::vector<std::string> differing =
-                   CompareDump(id, version.value_or(""), *game, update.get());
+                   CompareDump(id, g_version, *game, update.get());
                !differing.empty()) {
         std::string names;
         for (const std::string& name : differing) {
@@ -445,6 +447,10 @@ std::string TitleId() {
 
 bool LooseFiles() {
     return g_loose_files;
+}
+
+std::unique_ptr<WholeRead> StartWholeRead() {
+    return std::make_unique<WholeRead>(g_title_id, g_version, g_roots);
 }
 
 std::vector<std::vector<u8>> Files(std::string_view path) {

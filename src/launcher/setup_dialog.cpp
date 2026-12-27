@@ -6,6 +6,7 @@
 #include <cwchar>
 #include <cwctype>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -27,7 +28,9 @@
 
 #include "common/gravity_rush.h"
 #include "common/path_util.h"
+#include "common/string_util.h"
 #include "common/types.h"
+#include "core/game_check/dump_check.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
 #include "core/game_check/trophy_list.h"
@@ -277,6 +280,11 @@ enum Control : int {
     IdGlobalPath,
     IdPathsNote,
     IdImportSave,
+    IdVerifyGroup,
+    IdVerify,
+    IdVerifyNote,
+    IdVerifyRow,
+    IdVerifyRowLast = IdVerifyRow + VerifyRows - 1,
     IdDefaults,
 };
 
@@ -1051,11 +1059,24 @@ bool Checked(const Dialog& dialog, int id) {
     return SendMessageW(Item(dialog, id), BM_GETCHECK, 0, 0) == BST_CHECKED;
 }
 
+// The folder for a game directory of the settings: none stands for the executable's.
+std::filesystem::path GameFolder(const std::filesystem::path& game) {
+    return game.empty() ? Common::FS::GetExecutableDirectory() : game;
+}
+
+// Verify Game Files reads the game found at start, so it waits for the restart when another
+// folder is shown.
+void EnableVerify(const Dialog& dialog) {
+    EnableWindow(Item(dialog, IdVerify),
+                 !GameCheck::LooseFiles() && Text(Item(dialog, IdGameFolder)) ==
+                                                 GameFolder(PortSettings.GetGameDirectory()));
+}
+
 void ShowPaths(const Dialog& dialog, const std::filesystem::path& game, bool global) {
-    SetWindowTextW(Item(dialog, IdGameFolder),
-                   (game.empty() ? Common::FS::GetExecutableDirectory() : game).c_str());
+    SetWindowTextW(Item(dialog, IdGameFolder), GameFolder(game).c_str());
     Check(dialog, IdPortableFolder, !global);
     Check(dialog, IdGlobalFolder, global);
+    EnableVerify(dialog);
 }
 
 // Sets the game's folder, which SaveController saves, and asks for the user folder's mode.
@@ -1121,6 +1142,100 @@ void ImportSave(HWND window) {
             Language::Text(L"The save was imported. Your earlier saves are in\n{0}", kept).c_str(),
             title.c_str(), MB_OK | MB_ICONINFORMATION);
     }
+}
+
+// An archive's line in a whole read: its share read so far, or its answer.
+Phrase VerifyLine(const GameCheck::WholeArchive& archive) {
+    using State = GameCheck::WholeArchive::State;
+    const std::wstring name = Common::UTF8ToUTF16W(archive.name);
+    switch (archive.state) {
+    case State::Reading:
+        return {L"{0}: {1}%", {name, std::to_wstring(archive.read * 100 / archive.size)}};
+    case State::Good:
+        return {L"{0}: good", {name}};
+    case State::Differs:
+        return {L"{0}: differs from a good dump", {name}};
+    case State::NoReference:
+        return {L"{0}: no reference for this title", {name}};
+    case State::Unread:
+        return {L"{0}: could not be read", {name}};
+    default:
+        return L"";
+    }
+}
+
+void ShowWholeRead(const Dialog& dialog, const std::vector<GameCheck::WholeArchive>& archives) {
+    for (int i = 0; i < VerifyRows; ++i) {
+        // Setting an unchanged line would make it flicker.
+        const HWND row = Item(dialog, IdVerifyRow + i);
+        Phrase line = VerifyLine(archives[i]);
+        if (Text(row) != line.Shown()) {
+            SetText(row, std::move(line));
+        }
+    }
+}
+
+// A whole read as its window follows it.
+struct Verifying {
+    const Dialog& dialog;
+    std::unique_ptr<GameCheck::WholeRead> read;
+    std::vector<GameCheck::WholeArchive> archives;
+};
+
+// The window's timer moves the bar and the page's lines and, once every archive has its answer,
+// closes the window as Cancel does.
+HRESULT CALLBACK OnVerifyEvent(HWND window, UINT notice, WPARAM, LPARAM, LONG_PTR data) {
+    auto& verifying = *reinterpret_cast<Verifying*>(data);
+    if (notice == TDN_TIMER && !GameCheck::Answered(verifying.archives)) {
+        verifying.archives = verifying.read->Read();
+        ShowWholeRead(verifying.dialog, verifying.archives);
+        SendMessageW(window, TDM_SET_PROGRESS_BAR_POS,
+                     static_cast<WPARAM>(GameCheck::ReadShare(verifying.archives) * 100), 0);
+        if (GameCheck::Answered(verifying.archives)) {
+            SendMessageW(window, TDM_CLICK_BUTTON, IDCANCEL, 0);
+        }
+    }
+    return S_OK;
+}
+
+// Reads the game's archives whole behind a window with a progress bar, whose Cancel ends the read,
+// and tells the answers in a box. The page's lines keep them.
+void VerifyGameFiles(HWND window, const Dialog& dialog) {
+    using State = GameCheck::WholeArchive::State;
+    Verifying verifying{.dialog = dialog, .read = GameCheck::StartWholeRead()};
+    verifying.archives = verifying.read->Read();
+    ShowWholeRead(dialog, verifying.archives);
+    const std::wstring title = Language::Text(L"Verify Game Files");
+    const std::wstring text = Language::Text(L"Verifying the game's files...");
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = window;
+    config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SHOW_PROGRESS_BAR | TDF_CALLBACK_TIMER;
+    config.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+    config.pszWindowTitle = title.c_str();
+    config.pszContent = text.c_str();
+    config.pfCallback = &OnVerifyEvent;
+    config.lpCallbackData = reinterpret_cast<LONG_PTR>(&verifying);
+    TaskDialogIndirect(&config, nullptr, nullptr, nullptr);
+    if (!GameCheck::Answered(verifying.archives)) {
+        // The archive that Cancel stopped loses its line.
+        for (GameCheck::WholeArchive& archive : verifying.archives) {
+            if (archive.state == State::Reading) {
+                archive.state = State::Waiting;
+            }
+        }
+        ShowWholeRead(dialog, verifying.archives);
+        return;
+    }
+    std::wstring lines;
+    for (const GameCheck::WholeArchive& archive : verifying.archives) {
+        lines += VerifyLine(archive).Shown() + L'\n';
+    }
+    const bool bad = std::ranges::any_of(verifying.archives, [](const auto& archive) {
+        return archive.state == State::Differs || archive.state == State::Unread;
+    });
+    MessageBoxW(window, lines.c_str(), title.c_str(),
+                MB_OK | (bad ? MB_ICONWARNING : MB_ICONINFORMATION));
 }
 
 Deadzones DefaultDeadzones() {
@@ -2614,7 +2729,25 @@ void BuildPaths(Dialog& dialog, POINT page_origin) {
                     IdImportSave, ImportSaveButton.left, ImportSaveButton.top,
                     ImportSaveButton.right - ImportSaveButton.left,
                     ImportSaveButton.bottom - ImportSaveButton.top),
+        MakeControl(dialog, paths_page, page_origin, WC_BUTTONW, L"Game Files", BS_GROUPBOX,
+                    IdVerifyGroup, VerifyGroup.left, VerifyGroup.top,
+                    VerifyGroup.right - VerifyGroup.left, VerifyGroup.bottom - VerifyGroup.top),
+        MakeControl(dialog, paths_page, page_origin, WC_BUTTONW, L"Verify Game Files",
+                    BS_PUSHBUTTON | WS_TABSTOP, IdVerify, VerifyButton.left, VerifyButton.top,
+                    VerifyButton.right - VerifyButton.left, VerifyButton.bottom - VerifyButton.top),
     });
+    const bool loose_files = GameCheck::LooseFiles();
+    MakeControl(dialog, paths_page, page_origin, WC_STATICW,
+                loose_files ? L"A dump of loose files is not compared."
+                            : L"Reads the game's five archives in full and compares them with a "
+                              L"good dump. This takes a few minutes.",
+                SS_LEFT, IdVerifyNote, VerifyNoteLeft, VerifyNoteTop,
+                paths_left + paths_width - VerifyNoteLeft, 2 * InfoHeight);
+    for (int row = 0; row < VerifyRows; ++row) {
+        MakeControl(dialog, paths_page, page_origin, WC_STATICW, L"",
+                    SS_LEFTNOWORDWRAP | SS_NOPREFIX, IdVerifyRow + row, paths_left,
+                    VerifyRowTop + row * VerifyRowHeight, paths_width, VerifyRowHeight);
+    }
     SetWindowTextW(Item(dialog, IdPortablePath),
                    (Common::FS::GetExecutableDirectory() / Common::FS::PORTABLE_DIR).c_str());
     SetWindowTextW(Item(dialog, IdGlobalPath), Common::FS::GetGlobalUserFolder().c_str());
@@ -2807,6 +2940,7 @@ void ChooseGameFolder(HWND window, const Dialog& dialog) {
         return;
     }
     SetWindowTextW(Item(dialog, IdGameFolder), folder->c_str());
+    EnableVerify(dialog);
 }
 
 // Ok saves everything the dialog shows.
@@ -2943,6 +3077,11 @@ void Command(HWND window, Dialog& dialog, int id, int code) {
     case IdImportSave:
         if (code == BN_CLICKED) {
             ImportSave(window);
+        }
+        break;
+    case IdVerify:
+        if (code == BN_CLICKED) {
+            VerifyGameFiles(window, dialog);
         }
         break;
     case IdActivePad:

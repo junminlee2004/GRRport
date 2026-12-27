@@ -5,6 +5,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -28,6 +29,7 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPalette>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
@@ -37,12 +39,14 @@
 #include <QSlider>
 #include <QStandardItemModel>
 #include <QTabBar>
+#include <QTimer>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
 
 #include "common/gravity_rush.h"
 #include "common/path_util.h"
 #include "common/types.h"
+#include "core/game_check/dump_check.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
 #include "core/game_check/trophy_list.h"
@@ -577,6 +581,8 @@ struct Dialog {
     QLineEdit* game_folder = nullptr;
     QRadioButton* portable_folder = nullptr;
     QRadioButton* global_folder = nullptr;
+    QPushButton* verify = nullptr;
+    std::array<QLabel*, VerifyRows> verify_rows{};
 };
 
 void Apply(QWidget* control, const QString& text) {
@@ -684,9 +690,23 @@ void SaveOnline(const Dialog& dialog) {
     UserSettings.Save();
 }
 
+// The folder for a game directory of the settings: none stands for the executable's.
+std::filesystem::path GameFolder(const std::filesystem::path& game) {
+    return game.empty() ? Common::FS::GetExecutableDirectory() : game;
+}
+
+// Verify Game Files reads the game found at start, so it waits for the restart when another
+// folder is shown.
+void EnableVerify(const Dialog& dialog) {
+    dialog.verify->setEnabled(!GameCheck::LooseFiles() &&
+                              PathOf(dialog.game_folder->text()) ==
+                                  GameFolder(PortSettings.GetGameDirectory()));
+}
+
 void ShowPaths(const Dialog& dialog, const std::filesystem::path& game, bool global) {
-    dialog.game_folder->setText(Shown(game.empty() ? Common::FS::GetExecutableDirectory() : game));
+    dialog.game_folder->setText(Shown(GameFolder(game)));
     (global ? dialog.global_folder : dialog.portable_folder)->setChecked(true);
+    EnableVerify(dialog);
 }
 
 // Sets the game's folder, which SaveController saves, and asks for the user folder's mode.
@@ -1904,6 +1924,82 @@ void BuildExtras(Dialog& dialog, QWidget* page) {
     }
 }
 
+// An archive's line in a whole read: its share read so far, or its answer.
+Phrase VerifyLine(const GameCheck::WholeArchive& archive) {
+    using State = GameCheck::WholeArchive::State;
+    switch (archive.state) {
+    case State::Reading:
+        return {"{0}: {1}%", {archive.name, std::to_string(archive.read * 100 / archive.size)}};
+    case State::Good:
+        return {"{0}: good", {archive.name}};
+    case State::Differs:
+        return {"{0}: differs from a good dump", {archive.name}};
+    case State::NoReference:
+        return {"{0}: no reference for this title", {archive.name}};
+    case State::Unread:
+        return {"{0}: could not be read", {archive.name}};
+    default:
+        return "";
+    }
+}
+
+void ShowWholeRead(Dialog& dialog, const std::vector<GameCheck::WholeArchive>& archives) {
+    for (int i = 0; i < VerifyRows; ++i) {
+        SetText(dialog, dialog.verify_rows[i], VerifyLine(archives[i]));
+    }
+}
+
+// Reads the game's archives whole behind a window with a progress bar, whose Cancel ends the read,
+// and tells the answers in a box. The page's lines keep them.
+void VerifyGameFiles(Dialog& dialog) {
+    using State = GameCheck::WholeArchive::State;
+    const std::unique_ptr<GameCheck::WholeRead> read = GameCheck::StartWholeRead();
+    std::vector<GameCheck::WholeArchive> archives = read->Read();
+    ShowWholeRead(dialog, archives);
+    QProgressDialog progress{Tr("Verifying the game's files..."), Tr("Cancel"), 0, 100,
+                             dialog.window};
+    progress.setWindowTitle(Tr("Verify Game Files"));
+    progress.setFont(DialogFont());
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    QTimer timer;
+    QObject::connect(&timer, &QTimer::timeout, &progress, [&] {
+        archives = read->Read();
+        ShowWholeRead(dialog, archives);
+        progress.setValue(static_cast<int>(GameCheck::ReadShare(archives) * 100));
+        if (GameCheck::Answered(archives)) {
+            progress.accept();
+        }
+    });
+    timer.start(200);
+    progress.exec();
+    timer.stop();
+    if (!GameCheck::Answered(archives)) {
+        // The archive that Cancel stopped loses its line.
+        for (GameCheck::WholeArchive& archive : archives) {
+            if (archive.state == State::Reading) {
+                archive.state = State::Waiting;
+            }
+        }
+        ShowWholeRead(dialog, archives);
+        return;
+    }
+    QStringList lines;
+    for (const GameCheck::WholeArchive& archive : archives) {
+        lines << VerifyLine(archive).Shown();
+    }
+    const bool bad = std::ranges::any_of(archives, [](const auto& archive) {
+        return archive.state == State::Differs || archive.state == State::Unread;
+    });
+    if (bad) {
+        QMessageBox::warning(dialog.window, Tr("Verify Game Files"), lines.join('\n'));
+    } else {
+        QMessageBox::information(dialog.window, Tr("Verify Game Files"), lines.join('\n'));
+    }
+}
+
 void BuildPaths(Dialog& dialog, QWidget* page) {
     const int left = GameFolderGroup.left + GroupInset;
     const int right = GameFolderGroup.right - GroupInset;
@@ -1935,6 +2031,21 @@ void BuildPaths(Dialog& dialog, QWidget* page) {
               Place(page, LabelLeft, PathsNoteTop, right - LabelLeft, InfoHeight));
     QPushButton* const import_save =
         MakeButton(dialog, page, "Import Save from shadPS4 or GR2fork", ImportSaveButton);
+    MakeGroup(dialog, page, "Game Files", VerifyGroup);
+    dialog.verify = MakeButton(dialog, page, "Verify Game Files", VerifyButton);
+    const bool loose_files = GameCheck::LooseFiles();
+    MakeNote(dialog, page,
+             loose_files ? "A dump of loose files is not compared."
+                         : "Reads the game's five archives in full and compares them with a good "
+                           "dump. This takes a few minutes.",
+             Place(page, VerifyNoteLeft, VerifyNoteTop, right - VerifyNoteLeft, 2 * InfoHeight));
+    for (int row = 0; row < VerifyRows; ++row) {
+        dialog.verify_rows[row] = MakeLabel(
+            dialog, page, "", Qt::AlignLeft | Qt::AlignTop,
+            Place(page, left, VerifyRowTop + row * VerifyRowHeight, right - left, VerifyRowHeight));
+    }
+    QObject::connect(dialog.verify, &QPushButton::clicked, dialog.window,
+                     [&dialog] { VerifyGameFiles(dialog); });
     ShowPaths(dialog, PortSettings.GetGameDirectory(),
               Common::FS::GetUserFolderMode() == Common::FS::UserFolderMode::Global);
     QObject::connect(browse, &QPushButton::clicked, dialog.window, [&dialog] {
@@ -1950,6 +2061,7 @@ void BuildPaths(Dialog& dialog, QWidget* page) {
             return;
         }
         dialog.game_folder->setText(folder);
+        EnableVerify(dialog);
     });
     QObject::connect(import_save, &QPushButton::clicked, dialog.window,
                      [&dialog] { ImportSave(dialog); });

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -15,6 +16,8 @@
 // folder or a .zar archive of any name. The param.sfo of each tells what it holds. The check runs
 // at every start.
 namespace GrrPort::GameCheck {
+
+class WholeRead;
 
 struct Game {
     /// The game's folder or .zar archive. The mounts take the update's from the check.
@@ -38,6 +41,9 @@ std::string TitleId();
 
 /// Whether Find found the game's archives extracted over the dump.
 bool LooseFiles();
+
+/// Starts a whole read of the archives of the game Find found.
+std::unique_ptr<WholeRead> StartWholeRead();
 
 /// The copies of a file of the game Find found, the update's before the game's.
 std::vector<std::vector<u8>> Files(std::string_view path);

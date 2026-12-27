@@ -184,5 +184,13 @@ constexpr int FolderPathInset = 18;
 constexpr int FolderPathDrop = 18;
 constexpr int PathsNoteTop = 262;
 constexpr Area ImportSaveButton{18, 281, 288, 304};
+// Verify Game Files: its button with a note beside it, then the archives' lines.
+constexpr Area VerifyGroup{18, 310, 577, 424};
+constexpr Area VerifyButton{30, 329, 210, 352};
+constexpr int VerifyNoteLeft = 218;
+constexpr int VerifyNoteTop = 327;
+constexpr int VerifyRowTop = 356;
+constexpr int VerifyRowHeight = 13;
+constexpr int VerifyRows = 5;
 
 } // namespace GrrPort::Launcher
