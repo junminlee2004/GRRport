@@ -66,17 +66,15 @@ float Light(ivec2 pixel, sampler2D depth) {
     if (Apply(min(darker.x, darker.y)) > UNSEEN) {
         discard;
     }
-    const float key = clamp(CameraZ(texelFetch(depth, pixel, 0).r) * pc.scale.y, 0.0, 1.0);
-    if (key > pc.scale.w) {
-        discard;
-    }
+    // No further test before the reads: each would have the next one wait for the one before.
     const vec4 keys = textureGather(source, corner, 1);
+    const float key = clamp(CameraZ(texelFetch(depth, pixel, 0).r) * pc.scale.y, 0.0, 1.0);
     const vec4 edge = clamp(pc.pass_terms.w * abs(keys - key), 0.0, 1.0);
     // An even pixel is a texel's own; an odd one lies between two.
     const vec2 past = vec2(pixel & 1) * 0.5;
     const vec4 weights = vec4(1.0 - past.x, past.x, past.x, 1.0 - past.x) *
                          vec4(past.y, past.y, 1.0 - past.y, 1.0 - past.y) * (1.0001 - edge * edge);
-    return Apply(dot(weights, occlusion) / dot(weights, vec4(1.0)));
+    return key > pc.scale.w ? 1.0 : Apply(dot(weights, occlusion) / dot(weights, vec4(1.0)));
 }
 #else
 // What the scene's colour is multiplied by where the occlusion before its last blur is centre.

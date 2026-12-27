@@ -44,14 +44,18 @@ void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
 #ifdef HALF
     const float light = Light(pixel, depth);
+    const float drawn = texelFetch(character_mask, pixel, 0).r;
 #else
     const float light = Light(texelFetch(source, pixel, 0));
 #endif
     if (light > UNSEEN) {
         discard;
     }
+#ifndef HALF
+    const float drawn = texelFetch(character_mask, pixel, 0).r;
+#endif
     const vec4 fog = Fog(texelFetch(depth, pixel, 0).r);
-    const vec3 toned = Toned(fog.rgb, texelFetch(character_mask, pixel, 0).r);
+    const vec3 toned = Toned(fog.rgb, drawn);
     target = vec4(toned * (fog.a * (1.0 - light)), light);
 #endif
 }
