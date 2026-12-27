@@ -16,7 +16,7 @@ float Blur(vec4 centre, vec2 axis, float edge_factor) {
     const float key = Key(centre);
     float sum = centre.r * 0.15317;
     float total = 0.15317;
-    const vec2 texel = intBitsToFloat(pc.extent.zw);
+    const vec2 texel = pc.texel;
     const vec2 uv = gl_FragCoord.xy * texel;
     const vec2 pixel_along = axis * texel;
     for (int r = 1; r <= 4; r++) {

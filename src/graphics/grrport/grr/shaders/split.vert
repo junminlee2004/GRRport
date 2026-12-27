@@ -15,8 +15,9 @@ layout(push_constant) uniform Constants {
     mat4 clip_to_world;
     vec4 eye;
     uint kind;
-    // The draw's first index and vertex, and where the vertices' surfaces begin in the buffer, in
-    // words: behind the positions, 3 words each, and before the rest.
+    // The first index of the draw, or of its whole mesh with Scene::Split::first_split; the draw's
+    // first vertex; and where the vertices' surfaces begin in the buffer, in words: behind the
+    // positions, 3 words each, and before the rest.
     uint first_index;
     int first_vertex;
     uint surfaces;
@@ -81,7 +82,8 @@ vec4 Floats(uint at) {
                                  vertices.words[at + 2u], vertices.words[at + 3u]));
 }
 
-// The vertex at an index of the draw, a Meshes::Position, a Meshes::Surface and a Meshes::Vertex.
+// The vertex at an index from the first one on, a Meshes::Position, a Meshes::Surface and a
+// Meshes::Vertex.
 Corner Load(uint index, mat4 world_view_proj) {
     index += pc.first_index;
     const uint vertex = uint(pc.first_vertex) +

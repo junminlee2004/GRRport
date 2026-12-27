@@ -36,6 +36,7 @@ inline constexpr u64 IndexBytes = 64_MB;
 /// 8_8_8_8 UNORM), and the tangent and binormal in half floats (zeros for a mesh without them).
 /// Indices are 16 bits each; a mesh's follow twice, the second time with one vertex for all in the
 /// same place, for the draws that write depth alone. Those vertices come first in the mesh.
+/// A skinned mesh's list for split.vert may follow (Resident::split).
 using Position = std::array<float, 3>;
 struct Surface {
     std::array<float, 2> texcoord;

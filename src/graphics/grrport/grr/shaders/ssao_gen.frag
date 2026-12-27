@@ -62,7 +62,7 @@ void main() {
         vec2 way = vec2(cos(start), sin(start));
         const float shrink = max(1.0, disk / pc.scale.z);
         disk /= shrink;
-        const vec2 texel = intBitsToFloat(pc.extent.zw);
+        const vec2 texel = pc.texel;
         const vec2 uv = gl_FragCoord.xy * texel;
         const vec2 level_uv = gl_FragCoord.xy * pc.depth_terms.xy;
         // Each v stays without its s, which the lengths it meets are divided by instead. The

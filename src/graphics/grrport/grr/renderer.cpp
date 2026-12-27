@@ -656,8 +656,8 @@ private:
     vk::Pipeline bloom_down;
     vk::Pipeline bloom_blur;
     vk::Pipeline bloom_blur_twice;
-    // The composite's set (the scene's targets, read by texel, the frame's constants and the bloom,
-    // filtered), its layout and pipeline.
+    // The composite's set (the scene, read by texel and, for its ink contours, filtered; its mask,
+    // by texel; the bloom, filtered), its layout with CompositeConstants and its pipelines.
     vk::Sampler bloom_sampler;
     vk::Sampler target_sampler;
     vk::Sampler blur_sampler;
@@ -1389,7 +1389,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
     const vk::PipelineViewportStateCreateInfo viewport{.viewportCount = 1, .scissorCount = 1};
     const bool shadow = target == Pass::Shadow || target == Pass::HalfShadow;
     // The scene's pass, its colour, mask and depth; the occlusion's, its colour; the pass over it,
-    // its colour and depth read only; the sky pass's full-screen draws in the last two.
+    // its colour and depth read only; the sky pass's full-screen draws, one in each.
     const bool depth_only = target == Pass::Depth;
     const bool scene = target == Pass::Scene || target == Pass::Split || target == Pass::SkyFar;
     const bool occlusion = target == Pass::SkyOcclusion;
@@ -2214,7 +2214,8 @@ bool Thread::CreateBloom() {
 
 bool Thread::CreateComposite() {
     const auto& dl = d.dispatch;
-    // Only the bloom's blurs read past their image, 0 there.
+    // The bloom's blurs read past their image, 0 there; the ink contours past the scene, its other
+    // side.
     vk::SamplerCreateInfo sampler{
         .magFilter = vk::Filter::eNearest,
         .minFilter = vk::Filter::eNearest,

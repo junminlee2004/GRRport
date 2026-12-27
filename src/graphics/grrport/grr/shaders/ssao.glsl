@@ -6,10 +6,9 @@
 // the factor and the term from a depth to 1 / z; SAO's projInfo over the samples' radius; in units
 // of that radius the bias and GenCSZ's divisor past the radius, and 1 / the radius; the radius in
 // pixels at a z of -1 (projScale x radius), the depth's key scale, the samples' radius cap in
-// pixels and the key past which the fog leaves nothing of the pass's work;
-// a pass's own: the blur's axis and edge factor, or Apply's strength, offset and 1 / (offset + 1)
-// and its blur's edge factor; and the targets' size, which costs less than asking the texture at
-// every tap, and 1 / that size as floats' bits.
+// pixels and the key past which the fog leaves nothing of the pass's work; a pass's own: the
+// blur's axis and edge factor, or Apply's strength, offset and 1 / (offset + 1) and its blur's edge
+// factor; and 1 / the targets' size, which costs less than asking the texture at every tap.
 
 #ifndef SSAO_SET
 #define SSAO_SET 0
@@ -23,7 +22,7 @@ layout(push_constant) uniform Constants {
     vec4 sample_terms;
     vec4 scale;
     vec4 pass_terms;
-    ivec4 extent;
+    vec2 texel;
 } pc;
 
 // The camera-space z of a pixel from its depth. A driver that rounds this one way now and another

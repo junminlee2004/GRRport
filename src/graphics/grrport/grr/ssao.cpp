@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <span>
 
@@ -40,7 +39,7 @@ struct Constants {
     std::array<float, 4> sample_terms;
     std::array<float, 4> scale;
     std::array<float, 4> pass_terms;
-    std::array<s32, 4> extent;
+    std::array<float, 2> texel;
 };
 static_assert(sizeof(Constants) <= 128);
 
@@ -289,8 +288,7 @@ Constants FrameConstants(const Scene::Header& header) {
         .sample_terms = {header.ssao_bias / radius, divisor, 1.0f / radius, 0.0f},
         .scale = {h * header.projection_y * 0.5f * radius, KeyScale,
                   RadiusCap * h / static_cast<float>(Scene::ScreenHeight), 0.0f},
-        .extent = {static_cast<s32>(g_extent.width), static_cast<s32>(g_extent.height),
-                   std::bit_cast<s32>(1.0f / w), std::bit_cast<s32>(1.0f / h)},
+        .texel = {1.0f / w, 1.0f / h},
     };
 }
 

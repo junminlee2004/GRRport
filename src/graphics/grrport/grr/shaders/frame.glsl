@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // The frame's constants (Scene::FrameConstants), at FRAME_SET and FRAME_BINDING: the matrix in the
-// game's order, rows as columns; the frame's light rows (Scene::LightRows), the sky pass's constants
-// (Scene::SkyRows), the point lights' first pixel row and count, and the characters' shadow.
+// game's order, rows as columns; the frame's light rows (Scene::LightRows), the sky pass's
+// constants (Scene::SkyRows), the point lights' first pixel row and count, and the characters'
+// shadow.
 layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     vec4 eye;
     uint cascades;
