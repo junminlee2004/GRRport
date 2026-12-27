@@ -2210,12 +2210,11 @@ std::array<float, 2> Curve(float k) {
 
 // The composite's variant and constants as FUN_00672380 sets them from the frame's settings, but
 // those of the renderer's exposure and white (OnDrawFrameEnd), and the bloom's blurs.
-void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
-                      Scene::Header& header) {
+void CaptureComposite(u64 packet, u64 renderer, Scene::Header& header) {
     const u64 result = Read<u64>(renderer + AutoExposure + ExposureResult);
     header.exposure_result = result != 0 ? Read<u64>(result) : 0;
     const auto bloom = Read<std::array<float, 3>>(packet + BloomColour);
-    auto& c = frame.composite_constants;
+    auto& c = header.composite_constants;
     c[2] = {bloom[0], bloom[1], bloom[2], Read<float>(packet + CharacterBloom)};
     u32 variant = 0;
     const float tone = Read<u8>(packet + ToneOn) != 0 ? Read<float>(packet + Tone) : 0.0f;
@@ -2245,7 +2244,6 @@ void CaptureComposite(u64 packet, u64 renderer, Scene::FrameConstants& frame,
     const bool bloom_on = Read<u8>(packet + BloomOn) != 0 && g_graphics.bloom;
     variant |= bloom_on ? Scene::CompositeBloom : 0;
     variant |= Read<u8>(packet + ExposureOn) != 0 ? Scene::CompositeExposure : 0;
-    frame.composite = variant;
     header.composite = variant;
     // The exposure measures the bloom's down-sample, which stays without the blurs.
     header.bloom_blurs = bloom_on ? Read<u32>(g_module_base + BloomBlurs - ImageBase) : 0;
@@ -3265,7 +3263,7 @@ void Capture(u64 packet, u64 renderer) {
     CaptureCharacterShadow(packet, block, overflow, header.shadow_size, frame);
     header.character_shadow = frame.character_shadow;
     header.cascade_texture = frame.cascade_texture;
-    CaptureComposite(packet, renderer, frame, header);
+    CaptureComposite(packet, renderer, header);
     CaptureSsao(packet, header);
     CaptureSky(packet, frame, header);
     Output out{
@@ -3751,16 +3749,12 @@ void PS4_SYSV_ABI OnDrawFrameEnd(u32, const Hooks::Arguments* arguments, u64) {
     const auto exposure = Read<std::array<float, 2>>(arguments->rsi + RendererExposure);
     g_pending_header.exposure = exposure;
     const auto ink = Read<std::array<float, 3>>(packet + InkColour);
-    const std::array<std::array<float, 4>, 2> rows{
-        {{exposure[0], exposure[1], Read<float>(packet + InkStrength), 0.0f},
-         {exposure[1] * ink[0], exposure[1] * ink[1], exposure[1] * ink[2],
-          Read<float>(packet + InkAlpha)}}};
+    auto& c = g_pending_header.composite_constants;
+    c[0] = {exposure[0], exposure[1], Read<float>(packet + InkStrength), 0.0f};
+    c[1] = {exposure[1] * ink[0], exposure[1] * ink[1], exposure[1] * ink[2],
+            Read<float>(packet + InkAlpha)};
     const float white = Read<float>(arguments->rsi + RendererWhite);
-    const float inverse_white = Reciprocal(white * white);
-    u8* const constants = g_pending_slot + g_pending_header.layout.frame +
-                          offsetof(Scene::FrameConstants, composite_constants);
-    std::memcpy(constants, rows.data(), sizeof(rows));
-    std::memcpy(constants + 3 * sizeof(rows[0]) + 3 * sizeof(float), &inverse_white, sizeof(float));
+    c[3][3] = Reciprocal(white * white);
 }
 
 } // namespace

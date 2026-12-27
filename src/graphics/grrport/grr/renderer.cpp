@@ -43,6 +43,8 @@
 #include "graphics/grrport/grr/shaders/grr_bloom_down_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_post_frag.h"
+#include "graphics/grrport/grr/shaders/grr_composite_post_tall_frag.h"
+#include "graphics/grrport/grr/shaders/grr_composite_tall_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_vert.h"
 #include "graphics/grrport/grr/shaders/grr_contour_geom.h"
 #include "graphics/grrport/grr/shaders/grr_debug_frag.h"
@@ -318,6 +320,25 @@ struct PipelineStates {
     const Particles::HalfBlend* half{};
 };
 
+// The push constants of composite.frag, which names them: the game's of a frame, with what a
+// variant leaves out set to change nothing.
+struct CompositeConstants {
+    std::array<float, 4> ink;
+    std::array<float, 4> glow;
+    std::array<float, 3> shared_light;
+    float strength;
+    std::array<float, 3> own_light;
+    float tone;
+    float before;
+    float after;
+    float character;
+    float curve;
+    std::array<float, 2> texel;
+    float reach;
+    float peak;
+};
+static_assert(sizeof(CompositeConstants) == 96);
+
 // The push constants of bloom.frag: the blur's texel and the step between those it reads, as parts
 // of the source; the down-sample's scale and the source's texels each of its pixels covers.
 struct BloomConstants {
@@ -501,6 +522,8 @@ private:
     void ClearAttachment(vk::CommandBuffer cmd, vk::Extent2D extent);
     void CopyScene(vk::CommandBuffer cmd);
     void CopyHeldFrame(vk::CommandBuffer cmd);
+    void PushComposite(vk::CommandBuffer cmd, vk::PipelineLayout pushed,
+                       const SceneRing::Packet& packet);
     void RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                          vk::Framebuffer window = {});
     void RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
@@ -633,14 +656,16 @@ private:
     vk::Sampler bloom_sampler;
     vk::Sampler target_sampler;
     vk::Sampler blur_sampler;
+    vk::Sampler ink_sampler;
     vk::DescriptorSetLayout composite_set_layout;
     vk::DescriptorPool composite_pool;
     vk::DescriptorSet composite_set;
     vk::PipelineLayout composite_layout;
-    vk::Pipeline composite;
+    // By whether the scene has more than 1080 lines.
+    std::array<vk::Pipeline, 2> composite{};
     // The anti-aliasing (FUN_00650cb0): the composite into its source, its pass and framebuffer,
     // the set that reads it filtered, and the pipeline from it into the finished scene.
-    vk::Pipeline composite_post;
+    std::array<vk::Pipeline, 2> composite_post{};
     Image post_target;
     vk::RenderPass post_pass;
     vk::Framebuffer post_framebuffer;
@@ -659,7 +684,7 @@ private:
     // swapchain can have it (Swapchain::SrgbView); the scales by one filtered read, for a source of
     // up to twice the picture's size; the set they last read and its image's size; the last frame
     // while the window's image alone holds its picture.
-    vk::Pipeline composite_window;
+    std::array<vk::Pipeline, 2> composite_window{};
     vk::Pipeline anti_aliasing_window;
     vk::Pipeline scale_window;
     vk::Pipeline scale_once;
@@ -2193,6 +2218,9 @@ bool Thread::CreateComposite() {
     target_sampler = d.device.createSampler(sampler, nullptr, dl).value;
     sampler.magFilter = sampler.minFilter = vk::Filter::eLinear;
     blur_sampler = d.device.createSampler(sampler, nullptr, dl).value;
+    // The game leaves this one of the ink contours repeating.
+    sampler.addressModeU = sampler.addressModeV = vk::SamplerAddressMode::eRepeat;
+    ink_sampler = d.device.createSampler(sampler, nullptr, dl).value;
     const auto image_binding = [](u32 binding) {
         return vk::DescriptorSetLayoutBinding{
             .binding = binding,
@@ -2204,12 +2232,6 @@ bool Thread::CreateComposite() {
     const std::array bindings{
         image_binding(0),
         image_binding(1),
-        vk::DescriptorSetLayoutBinding{
-            .binding = 2,
-            .descriptorType = vk::DescriptorType::eUniformBufferDynamic,
-            .descriptorCount = 1,
-            .stageFlags = vk::ShaderStageFlagBits::eFragment,
-        },
         image_binding(3),
     };
     composite_set_layout =
@@ -2218,17 +2240,13 @@ bool Thread::CreateComposite() {
                 {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
                 nullptr, dl)
             .value;
-    const std::array sizes{
-        vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 3},
-        vk::DescriptorPoolSize{vk::DescriptorType::eUniformBufferDynamic, 1},
-    };
+    const vk::DescriptorPoolSize size{vk::DescriptorType::eCombinedImageSampler, 3};
     composite_pool = d.device
-                         .createDescriptorPool({.maxSets = 1,
-                                                .poolSizeCount = static_cast<u32>(sizes.size()),
-                                                .pPoolSizes = sizes.data()},
-                                               nullptr, dl)
+                         .createDescriptorPool(
+                             {.maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &size}, nullptr, dl)
                          .value;
-    if (!target_sampler || !blur_sampler || !composite_set_layout || !composite_pool) {
+    if (!target_sampler || !blur_sampler || !ink_sampler || !composite_set_layout ||
+        !composite_pool) {
         return false;
     }
     const auto [result, sets] =
@@ -2240,19 +2258,34 @@ bool Thread::CreateComposite() {
         return false;
     }
     composite_set = sets[0];
-    composite_layout =
-        d.device
-            .createPipelineLayout({.setLayoutCount = 1, .pSetLayouts = &composite_set_layout},
-                                  nullptr, dl)
-            .value;
+    const vk::PushConstantRange range{
+        .stageFlags = vk::ShaderStageFlagBits::eFragment,
+        .size = sizeof(CompositeConstants),
+    };
+    composite_layout = d.device
+                           .createPipelineLayout({.setLayoutCount = 1,
+                                                  .pSetLayouts = &composite_set_layout,
+                                                  .pushConstantRangeCount = 1,
+                                                  .pPushConstantRanges = &range},
+                                                 nullptr, dl)
+                           .value;
     // A triangle that covers the window, made by its vertex shader.
     const vk::PipelineVertexInputStateCreateInfo no_input{};
-    composite = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_FRAG, no_input,
-                               vk::PrimitiveTopology::eTriangleList, Pass::Composite);
-    composite_window = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_FRAG, no_input,
-                                      vk::PrimitiveTopology::eTriangleList, Pass::WindowComposite);
-    composite_post = CreatePipeline(GRR_COMPOSITE_VERT, GRR_COMPOSITE_POST_FRAG, no_input,
-                                    vk::PrimitiveTopology::eTriangleList, Pass::Post);
+    const std::array<std::span<const u32>, 2> plain{GRR_COMPOSITE_FRAG, GRR_COMPOSITE_TALL_FRAG};
+    const std::array<std::span<const u32>, 2> before_filter{GRR_COMPOSITE_POST_FRAG,
+                                                            GRR_COMPOSITE_POST_TALL_FRAG};
+    for (u32 tall = 0; tall < 2; tall++) {
+        composite[tall] = CreatePipeline(GRR_COMPOSITE_VERT, plain[tall], no_input,
+                                         vk::PrimitiveTopology::eTriangleList, Pass::Composite);
+        composite_window[tall] =
+            CreatePipeline(GRR_COMPOSITE_VERT, plain[tall], no_input,
+                           vk::PrimitiveTopology::eTriangleList, Pass::WindowComposite);
+        composite_post[tall] = CreatePipeline(GRR_COMPOSITE_VERT, before_filter[tall], no_input,
+                                              vk::PrimitiveTopology::eTriangleList, Pass::Post);
+        if (!composite[tall] || !composite_window[tall] || !composite_post[tall]) {
+            return false;
+        }
+    }
     anti_aliasing = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
                                    vk::PrimitiveTopology::eTriangleList, Pass::AntiAliasing);
     anti_aliasing_window = CreatePipeline(GRR_COMPOSITE_VERT, GRR_FXAA_FRAG, no_input,
@@ -2285,20 +2318,17 @@ bool Thread::CreateComposite() {
     gain_set = sets_post[3];
     upscaled_set = sets_post[4];
     generated_set = sets_post[5];
-    return composite && composite_window && composite_post && anti_aliasing &&
-           anti_aliasing_window && scale && scale_window && scale_once && scale_window_once &&
-           present;
+    return anti_aliasing && anti_aliasing_window && scale && scale_window && scale_once &&
+           scale_window_once && present;
 }
 
 // The gain image's pass, pipeline and layout, and the layout of the HDR present that reads it: each
 // reads a set more than its SDR kin.
 bool Thread::CreateGain() {
-    const vk::PushConstantRange range{
-        .stageFlags = vk::ShaderStageFlagBits::eFragment,
-        .size = sizeof(PresentConstants),
-    };
-    const auto layout_after = [&](vk::DescriptorSetLayout first) {
+    const auto layout_after = [&](vk::DescriptorSetLayout first, u32 constants) {
         const std::array sets{first, post_set_layout};
+        const vk::PushConstantRange range{.stageFlags = vk::ShaderStageFlagBits::eFragment,
+                                          .size = constants};
         return d.device
             .createPipelineLayout({.setLayoutCount = static_cast<u32>(sets.size()),
                                    .pSetLayouts = sets.data(),
@@ -2307,8 +2337,8 @@ bool Thread::CreateGain() {
                                   nullptr, d.dispatch)
             .value;
     };
-    gain_layout = layout_after(composite_set_layout);
-    present_hdr_layout = layout_after(post_set_layout);
+    gain_layout = layout_after(composite_set_layout, sizeof(CompositeConstants));
+    present_hdr_layout = layout_after(post_set_layout, sizeof(PresentConstants));
     gain_pass = CreateTargetPass(vk::AttachmentLoadOp::eDontCare, SceneFormat);
     if (!gain_layout || !present_hdr_layout || !gain_pass) {
         return false;
@@ -2677,7 +2707,6 @@ void Thread::WriteRingDescriptors() {
         buffer(frame_set, 2, Type::eStorageBufferDynamic, bones_info),
         buffer(frame_set, 3, Type::eStorageBufferDynamic, pixel_info),
         buffer(frame_set, 6, Type::eStorageBufferDynamic, draws_info),
-        buffer(composite_set, 2, Type::eUniformBufferDynamic, frame_info),
         buffer(sky_set, 3, Type::eUniformBufferDynamic, frame_info),
     };
     d.device.updateDescriptorSets(writes, {}, d.dispatch);
@@ -3187,7 +3216,7 @@ bool Thread::CreateTargets() {
     d.device.updateDescriptorSets(sky_write, {}, d.dispatch);
     const std::array images{
         vk::DescriptorImageInfo{
-            .sampler = bloom_sampler,
+            .sampler = ink_sampler,
             .imageView = scene_colour.view,
             .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
         },
@@ -5030,6 +5059,41 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     }
 }
 
+void Thread::PushComposite(vk::CommandBuffer cmd, vk::PipelineLayout pushed,
+                           const SceneRing::Packet& packet) {
+    const Scene::Header& header = *packet.header;
+    const auto& c = header.composite_constants;
+    const auto on = [&](u32 variant) { return (header.composite & variant) != 0; };
+    const float after = c[0][0];
+    const vk::Extent2D extent = scene_colour.extent;
+    CompositeConstants constants{
+        .ink = c[1],
+        .strength = c[0][2],
+        .tone = c[3][0],
+        .before = c[0][1],
+        .after = after,
+        .character = c[3][2] * after,
+        .curve = (on(Scene::CompositeExposure) ? c[3][3] : 1.0f) * after,
+        .texel = {1.0f / extent.width, 1.0f / extent.height},
+        .reach = extent.height / 1080.0f,
+        .peak = hdr_peak,
+    };
+    if (!on(Scene::CompositeContour)) {
+        constants.ink[3] = 0.0f;
+    }
+    if (on(Scene::CompositeBloom)) {
+        constants.glow = c[2];
+    }
+    // Each column of the correction adds the same to the two other channels.
+    for (u32 i = 0; i < 3; i++) {
+        const float shared = c[4 + i][(i + 1) % 3];
+        constants.shared_light[i] = c[3][1] * shared;
+        constants.own_light[i] = c[3][1] * (c[4 + i][i] - shared);
+    }
+    cmd.pushConstants(pushed, vk::ShaderStageFlagBits::eFragment, 0, sizeof(constants), &constants,
+                      d.dispatch);
+}
+
 // The composite (FUN_00672380): the scene, its ink contours, bloom, exposure, tone and correction,
 // into the finished scene, or into the anti-aliasing's source when the frame runs it. A window
 // takes the finished scene of its size itself.
@@ -5057,13 +5121,13 @@ void Thread::RecordComposite(vk::CommandBuffer cmd, const SceneRing::Packet& pac
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, vk::Rect2D{.extent = extent}, dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
-                     post     ? composite_post
-                     : direct ? composite_window
-                              : composite,
+                     (post     ? composite_post
+                      : direct ? composite_window
+                               : composite)[extent.height > 1080],
                      dl);
-    const u32 frame_offset = static_cast<u32>(packet.offset + packet.header->layout.frame);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0, composite_set,
-                           frame_offset, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, composite_layout, 0, composite_set, {},
+                           dl);
+    PushComposite(cmd, composite_layout, packet);
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
     if (post) {
@@ -5094,11 +5158,8 @@ void Thread::RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet) 
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, gain_pipeline, dl);
     // The scale's set reads the finished scene, whether it has a target of its own or not.
     const std::array sets{composite_set, scale_set};
-    const u32 frame_offset = static_cast<u32>(packet.offset + packet.header->layout.frame);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, gain_layout, 0, sets, frame_offset,
-                           dl);
-    cmd.pushConstants(gain_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(hdr_peak),
-                      &hdr_peak, dl);
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, gain_layout, 0, sets, {}, dl);
+    PushComposite(cmd, gain_layout, packet);
     cmd.draw(3, 1, 0, 0, dl);
     cmd.endRenderPass(dl);
 }

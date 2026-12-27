@@ -251,19 +251,17 @@ inline constexpr u32 SkyFog = 2;
 inline constexpr u32 SkyRows = 4;
 
 /// What the shaders read of a frame: the eye, the cascade count, a bit per cascade with casters,
-/// whose layer the frame draws (a cascade without casters lights what it holds), the composite's
-/// variant, the frame's light, the composite's constants, the sky pass's, and the frame's point
-/// lights: the first of their pixel rows (NoConstants without) and how many lights of two rows each
-/// (position and range, colour) they hold.
+/// whose layer the frame draws (a cascade without casters lights what it holds), the frame's
+/// light, the sky pass's constants, and the frame's point lights: the first of their pixel rows
+/// (NoConstants without) and how many lights of two rows each (position and range, colour) they
+/// hold.
 struct FrameConstants {
     std::array<float, 4> eye;
     u32 cascades;
     u32 cascades_with_casters;
-    u32 composite;
     /// The shadow's mode (frame packet +0x430): 2 for four cascades.
     u32 shadow_mode;
-    std::array<std::array<float, 4>, LightRows> light;
-    std::array<std::array<float, 4>, CompositeRows> composite_constants;
+    alignas(16) std::array<std::array<float, 4>, LightRows> light;
     std::array<std::array<float, 4>, SkyRows> sky_constants;
     std::array<u32, 4> point_lights;
     /// The characters' shadow (G_CH_Main_2's programs): the matrix from the world to the
@@ -521,10 +519,11 @@ struct Header {
     /// What the capture took of the draw thread, for the F10 counter.
     float capture_ms = 0.0f;
     /// The colour the game clears the scene to (frame packet +0x14, made linear) and the
-    /// composite's exposure factors and variant.
+    /// composite's exposure factors, variant and constants.
     std::array<float, 3> clear_colour{};
     std::array<float, 2> exposure{};
     u32 composite = 0;
+    std::array<std::array<float, 4>, CompositeRows> composite_constants{};
     /// Where the game reads its auto exposure's measure back (two floats, the mean and the max
     /// luma: the 1 x 1 target of the auto exposure object R+0xab70, its memory at **(+0x78)), 0
     /// without.

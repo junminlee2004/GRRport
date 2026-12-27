@@ -2,56 +2,62 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #version 450
-#extension GL_GOOGLE_include_directive : require
 
 // The game's composite (GfxRenderPassComposite_*_fso, FUN_00672380), from the scene in high range
 // to the window: the ink contours where the scene's alpha changes between the pixel and its right,
 // lower and lower right neighbours; the bloom, screened on, scaled where the mask marks a
 // character; the exposure; the exposure curve on the luminance, or the characters' own factor; the
-// tone curve; the colour correction; then sRGB, as the game's back buffer stores it.
+// tone curve; the colour correction; then sRGB, as the game's back buffer stores it. What the
+// variant leaves out has constants that change nothing.
 // GAIN: for an HDR window, the finished scene again, in linear light, with the factor in alpha that
-// takes its light to the HDR picture's.
+// takes its light to the HDR picture's. TALL: for a scene of more than the game's 1080 lines.
 
+// The scene repeats past its edges, as the game's sampler for the contours does.
 layout(set = 0, binding = 0) uniform sampler2D scene;
 layout(set = 0, binding = 1) uniform sampler2D character_mask;
 // The bloom, at a quarter of the game's lines, filtered.
 layout(set = 0, binding = 3) uniform sampler2D bloom;
 
-#define FRAME_SET 0
-#define FRAME_BINDING 2
-#include "frame.glsl"
-
 #ifdef GAIN
 layout(set = 1, binding = 0) uniform sampler2D finished;
+#endif
 
+// CompositeConstants in renderer.cpp.
 layout(push_constant) uniform Constants {
+    // The contours' colour times the exposure, and their alpha.
+    vec4 ink;
+    // The bloom's colour, and its scale on the characters.
+    vec4 glow;
+    // The correction's columns: what each channel adds to all three, and to itself besides, both
+    // times the tone curve's scale.
+    vec3 shared_light;
+    float strength;
+    vec3 own_light;
+    float tone;
+    // The exposure before the bloom and after it; the characters' factor and the exposure curve's
+    // reciprocal squared white, both times the exposure after it.
+    float before;
+    float after;
+    float character;
+    float curve;
+    // The scene's texel, and how many of its lines one of the game's 1080 takes.
+    vec2 texel;
+    float reach;
     // The display's peak in paper whites, at least 1.
     float peak;
 } pc;
-#endif
 
 layout(location = 0) out vec4 target;
 
-// Scene::CompositeContour, Scene::CompositeBloom, Scene::CompositeTone, Scene::CompositeExposure
-// and Scene::CompositeCorrection.
-const uint CompositeContour = 1u;
-const uint CompositeBloom = 2u;
-const uint CompositeTone = 4u;
-const uint CompositeExposure = 8u;
-const uint CompositeCorrection = 0x10u;
-
-// The scene's alpha so many of the game's 1080 lines across and down, which keeps the ink as thick
-// at every size. The game leaves this texture's sampler repeating: past the edge lies the other
-// side.
-float Alpha(vec2 lines) {
-    const vec2 size = vec2(textureSize(scene, 0));
-    const vec2 uv = (gl_FragCoord.xy + lines * size.y / 1080.0) / size;
-    return clamp(textureLod(scene, fract(uv), 0.0).a, 0.0, 1.0);
-}
+const vec3 Luma = vec3(0.299, 0.587, 0.114);
 
 vec3 ToSrgb(vec3 linear) {
     return mix(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92,
                lessThan(linear, vec3(0.0031308)));
+}
+
+float Unit(float x) {
+    return clamp(x, 0.0, 1.0);
 }
 
 #ifdef GAIN
@@ -73,9 +79,9 @@ float Gain(vec3 colour, float factor, bool curved) {
     float rise = toned - Knee;
     if (curved) {
         // The curve (l + w l^2) / (1 + l) of the luminance l, solved for the knee.
-        const float w = frame.composite_constants[3].w;
-        const float luminance = dot(colour, vec3(0.299, 0.587, 0.114));
-        const float ratio = Brightest(colour) / luminance;
+        const float w = pc.curve / pc.after;
+        const float luminance = dot(colour, Luma) * pc.after;
+        const float ratio = Brightest(colour) * pc.after / luminance;
         const float k = Knee / ratio;
         const float knee = 2.0 * k / (1.0 - k + sqrt((1.0 - k) * (1.0 - k) + 4.0 * w * k));
         const float slope =
@@ -89,44 +95,43 @@ float Gain(vec3 colour, float factor, bool curved) {
 
 void main() {
     const ivec2 pixel = ivec2(gl_FragCoord.xy);
-    const uint variant = frame.composite;
-    const vec4 exposure = frame.composite_constants[0];
-    const vec4 ink = frame.composite_constants[1];
-    const vec4 tone = frame.composite_constants[3];
-    const bool character = texelFetch(character_mask, pixel, 0).r > 0.5;
-    const vec4 here = texelFetch(scene, pixel, 0);
-    vec3 colour = max(here.rgb, 0.0) * exposure.y;
-    if ((variant & CompositeContour) != 0u) {
-        const float across = Alpha(vec2(1.0, 0.0)) - Alpha(vec2(0.0, 1.0));
-        const float down = clamp(here.a, 0.0, 1.0) - Alpha(vec2(1.0));
-        const float edge = min(1.0, exposure.z * (across * across + down * down));
-        colour = mix(colour, ink.rgb, ink.a * edge);
-    }
-    if ((variant & CompositeBloom) != 0u) {
-        const vec4 glow = frame.composite_constants[2];
-        const vec2 uv = (vec2(pixel) + 0.5) / vec2(textureSize(scene, 0));
-        const vec3 screened = glow.rgb * texture(bloom, uv).rgb * max(1.0 - colour, 0.0);
-        colour += character ? screened * glow.a : screened;
-    }
-    colour *= exposure.x;
-    float factor = character ? tone.z : 1.0;
-    if ((variant & CompositeExposure) != 0u && !character) {
-        const float luminance = dot(colour, vec3(0.299, 0.587, 0.114));
-        factor = (1.0 + luminance * tone.w) / (1.0 + luminance);
-    }
-#ifdef GAIN
-    const float gain =
-        Gain(colour, factor, (variant & CompositeExposure) != 0u && !character);
+    const vec2 uv = gl_FragCoord.xy * pc.texel;
+    // Every read first, so that they wait at once.
+    const float mask = texelFetch(character_mask, pixel, 0).r;
+    const vec3 lit = texelFetch(scene, pixel, 0).rgb;
+    // The alpha here (w), right of here (z), below (x) and below that right one (y).
+    const vec4 near = textureGather(scene, uv + 0.5 * pc.texel, 3);
+    const vec3 halo = textureLod(bloom, uv, 0.0).rgb;
+
+    // The alpha one of the game's 1080 lines away: between those four up to 1080 lines, which keeps
+    // the ink as thick at every size.
+#if defined(TALL) || defined(GAIN)
+    const vec2 far = uv + pc.reach * pc.texel;
+    const float right = textureLod(scene, vec2(far.x, uv.y), 0.0).a;
+    const float below = textureLod(scene, vec2(uv.x, far.y), 0.0).a;
+    const float corner = textureLod(scene, far, 0.0).a;
+#else
+    const float right = mix(near.w, near.z, pc.reach);
+    const float below = mix(near.w, near.x, pc.reach);
+    const float corner = mix(right, mix(near.x, near.y, pc.reach), pc.reach);
 #endif
-    colour = min(colour * factor, 1.0);
-    if ((variant & CompositeTone) != 0u) {
-        colour = tone.y * colour / (colour + tone.x);
-    }
-    if ((variant & CompositeCorrection) != 0u) {
-        colour = frame.composite_constants[4].rgb * colour.r +
-                 frame.composite_constants[5].rgb * colour.g +
-                 frame.composite_constants[6].rgb * colour.b;
-    }
+    const float across = Unit(right) - Unit(below);
+    const float down = Unit(near.w) - Unit(corner);
+    const float edge = pc.ink.a * Unit(pc.strength * (across * across + down * down));
+    vec3 colour = max(lit, 0.0) * (pc.before - pc.before * edge) + pc.ink.rgb * edge;
+
+    const bool character = mask > 0.5;
+    const vec3 screened = pc.glow.rgb * halo * (character ? pc.glow.a : 1.0);
+    colour += screened * clamp(1.0 - colour, 0.0, 1.0);
+    const float luminance = min(dot(colour, Luma) * pc.after, 65504.0);
+    const float curved = (pc.after + luminance * pc.curve) / (1.0 + luminance);
+    const float factor = character ? pc.character : curved;
+#ifdef GAIN
+    const float gain = Gain(colour, factor, !character);
+#endif
+    colour = clamp(colour * factor, 0.0, 1.0);
+    colour /= colour + pc.tone;
+    colour = dot(colour, pc.shared_light) + colour * pc.own_light;
 #ifdef GAIN
     // The gain fades where the finished scene is darker than this pixel's colour: at the edges the
     // anti-aliasing softened and under the effects drawn after it. That scene ends at 1, which the
@@ -134,14 +139,14 @@ void main() {
     const vec3 shown = texelFetch(finished, pixel, 0).rgb;
     const float kept = Brightest(shown) / clamp(Brightest(colour), 1e-4, 1.0);
     target = vec4(shown, mix(1.0, gain, smoothstep(Knee, 1.0, kept)));
-#elif POST
+#elif defined(POST) && POST
     // Into the anti-aliasing's sRGB source in linear light, with the luma of the colour as the
     // game's 8-bit sRGB back buffer holds it (GfxRenderPassPostAA_FXAA_CopyLuma_fso).
     colour = clamp(colour, 0.0, 1.0);
     const vec3 stored = round(ToSrgb(colour) * 255.0) / 255.0;
     const vec3 decoded = mix(pow((stored + 0.055) / 1.055, vec3(2.4)), stored / 12.92,
                              lessThan(stored, vec3(0.04045)));
-    target = vec4(colour, dot(decoded, vec3(0.299, 0.587, 0.114)));
+    target = vec4(colour, dot(decoded, Luma));
 #else
     // Into the screen's sRGB target, which the 2D pass draws over.
     target = vec4(clamp(colour, 0.0, 1.0), 1.0);
