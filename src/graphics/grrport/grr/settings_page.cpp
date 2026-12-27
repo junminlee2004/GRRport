@@ -1712,21 +1712,14 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
     const bool active = Active(page);
     const bool switched = PauseMenu::Take(PauseMenu::Request::Switch) && active;
     const bool reset = PauseMenu::Take(PauseMenu::Request::Default) && active;
-    if (!active) {
-        g_row.reset();
-        g_holds = false;
-        g_stays = false;
-        g_grabbed.reset();
-        g_scroll_to = 0.0f;
-        g_notice_shows = false;
-    } else if (g_notice_shows) {
+    if (active && g_notice_shows) {
         const std::string key = std::string(MiddleText) + Say(RestartNotice, Texts::Shown());
         const s32 answer = g_ask_vita_question(Data(OkQuestion), key.c_str());
         if (answer == AnswerYes || answer == AnswerNo) {
             g_notice_shows = false;
             *reinterpret_cast<u32*>(page + Pressed) = PressedBack;
         }
-    } else {
+    } else if (active) {
         const std::optional<u32> last = g_row;
         TakeMouse(page, MenuMouse::Now());
         const std::optional<u32> before = g_row;
@@ -1770,6 +1763,16 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
     g_frame(page);
     if (active) {
         DrawOwn(Texts::Shown());
+    }
+    if (!Active(page)) {
+        // The frame that leaves the page is its last one. A row left selected would keep the mouse
+        // from the menu after it.
+        g_row.reset();
+        g_holds = false;
+        g_stays = false;
+        g_grabbed.reset();
+        g_scroll = g_scroll_to = 0.0f;
+        g_notice_shows = false;
     }
 }
 
