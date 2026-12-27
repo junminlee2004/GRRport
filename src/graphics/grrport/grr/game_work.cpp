@@ -112,6 +112,10 @@ constexpr u32 ModelsAhead = 4;
 constexpr u64 PartStride = 0x50;
 constexpr u64 PartMatrix = 0x8;
 constexpr u64 PartNode = 0xa;
+constexpr u64 PartFirstDetail = 0xe;
+constexpr u64 PartLastDetail = 0xf;
+constexpr u64 PartNearest = 0x10;
+constexpr u64 PartFarthest = 0x14;
 constexpr u64 NodeMatrices = 0x30;
 constexpr u64 DrawerMaterialCount = 0x1a;
 constexpr u64 DrawerParameters = 0x178;
@@ -739,9 +743,22 @@ void PS4_SYSV_ABI OnPartBoxes(u64 model) {
     }
 }
 
+// Whether what is shown at some levels of detail, or from no negative distance between two, is of
+// the one that is drawn.
+bool InReach(const Detail& detail, u8 first, u8 last, float nearest, float farthest) {
+    return nearest >= 0.0f ? nearest <= detail.distance && detail.distance < farthest
+                           : first <= detail.level && detail.level <= last;
+}
+
+// Whether a model under one is in reach.
+bool InReach(u64 above, const Under& under) {
+    return InReach(At<Detail>(above + ModelDetail), under.first_detail, under.last_detail,
+                   under.nearest, under.farthest);
+}
+
 // What FUN_0066dd30 reads of a visible model's first parts, a step further along their pointers
-// each time: what FetchModel left of the model; the parts; their drawers and nodes; the drawers'
-// first materials and where the nodes' matrices are; those.
+// each time: what FetchModel left of the model; the parts; of those in reach, their drawers and
+// nodes; the drawers' first materials and where the nodes' matrices are; those.
 constexpr u32 PartSteps = 5;
 void FetchParts(u64 model, u32 step) {
     constexpr u32 Most = 4;
@@ -760,6 +777,11 @@ void FetchParts(u64 model, u32 step) {
         if (step == 1) {
             Fetch(part);
             Fetch(part + PartStride - 1);
+            continue;
+        }
+        if (!InReach(At<Detail>(model + ModelDetail), At<u8>(part + PartFirstDetail),
+                     At<u8>(part + PartLastDetail), At<float>(part + PartNearest),
+                     At<float>(part + PartFarthest))) {
             continue;
         }
         const u64 drawer = At<u64>(part);
@@ -822,14 +844,6 @@ void PS4_SYSV_ABI OnPushVisible(u64 packet, u64 model) {
     for (u32 step = 0; step < PartSteps && maker.pushed - maker.made > step; step++) {
         FetchParts(maker.visible[(maker.pushed - 1 - step) % VisibleAhead], step);
     }
-}
-
-// Whether a model under one is of the level of detail that is drawn.
-bool InReach(u64 above, const Under& under) {
-    const Detail& detail = At<Detail>(above + ModelDetail);
-    return under.nearest >= 0.0f
-               ? under.nearest <= detail.distance && detail.distance < under.farthest
-               : under.first_detail <= detail.level && detail.level <= under.last_detail;
 }
 
 // Whether a model under one is shown this frame, and how. As the game's loop has it, but for a
