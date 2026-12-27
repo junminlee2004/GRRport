@@ -96,7 +96,8 @@ constexpr u64 CasterSlopeBias = 0x2a30;
 constexpr u64 ShadowSplit = 0x8a0;
 constexpr u64 CascadeTexture = 0x8f0;
 // The shadow maps' texels a side in the order of Settings::Quality.
-constexpr std::array<u32, 6> ShadowSizes{6144, 4096, Scene::ShadowSize, 1536, 1024, 512};
+constexpr std::array<u32, 6> ShadowSizes{6144, 4096, Scene::ShadowSize, 1536, 512, 128};
+constexpr u32 LowShadowSize = ShadowSizes[static_cast<u32>(Settings::Quality::Low)];
 constexpr u64 PointLightConstants = 0x2d10;
 constexpr u32 PointLightBytes = 0x420;
 constexpr u32 PointLightRecordBytes = 32;
@@ -1826,10 +1827,9 @@ u32 CascadesShowing(const Scene::Header& header, const std::array<Meshes::Positi
     if (past(2, 1.0, 0.0)) {
         return 0;
     }
-    // Reaches in a cascade below which a box is left out: at Lowest, two texels each way.
-    const double small = header.shadow_size == ShadowSizes.back()
-                             ? 4.0 / static_cast<double>(header.shadow_size)
-                             : 0.0;
+    // Reaches in a cascade below which a box is left out: from Low down, two texels each way.
+    const double small =
+        header.shadow_size <= LowShadowSize ? 4.0 / static_cast<double>(header.shadow_size) : 0.0;
     u32 showing = 0;
     for (u32 c = 0; c < header.cascades; c++) {
         const std::array<float, 4>& crop = header.cascade_crops[c];
@@ -2181,7 +2181,9 @@ void CaptureCharacterShadow(u64 packet, u64 block, u64 overflow, u32 size,
     }
     frame.shadow_split = Read<std::array<float, 4>>(packet + ShadowSplit);
     frame.kept_cascade = Scene::NoCascade;
-    frame.cascade_texel = 1.0f / sides;
+    // At Lowest the four lookups fall on one point: texels apart, they would blur the shadow of a
+    // character away.
+    frame.cascade_texel = size == ShadowSizes.back() ? 0.0f : 1.0f / sides;
     for (u32 c = 0; c < Scene::MaxCascades; c++) {
         const u64 cascade = packet + c * CascadeStride;
         frame.cascade_texture[c] = {Read<float>(cascade + CascadeTexture) * scale,

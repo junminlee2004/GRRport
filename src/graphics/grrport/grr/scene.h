@@ -292,7 +292,8 @@ struct FrameConstants {
     /// offset; its cascade, NoCascade without one.
     std::array<float, 4> kept_turn;
     u32 kept_cascade;
-    /// The texel of every layer: the game's four are of one size (its table at 0x13c0420).
+    /// The texel of every layer: the game's four are of one size (its table at 0x13c0420). 0 looks
+    /// a point up without a blur.
     float cascade_texel;
     /// A pixel of the scene's targets as a part of them, which the render thread adds.
     std::array<float, 2> pixel;
