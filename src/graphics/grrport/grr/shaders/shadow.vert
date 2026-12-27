@@ -20,23 +20,24 @@ layout(push_constant) uniform Constants {
 } pc;
 
 layout(location = 0) in vec3 position;
-layout(location = 1) in vec4 world0;
-layout(location = 2) in vec4 world1;
-layout(location = 3) in vec4 world2;
-layout(location = 4) in vec4 world3;
-// The caster's queue category, texture descriptor, first bone row and bone count.
-layout(location = 5) in uvec4 draw;
 layout(location = 6) in vec2 texcoord;
 layout(location = 7) in uvec4 bone_index;
 layout(location = 8) in vec4 bone_weight;
+layout(location = 11) in vec4 vertex_normal;
+layout(location = 13) in vec4 vertex_colour;
+
+#define OF_VERTEX
+#include "draw.glsl"
+// Its matrix here is World.
+mat4 world = draws.records[gl_InstanceIndex].world_view_proj;
+// The caster's queue category, texture descriptor, first bone row and bone count.
+uvec4 draw = draws.records[gl_InstanceIndex].material;
 // The wind's direction in the mesh's space and its strength; the record's terms, as bits. An
 // enemy's: its displacement map's coordinates along u and along v; their origin and the scale.
-layout(location = 9) in vec4 wind;
-layout(location = 10) in uvec4 terms;
-layout(location = 11) in vec4 vertex_normal;
+vec4 wind = draws.records[gl_InstanceIndex].contour_plane;
+uvec4 terms = draws.records[gl_InstanceIndex].contour;
 // A vegetation caster's cut as its third word, an enemy's displacement map as its fourth.
-layout(location = 12) in uvec4 pixel;
-layout(location = 13) in vec4 vertex_colour;
+uvec4 pixel = draws.records[gl_InstanceIndex].pixel;
 
 #include "skin.glsl"
 #include "textures.glsl"
@@ -53,7 +54,6 @@ const uint DrawLeaf = 0x04000000u;
 const uint EnemyCategory = 0x25u;
 
 void main() {
-    const mat4 world = mat4(world0, world1, world2, world3);
     vec3 posed = position;
     if ((draw.x & 0xffu) == EnemyCategory) {
         const vec3 origin = uintBitsToFloat(terms.xyz);

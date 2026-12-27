@@ -1862,11 +1862,11 @@ bool Thread::CreatePipelines() {
         .vertexAttributeDescriptionCount = static_cast<u32>(mesh_attributes.size()),
         .pVertexAttributeDescriptions = mesh_attributes.data(),
     };
-    // A solid draw's depth (solid.vert) reads the position and the matrix, the first five.
+    // A solid draw's depth (solid.vert) reads the position, the first.
     const vk::PipelineVertexInputStateCreateInfo solid_input{
-        .vertexBindingDescriptionCount = 2,
+        .vertexBindingDescriptionCount = 1,
         .pVertexBindingDescriptions = mesh_bindings.data(),
-        .vertexAttributeDescriptionCount = 5,
+        .vertexAttributeDescriptionCount = 1,
         .pVertexAttributeDescriptions = mesh_attributes.data(),
     };
     // The scene's vertex programs take their draw from the draws' buffer (draw.glsl).
@@ -1947,17 +1947,12 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
-    // Of a solid caster the slot holds World alone.
-    auto caster_bindings = mesh_bindings;
-    caster_bindings[1].stride = sizeof(Scene::Draw::world_view_proj);
-    auto caster_input = solid_input;
-    caster_input.pVertexBindingDescriptions = caster_bindings.data();
     for (const bool half : {false, true}) {
         const Pass pass = half ? Pass::HalfShadow : Pass::Shadow;
-        shadows[half] = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, mesh_input,
+        shadows[half] = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, scene_input,
                                        vk::PrimitiveTopology::eTriangleList, pass, &caster_states);
         solid_shadows[half] =
-            CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, caster_input,
+            CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, solid_input,
                            vk::PrimitiveTopology::eTriangleList, pass, &caster_states);
     }
     if (!lines || !meshes[0] || !meshes[1] || !split_contours || !clouds || !solid_depths[0] ||
@@ -2846,8 +2841,10 @@ void Thread::WriteRingDescriptors() {
     const vk::DescriptorBufferInfo frame_info{ring.buffer, 0, sizeof(Scene::FrameConstants)};
     const vk::DescriptorBufferInfo bones_info{ring.buffer, 0, ring_layout.size.bone_rows * 16ull};
     const vk::DescriptorBufferInfo pixel_info{ring.buffer, 0, ring_layout.size.pixel_rows * 16ull};
-    const vk::DescriptorBufferInfo draws_info{ring.buffer, 0,
-                                              ring_layout.size.draws * sizeof(Scene::Draw)};
+    // The shadow passes read the casters' draws through it.
+    const vk::DescriptorBufferInfo draws_info{
+        ring.buffer, 0,
+        std::max(ring_layout.size.draws, ring_layout.size.casters) * sizeof(Scene::Draw)};
     const auto buffer = [](vk::DescriptorSet set, u32 binding, vk::DescriptorType type,
                            const vk::DescriptorBufferInfo& info) {
         return vk::WriteDescriptorSet{.dstSet = set,
@@ -4593,7 +4590,7 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
                                            static_cast<u32>(packet.offset + where.bones),
                                            static_cast<u32>(packet.offset + where.pixels),
-                                           static_cast<u32>(packet.offset + where.draws)};
+                                           static_cast<u32>(packet.offset + where.caster_draws)};
     if (header.cascades_with_casters != 0) {
         // Whole layers: a lookup just past the part in use finds light. All at once: AMD's driver
         // clears single layers of an image by writing all their texels.

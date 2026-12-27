@@ -11,28 +11,31 @@
 #include "transform.glsl"
 
 layout(location = 0) in vec3 position;
-layout(location = 1) in vec4 matrix0;
-layout(location = 2) in vec4 matrix1;
-layout(location = 3) in vec4 matrix2;
-layout(location = 4) in vec4 matrix3;
 
 #ifdef SHADOW
+// Of a solid caster the frame holds World alone.
+layout(set = 1, binding = 6, std430) readonly buffer Worlds {
+    mat4 worlds[];
+};
 layout(push_constant) uniform Constants {
     mat4 light_view_proj;
     vec4 crop;
 } pc;
 #else
+#define OF_VERTEX
+#include "draw.glsl"
 // The colours are tested against this depth.
 invariant gl_Position;
 #endif
 
 void main() {
-    precise vec4 clip = Transform(mat4(matrix0, matrix1, matrix2, matrix3), position);
 #ifdef SHADOW
+    precise vec4 clip = Transform(worlds[gl_InstanceIndex], position);
     clip = Transform(pc.light_view_proj, clip.xyz);
     clip.xy = clip.xy * pc.crop.xy + pc.crop.zw;
     clip.z = (clip.z + clip.w) * 0.5;
 #else
+    precise vec4 clip = Transform(draws.records[gl_InstanceIndex].world_view_proj, position);
     clip.z = ViewportDepth(clip);
 #endif
     gl_Position = clip;
