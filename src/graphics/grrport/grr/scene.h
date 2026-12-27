@@ -34,8 +34,8 @@ static_assert(sizeof(Marker) == 16);
 /// character's, the depth k of a sky or cloud draw
 /// (DrawFixedDepth), the first row of its item's pixel constants in the frame's pixel rows and
 /// their count (NoConstants without), and a contour shell's colour in four half floats (a
-/// vegetation caster's cut in the first, DrawLeaf). The scene's vertex programs read it
-/// from its buffer (draw.glsl), the others as instance attributes.
+/// vegetation caster's cut in the first, DrawLeaf). The vertex programs read it from its buffer
+/// (draw.glsl).
 struct Draw {
     std::array<float, 16> world_view_proj;
     u32 category;

@@ -1739,9 +1739,9 @@ bool Thread::CreatePipelines() {
     lines = CreatePipeline(GRR_DEBUG_VERT, GRR_DEBUG_FRAG, marker_input,
                            vk::PrimitiveTopology::eLineList);
 
-    // The vertices' positions and their other attributes from the mesh buffer, the draws per
-    // instance from the scene ring: each indirect command's first instance is its first draw's
-    // index.
+    // The vertices' positions and their other attributes from the mesh buffer. The vertex programs
+    // take their draw from the draws' buffer (draw.glsl): each indirect command's first instance is
+    // its first draw's index.
     const std::array mesh_bindings{
         vk::VertexInputBindingDescription{
             .binding = 0,
@@ -1750,31 +1750,14 @@ bool Thread::CreatePipelines() {
         },
         vk::VertexInputBindingDescription{
             .binding = 1,
-            .stride = sizeof(Scene::Draw),
-            .inputRate = vk::VertexInputRate::eInstance,
-        },
-        vk::VertexInputBindingDescription{
-            .binding = 2,
             .stride = sizeof(Meshes::Vertex),
             .inputRate = vk::VertexInputRate::eVertex,
         },
         vk::VertexInputBindingDescription{
-            .binding = 3,
+            .binding = 2,
             .stride = sizeof(Meshes::Surface),
             .inputRate = vk::VertexInputRate::eVertex,
         },
-    };
-    // The position and texture coordinates; World * ViewProj as four rows, then the category, the
-    // texture and the bones; the bones and weights of the vertex; a contour shell's plane, then its
-    // widths and cut as bits; the vertex's normal; the draw's pixel constants and a contour shell's
-    // colour; the vertex's colour.
-    const auto row = [](u32 index) {
-        return vk::VertexInputAttributeDescription{
-            .location = 1 + index,
-            .binding = 1,
-            .format = vk::Format::eR32G32B32A32Sfloat,
-            .offset = index * 16,
-        };
     };
     const std::array mesh_attributes{
         vk::VertexInputAttributeDescription{
@@ -1782,81 +1765,53 @@ bool Thread::CreatePipelines() {
             .binding = 0,
             .format = vk::Format::eR32G32B32Sfloat,
         },
-        row(0),
-        row(1),
-        row(2),
-        row(3),
-        vk::VertexInputAttributeDescription{
-            .location = 5,
-            .binding = 1,
-            .format = vk::Format::eR32G32B32A32Uint,
-            .offset = offsetof(Scene::Draw, category),
-        },
         // Both texture coordinates in one attribute: a device has 16 locations for certain.
         vk::VertexInputAttributeDescription{
             .location = 6,
-            .binding = 3,
+            .binding = 2,
             .format = vk::Format::eR32G32B32A32Sfloat,
             .offset = offsetof(Meshes::Surface, texcoord),
         },
         vk::VertexInputAttributeDescription{
             .location = 7,
-            .binding = 2,
+            .binding = 1,
             .format = vk::Format::eR8G8B8A8Uint,
             .offset = offsetof(Meshes::Vertex, bones),
         },
         vk::VertexInputAttributeDescription{
             .location = 8,
-            .binding = 2,
+            .binding = 1,
             .format = vk::Format::eR32G32B32A32Sfloat,
             .offset = offsetof(Meshes::Vertex, weights),
         },
         vk::VertexInputAttributeDescription{
-            .location = 9,
-            .binding = 1,
-            .format = vk::Format::eR32G32B32A32Sfloat,
-            .offset = offsetof(Scene::Draw, contour_plane),
-        },
-        vk::VertexInputAttributeDescription{
-            .location = 10,
-            .binding = 1,
-            .format = vk::Format::eR32G32B32A32Uint,
-            .offset = offsetof(Scene::Draw, contour_width),
-        },
-        vk::VertexInputAttributeDescription{
             .location = 11,
-            .binding = 3,
+            .binding = 2,
             .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Surface, normal),
         },
         vk::VertexInputAttributeDescription{
-            .location = 12,
-            .binding = 1,
-            .format = vk::Format::eR32G32B32A32Uint,
-            .offset = offsetof(Scene::Draw, pixel_constants),
-        },
-        vk::VertexInputAttributeDescription{
             .location = 13,
-            .binding = 2,
+            .binding = 1,
             .format = vk::Format::eR8G8B8A8Unorm,
             .offset = offsetof(Meshes::Vertex, colour),
         },
         vk::VertexInputAttributeDescription{
             .location = 14,
-            .binding = 2,
+            .binding = 1,
             .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, tangent),
         },
         vk::VertexInputAttributeDescription{
             .location = 15,
-            .binding = 2,
+            .binding = 1,
             .format = vk::Format::eR16G16B16A16Sfloat,
             .offset = offsetof(Meshes::Vertex, binormal),
         },
     };
     static_assert(offsetof(Meshes::Surface, texcoord1) ==
                   offsetof(Meshes::Surface, texcoord) + 2 * sizeof(float));
-    const vk::PipelineVertexInputStateCreateInfo mesh_input{
+    const vk::PipelineVertexInputStateCreateInfo scene_input{
         .vertexBindingDescriptionCount = static_cast<u32>(mesh_bindings.size()),
         .pVertexBindingDescriptions = mesh_bindings.data(),
         .vertexAttributeDescriptionCount = static_cast<u32>(mesh_attributes.size()),
@@ -1868,17 +1823,6 @@ bool Thread::CreatePipelines() {
         .pVertexBindingDescriptions = mesh_bindings.data(),
         .vertexAttributeDescriptionCount = 1,
         .pVertexAttributeDescriptions = mesh_attributes.data(),
-    };
-    // The scene's vertex programs take their draw from the draws' buffer (draw.glsl).
-    const std::array vertex_bindings{mesh_bindings[0], mesh_bindings[2], mesh_bindings[3]};
-    const std::array vertex_attributes{
-        mesh_attributes[0],  mesh_attributes[6],  mesh_attributes[7],  mesh_attributes[8],
-        mesh_attributes[11], mesh_attributes[13], mesh_attributes[14], mesh_attributes[15]};
-    const vk::PipelineVertexInputStateCreateInfo scene_input{
-        .vertexBindingDescriptionCount = static_cast<u32>(vertex_bindings.size()),
-        .pVertexBindingDescriptions = vertex_bindings.data(),
-        .vertexAttributeDescriptionCount = static_cast<u32>(vertex_attributes.size()),
-        .pVertexAttributeDescriptions = vertex_attributes.data(),
     };
     // The faces that mesh.frag leaves out of all of a pipeline's draws are culled before it.
     PipelineStates scene_states{
@@ -2052,11 +1996,11 @@ bool Thread::CreatePipelines() {
             .depth_test = test != 0,
             .depth_write = test == 2,
         };
-        CreateLater(effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Over, states);
-        CreateLater(late_effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Late,
+        CreateLater(effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, scene_input, Pass::Over, states);
+        CreateLater(late_effects[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, scene_input, Pass::Late,
                     states);
         if (const auto& half = HalfEffects[i / (2 * EffectTests)]; half && !states.depth_write) {
-            CreateLater(half_effects[i], GRR_EFFECT_VERT, GRR_EFFECT_HALF_FRAG, mesh_input,
+            CreateLater(half_effects[i], GRR_EFFECT_VERT, GRR_EFFECT_HALF_FRAG, scene_input,
                         Pass::Half,
                         {.blend = Particles::HalfAttachment(*half),
                          .cull = states.cull,
@@ -2086,7 +2030,7 @@ bool Thread::CreatePipelines() {
             .depth_test = test != 0,
             .depth_write = test == 2,
         };
-        CreateLater(distortions[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, mesh_input, Pass::Over,
+        CreateLater(distortions[i], GRR_EFFECT_VERT, GRR_EFFECT_FRAG, scene_input, Pass::Over,
                     states);
     }
     // The lists' mesh items: blend mode 0 and the depth written; the contour shells' front
@@ -3879,10 +3823,10 @@ void Thread::BindMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                                            static_cast<u32>(packet.offset + where.pixels),
                                            static_cast<u32>(packet.offset + where.draws)};
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, layout, 0, sets, frame_offsets, dl);
-    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer(),
+    const std::array buffers{Meshes::VertexBuffer(), Meshes::VertexBuffer(),
                              Meshes::VertexBuffer()};
-    const std::array<vk::DeviceSize, 4> offsets{
-        0, packet.offset + where.draws, Meshes::AttributesOffset(), Meshes::SurfacesOffset()};
+    const std::array<vk::DeviceSize, 3> offsets{0, Meshes::AttributesOffset(),
+                                                Meshes::SurfacesOffset()};
     cmd.bindVertexBuffers(0, buffers, offsets, dl);
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
     cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants), &constants,
@@ -4581,10 +4525,9 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
     const vk::Rect2D layer{.extent = shadow_map.extent};
     const vk::Rect2D area{.extent = {size, size}};
     const Scene::Layout& where = header.layout;
-    const std::array buffers{Meshes::VertexBuffer(), ring.buffer, Meshes::VertexBuffer(),
+    const std::array buffers{Meshes::VertexBuffer(), Meshes::VertexBuffer(),
                              Meshes::VertexBuffer()};
-    const std::array<vk::DeviceSize, 4> offsets{0, packet.offset + where.caster_draws,
-                                                Meshes::AttributesOffset(),
+    const std::array<vk::DeviceSize, 3> offsets{0, Meshes::AttributesOffset(),
                                                 Meshes::SurfacesOffset()};
     const std::array sets{Textures::Set(), frame_set};
     const std::array<u32, 4> frame_offsets{static_cast<u32>(packet.offset + where.frame),
