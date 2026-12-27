@@ -116,6 +116,8 @@ At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 - Outlines, distortion, half resolution particles and half resolution ambient occlusion settings
 - High and Max shadows above the PS4's own, and Medium, Low and Lowest below them
 - Right stick or mouse tilts comics and the map when the pad has no gyro (or there is no pad)
+- Gravity Slide Motion Steering: use a controller's motion sensor to steer when gravity sliding (off by default)
+- Touch screen gestures: pinch to zoom the map, hold two fingers for a gravity slide, swipe to evade or to turn comic panels, tap a boss's marker for the finishing move (see below for details)
 - Trophy list in game (F1, or L3 + R3 on a pad)
 - multiple hotkeys for in game QOL features (see below for details)
 - Archives that differ from a good dump are named at start (USA, Asia and mainland China versions). Loose-file dumps (extracted archives) are accepted but not compared
@@ -179,13 +181,25 @@ The mouse turns the camera (native mouse input). Keys can be changed in the laun
 | Shift Gravity | R1 | Right Mouse Button |
 | Return Gravity | L1 | Q |
 | Gravity Slide (Hold) | L2 + R2 | Left Shift |
-| Evade | R2 (with a direction held) | E |
+| Evade | R2 (with a direction held) or swipe the touch pad | E |
 | First-person View | D-pad up | 1 |
 | Reset Camera | D-pad down | Middle Mouse Button |
 | D-pad left | D-pad left | Left Arrow |
 | D-pad right | D-pad right | Right Arrow |
 | Close-up | Tap the touch pad | C |
 | Pause | OPTIONS | Esc |
+
+### Touch screen
+
+| Game Function | Touch Screen |
+|---|---|
+| Move the camera | Drag one finger slowly |
+| Evade | Swipe quickly in the direction to evade |
+| Gravity Slide (Hold) | Hold two fingers on the screen |
+| Finishing move on a boss | Tap the marker on the boss |
+| Next and previous comic panel | Swipe right and left |
+| Zoom in/out on the map | Move two fingers apart or together |
+| Press a button in a menu | Tap it |
 
 ### Pause menu
 
