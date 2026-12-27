@@ -67,11 +67,14 @@
 #include "graphics/grrport/grr/shaders/grr_half_ink_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_fogged_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_frag.h"
+#include "graphics/grrport/grr/shaders/grr_mesh_leaf_frag.h"
+#include "graphics/grrport/grr/shaders/grr_mesh_leaf_vert.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_lit_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_main_vert.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_split_vert.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_stone_frag.h"
+#include "graphics/grrport/grr/shaders/grr_mesh_toon_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_vert.h"
 #include "graphics/grrport/grr/shaders/grr_picture_vert.h"
 #include "graphics/grrport/grr/shaders/grr_present_frag.h"
@@ -826,6 +829,8 @@ private:
     // a stage may not read that many buffers: they go unsplit.
     vk::PipelineLayout split_layout;
     vk::Pipeline split_meshes;
+    // The characters with mesh.frag's TOON (Scene::Split::toon).
+    vk::Pipeline split_toon;
     Buffer split_indices;
     std::vector<vk::DescriptorSet> split_sets;
     // The set of the frame being recorded, null when the meshes' buffers are too large for one.
@@ -841,6 +846,8 @@ private:
     std::array<vk::Pipeline, 2> solid_depths{};
     std::array<vk::Pipeline, 2> solids{};
     std::array<vk::Pipeline, 4> main_solids{};
+    // The leaves cut by their texture (Scene::Header::leaves).
+    vk::Pipeline leaves;
     // The plain stand-ins (Scene::Header::stand_ins).
     vk::Pipeline stand_ins;
     // The enemies' bodies (Scene::Header::enemies): with a geometry stage where the device has
@@ -1856,6 +1863,11 @@ bool Thread::CreatePipelines() {
                              vk::PrimitiveTopology::eTriangleList),
               CreatePipeline(GRR_MESH_VERT, GRR_MESH_FOGGED_FRAG, scene_input,
                              vk::PrimitiveTopology::eTriangleList, Pass::Scene, &scene_states)};
+    leaves = CreatePipeline(GRR_MESH_LEAF_VERT, GRR_MESH_LEAF_FRAG, scene_input,
+                            vk::PrimitiveTopology::eTriangleList);
+    if (!leaves) {
+        return false;
+    }
     const auto split = [&](std::span<const u32> vertex, std::span<const u32> fragment,
                            std::span<const u32> geometry) {
         return d.geometry_shaders ? CreatePipeline(vertex, fragment, scene_input,
@@ -1869,7 +1881,10 @@ bool Thread::CreatePipelines() {
         split_meshes =
             CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_FOGGED_FRAG, {},
                            vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states);
-        if (!split_meshes) {
+        split_toon =
+            CreatePipeline(GRR_SPLIT_VERT, GRR_MESH_TOON_FRAG, {},
+                           vk::PrimitiveTopology::eTriangleList, Pass::Split, &scene_states);
+        if (!split_meshes || !split_toon) {
             return false;
         }
     }
@@ -3951,10 +3966,14 @@ void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_dra
                         std::span<const Scene::Split> splits) {
     const auto& dl = d.dispatch;
     MarkStep(cmd, Step::Characters);
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, split_meshes, dl);
+    vk::Pipeline bound;
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, split_layout, 2, split_set, {}, dl);
     bool shared = true;
     for (const Scene::Split& split : splits) {
+        const vk::Pipeline its = split.toon ? split_toon : split_meshes;
+        if (std::exchange(bound, its) != its) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, its, dl);
+        }
         if (shared != (split.first_split != 0)) {
             shared = !shared;
             if (shared) {
@@ -4850,7 +4869,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
             {Within(header, header.contours), split_contours},
-            {Within(header, header.leaves), meshes[0]},
+            {Within(header, header.leaves), leaves},
             {Within(header, header.stand_ins), stand_ins},
         }};
         size_t next_apart = 13;
@@ -4876,7 +4895,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             if (a.pipeline) {
                 MarkStep(cmd, std::ranges::contains(main_solids, a.pipeline) ? Step::Walls
                               : std::ranges::contains(solids, a.pipeline)    ? Step::Solids
-                              : a.pipeline == meshes[0]                      ? Step::Leaves
+                              : a.pipeline == leaves                         ? Step::Leaves
                               : a.pipeline == stand_ins                      ? Step::StandIns
                                                                              : Step::Shells);
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, a.pipeline, dl);

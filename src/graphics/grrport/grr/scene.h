@@ -79,6 +79,8 @@ struct Split {
     u32 first_index;
     s32 vertex_offset;
     u32 first_split;
+    // An opaque character with a texture and the nine rows of its material mesh.frag's TOON reads.
+    bool toon;
 };
 /// split.vert's vertices of a triangle, its corners and then its edges' middles, as the four that
 /// the game's geometry programs make of it, in the order of their strips.

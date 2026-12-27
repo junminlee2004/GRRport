@@ -37,7 +37,8 @@
 // With MAIN, G_BG_Main's plain category or its PL one, the program serves that one's draws alone,
 // those that cut nothing and have a texture but no normal map (Scene::SolidRun::main): most of the
 // picture, without the others' branches, and the plain ones without the lights' loop, whose
-// registers let AMD's GPUs run half as many pixels at once.
+// registers let AMD's GPUs run half as many pixels at once. With LEAF it serves the leaves alone
+// (Scene::Header::leaves), with TOON the characters that Scene::Split::toon names.
 // With FOGGED the draw takes the fog. STONE: a gravity stone, drawn after the scene.
 
 #include "textures.glsl"
@@ -72,11 +73,14 @@ layout(set = 1, binding = 5) uniform texture2D scene_copy;
 // The draw's queue category and flags, texture descriptor, and a contour shell's colour in four
 // half floats; then the first row of the draw's pixel constants in the frame's pixel rows
 // (Scene::NoConstants without) and their count, and a contour shell's cut. A command's draws share
-// these but for what vertex programs alone read. MAIN has those it reads from its vertex program,
+// these but for what vertex programs alone read. MAIN and LEAF have those they read from theirs,
 // as its thousands of commands draw at once: the first three, then the first row.
 #ifdef MAIN
 layout(location = 2) flat in uvec4 material;
 uvec3 pixel = uvec3(material.w, 0u, 0u);
+#elif defined(LEAF)
+layout(location = 2) flat in uvec4 material;
+uvec3 pixel = uvec3(material.zw, 0u);
 #else
 uvec4 material = uvec4(draws.records[command.first_draw].material.xy,
                        draws.records[command.first_draw].pixel.zw);
@@ -88,10 +92,18 @@ uvec3 pixel = uvec3(draws.records[command.first_draw].pixel.xy,
 layout(location = 0) in vec3 from_eye;
 layout(location = 1) in vec2 uv;
 // The vertex's normal in the world, zero for a mesh without normals.
+#ifndef LEAF
 layout(location = 3) in vec3 world_normal;
+#endif
 // The second texture coordinates, the tangent and binormal as the normal, the vertex's colour.
 #ifdef MAIN
 layout(early_fragment_tests) in;
+const vec2 uv1 = vec2(0.0);
+const vec3 world_tangent = vec3(0.0);
+const vec3 world_binormal = vec3(0.0);
+const vec4 vertex_colour = vec4(0.0);
+#elif defined(LEAF)
+const vec3 world_normal = vec3(0.0);
 const vec2 uv1 = vec2(0.0);
 const vec3 world_tangent = vec3(0.0);
 const vec3 world_binormal = vec3(0.0);
@@ -164,6 +176,12 @@ bool cut = false;
 
 // The capture gives MAIN only draws that hold every row it reads.
 bool HasPixelRow(uint row) {
+#ifdef TOON
+    // It gives TOON only draws of at least these.
+    if (row < 9u) {
+        return true;
+    }
+#endif
 #ifdef MAIN
     return true;
 #else
@@ -467,9 +485,35 @@ vec4 GStone(bool blended) {
                 Ink(facing));
 }
 
+// A leaf, by its texture's texel.
+void ShadeLeaf(vec4 base) {
+    const uint flags = material.x;
+    const uint category = flags & CategoryBits;
+    const vec4 m0 = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
+    if ((category == CutLeafCategory && m0.w > base.r + base.g + base.b) ||
+        (((flags >> DrawVariantShift) & VariantDither) != 0u &&
+         DitheredOut(PixelRow(2u, vec4(1.0))))) {
+        discard;
+    }
+    vec3 light = PixelRow(1u, vec4(1.0)).rgb;
+    if ((flags & DrawLights) != 0u) {
+        light += PointLights(vec3(0.0), 3u, false).rgb;
+    }
+    if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
+        light += frame.light[4].rgb * Shadow();
+    }
+    colour = vec4(base.rgb * m0.rgb * light, Ink(1.0));
+    character = 0.0;
+}
+
+#ifdef LEAF
+void Shade() {
+    ShadeLeaf(texture(Map(material.y), uv));
+}
+#else
 void Shade() {
     const uint flags = material.x;
-#ifndef MAIN
+#if !defined(MAIN) && !defined(TOON)
     // The back faces the game's pass culls (Scene::DrawCull); the main solids' pipeline does.
     // Dropped at the end of main: with a discard here, Intel's Windows driver reads far too coarse
     // mips below on a UHD Graphics.
@@ -491,14 +535,19 @@ void Shade() {
         (flags >> DrawVariantShift) & (0xffu & ~(VariantNormal | VariantDither));
 #else
     const uint category = flags & CategoryBits;
+#ifdef TOON
+    const vec2 at = uv;
+#else
     // A glow's texture coordinates through its transform (Scene::GlowRows).
     const vec2 at = (flags & DrawTransform) != 0u
                         ? uv.x * PixelRow(pixel.y - 3u, vec4(0.0)).xy +
                               uv.y * PixelRow(pixel.y - 2u, vec4(0.0)).xy +
                               PixelRow(pixel.y - 1u, vec4(0.0)).xy
                         : uv;
+#endif
     const vec4 base =
         texture(Map(texture_index), at);
+#ifndef TOON
     if ((flags & DrawContour) != 0u) {
         if (gl_FrontFacing || base.a < uintBitsToFloat(pixel.z)) {
             discard;
@@ -513,21 +562,7 @@ void Shade() {
     // material's own light, the point lights whatever their angle, and the sun in its shadow; alpha
     // 1. Its Dither programs (G_BG_Leaf_PT_Dither_fso and the PL one) fade by the third row.
     if ((flags & DrawLeaf) != 0u) {
-        const vec4 m0 = PixelRow(0u, vec4(1.0, 1.0, 1.0, 0.0));
-        if ((category == CutLeafCategory && m0.w > base.r + base.g + base.b) ||
-            (((flags >> DrawVariantShift) & VariantDither) != 0u &&
-             DitheredOut(PixelRow(2u, vec4(1.0))))) {
-            discard;
-        }
-        vec3 light = PixelRow(1u, vec4(1.0)).rgb;
-        if ((flags & DrawLights) != 0u) {
-            light += PointLights(vec3(0.0), 3u, false).rgb;
-        }
-        if (floatBitsToUint(PixelRow(3u, vec4(0.0)).y) != 0u) {
-            light += frame.light[4].rgb * Shadow();
-        }
-        colour = vec4(base.rgb * m0.rgb * light, Ink(1.0));
-        character = 0.0;
+        ShadeLeaf(base);
         return;
     }
     if (category == CloudCategory) {
@@ -602,6 +637,15 @@ void Shade() {
         character = 0.0;
         return;
     }
+#endif
+#ifdef TOON
+    const bool opaque = true;
+    const bool main_material = false;
+    const bool vblend = false;
+    const bool mblend = false;
+    const bool stand_in = false;
+    const uint variant = (flags >> DrawVariantShift) & 0xffu;
+#else
     const bool opaque = (flags & DrawOpaque) != 0u;
     // G_BG_Main's programs cut nothing but the PT ones, under the material's own alpha (its second
     // row's w).
@@ -613,6 +657,7 @@ void Shade() {
     const uint variant = main_material || vblend || mblend || opaque || stand_in
                              ? (flags >> DrawVariantShift) & 0xffu
                              : 0u;
+#endif
 #endif
     // A PT character's programs (G_CH_Main_2_*PT_fso) cut under its cut (Scene::Draw), by the
     // texture's alpha times row 5's w; the other characters' cut is 0.
@@ -663,7 +708,7 @@ void Shade() {
         character = 0.0;
         return;
     }
-#ifdef MAIN
+#if defined(MAIN) || defined(TOON)
     const vec3 surface = base.rgb;
 #else
     const vec3 surface = texture_index == 0u
@@ -779,6 +824,7 @@ void Shade() {
     }
     character = !opaque ? 0.0 : (variant & VariantOwnStencil) != 0u ? 1.0 : CharacterMask;
 }
+#endif
 
 void main() {
     // Before the shading in the programs that hold few registers then: more would let a GPU run

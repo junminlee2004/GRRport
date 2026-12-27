@@ -12,7 +12,8 @@
 // in the wind (G_BG_Leaf_Wind_vso). With GEOMETRY a character's or an enemy core's geometry program
 // (contour.geom) also takes the vertex in the mesh's space. With MAIN the draws are the plain
 // background's alone (Scene::SolidRun::main), whose pixel program reads less; with STAND_IN the
-// plain stand-ins' (Scene::Header::stand_ins), whose pixel program (standin.frag) reads least.
+// plain stand-ins' (Scene::Header::stand_ins), whose pixel program (standin.frag) reads least; with
+// LEAF the leaves' (Scene::Header::leaves).
 
 layout(push_constant) uniform Constants {
     // Scene::Header::clip_to_world, in the game's order: rows load as columns, as the per-draw
@@ -71,13 +72,22 @@ layout(location = 0) out vec3 from_eye;
 #ifndef STAND_IN
 layout(location = 1) out vec2 uv;
 #endif
-#ifdef MAIN
+#if defined(MAIN) || defined(LEAF)
 // As in mesh.frag.
 layout(location = 2) flat out uvec4 material;
 #endif
+#ifdef LEAF
+// A leaf's pixels read none of these.
+vec3 world_normal;
+vec2 uv1;
+vec3 world_tangent;
+vec3 world_binormal;
+vec4 colour;
+#else
 layout(location = 3) out vec3 world_normal;
+#endif
 // The second texture coordinates, and the tangent and binormal turned as the normal is.
-#if !defined(MAIN) && !defined(STAND_IN)
+#if !defined(MAIN) && !defined(STAND_IN) && !defined(LEAF)
 layout(location = 5) out vec2 uv1;
 layout(location = 6) out vec3 world_tangent;
 layout(location = 7) out vec3 world_binormal;
@@ -158,6 +168,9 @@ void main() {
 #endif
 #ifdef MAIN
     material = uvec4(draw.xy, draw_pixel.zx);
+#endif
+#ifdef LEAF
+    material = uvec4(draw.xy, draw_pixel.xy);
 #endif
     // World * ViewProj, then the way back from clip space, turns a direction as World does.
     world_normal = dot(normal, normal) > 0.0

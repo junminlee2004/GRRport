@@ -1339,7 +1339,8 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
         (category == CloudCategory && !Extend(header.clouds, header.commands)) ||
         (category == OccluderCategory && !Extend(header.occluders, header.commands)) ||
         (category == GStoneCategory && !Extend(header.stones, header.commands)) ||
-        (category == 0x2a && !Extend(header.leaves, header.commands)) ||
+        (category == 0x2a && (flags & Scene::DrawLeaf) != 0 &&
+         !Extend(header.leaves, header.commands)) ||
         // Their geometry program places a command's draws all by the first's matrix.
         (category == ContourCategory && header.draws - first_draw == 1 &&
          !Extend(header.contours, header.commands))) {
@@ -3555,7 +3556,9 @@ void Capture(u64 packet, u64 renderer) {
                     out.splits.push_back(
                         {header.commands, range.index_count,
                          range.first_split != 0 ? range.first_mesh_index : range.first_index,
-                         range.vertex_offset, range.first_split});
+                         range.vertex_offset, range.first_split,
+                         (draw.category & Scene::DrawOpaque) != 0 && draw.texture != 0 &&
+                             draw.pixel_constants != Scene::NoConstants && draw.pixel_rows >= 9});
                 }
                 AddCommand(out, range, first_draw, draw);
                 continue;
