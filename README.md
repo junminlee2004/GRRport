@@ -73,11 +73,11 @@ For NVIDIA GPUs, a GPU architecture equivalent to or newer than Kepler is requir
 
 At least 4 GB of RAM is recommended. At least 1 GB of VRAM is required.
 
-| | 1080p 250 PS4 ORIGINAL PRESET | 1440p 175 PS4 ORIGINAL PRESET | 4K 100 PS4 ORIGINAL PRESET | 4K 260 PS4 ORIGINAL PRESET |
+| | 720p 60 LOW PRESET | 800p 144 PS4 ORIGINAL PRESET | 1080p 1000 PS4 ORIGINAL PRESET | 4K 360 MAX PRESET |
 |---|---|---|---|---|
-| CPU | intel i9 9900KF | intel i9 9900KF | intel i9 9900KF | intel i9 9900KF |
-| GPU | RTX A2000 6 GB | RTX A2000 6 GB | RTX A2000 6 GB | RTX 2080 Ti 11 GB |
-| RAM | 4 GB | 8 GB | 8 GB | 8 GB |
+| CPU | intel i3 8130u | STEAM DECK | Ryzen 5 5600x | ryzen 5 5600x |
+| GPU | intel UHD 620 | STEAM DECK | RTX 2080ti GB | RTX 5070 ti 16 GB |
+| RAM | 6 GB (unified) | 16 GB (unified) | 8 GB | 8 GB |
 
 > [!NOTE]
 > Upscaling and/or frame generation is NOT considered for these fps numbers but may be used to optionally improve fps further.
