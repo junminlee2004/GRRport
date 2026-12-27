@@ -7,6 +7,7 @@
 #include <bit>
 #include <charconv>
 #include <cstddef>
+#include <cstring>
 #include <initializer_list>
 #include <numeric>
 #include <span>
@@ -298,6 +299,63 @@ constexpr u32 MaxKeys = 0x8000;
 constexpr u32 ItemsChunk = 0x4000;
 constexpr u32 ConstantsChunk = 0x10000;
 
+// The makers of a wall's item, FUN_00447270(result, the material's data, context), which is the
+// maker of several other categories too, and of a stand-in's, FUN_00442fe0(context, whether the
+// back faces are culled, whether it may fade).
+constexpr Hooks::Entry MakeWall{0x447270, 6, Hooks::FramePrologue};
+constexpr Hooks::Entry MakeStandIn{0x442fe0, 6, Hooks::FramePrologue};
+constexpr u32 WallCategory = 0x13;
+constexpr u32 StandInCategory = 0x41;
+constexpr u64 MakerResult = 0x22aff50;
+constexpr u64 PacketShadow = 0x300;
+constexpr u64 ModelLights = 0x268;
+// What a maker is told of a part.
+struct MakerContext {
+    u64 packet;
+    u64 model;
+    u64 material;
+    u64 world;
+    u64 unused;
+    const std::array<float, 16>* world_view_proj;
+    std::array<u64, 4> unused2;
+    u32 unused3;
+    u32 bone_bytes;
+    u64 unused4;
+    float alpha;
+    u32 fade;
+    u64 unused5;
+    u8 unused6[2];
+    bool distant;
+    bool fixed_shadow;
+    u32 copy;
+    u8 lights;
+};
+static_assert(offsetof(MakerContext, bone_bytes) == 0x54 && offsetof(MakerContext, alpha) == 0x60 &&
+              offsetof(MakerContext, distant) == 0x72 && offsetof(MakerContext, lights) == 0x78);
+struct WallMaterial {
+    std::array<u64, 4> unused;
+    u64 texture;
+    u64 normal_map;
+    u64 specular_map;
+    std::array<float, 3> colour;
+    std::array<float, 3> surface;
+    u32 variant;
+    float cut;
+};
+static_assert(offsetof(WallMaterial, colour) == 0x38 && offsetof(WallMaterial, variant) == 0x50);
+// A material's item of the frame, which its further instances join while it has room: for as many
+// as the last frame had.
+struct SharedItem {
+    u32 lock;
+    s32 frame;
+    u16 room;
+    u16 count;
+    u32 unused;
+    u64 item;
+};
+constexpr u64 SharedWall = 0x48;
+constexpr u64 SharedStandIn = 0x60;
+
 // Where an item's constants are (+0x10 in 16-byte vectors of their block).
 struct ConstantPlace {
     u64 block;
@@ -345,6 +403,9 @@ struct ItemMaker {
     u64 packet;
     Chunk items;
     Chunk constants;
+    // Of the background's items: the stand-ins' heads, and what lies on lines of its own.
+    Chunk heads;
+    Chunk lines;
     u32 key_count;
     u32 number;
     u32 pushed;
@@ -357,6 +418,8 @@ thread_local ItemMaker t_maker;
 // Read all the time by every thread, so apart from what they write.
 alignas(64) u64 g_module_base = 0;
 const void* g_make_item = nullptr;
+const void* g_make_wall = nullptr;
+const void* g_make_stand_in = nullptr;
 
 // Code changed in place, in hexadecimal: each cut's places all hold the game's own or none changes.
 struct Patch {
@@ -576,6 +639,15 @@ bool Take(Chunk& chunk, u32 size, u32 chunk_size, u32& shared, u32 room, u32& of
     return true;
 }
 
+// Gives the queue an item of a thread's; its key.
+u64 AddKey(ItemMaker& maker, u32 item_at, u32 category, u32 variant, u32 id) {
+    if (maker.key_count == maker.keys.size()) {
+        GiveKeys(maker);
+    }
+    return maker.keys[maker.key_count++] =
+               u64{item_at >> 4} << 32 | category << 24 | (variant & 0xff) << 16 | (id & 0xffff);
+}
+
 u64 PS4_SYSV_ABI OnMakeItem(u64 packet, u64* key, u64* item, u32 category, u32 size,
                             ConstantPlace* constants, u32 constants_size, u32 variant, u32 id) {
     ItemMaker& maker = t_maker;
@@ -594,12 +666,182 @@ u64 PS4_SYSV_ABI OnMakeItem(u64 packet, u64* key, u64* item, u32 category, u32 s
                   static_cast<s32>(At<u32>(packet + ConstantBase) + constants_at), constants_size,
                   0};
     *item = At<u64>(packet + Items) + item_at;
-    *key = u64{item_at >> 4} << 32 | category << 24 | (variant & 0xff) << 16 | (id & 0xffff);
-    if (maker.key_count == maker.keys.size()) {
-        GiveKeys(maker);
-    }
-    maker.keys[maker.key_count++] = *key;
+    *key = AddKey(maker, item_at, category, variant, id);
     return 1;
+}
+
+// Whole cache lines among the packet's items for a thread; their offset.
+bool TakeLines(ItemMaker& maker, u32 size, u32& offset) {
+    const u64 items = At<u64>(maker.packet + Items);
+    const auto align = [items](u32 at) {
+        return static_cast<u32>(((items + at + 63) & ~63ull) - items);
+    };
+    offset = align(maker.lines.next);
+    if (maker.lines.end < offset + size) {
+        maker.lines.next = maker.lines.end;
+        u32 first;
+        if (!Take(maker.lines, size + 64, ItemsChunk, At<u32>(maker.packet + ItemsUsed),
+                  At<u32>(maker.packet + ItemsRoom), first)) {
+            return false;
+        }
+        offset = align(first);
+    }
+    maker.lines.next = offset + size;
+    return true;
+}
+
+// Makes a background item with room for instances, of which it has one; null without memory for
+// it. id: the last part of its key.
+BackgroundItem* MakeBackground(ItemMaker& maker, u16 kind, const MakerContext& context, u32 variant,
+                               u32 instances, u32 id) {
+    const bool wall = kind == BackgroundItem::Wall;
+    const u32 category = wall ? WallCategory : StandInCategory;
+    const u32 head = wall ? sizeof(WallItem) : 0;
+    const u32 bytes = head + instances * 64;
+    const u64 items = At<u64>(context.packet + Items);
+    if (maker.packet != context.packet) {
+        // Main's own few, in memory that is not of whole lines.
+        ConstantPlace unused;
+        u64 key;
+        u64 item;
+        const u32 own_head = wall ? sizeof(WallItem) : sizeof(BackgroundItem);
+        if ((OnMakeItem(context.packet, &key, &item, category, own_head + 64 + instances * 64,
+                        &unused, 0, variant, id) &
+             0xff) == 0) {
+            return nullptr;
+        }
+        const u64 matrices = (item + own_head + 63) & ~63ull;
+        At<BackgroundItem>(item) = {kind, 1, static_cast<u32>((matrices - items) / 16),
+                                    context.material};
+        return &At<BackgroundItem>(item);
+    }
+    u32 lines;
+    if (!TakeLines(maker, bytes, lines)) {
+        return nullptr;
+    }
+    u32 at = lines;
+    if (!wall && !Take(maker.heads, sizeof(BackgroundItem), ItemsChunk,
+                       At<u32>(maker.packet + ItemsUsed), At<u32>(maker.packet + ItemsRoom), at)) {
+        return nullptr;
+    }
+    auto& item = At<BackgroundItem>(items + at);
+    item = {kind, 1, (lines + head) / 16, context.material};
+    AddKey(maker, at, category, variant, id);
+    return &item;
+}
+
+// Adds an instance to the material's item of this frame, or to a new one, which made is called for.
+// As in FUN_01247d10 and FUN_01244890.
+template <typename Made>
+void AddInstance(ItemMaker& maker, u16 kind, const MakerContext& context, u32 variant, bool alone,
+                 u64 shared_at, Made&& made) {
+    const u32 own_id = At<u32>(context.material);
+    const auto place = [&](const BackgroundItem& item, u32 instance) {
+        std::memcpy(
+            &At<u8>(At<u64>(context.packet + Items) + item.matrices * 16ull + instance * 64),
+            context.world_view_proj, 64);
+    };
+    if (alone) {
+        if (BackgroundItem* const item = MakeBackground(maker, kind, context, variant, 1, own_id)) {
+            made(*item);
+            place(*item, 0);
+        }
+        return;
+    }
+    auto& shared = At<SharedItem>(context.material + shared_at);
+    std::atomic_ref lock{shared.lock};
+    while (lock.exchange(1, std::memory_order_acquire) != 0) {
+        _mm_pause();
+    }
+    const s32 frame = At<s32>(context.packet + PacketFrame);
+    BackgroundItem* item = nullptr;
+    u32 instance = 0;
+    if (shared.frame == frame) {
+        shared.count++;
+        item = reinterpret_cast<BackgroundItem*>(shared.item);
+        if (item != nullptr && item->instances < shared.room) {
+            instance = item->instances++;
+        } else {
+            item = nullptr;
+            shared.room = 1;
+        }
+    } else {
+        shared.frame = frame;
+        shared.room = std::max<u16>(shared.count, 1);
+        shared.count = 1;
+    }
+    if (item == nullptr) {
+        item = MakeBackground(maker, kind, context, variant, shared.room,
+                              shared.room > 1 ? shared.room : own_id);
+        shared.item = reinterpret_cast<u64>(item);
+        if (item != nullptr) {
+            made(*item);
+        }
+    }
+    lock.store(0, std::memory_order_release);
+    if (item != nullptr) {
+        place(*item, instance);
+    }
+}
+
+void PS4_SYSV_ABI OnMakeStandIn(const MakerContext& context, u8 culled, bool fades) {
+    const u32 variant = (context.bone_bytes != 0 ? 1u : 0u) | static_cast<u32>(culled) << 2 |
+                        (fades ? context.fade & 2 : 0u);
+    if ((variant & 3) != 0) {
+        reinterpret_cast<decltype(&OnMakeStandIn)>(const_cast<void*>(g_make_stand_in))(
+            context, culled, fades);
+        return;
+    }
+    AddInstance(t_maker, BackgroundItem::StandIn, context, variant, false, SharedStandIn,
+                [](BackgroundItem&) {});
+}
+
+// The descriptor of a texture in the copy of the material that is drawn, 0 without.
+u64 TextureOf(u64 texture, u32 copy) {
+    const u64 own = At<u64>(texture + 0x38 + copy * 0x20ull);
+    const u64 found = own != 0 ? own : At<u64>(texture + 0x20);
+    return found != 0 ? found + 8 : 0;
+}
+
+// As TextureOf for a map, which may be turned off.
+u64 MapOf(u64 texture, u32 copy) {
+    return At<u8>(texture + 0x18) == 0 ? TextureOf(texture, copy) : 0;
+}
+
+u32* PS4_SYSV_ABI OnMakeWall(u32* result, const WallMaterial& material,
+                             const MakerContext& context) {
+    constexpr u32 Skinned = 1;
+    constexpr u32 Normal = 2;
+    constexpr u32 Specular = 4;
+    constexpr u32 PointLit = 8;
+    constexpr u32 Dither = 0x10;
+    const u32 variant =
+        material.variant | (context.bone_bytes != 0 ? Skinned : 0u) | (context.fade & 2) << 3 |
+        (At<u8>(context.packet + PacketShadow) == 0 || context.lights != 0 ? PointLit : 0u);
+    const bool plain = !(context.alpha < 1.0f) && !(material.cut > 1e-5f);
+    if (!plain || (!context.distant && (variant & (Skinned | PointLit | Dither)) != 0)) {
+        return reinterpret_cast<decltype(&OnMakeWall)>(const_cast<void*>(g_make_wall))(
+            result, material, context);
+    }
+    *result = At<u32>(Image(MakerResult));
+    if (context.distant) {
+        OnMakeStandIn(context, material.variant >> 6 & 1, true);
+        return result;
+    }
+    const u32 drawn = context.fixed_shadow ? (variant & ~(Normal | PointLit)) | PointLit : variant;
+    const bool alone = context.fixed_shadow || At<u32>(context.model + ModelLights) != 0;
+    AddInstance(t_maker, BackgroundItem::Wall, context, drawn, alone, SharedWall,
+                [&](BackgroundItem& item) {
+                    auto& wall = reinterpret_cast<WallItem&>(item);
+                    wall.texture = TextureOf(material.texture, context.copy);
+                    wall.specular_map =
+                        (drawn & Specular) != 0 ? MapOf(material.specular_map, context.copy) : 0;
+                    wall.normal_map =
+                        (drawn & Normal) != 0 ? MapOf(material.normal_map, context.copy) : 0;
+                    wall.colour = material.colour;
+                    wall.surface = material.surface;
+                });
+    return result;
 }
 
 // The copies of the materials' values that models may change, each a thread's at a time.
@@ -1004,6 +1246,8 @@ void PS4_SYSV_ABI OnModels(u64 packet) {
     maker.made = 0;
     maker.items = {};
     maker.constants = {};
+    maker.heads = {};
+    maker.lines = {};
     // The next job can begin as soon as the last has woken Main.
     if (g_running.fetch_sub(1) != 1) {
         return;
@@ -1351,6 +1595,8 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     replace(CullModels, &OnModels);
     replace(DrawModels, &OnModels);
     replace(MakeItem, &OnMakeItem, &g_make_item);
+    replace(MakeWall, &OnMakeWall, &g_make_wall);
+    replace(MakeStandIn, &OnMakeStandIn, &g_make_stand_in);
     replace(PrepassItem, &OnPrepassItem);
     replace(SortKeys, &OnSortKeys);
     replace(CascadesOfBox, &OnCascadesOfBox);

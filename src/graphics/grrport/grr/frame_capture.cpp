@@ -426,6 +426,7 @@ constexpr u32 EnemyCasters = 0x25;
 constexpr u64 EnemyCasterMap = 0x78;
 // The pattern the Dither programs sample by the pixel (slot 6, FUN_00448a80 and the like).
 constexpr u64 DitherPattern = 0x2ce8;
+constexpr u32 MainCategory = 0x13;
 constexpr u32 MainNormal = 2;
 constexpr u32 MainSpecular = 4;
 constexpr u64 MainSpecularMap = 0x80;
@@ -955,9 +956,8 @@ enum class Found {
     BadRange,
 };
 
-// The range of a resident mesh the item draws.
-Found FindMeshRange(u64 item, MeshRange& range) {
-    const u64 draw_object = Read<u64>(item + ItemDrawObject);
+// The range of a resident mesh that a draw object names.
+Found FindObjectRange(u64 draw_object, MeshRange& range) {
     const u64 mesh = draw_object != 0 ? Read<u64>(draw_object + DrawMesh) : 0;
     Meshes::Resident resident;
     if (mesh == 0 || !Meshes::Find(mesh, resident)) {
@@ -987,12 +987,20 @@ Found FindMeshRange(u64 item, MeshRange& range) {
     return Found::Range;
 }
 
-// As FindMeshRange, counting in header why there is no range.
-bool FindMeshRange(u64 item, Scene::Header& header, MeshRange& range) {
-    const Found found = FindMeshRange(item, range);
+// The range of a resident mesh the item draws.
+Found FindMeshRange(u64 item, MeshRange& range) {
+    return FindObjectRange(Read<u64>(item + ItemDrawObject), range);
+}
+
+// Whether there is a range, counting in header why not.
+bool Counted(Found found, Scene::Header& header) {
     header.not_resident += found == Found::NotResident ? 1 : 0;
     header.bad_range += found == Found::BadRange ? 1 : 0;
     return found == Found::Range;
+}
+
+bool FindMeshRange(u64 item, Scene::Header& header, MeshRange& range) {
+    return Counted(FindMeshRange(item, range), header);
 }
 
 // The ring slot of one frame, which the CPU only writes, in order.
@@ -1745,6 +1753,84 @@ u64 ItemOf(u64 keys, u64 items, u32 i) {
     return items + ((Read<u64>(keys + i * 8ull) >> 32) << 4);
 }
 
+// A background item of the port's own (GameWork), null when it is one of the game's.
+const GameWork::BackgroundItem* BackgroundOf(u64 item) {
+    const auto* const own = reinterpret_cast<const GameWork::BackgroundItem*>(item);
+    return own->kind == GameWork::BackgroundItem::Wall ||
+                   own->kind == GameWork::BackgroundItem::StandIn
+               ? own
+               : nullptr;
+}
+
+const GameWork::WallItem* WallOf(const GameWork::BackgroundItem& item) {
+    return item.kind == GameWork::BackgroundItem::Wall
+               ? reinterpret_cast<const GameWork::WallItem*>(&item)
+               : nullptr;
+}
+
+// The material rows of a wall as G_BG_Main's programs number them, of those that its variant reads:
+// the colour, the surface, and in the fifth that the frame has its light's shadow.
+constexpr u32 WallRows = 6;
+PixelConstants CaptureWallConstants(Output& out, const GameWork::WallItem& wall) {
+    Scene::Header& header = out.header;
+    if (header.pixel_rows + WallRows > out.room.pixel_rows) {
+        header.full |= Scene::FullPixels;
+        header.lost_pixel_constants++;
+        return {};
+    }
+    std::array<std::array<float, 4>, WallRows> rows{};
+    std::ranges::copy(wall.colour, rows[0].begin());
+    rows[0][3] = 1.0f;
+    std::ranges::copy(wall.surface, rows[1].begin());
+    rows[4][1] = std::bit_cast<float>(1u);
+    const u32 first = header.pixel_rows;
+    std::memcpy(out.pixel_rows + first * 16ull, rows.data(), sizeof(rows));
+    header.pixel_rows += WallRows;
+    return {first, WallRows};
+}
+
+// Draws each instance of a background item of the port's own.
+void CaptureBackground(Output& out, const GameWork::BackgroundItem& item, u64 items, u32 category,
+                       u32 variant) {
+    Scene::Header& header = out.header;
+    header.mesh_items++;
+    header.instanced += item.instances > 1 ? 1 : 0;
+    MeshRange range;
+    if (!Counted(FindObjectRange(item.material, range), header)) {
+        return;
+    }
+    const auto find = [](u64 texture) {
+        return texture != 0 ? Textures::FindMap(texture, g_frame) : 0;
+    };
+    Extra extra;
+    extra.flags = CullsBack(category, variant) ? Scene::DrawCull : 0u;
+    u32 texture = 0;
+    PixelConstants pixel;
+    if (const GameWork::WallItem* const wall = WallOf(item); wall != nullptr) {
+        texture = find(wall->texture);
+        extra.flags |= variant << Scene::DrawVariantShift;
+        extra.contour_colour[0] = (variant & MainSpecular) != 0 ? find(wall->specular_map) : 0;
+        extra.contour_colour[1] = (variant & MainNormal) != 0 ? find(wall->normal_map) : 0;
+        pixel = CaptureWallConstants(out, *wall);
+    }
+    const u64 matrices = items + item.matrices * 16ull;
+    const u32 first_draw = header.draws;
+    DrawFill fill{
+        .draw = MakeDraw(Read<Matrix>(matrices), category, texture, {}, extra, pixel),
+        .records = matrices,
+        .stride = sizeof(Matrix),
+        .count = item.instances,
+    };
+    AddDraws(out, fill, category);
+    if (header.draws == first_draw) {
+        return;
+    }
+    if (item.instances == 1) {
+        AddMover(out, 0, range, fill.draw);
+    }
+    AddCommand(out, range, first_draw, fill.draw);
+}
+
 // What the items up to eight keys ahead point to, by key; 0 where that is not of a known class.
 constexpr u32 KeysAhead = 8;
 struct Ahead {
@@ -1760,28 +1846,42 @@ struct Ahead {
 void FetchAhead(Ahead& ahead, u64 keys, u64 items, u32 i, u32 count,
                 const std::array<u64, 2>& blocks) {
     if (i + 2 * KeysAhead < count) {
-        Fetch(ItemOf(keys, items, i + 2 * KeysAhead), 192);
+        const u32 category = Read<u8>(keys + (i + 2 * KeysAhead) * 8ull + 3);
+        Fetch(ItemOf(keys, items, i + 2 * KeysAhead),
+              category == DummyCategory  ? sizeof(GameWork::BackgroundItem)
+              : category == MainCategory ? sizeof(GameWork::WallItem)
+                                         : 192);
     }
     if (const u32 at = i % KeysAhead; i + KeysAhead < count) {
         const u64 item = ItemOf(keys, items, i + KeysAhead);
-        if (const u64 vtable = Read<u64>(item); vtable != ahead.vtable) {
+        const GameWork::BackgroundItem* const own = BackgroundOf(item);
+        const GameWork::WallItem* const wall = own != nullptr ? WallOf(*own) : nullptr;
+        if (const u64 vtable = Read<u64>(item); own == nullptr && vtable != ahead.vtable) {
             ahead.vtable = vtable;
             ahead.item_class = FindClass(item);
         }
-        const MeshItemClass* const known = ahead.item_class;
-        const u64 draw_object = known != nullptr ? Read<u64>(item + ItemDrawObject) : 0;
-        const u64 texture =
-            known != nullptr && known->texture != 0 ? Read<u64>(item + known->texture) : 0;
+        const MeshItemClass* const known = own == nullptr ? ahead.item_class : nullptr;
+        const u64 draw_object = own != nullptr     ? own->material
+                                : known != nullptr ? Read<u64>(item + ItemDrawObject)
+                                                   : 0;
+        const u64 texture = wall != nullptr ? wall->texture
+                            : known != nullptr && known->texture != 0
+                                ? Read<u64>(item + known->texture)
+                                : 0;
         ahead.draw_objects[at] = draw_object;
         ahead.textures[at] = texture;
         Fetch(draw_object + DrawMesh, DrawIndexCount + 4 - DrawMesh);
         Fetch(texture + Textures::SerialOffset, 1);
         for (const auto& [place, most] :
              {std::pair{ItemConstants, 192u}, {ItemPixelConstants, 128u}}) {
-            if (const u64 block = Read<u64>(item + place); block != 0 && Holds(blocks, block)) {
+            if (const u64 block = own == nullptr ? Read<u64>(item + place) : 0;
+                block != 0 && Holds(blocks, block)) {
                 Fetch(Read<u64>(block) + Read<s32>(item + place + 8),
                       std::min(Read<u32>(item + place + 12), most));
             }
+        }
+        if (own != nullptr) {
+            Fetch(items + own->matrices * 16ull, std::min<u32>(own->instances, 3) * sizeof(Matrix));
         }
     }
     if (const u32 at = (i + 4) % KeysAhead; i + 4 < count) {
@@ -3410,6 +3510,10 @@ void Capture(u64 packet, u64 renderer) {
         }
         FetchAhead(ahead, keys, items, i, header.keys, blocks);
         const u64 item = ItemOf(keys, items, i);
+        if (const auto* const own = BackgroundOf(item)) {
+            CaptureBackground(out, *own, items, category, Read<u8>(keys + i * 8ull + 2));
+            continue;
+        }
         if (category == CloudCategory && !clouds) {
             header.clouds_off++;
             continue;
