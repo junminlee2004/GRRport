@@ -2112,12 +2112,15 @@ void CaptureSolidCasters() {
     for (u32 cascade = 0; cascade < c.cascades; cascade++) {
         c.orders[cascade].Write(c.out->cascade_commands + cascade * c.out->room.casters);
     }
-    // Moved by more than the lookup's offset hides, but not to where another one stood.
+    // Moved by more than the lookup's offset hides, which grows with the texels
+    // (CaptureCharacterShadow), but not to where another one stood.
+    const double hidden =
+        0.05 * std::max(1.0, double{Scene::ShadowSize} / c.out->header.shadow_size);
     c.far_moved = std::ranges::any_of(c.standings, [&](const auto& now) {
         const auto& [count, to] = now.second;
         const auto& [last_count, from] = c.last_standings[now.first];
         const double moved = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-        return last_count == count && moved > 0.05 && moved < 10.0;
+        return last_count == count && moved > hidden && moved < 10.0;
     });
     g_caster_work = CasterWork::Done;
     g_caster_work.notify_one();
