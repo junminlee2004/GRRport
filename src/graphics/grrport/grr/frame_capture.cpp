@@ -1923,6 +1923,9 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
     const Bones bones = vegetation ? Bones{} : CaptureBones(out, item, range);
     header.skinned_casters += bones.first != Scene::NoBones ? 1 : 0;
     bool placed = false;
+    // One that no texture cuts reads its places alone, as a solid caster.
+    const bool whole =
+        !vegetation && category != EnemyCasters && (texture == 0 || Textures::IsOpaque(texture));
     // Their draws lie behind the solid casters' matrices.
     const u32 behind = out.solid_casters - Scene::DrawsOfMatrices(out.solid_casters);
     CasterRuns runs{
@@ -1930,7 +1933,7 @@ void CaptureCaster(Output& out, u64 item, u32 category, u64 address, u32 size, u
         .counts = header.cascade_commands,
         .triangles = header.cascade_triangles,
         .command = {.index_count = range.index_count,
-                    .first_index = range.first_index,
+                    .first_index = whole ? range.first_depth_index : range.first_index,
                     .vertex_offset = range.vertex_offset},
     };
     for (u32 n = 0; n < instances; n++) {

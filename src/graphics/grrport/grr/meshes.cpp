@@ -495,14 +495,20 @@ void DropNowhere(u64 mesh, const Skin& skin, std::span<u16> indices) {
 
 // Writes to merged the indices with the first of the vertices in one place, bit for bit, for them
 // all: the game's meshes split a vertex by its normal and coordinates, and depth needs neither.
-void MergePlaces(std::span<const Position> positions, std::span<const u16> indices, u16* merged) {
+// Those of a skinned mesh must also follow the same bones, which skins, empty for others, holds.
+void MergePlaces(std::span<const Position> positions, std::span<const Vertex> skins,
+                 std::span<const u16> indices, u16* merged) {
     const auto place = [&](size_t v) { return std::bit_cast<std::array<u32, 3>>(positions[v]); };
+    const auto same = [&](size_t a, size_t b) {
+        return place(a) == place(b) &&
+               (skins.empty() || std::memcmp(&skins[a], &skins[b], offsetof(Vertex, colour)) == 0);
+    };
     constexpr u32 None = ~0u;
     std::vector<u32> table(std::bit_ceil(positions.size() * 2), None);
     std::vector<u16> first(positions.size());
     for (u32 v = 0; v < positions.size(); v++) {
         size_t at = XXH3_64bits(&positions[v], sizeof(Position)) & (table.size() - 1);
-        while (table[at] != None && place(table[at]) != place(v)) {
+        while (table[at] != None && !same(table[at], v)) {
             at = (at + 1) & (table.size() - 1);
         }
         table[at] = std::min(table[at], v);
@@ -699,11 +705,13 @@ void Register(u64 mesh) {
     if (skinned) {
         DropNowhere(mesh, skin, list);
     }
-    MergePlaces({positions + BoxVertices, position.records}, list, list.data() + indices);
-    PlacesFirst(
-        {positions + BoxVertices, position.records}, {surfaces + BoxVertices, position.records},
-        {reinterpret_cast<Vertex*>(surfaces + job.vertices) + BoxVertices, position.records},
-        {list.data(), u64{indices} * 2});
+    const std::span vertices{reinterpret_cast<Vertex*>(surfaces + job.vertices) + BoxVertices,
+                             position.records};
+    MergePlaces({positions + BoxVertices, position.records},
+                skinned ? vertices : std::span<Vertex>{}, list, list.data() + indices);
+    PlacesFirst({positions + BoxVertices, position.records},
+                {surfaces + BoxVertices, position.records}, vertices,
+                {list.data(), u64{indices} * 2});
     job.split = skinned && indices <= MostSplitIndices;
     if (job.split) {
         ShareSplits(job.data, indices);
