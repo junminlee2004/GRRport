@@ -270,11 +270,11 @@ constexpr auto Places = std::to_array<Read>({
     {0x14640c8, {Scale::Step, 0.16f}},          {0x14640cc, {Scale::Step, 0.06f}},
     {0x14640d0, {Scale::Keep, 0.425f}},         {0x14640d4, {Scale::Keep, 0.85f}},
     {0x14643b0, {Scale::Step, 0.01f}},          {0x14645b0, {Scale::Step, 0.01f}},
-    {0x14645b4, {Scale::Step, 0.01f}},          {0x19e8370, {Scale::Blend, 0.03f}},
-    {0x19e8378, {Scale::Blend, 0.04f}},         {0x1441be0, {Scale::Blend, 0.45f}},
-    {0x142bff8, {Scale::Rate, 30.0f}},          {0x142c8c4, {Scale::Once, 5.0f}},
-    {0x1461d10, {Scale::Rate, 30.0f}},          {0x1461f84, {Scale::Step, 0.03490659f}},
-    {0x1461f88, {Scale::Step, -0.03490659f}},
+    {0x14645b4, {Scale::Step, 0.01f}},          {0x14649b0, {Scale::Step, 0.16f}},
+    {0x19e8370, {Scale::Blend, 0.03f}},         {0x19e8378, {Scale::Blend, 0.04f}},
+    {0x1441be0, {Scale::Blend, 0.45f}},         {0x142bff8, {Scale::Rate, 30.0f}},
+    {0x142c8c4, {Scale::Once, 5.0f}},           {0x1461d10, {Scale::Rate, 30.0f}},
+    {0x1461f84, {Scale::Step, 0.03490659f}},    {0x1461f88, {Scale::Step, -0.03490659f}},
 });
 
 // A state's step makes a person's speed (+0x200), which then moves the body: the way is the sum of
@@ -340,7 +340,8 @@ constexpr Hooks::Entry HeightStore(const Way& way) {
 // near it roll the dice. And so do their people who run away, who have a chance of 3% in each frame
 // to break off with another animation (0x749092, 0x7ee88c). One who waits for company (0x7eba02)
 // goes on after 256 frames: two branches to those counts, which start at 0, lead past them. The
-// last two: how long a menu keeps a picture out of view, and when the lines of its tabs appear.
+// last four: how long a menu keeps a picture out of view, when the lines of its tabs appear, how
+// long Kat has touched the crowd (12 frames throw a person down) and how long it lets her through.
 struct Counter {
     u32 address;
     u8 running;
@@ -361,7 +362,8 @@ constexpr auto Counters = std::to_array<Counter>({
     {0x73d84e, 0x87, 0x8e},  {0x7e036c, 0x05, 0x00},  {0x7e036e, 0x87, 0x8e},
     {0x749092, 0x74, 0xeb},  {0x7ee88c, 0x74, 0xeb},  {0x7eba02, 0xc7, 0x4c},
     {0x7eba03, 0x00, 0x01},  {0x7eba0a, 0xbf, 0x44},  {0x7eba0b, 0x00, 0x01},
-    {0x40d379, 0xff, 0x85},  {0x6054c0, 0xff, 0x85},
+    {0x40d379, 0xff, 0x85},  {0x6054c0, 0xff, 0x85},  {0x7d9b21, 0xff, 0x89},
+    {0x7d9bbc, 0xff, 0x00},
 });
 
 // The code of other frame counters, which moves to a stub: the instruction at step, of size bytes,
