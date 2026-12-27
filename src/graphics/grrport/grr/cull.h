@@ -22,6 +22,9 @@ void DestroyTargets();
 vk::Buffer Farthest();
 bool FarthestWritten();
 
+/// Render thread: whether Record reads the depth for a frame of header.
+bool Runs(const Scene::Header& header);
+
 /// Render thread, outside a render pass, once the solid draws' depth is written: lowers the counts
 /// of the frame's commands, which lie in ring, and moves their draws together.
 void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring);

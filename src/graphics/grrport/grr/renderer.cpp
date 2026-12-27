@@ -608,11 +608,16 @@ private:
     vk::Framebuffer depth_framebuffer;
     vk::Framebuffer scene_framebuffer;
     vk::RenderPass depth_pass;
-    vk::RenderPass render_pass;
+    // The scene's, by whether a shader read its depth before it (Cull::Runs) and whether one will
+    // after it (ReadsDepthBetween): some drivers rewrite a whole depth image before a shader may.
+    std::array<std::array<vk::RenderPass, 2>, 2> render_passes;
     vk::RenderPass shade_pass;
     vk::Framebuffer shade_framebuffer;
     vk::RenderPass overlay_pass;
     vk::Framebuffer overlay_framebuffer;
+    // The pass over it for a frame in which nothing reads the depth between the two
+    // (ReadsDepthBetween).
+    vk::RenderPass kept_overlay_pass;
     // The pass over the scene split around the depth of field: up to the effects drawn after the
     // clouds, keeping the depth to be read; then on from the blend back.
     vk::RenderPass overlay_first_pass;
@@ -802,9 +807,7 @@ private:
     vk::Pipeline half_depths;
     vk::Pipeline half_apply;
     vk::Pipeline half_ink_apply;
-    // The gravity stones (Scene::Header::stones), over the scene after the occlusion, and their
-    // pass.
-    vk::RenderPass stone_pass;
+    // The gravity stones (Scene::Header::stones), over the scene after the occlusion.
     vk::Pipeline stones;
     Image scene_copy;
     bool scene_copy_cleared = false;
@@ -988,17 +991,28 @@ bool Thread::CreateRenderPass() {
             .dstAccessMask = accesses,
         },
     };
-    const auto [result, pass] = d.device.createRenderPass(
-        {
-            .attachmentCount = static_cast<u32>(attachments.size()),
-            .pAttachments = attachments.data(),
-            .subpassCount = 1,
-            .pSubpasses = &subpass,
-            .dependencyCount = static_cast<u32>(dependencies.size()),
-            .pDependencies = dependencies.data(),
-        },
-        nullptr, d.dispatch);
-    render_pass = pass;
+    const vk::RenderPassCreateInfo scene_info{
+        .attachmentCount = static_cast<u32>(attachments.size()),
+        .pAttachments = attachments.data(),
+        .subpassCount = 1,
+        .pSubpasses = &subpass,
+        .dependencyCount = static_cast<u32>(dependencies.size()),
+        .pDependencies = dependencies.data(),
+    };
+    const auto depth_layout = [](bool read) {
+        return read ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                    : vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    };
+    bool passes_made = true;
+    for (const bool before : {false, true}) {
+        for (const bool after : {false, true}) {
+            attachments[2].initialLayout = depth_layout(before);
+            attachments[2].finalLayout = depth_layout(after);
+            const auto [made, pass] = d.device.createRenderPass(scene_info, nullptr, d.dispatch);
+            render_passes[before][after] = pass;
+            passes_made = passes_made && made == vk::Result::eSuccess;
+        }
+    }
 
     // Before it the solid draws' depth, between RecordDepths' barriers.
     const vk::AttachmentReference first_depth{
@@ -1166,11 +1180,9 @@ bool Thread::CreateRenderPass() {
                               },
                               nullptr, d.dispatch)
                           .value;
-    // The gravity stones, into the colour and the depth the pass over the scene takes next.
     split = overlay_attachments;
-    split[0].finalLayout = vk::ImageLayout::eColorAttachmentOptimal;
-    split[1].finalLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-    stone_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
+    split[1].initialLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    kept_overlay_pass = d.device.createRenderPass(split_info, nullptr, d.dispatch).value;
     // The finished scene as the anti-aliasing or the composite left it, and its depth as the pass
     // over the scene left it.
     split = overlay_attachments;
@@ -1231,11 +1243,11 @@ bool Thread::CreateRenderPass() {
         },
         nullptr, d.dispatch);
     post_pass = post_render_pass;
-    return result == vk::Result::eSuccess && depth_result == vk::Result::eSuccess &&
+    return passes_made && depth_result == vk::Result::eSuccess &&
            shade_result == vk::Result::eSuccess && overlay_result == vk::Result::eSuccess &&
            CreateWindowPass() && post_result == vk::Result::eSuccess && overlay_first_pass &&
            overlay_second_pass && overlay_resume_pass && half_pass && half_depth_pass &&
-           stone_pass && late_pass;
+           kept_overlay_pass && late_pass;
 }
 
 // The passes into the window's images, in the format they have now.
@@ -1484,7 +1496,7 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                                     : layout,
         .renderPass = shadow       ? shadow_passes[target == Pass::HalfShadow]
                       : depth_only ? depth_pass
-                      : scene      ? render_pass
+                      : scene      ? render_passes[1][1]
                       : occlusion  ? shade_pass
                       : overlay || target == Pass::HalfApply ? overlay_pass
                       : target == Pass::Half                 ? half_pass
@@ -3185,7 +3197,7 @@ bool Thread::CreateTargets() {
     scene_framebuffer = d.device
                             .createFramebuffer(
                                 {
-                                    .renderPass = render_pass,
+                                    .renderPass = render_passes[1][1],
                                     .attachmentCount = static_cast<u32>(views.size()),
                                     .pAttachments = views.data(),
                                     .width = extent.width,
@@ -3933,6 +3945,11 @@ void Thread::DrawSky(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     cmd.draw(3, 1, 0, 0, dl);
 }
 
+// Whether a pass reads the scene's depth after its opaque draws and before the effects over it.
+bool ReadsDepthBetween(const Scene::Header& header) {
+    return Ssao::Runs(header) || header.dof != 0;
+}
+
 // Over the scene after its opaque draws, which took the fog of the sky pass (FUN_006759f0), as
 // FUN_00428de0 goes on: the ambient occlusion; the gravity stones (FUN_006747f0), with their fog;
 // without fog, the sky behind the scene's depth; then the clouds (FUN_006769c0), and the effect
@@ -3970,15 +3987,16 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         }
         cmd.endRenderPass(dl);
     }
+    const bool dof = header.dof != 0;
+    begin(dof                         ? overlay_first_pass
+          : ReadsDepthBetween(header) ? overlay_pass
+                                      : kept_overlay_pass,
+          overlay_framebuffer);
     if (stones_shown) {
-        begin(stone_pass, overlay_framebuffer);
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, stones, dl);
         BindMeshes(cmd, packet, constants);
         DrawCommands(cmd, packet, stone_commands);
-        cmd.endRenderPass(dl);
     }
-    const bool dof = header.dof != 0;
-    begin(dof ? overlay_first_pass : overlay_pass, overlay_framebuffer);
     // Whether the pass that is open leaves the depth to be read; whether the half target is the
     // one drawn into, whether something there covers the ink contours' source, how often it was,
     // and whether its depth is the scene's.
@@ -4594,10 +4612,14 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
     }
     barriers[0].newLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-    cmd.pipelineBarrier(tests,
-                        vk::PipelineStageFlagBits::eFragmentShader |
-                            vk::PipelineStageFlagBits::eComputeShader,
-                        {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
+    // The culling alone reads the scene's before its pass, which waits for its writes itself.
+    const std::span moved = std::span{barriers}.first(count).subspan(Cull::Runs(header) ? 0 : 1);
+    if (!moved.empty()) {
+        cmd.pipelineBarrier(
+            tests,
+            vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader,
+            {}, 0, nullptr, 0, nullptr, static_cast<u32>(moved.size()), moved.data(), dl);
+    }
     MarkStep(cmd, Step::Count);
 }
 
@@ -4652,7 +4674,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             header.clear_colour[0], header.clear_colour[1], header.clear_colour[2], 0.0f}}},
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{}}},
     };
-    begin(render_pass, scene_framebuffer, clear);
+    begin(render_passes[Cull::Runs(header)][ReadsDepthBetween(header)], scene_framebuffer, clear);
     if (header.commands != 0) {
         BindMeshes(cmd, packet, constants);
         // The commands in order but the sky's, the clouds' and the distortion items', which passes

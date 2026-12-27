@@ -170,11 +170,15 @@ bool FarthestWritten() {
     return g_culled;
 }
 
+bool Runs(const Scene::Header& header) {
+    return header.queue_triangles >= LeastTriangles && Meshes::SurfacesOffset() <= g_max_range;
+}
+
 void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring) {
     const Scene::Header& header = *packet.header;
     const u64 offset = packet.offset;
     const u64 positions = Meshes::SurfacesOffset();
-    g_culled = header.queue_triangles >= LeastTriangles && positions <= g_max_range;
+    g_culled = Runs(header);
     if (!g_culled) {
         return;
     }

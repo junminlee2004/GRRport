@@ -32,7 +32,8 @@ float Blur(vec4 centre, vec2 axis, float edge_factor) {
     const vec2 pixel_along = axis * texel;
     for (int r = 1; r <= 4; r++) {
         for (int side = -1; side <= 1; side += 2) {
-            const vec4 tap = textureLod(source, uv + pixel_along * (TapStep * float(r * side)), 0.0);
+            const float along = TapStep * float(r * side);
+            const vec4 tap = textureLod(source, uv + pixel_along * along, 0.0);
             const float edge = clamp(edge_factor * abs(Key(tap) - key), 0.0, 1.0);
             const float weight = weights[r - 1] * (1.0 - edge * edge);
             sum += weight * tap.r;
@@ -58,7 +59,8 @@ float Light(ivec2 pixel, float depth) {
     }
     const vec2 corner = vec2((pixel >> 1) + 1) * pc.texel;
     const vec4 occlusion = textureGather(source, corner, 0);
-    const vec4 edge = clamp(pc.pass_terms.w * abs(textureGather(source, corner, 1) - key), 0.0, 1.0);
+    const vec4 keys = textureGather(source, corner, 1);
+    const vec4 edge = clamp(pc.pass_terms.w * abs(keys - key), 0.0, 1.0);
     // An even pixel is a texel's own; an odd one lies between two.
     const vec2 past = vec2(pixel & 1) * 0.5;
     const vec4 weights = vec4(1.0 - past.x, past.x, past.x, 1.0 - past.x) *
