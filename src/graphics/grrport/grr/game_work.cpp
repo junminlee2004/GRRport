@@ -18,6 +18,7 @@
 
 #include "common/logging/log.h"
 #include "graphics/grrport/grr/game_work.h"
+#include "graphics/grrport/grr/scripts.h"
 #include "graphics/grrport/hooks.h"
 #include "graphics/grrport/settings.h"
 
@@ -175,6 +176,17 @@ const std::array PedestrianCounts{
     PedestrianCount{{0x7395e2, 5, {0x49, 0x0f, 0xbf, 0x5f, 0x1a}}, Xbyak::util::rbx},
     PedestrianCount{{0x73a517, 6, {0x43, 0x0f, 0xbf, 0x44, 0x3e, 0x1a}}, Xbyak::util::rax},
     PedestrianCount{{0x73a674, 6, {0x43, 0x0f, 0xbf, 0x44, 0x2e, 0x1a}}, Xbyak::util::rax}};
+
+// mobProcTask of this script exchanges the districts' crowds. It waits for the sign that the old
+// one is being removed, which it misses when the game stops to load just then, as no script runs
+// meanwhile: it waited forever and no district had people. A removed crowd is no longer found.
+constexpr std::string_view CrowdScript = "/event/city_outrange.lua";
+constexpr std::string_view RemoveCrowd = "assert( sb and Sandbox:isRun(sb) )";
+constexpr std::string_view RemoveNamedCrowd =
+    "assert( sb and Sandbox:isRun(sb) ) local name = sb.g_sandboxName";
+constexpr std::string_view AwaitRemoval = "while not Mob:IsSandboxFinalising() do";
+constexpr std::string_view AwaitRemovalOrEnd =
+    "while not Mob:IsSandboxFinalising() and findSandbox(name) do";
 
 // FUN_004fe000 registers the box, at r14, in which the player sees a district's detailed models:
 // its models' bounds, larger on each side by half their size and a metre.
@@ -1332,6 +1344,8 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     replace(PartInPlanes, &OnPartInPlanes);
     std::ranges::for_each(Cuts, &Apply);
     ScaleDistances(Settings::Get().graphics.object_distance);
+    Scripts::Change(CrowdScript,
+                    {{RemoveCrowd, RemoveNamedCrowd}, {AwaitRemoval, AwaitRemovalOrEnd}});
     if (capacity - c.getSize() < 2048) {
         LOG_ERROR(Render_Vulkan, "GRRport: no room for the game's drawing");
         return;
