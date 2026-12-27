@@ -328,9 +328,10 @@ constexpr std::string_view MenuCross = R"("Button", "menu_prompt_cross")";
 constexpr std::string_view Square = R"("Button", "prompt_square")";
 constexpr std::string_view MenuSquare = R"("Button", "menu_prompt_square")";
 // The bubbles of the options page want a button's prompt as those of pause.lua have, and show the
-// name of its place without one.
-constexpr std::string_view OpenPause = "ComicDemo:open(gcd.name)";
-constexpr std::string_view PromptsOpenPause =
+// name of its place without one. The page makes them anew each time it opens, and the prompts are
+// gone after it closed.
+constexpr std::string_view RunOptions = R"(ComicDemo:playAnim(gcd.name, "option", "option_run"))";
+constexpr std::string_view PromptsRunOptions =
     R"(GameDatabase:set("ComicDemo", "cancel", "Button", "menu_prompt_circle") )"
     R"(GameDatabase:set("ComicDemo", "reset", "Button", "menu_prompt_triangle") )"
     R"(GameDatabase:set("ComicDemo", "pause2map", "Label", "grrport_map_menu") )"
@@ -1592,3 +1593,4 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
 }
 
 } // namespace GrrPort::Grr::VitaMenus
+                     {RunOptions, PromptsRunOptions},
