@@ -334,6 +334,8 @@
     "Original": "Eredeti",
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Az eredeti PS Vita-verzió menüstílusát választja.",
+    "Gravity Slide Motion Steering": "Gravity Slide irányítása mozgással",
+    "Leaning the controller steers a gravity slide, as the left stick does. It needs a controller with motion sensors.": "A kontroller döntése a bal karhoz hasonlóan irányítja a Gravity Slide-ot. Mozgásérzékelős kontroller szükséges hozzá.",
     "Selects the menu UI style of the remastered version on PS4.": "A felújított PS4-verzió menüstílusát választja.",
     "Some settings will require a restart to take effect.": "Egyes beállításokhoz újraindítás szükséges.",
     "Map & Menu": "Térkép és menü",

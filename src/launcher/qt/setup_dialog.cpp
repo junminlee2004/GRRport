@@ -560,6 +560,7 @@ struct Dialog {
     QCheckBox* touch_swipe_box = nullptr;
     QSlider* mouse_dpi = nullptr;
     std::array<QSlider*, Speeds.size()> speed_bars{};
+    QCheckBox* slide_motion = nullptr;
     QComboBox* audio_backend = nullptr;
     QComboBox* audio_device = nullptr;
     QComboBox* pad_speaker_device = nullptr;
@@ -1177,6 +1178,7 @@ void ShowGame(Dialog& dialog, const Settings::Game& game) {
             : 1 + static_cast<int>((size != GamePatches::RenderSizes.end() ? size : own_size) -
                                    GamePatches::RenderSizes.begin()));
     dialog.menu_style->setCurrentIndex(game.vita_menus ? 0 : 1);
+    dialog.slide_motion->setChecked(game.slide_motion);
     // Prompts the list lacks select none.
     const auto prompts = std::ranges::find(PromptChoices, std::string_view{game.button_prompts},
                                            &decltype(PromptChoices)::value_type::second);
@@ -1214,6 +1216,7 @@ Settings::Game ReadGame(const Dialog& dialog) {
         game.render_size = std::string(GamePatches::RenderSizes[size - 1].name);
     }
     game.vita_menus = dialog.menu_style->currentIndex() == 0;
+    game.slide_motion = dialog.slide_motion->isChecked();
     if (const int prompts = dialog.prompts->currentIndex(); prompts >= 0) {
         game.button_prompts = PromptChoices[prompts].second;
     }
@@ -1754,6 +1757,10 @@ void BuildController(Dialog& dialog, QWidget* page) {
     for (size_t i = FirstSpecialSpeed; i < Speeds.size(); ++i) {
         dialog.speed_bars[i] = MakeSpeed(dialog, page, Speeds[i]);
     }
+    dialog.slide_motion = MakeCheck(
+        dialog, page, "Gravity Slide Motion Steering",
+        Place(page, SensitivityGroup.left + GroupInset, SlideMotionTop,
+              SensitivityGroup.right - SensitivityGroup.left - 2 * GroupInset, CheckHeight));
     dialog.pad_prompts = MakeRow(dialog, page, "Button Prompts", PadPromptsTop);
     QPushButton* const pad_bindings =
         MakeButton(dialog, page, "Button Bindings...", PadBindingsButton);

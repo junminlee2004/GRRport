@@ -334,6 +334,8 @@
     "Original": "Original",
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Vælger menustilen fra den originale version på PS Vita.",
+    "Gravity Slide Motion Steering": "Bevægelsesstyring i Gravity Slide",
+    "Leaning the controller steers a gravity slide, as the left stick does. It needs a controller with motion sensors.": "Når controlleren vippes, styrer den Gravity Slide ligesom venstre pind. Kræver en controller med bevægelsessensorer.",
     "Selects the menu UI style of the remastered version on PS4.": "Vælger menustilen fra den remasterede version på PS4.",
     "Some settings will require a restart to take effect.": "Nogle indstillinger kræver en genstart.",
     "Map & Menu": "Kort & menu",

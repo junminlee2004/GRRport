@@ -334,6 +334,8 @@
     "Original": "Bản gốc",
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Chọn kiểu menu của phiên bản gốc trên PS Vita.",
+    "Gravity Slide Motion Steering": "Lái Gravity Slide bằng chuyển động",
+    "Leaning the controller steers a gravity slide, as the left stick does. It needs a controller with motion sensors.": "Nghiêng tay cầm để lái Gravity Slide như cần trái. Cần tay cầm có cảm biến chuyển động.",
     "Selects the menu UI style of the remastered version on PS4.": "Chọn kiểu menu của phiên bản làm lại trên PS4.",
     "Some settings will require a restart to take effect.": "Một số cài đặt cần khởi động lại.",
     "Map & Menu": "Bản đồ & menu",

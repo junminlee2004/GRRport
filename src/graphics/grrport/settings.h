@@ -65,6 +65,8 @@ struct Game {
     std::string render_size{"1080p"};
     /// The PS Vita version's menus in play, which the PS4's still has.
     bool vita_menus = false;
+    /// Leaning the pad steers a gravity slide, as the left stick does.
+    bool slide_motion = false;
     /// The button prompts: "auto" shows those of the device used last, first those of player 1's
     /// pad, "playstation" the game's own, and "xbox", "switch", "steamdeck", "steamcontroller" and
     /// "keyboard" the pack of that name.

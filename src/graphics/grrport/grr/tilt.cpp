@@ -4,11 +4,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numbers>
+#include <utility>
 
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "graphics/grrport/grr/tilt.h"
 #include "graphics/grrport/hooks.h"
+#include "graphics/grrport/settings.h"
 #include "input/controller.h"
 
 namespace GrrPort::Grr::Tilt {
@@ -26,6 +29,23 @@ constexpr float MaxComicAngle = 0.125f;
 // MaxMapAngle, and its Y with the sign changed.
 constexpr Hooks::Entry MapTurn{0x636340, 8, {0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x30}};
 constexpr float MaxMapAngle = 0.1f;
+
+// void FUN_004a9e70(f32 share, character) steers a slide by the left stick, the point that the
+// character has at SlideStick: x right, -1 to 1. A slide that aims takes no stick.
+constexpr Hooks::Entry SteerSlide{0x4a9e70, 6, Hooks::FramePrologue};
+constexpr u64 SlideStick = 0x18;
+constexpr u64 SlideAims = 0x33a9;
+// void FUN_0049f4e0(camera, view) is the slide's camera, which the same stick turns to the side.
+// The character is in the player.
+constexpr Hooks::Entry SlideCamera{0x49f4e0, 6, Hooks::FramePrologue};
+constexpr u64 Player = 0x22d5288;
+constexpr u64 PlayerCharacter = 0x1690;
+// The game's Motion Sensitivity, 1 by default.
+constexpr u64 MotionSensitivity = 0x22d51bc;
+// The lean that steers as far as the stick goes, and the one up to which a pad counts as level.
+constexpr float Degree = std::numbers::pi_v<float> / 180.0f;
+constexpr float FullLean = 30.0f * Degree;
+constexpr float LevelLean = 3.0f * Degree;
 
 // FUN_0040f490 gets the buttons and sticks of the pad from its vtable + 0x28; the right stick is
 // there at + 0x74, x right and y up, each -1 to 1.
@@ -55,11 +75,15 @@ struct Stick {
 
 using ComicUpdateFunction = s32 PS4_SYSV_ABI (*)(u64 comic, u64 input);
 using MapTurnFunction = Vector3 PS4_SYSV_ABI (*)();
+using SteerSlideFunction = void PS4_SYSV_ABI (*)(float share, u64 character);
+using SlideCameraFunction = void PS4_SYSV_ABI (*)(u64 camera, u64 view);
 using PadStateFunction = u64 PS4_SYSV_ABI (*)(u64 pad, u32 user);
 
 VAddr g_base = 0;
 ComicUpdateFunction g_comic_update = nullptr;
 MapTurnFunction g_map_turn = nullptr;
+SteerSlideFunction g_steer_slide = nullptr;
+SlideCameraFunction g_slide_camera = nullptr;
 
 template <typename T>
 T Load(u64 address) {
@@ -116,11 +140,51 @@ Vector3 PS4_SYSV_ABI OnMapTurn() {
     return turn;
 }
 
+// Runs a part of the slide with the pad's lean in the stick, which is then back as it was for the
+// others that read it.
+template <typename Function>
+void WithLean(u64 character, const Function& run) {
+    if (!Settings::Get().game.slide_motion || Load<u8>(character + SlideAims) != 0) {
+        return run();
+    }
+    const float lean = (*Common::Singleton<Input::GameControllers>::Instance())[0]->Lean();
+    const float past_level = std::max(std::abs(lean) - LevelLean, 0.0f) / (FullLean - LevelLean);
+    const float sensitivity = Load<float>(g_base + MotionSensitivity - Hooks::CodeBase);
+    float& stick = *reinterpret_cast<float*>(Load<u64>(character + SlideStick));
+    const float before = std::exchange(
+        stick, std::clamp(stick - std::copysign(past_level * sensitivity, lean), -1.0f, 1.0f));
+    run();
+    stick = before;
+}
+
+void PS4_SYSV_ABI OnSteerSlide(float share, u64 character) {
+    WithLean(character, [&] { g_steer_slide(share, character); });
+}
+
+void PS4_SYSV_ABI OnSlideCamera(u64 camera, u64 view) {
+    WithLean(Load<u64>(g_base + Player - Hooks::CodeBase) + PlayerCharacter,
+             [&] { g_slide_camera(camera, view); });
+}
+
 } // namespace
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_base = module_base;
     const void* original = nullptr;
+    if (Hooks::Replace(module_base, SteerSlide, c, capacity,
+                       reinterpret_cast<const void*>(&OnSteerSlide),
+                       &original) == Hooks::Result::Hooked) {
+        g_steer_slide = reinterpret_cast<SteerSlideFunction>(const_cast<void*>(original));
+    } else {
+        LOG_ERROR(Render_Vulkan, "GRRport: the gravity slide's steering is not the expected code");
+    }
+    if (Hooks::Replace(module_base, SlideCamera, c, capacity,
+                       reinterpret_cast<const void*>(&OnSlideCamera),
+                       &original) == Hooks::Result::Hooked) {
+        g_slide_camera = reinterpret_cast<SlideCameraFunction>(const_cast<void*>(original));
+    } else {
+        LOG_ERROR(Render_Vulkan, "GRRport: the gravity slide's camera is not the expected code");
+    }
     if (Hooks::Replace(module_base, ComicUpdate, c, capacity,
                        reinterpret_cast<const void*>(&OnComicUpdate),
                        &original) != Hooks::Result::Hooked) {

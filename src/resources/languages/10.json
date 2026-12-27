@@ -369,6 +369,8 @@
     "Original": "原版",
     "Remastered": "重製版",
     "Selects the menu UI style of the original version on PS Vita.": "選擇 PS Vita 原版的選單介面風格。",
+    "Gravity Slide Motion Steering": "重力滑行體感轉向",
+    "Leaning the controller steers a gravity slide, as the left stick does. It needs a controller with motion sensors.": "傾斜控制器可操控重力滑行的方向，與左搖桿相同。需要具備體感感應器的控制器。",
     "Selects the menu UI style of the remastered version on PS4.": "選擇 PS4 重製版的選單介面風格。",
     "Some settings will require a restart to take effect.": "部分設定需要重新啟動才會生效。",
     "Map & Menu": "地圖 & 選單",

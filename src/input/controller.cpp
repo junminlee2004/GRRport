@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -238,7 +239,29 @@ void GameController::UpdateOrientationLocked(u64 timestamp) {
     Libraries::Pad::OrbisFQuaternion orientation{};
     CalculateOrientation(m_state.angularVelocity, delta_time, m_state.orientation, orientation);
     m_state.orientation = orientation;
+    UpdateUpLocked(delta_time);
     m_last_orientation_update = timestamp;
+}
+
+// The gyro turns it with the pad at once, and the accelerometer, which also reads the hands' moves,
+// pulls it back over UpTime. Both as the sensors read: the swap and the inversions of the game's
+// gyro would turn it against the accelerometer.
+void GameController::UpdateUpLocked(float delta_time) {
+    constexpr float UpTime = 0.25f;
+    const float share = 1.0f - std::exp(-delta_time / UpTime);
+    const std::array<float, 3> up = m_up;
+    for (size_t i = 0; i < 3; ++i) {
+        const size_t j = (i + 1) % 3;
+        const size_t k = (i + 2) % 3;
+        m_up[i] += (up[j] * gyro_buf[k] - up[k] * gyro_buf[j]) * delta_time;
+        m_up[i] += (accel_buf[i] - m_up[i]) * share;
+    }
+}
+
+float GameController::Lean() {
+    std::lock_guard lock{m_state_mutex};
+    const float length = std::hypot(m_up[0], m_up[1], m_up[2]);
+    return length > 0.0f ? std::asin(std::clamp(m_up[0] / length, -1.0f, 1.0f)) : 0.0f;
 }
 
 void GameController::ApplySyntheticMotionLocked(u64 timestamp) {

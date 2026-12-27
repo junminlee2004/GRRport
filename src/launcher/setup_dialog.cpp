@@ -229,6 +229,7 @@ enum Control : int {
     IdSlideCameraLabel,
     IdSlideCamera,
     IdSlideCameraValue,
+    IdSlideMotion,
     IdKeyBindings,
     IdPresetLabel,
     IdPreset,
@@ -1757,6 +1758,7 @@ void ShowGame(const Dialog& dialog, const Settings::Game& game) {
             : 1 + static_cast<int>((size != GamePatches::RenderSizes.end() ? size : own_size) -
                                    GamePatches::RenderSizes.begin()));
     Select(Item(dialog, IdMenuStyle), game.vita_menus ? 0 : 1);
+    Check(dialog, IdSlideMotion, game.slide_motion);
     // Prompts the list lacks select none.
     const auto prompts = std::ranges::find(PromptChoices, std::string_view{game.button_prompts},
                                            &decltype(PromptChoices)::value_type::second);
@@ -1793,6 +1795,7 @@ Settings::Game ReadGame(const Dialog& dialog) {
         game.render_size = std::string(GamePatches::RenderSizes[size - 1].name);
     }
     game.vita_menus = Selected(Item(dialog, IdMenuStyle)) == 0;
+    game.slide_motion = Checked(dialog, IdSlideMotion);
     if (const int prompts = Selected(Item(dialog, IdPrompts)); prompts >= 0) {
         game.button_prompts = PromptChoices[prompts].second;
     }
@@ -2457,6 +2460,10 @@ void BuildController(Dialog& dialog, POINT page_origin) {
     for (const Speed& speed : SpecialCameras) {
         add_group_slider(speed, SensitivityGroup, speed.low, speed.high);
     }
+    controller_order.push_back(add(
+        WC_BUTTONW, L"Gravity Slide Motion Steering", BS_AUTOCHECKBOX | WS_TABSTOP, IdSlideMotion,
+        {SensitivityGroup.left + GroupInset, SlideMotionTop, SensitivityGroup.right - GroupInset,
+         SlideMotionTop + CheckHeight}));
     controller_order.push_back(
         add(WC_STATICW, L"Button Prompts", SS_LEFT | SS_CENTERIMAGE, IdPadPromptsLabel,
             {LabelLeft, PadPromptsTop, LabelLeft + LabelWidth, PadPromptsTop + ComboHeight}));

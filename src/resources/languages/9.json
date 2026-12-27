@@ -369,6 +369,8 @@
     "Original": "오리지널",
     "Remastered": "리마스터",
     "Selects the menu UI style of the original version on PS Vita.": "PS Vita 오리지널 버전의 메뉴 UI를 선택합니다.",
+    "Gravity Slide Motion Steering": "중력 슬라이드 모션 조종",
+    "Leaning the controller steers a gravity slide, as the left stick does. It needs a controller with motion sensors.": "컨트롤러를 기울이면 왼쪽 스틱처럼 중력 슬라이드의 방향을 조종합니다. 모션 센서가 있는 컨트롤러가 필요합니다.",
     "Selects the menu UI style of the remastered version on PS4.": "PS4 리마스터 버전의 메뉴 UI를 선택합니다.",
     "Some settings will require a restart to take effect.": "일부 설정은 다시 시작해야 적용됩니다.",
     "Map & Menu": "지도 & 메뉴",

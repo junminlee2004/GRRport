@@ -282,6 +282,11 @@ std::vector<Row> MakeRows() {
             [](u32 choice) { return Say(choice == 0 ? "Original" : "Remastered"); }, true,
             "Selects the menu UI style of the remastered version on PS4.",
             "Selects the menu UI style of the original version on PS Vita."},
+        Row{"Gravity Slide Motion Steering", 2, 0,
+            [](const Values& v) -> u32 { return v.game.slide_motion; },
+            [](Values& v, u32 choice) { v.game.slide_motion = choice != 0; }, nullptr, false,
+            "Leaning the controller steers a gravity slide, as the left stick does. It needs a "
+            "controller with motion sensors."},
         Row{"Preset", PresetCount + 1, static_cast<u32>(Settings::MatchPreset(Settings::Values{})),
             [](const Values& v) { return static_cast<u32>(Settings::MatchPreset(v)); },
             [](Values& v, u32 choice) {

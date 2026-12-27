@@ -168,6 +168,10 @@ void ReadGame(const json& section, Game& game) {
     if (const auto vita = section.find("vita_menus"); vita != section.end() && vita->is_boolean()) {
         game.vita_menus = vita->get<bool>();
     }
+    if (const auto slide = section.find("slide_motion_steering");
+        slide != section.end() && slide->is_boolean()) {
+        game.slide_motion = slide->get<bool>();
+    }
     if (const auto prompts = section.find("button_prompts");
         prompts != section.end() && prompts->is_string()) {
         game.button_prompts = prompts->get<std::string>();
@@ -263,6 +267,7 @@ json ToJson(const Values& values) {
         {"aspect", game.aspect},
         {"render_size", game.render_size},
         {"vita_menus", game.vita_menus},
+        {"slide_motion_steering", game.slide_motion},
         {"button_prompts", game.button_prompts},
         {"extras", std::move(extras)},
         {"texture_streaming_mb", values.texture_streaming_mb},

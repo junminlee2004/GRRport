@@ -334,6 +334,8 @@
     "Original": "ต้นฉบับ",
     "Remastered": "รีมาสเตอร์",
     "Selects the menu UI style of the original version on PS Vita.": "เลือกรูปแบบเมนูของเวอร์ชันต้นฉบับบน PS Vita",
+    "Gravity Slide Motion Steering": "บังคับทิศ Gravity Slide ด้วยการเคลื่อนไหว",
+    "Leaning the controller steers a gravity slide, as the left stick does. It needs a controller with motion sensors.": "เอียงคอนโทรลเลอร์เพื่อบังคับทิศ Gravity Slide เหมือนก้านซ้าย ต้องใช้คอนโทรลเลอร์ที่มีเซนเซอร์ตรวจจับการเคลื่อนไหว",
     "Selects the menu UI style of the remastered version on PS4.": "เลือกรูปแบบเมนูของเวอร์ชันรีมาสเตอร์บน PS4",
     "Some settings will require a restart to take effect.": "การตั้งค่าบางอย่างต้องเริ่มเกมใหม่",
     "Map & Menu": "แผนที่ & เมนู",

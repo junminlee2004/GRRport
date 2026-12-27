@@ -369,6 +369,8 @@
     "Original": "Original",
     "Remastered": "Remastered",
     "Selects the menu UI style of the original version on PS Vita.": "Choisit le style de menu de la version originale sur PS Vita.",
+    "Gravity Slide Motion Steering": "Glissade gravitationnelle par mouvement",
+    "Leaning the controller steers a gravity slide, as the left stick does. It needs a controller with motion sensors.": "Incliner la manette dirige la glissade gravitationnelle, comme le stick gauche. Nécessite une manette avec capteurs de mouvement.",
     "Selects the menu UI style of the remastered version on PS4.": "Choisit le style de menu de la version remastérisée sur PS4.",
     "Some settings will require a restart to take effect.": "Certains réglages nécessitent un redémarrage.",
     "Map & Menu": "Carte & menu",
