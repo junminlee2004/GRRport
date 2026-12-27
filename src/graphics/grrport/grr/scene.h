@@ -670,6 +670,8 @@ struct Header {
     u32 scene_copy = 0;
     /// What of these but the stones it holds, 0 for none.
     u32 distorts = 0;
+    /// What of those but category 0x21's, which can read the scene of the frame before itself.
+    u32 reads_copy = 0;
     /// How often the frame draws category 0x21's: twice when it holds refraction items (category
     /// 0x23), for which FUN_00673a30 calls the same walk again.
     u32 first_distortion_draws = 1;

@@ -4,7 +4,8 @@
 // The scene's half-size copy at a place on the screen, filtered, the edge's texels past it. The
 // game's copy holds 0 to 100 (GfxBlitClamp_fso): less, which blends that subtract leave in the
 // scene, would come back in every frame a distortion draws with the copy of the one before.
-// WHOLE: scene_copy is the scene itself, whose means of four texels the copy holds.
+// WHOLE: scene_copy is the scene itself, whose means of four texels the copy holds: one filtered
+// read at their common corner.
 #ifndef WHOLE
 #define WHOLE false
 #endif
@@ -12,12 +13,8 @@ vec3 CopyTexel(ivec2 texel) {
     if (!WHOLE) {
         return texelFetch(sampler2D(scene_copy, samplers[0]), texel, 0).rgb;
     }
-    vec3 sum = vec3(0.0);
-    for (int i = 0; i < 4; i++) {
-        sum += texelFetch(sampler2D(scene_copy, samplers[0]), 2 * texel + ivec2(i & 1, i >> 1), 0)
-                   .rgb;
-    }
-    return sum / 4.0;
+    const vec2 size = vec2(textureSize(sampler2D(scene_copy, samplers[3]), 0));
+    return textureLod(sampler2D(scene_copy, samplers[3]), vec2(2 * texel + 1) / size, 0.0).rgb;
 }
 
 vec3 Copy(vec2 at) {

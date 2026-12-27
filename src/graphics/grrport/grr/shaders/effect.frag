@@ -35,8 +35,12 @@ layout(set = 1, binding = 3, std430) readonly buffer PixelRows {
 } pixel_rows;
 // The scene's mask: 1 where Kat drew, 0.75 another character, 0.25 an enemy (Scene::OwnStencil).
 layout(set = 1, binding = 4) uniform texture2D scene_mask;
-// The scene's colour at half its size, as the frame's copy left it.
+// The scene's colour at half its size, as the frame's copy left it, or for the first distortion
+// items the scene of the frame before itself, as large as the mask.
 layout(set = 1, binding = 5) uniform texture2D scene_copy;
+#define WHOLE                                                                                      \
+    (textureSize(sampler2D(scene_copy, samplers[0]), 0) ==                                         \
+     textureSize(sampler2D(scene_mask, samplers[0]), 0))
 #include "scene_copy.glsl"
 
 layout(location = 0) in vec3 mesh_position;

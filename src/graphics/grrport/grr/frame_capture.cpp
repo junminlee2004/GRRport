@@ -3341,13 +3341,17 @@ void Capture(u64 packet, u64 renderer) {
     header.half_effects = g_graphics.half_resolution_particles;
     header.effect_screens = 0.0f;
     header.distorts = 0;
+    header.reads_copy = 0;
     if (g_graphics.distortion) {
         for (const u32 category : SceneCopyCategories) {
-            header.distorts |= Read<u32>(packet + CategoryCounts + category * 4);
+            const u32 count = Read<u32>(packet + CategoryCounts + category * 4);
+            header.distorts |= count;
+            header.reads_copy |= category != DistortionCategories[0] ? count : 0;
         }
         for (const u64 particles : DistortionParticles) {
-            header.distorts |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
+            header.reads_copy |= Read<u64>(packet + particles) != Read<u64>(packet + particles + 8);
         }
+        header.distorts |= header.reads_copy;
     }
     header.scene_copy = header.distorts | Read<u32>(packet + CategoryCounts + GStoneCategory * 4);
     const bool clouds = Read<u32>(packet + CloudsOn) != 0;

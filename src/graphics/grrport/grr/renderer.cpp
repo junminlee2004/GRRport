@@ -889,7 +889,7 @@ private:
     bool scene_copy_cleared = false;
     bool scene_copy_valid = false;
     // The copy is still to be made, from the scene as the frame before left it; the set of the
-    // stones, for which that scene does.
+    // stones and the first distortion items, for which that scene does.
     bool scene_copy_waits = false;
     vk::DescriptorSet stones_read;
     // The effect lists' items, over the scene: by blend mode, culling and depth test
@@ -4279,21 +4279,23 @@ void Thread::RecordOverlay(vk::CommandBuffer cmd, const SceneRing::Packet& packe
         // before's copy of the scene, when it made one; then the scene copied, the others with
         // this frame's. A frame that needs none makes no copy.
         if (l == 2) {
-            // For the next frame it is left to that one, whose stones can read this scene itself:
-            // nothing draws over it after the particles.
+            // For the next frame it is left to that one, whose stones and first items can read this
+            // scene itself: nothing draws over it after them.
             // shortcut: not from a scene of odd size, whose copy's texels are no means of four.
-            scene_copy_waits = header.scene_copy != 0 && header.distorts == 0 &&
+            scene_copy_waits = header.scene_copy != 0 && header.reads_copy == 0 &&
                                header.effects[l].count == 0 &&
                                (extent.width | extent.height) % 2 == 0;
-            if (header.scene_copy != 0 && !scene_copy_waits) {
+            if (scene_copy_valid && header.distorts != 0) {
                 to_full();
-                BindMeshes(cmd, packet, constants);
-                for (u32 i = 0; scene_copy_valid && i < header.first_distortion_draws; i++) {
+                BindMeshes(cmd, packet, constants, stones_read);
+                for (u32 i = 0; i < header.first_distortion_draws; i++) {
                     distort(0);
                 }
-                if (scene_copy_valid) {
-                    Particles::Record(cmd, packet, Scene::ParticleDistortionBefore);
-                }
+                Particles::Record(cmd, packet, Scene::ParticleDistortionBefore);
+                BindMeshes(cmd, packet, constants);
+            }
+            if (header.scene_copy != 0 && !scene_copy_waits) {
+                to_full();
                 cmd.endRenderPass(dl);
                 CopyScene(cmd);
                 begin(overlay_resume_pass, scene_turns[scene_turn].overlay_framebuffer);
@@ -4823,7 +4825,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     };
     stones_read = frame_set;
     if (std::exchange(scene_copy_waits, false) && scene_copy_valid) {
-        if (header.distorts != 0) {
+        if (header.reads_copy != 0) {
             CopyScene(cmd);
         } else if (header.scene_copy != 0) {
             stones_read = scene_turns[scene_turn].stone_set;
