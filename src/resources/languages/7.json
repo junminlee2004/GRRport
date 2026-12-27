@@ -145,6 +145,7 @@
     "No": "Não",
     "OK": "OK",
     "Switch Tab": "Mudar de separador",
+    "Map Buttons": "Botões do mapa",
     "Cancel": "Cancelar",
     "The game could not start its graphics. Update your graphics driver. The log names what is missing.": "O jogo não conseguiu iniciar os gráficos. Atualiza o controlador gráfico. O registo indica o que falta.",
     "GRRport cannot draw this version of the game. The log names the code that differs.": "O GRRport não consegue mostrar esta versão do jogo. O registo indica o código diferente.",

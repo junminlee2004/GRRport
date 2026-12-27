@@ -203,6 +203,9 @@ The PS Vita version's menus have the same keybindings as the remastered menu, an
 | Open the map from the pause menu | R1 or the touch pad | M |
 | Navigate from one button to the next | Left stick or D-pad | WASD or the arrow keys |
 | Press the button | Cross | Space, Enter or Left Mouse Button |
+| Next button on the left side: map, missions, powers and help | L1 | Q |
+| Go to the next button on the right side of the map | R1 | E |
+| Hold or let go of a slider in the options, which left and right then move | Cross | Space or Enter |
 | Zoom in/out on the map | L2 and R2 | Mouse Wheel |
 
 

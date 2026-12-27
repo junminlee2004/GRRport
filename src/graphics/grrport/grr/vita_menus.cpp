@@ -308,6 +308,7 @@ constexpr char PromptZoom = 'z';
 constexpr char PromptScroll = 'w';
 constexpr char PromptList = 'l';
 constexpr char PromptTabs = 't';
+constexpr char PromptButtons = 'r';
 constexpr char PromptClose = 'c';
 constexpr char WheelIcon = 'O';
 constexpr char DragIcon = 'P';
@@ -334,6 +335,9 @@ constexpr std::string_view RunOptions = R"(ComicDemo:playAnim(gcd.name, "option"
 constexpr std::string_view PromptsRunOptions =
     R"(GameDatabase:set("ComicDemo", "cancel", "Button", "menu_prompt_circle") )"
     R"(GameDatabase:set("ComicDemo", "reset", "Button", "menu_prompt_triangle") )"
+    R"(ComicDemo:playAnim(gcd.name, "option", "option_run"))";
+constexpr std::string_view OpenPause = "ComicDemo:open(gcd.name)";
+constexpr std::string_view PromptsOpenPause =
     R"(GameDatabase:set("ComicDemo", "pause2map", "Label", "grrport_map_menu") )"
     R"(GameDatabase:set("ComicDemo", "pause2map", "face", "btn02.gxt") )"
     R"(GameDatabase:set("ComicDemo", "pause2map", "startanim", "btn02") )"
@@ -342,23 +346,23 @@ constexpr std::string_view PromptsRunOptions =
     R"(GameDatabase:set("ComicDemo", gcd.name, "c03", "pause2map", "out") )"
     R"(ComicDemo:open(gcd.name))";
 
-// select.lua has no buttons for its tabs. L1 and R1 go around them as a touch on one does, not
-// while a tutorial wants a certain one.
+// select.lua has no buttons for its tabs. L1 goes down them and on to the help as a touch on each
+// does, or to the one a tutorial wants. The help closes over the map on its own button.
 constexpr const char* SelectScript = "/menu/select.lua";
 constexpr std::string_view Forward = "OnForward = function()";
 constexpr std::string_view TabsForward =
-    R"(GrrportTab = function(step) )"
+    R"(OnButtonL1 = function() )"
     R"(local get = function(key) return GameDatabase:get("Menu", "SelectMenu", key) end )"
-    R"(if gcd.touch_name ~= "" or not get("Transition") or get("TutorialMap") )"
-    R"(or get("TutorialCustom") or get("TutorialHelp") then return 0 end )"
-    R"(local tabs = {"map", "log", "custom"} )"
-    R"(local count = get("DisableCustom") and 2 or 3 )"
-    R"(for i = 1, count do if tabs[i] == gcd.current_submenu then )"
+    R"(if gcd.touch_name ~= "" or not get("Transition") or get("TutorialMap") then return 0 end )"
+    R"(local after = {map = "log", log = get("DisableCustom") and "help" or "custom", )"
+    R"(custom = "help"} )"
+    R"(local to = after[gcd.current_submenu] )"
+    R"(if not to then return 0 end )"
+    R"(if gcd.info_view then to = gcd.current_submenu == "map" and "help" or "map" )"
+    R"(elseif get("TutorialHelp") then to = "help" )"
+    R"(elseif get("TutorialCustom") then to = "custom" end )"
     R"(ComicDemo:setUserInteract(gcd.name, false, false, false, false) )"
-    R"(gcd.touch_name = "btn"..tabs[(i - 1 + step) % count + 1] return 0 end end )"
-    R"(return 0 end, )"
-    R"(OnButtonL1 = function() return gcd.GrrportTab(-1) end, )"
-    R"(OnButtonR1 = function() return gcd.GrrportTab(1) end, )"
+    R"(gcd.touch_name = "btn"..to return 0 end, )"
     R"(OnForward = function())";
 
 // Its page to buy a power names no button for the bubble that goes back.
@@ -618,8 +622,28 @@ const Target* Toward(const std::vector<Target>& targets, const Target& from, u32
     return best;
 }
 
-// The options page's controls are one list, the left column and then the right one: its sliders and
-// switches take left and right. The one above or below, or nullptr past either end.
+// The next of the map's buttons down its right edge, and around. Its pins have no part.
+const Target* NextAtRight(const std::vector<Target>& targets, const Target& from) {
+    const auto there = [](const Target& target) { return target.part != 0 && target.X() > 870.0f; };
+    const Target* first = nullptr;
+    const Target* next = nullptr;
+    for (const Target& to : targets) {
+        if (!there(to)) {
+            continue;
+        }
+        if (first == nullptr || to.Y() < first->Y()) {
+            first = &to;
+        }
+        if (there(from) && !to.Is(from) && to.Y() > from.Y() &&
+            (next == nullptr || to.Y() < next->Y())) {
+            next = &to;
+        }
+    }
+    return next != nullptr ? next : first;
+}
+
+// The options page's controls are one list from top to bottom, the left column and then the right
+// one. The one above or below, or nullptr past either end.
 const Target* InList(const std::vector<Target>& targets, const Target& from, bool down) {
     const auto place = [](const Target& target) {
         return std::pair{target.X() >= 480.0f, target.Y()};
@@ -692,6 +716,7 @@ void MoveLock(bool allowed, bool pause) {
     if (mouse.moved || mouse.pressed || mouse.held || mouse.wheel != 0.0f) {
         // The pad goes on from where the mouse is.
         g_lock = {.target = {.left = mouse.x, .top = mouse.y, .right = mouse.x, .bottom = mouse.y}};
+        SettingsPage::Hold(false);
         leaves = false;
     }
     if (direction != 0 && direction != ButtonDown) {
@@ -718,7 +743,6 @@ void MoveLock(bool allowed, bool pause) {
             at = Nearest(targets, g_lock.target);
         }
     }
-        SettingsPage::Hold(false);
     if (direction != 0 && g_lock.taps == 0) {
         if (!g_lock.on) {
             at = Nearest(targets, g_lock.target);
@@ -737,6 +761,10 @@ void MoveLock(bool allowed, bool pause) {
         }
     }
     const u64 pressed = pad + PadPressed;
+    if (!pause && g_lock.taps == 0 && (Read<u32>(pressed) & ButtonR1) != 0 && !HelpOpen()) {
+        const Target* const next = NextAtRight(targets, g_lock.target);
+        at = next != nullptr ? next : at;
+    }
     if (confirms && !pause && HelpOpen()) {
         // It closes the help, as its bubble says, wherever the pad is. A touch on the bubble does
         // that, which is no target while it shows.
@@ -751,6 +779,7 @@ void MoveLock(bool allowed, bool pause) {
         at = at != nullptr ? at : Nearest(targets, g_lock.target);
     }
     if (at != nullptr) {
+        SettingsPage::Hold(SettingsPage::Holds() && at->Is(g_lock.target));
         g_lock.on = true;
         g_lock.target = *at;
         g_lock.missing = 0.0f;
@@ -770,6 +799,8 @@ void MoveLock(bool allowed, bool pause) {
                     : 0;
         } else if ((*g_sliders)[*at->slider].steps == 2) {
             g_slide = {*at->slider, at->value < 0.5f ? 1 : -1};
+        } else {
+            SettingsPage::Hold(!SettingsPage::Holds());
         }
     }
     MenuMouse::Point(at != nullptr || g_lock.taps != 0 || rankings
@@ -781,7 +812,6 @@ void MoveLock(bool allowed, bool pause) {
 // where the lock taps.
 void PlaceFinger(bool allowed) {
     static std::array<float, 2> last;
-        SettingsPage::Hold(SettingsPage::Holds() && at->Is(g_lock.target));
     static bool down = false;
     const MenuMouse::State& mouse = MenuMouse::Now();
     const bool taps = g_lock.taps != 0;
@@ -801,8 +831,6 @@ void PlaceFinger(bool allowed) {
             0, down, std::clamp(last[0] / 960.0f, 0.0f, 1.0f),
             std::clamp(last[1] / 540.0f, 0.0f, 1.0f));
     }
-        } else {
-            SettingsPage::Hold(!SettingsPage::Holds());
 }
 
 // The pause menu's bubble leads to the select menu the way the touch pad does from the game.
@@ -873,7 +901,9 @@ Texts::Prompt PromptOf(char what, u32 language) {
                     icon('B'),
                 Texts::LabelOf("map_screen_log_nonavi_scroll_controls_cross", "B", language)};
     case PromptTabs:
-        return {icon('i') + icon('j'), Texts::Say("Switch Tab", language)};
+        return {icon('i'), Texts::Say("Switch Tab", language)};
+    case PromptButtons:
+        return {icon('j'), Texts::Say("Map Buttons", language)};
     default:
         return {icon(cross ? 'e' : 'h'), Texts::LabelOf(MapCaption, "e", language)};
     }
@@ -942,8 +972,10 @@ void DrawPrompts(std::string row) {
     if (!PromptPacks::HasMenuKeys()) {
         std::erase_if(row, [](char what) { return what == PromptDrag || what == PromptScroll; });
     }
-    if (Ask(WaitsForPin) || WaitsForTab()) {
-        std::erase_if(row, [](char what) { return what == PromptTabs || what == PromptClose; });
+    if (const bool pin = Ask(WaitsForPin); pin || WaitsForTab()) {
+        std::erase_if(row, [&](char what) {
+            return (what == PromptTabs && pin) || what == PromptButtons || what == PromptClose;
+        });
     }
     // The game draws the bar after its texts. The page's own texts come last, and it takes them
     // while it is scrolled, here by nothing that shows.
@@ -1456,7 +1488,7 @@ void PS4_SYSV_ABI BeforeMap(u32, const Hooks::Registers* registers, u64) {
     const s32 ring = Read<s32>(map + MapRing);
     const bool plain = Read<u32>(map + MapLevel) <= 1;
     const bool zooms = plain && (ring == 0 || ring == 3);
-    DrawPrompts(zooms ? "sodztc" : "sotc");
+    DrawPrompts(zooms ? "sodztrc" : "sotrc");
     if (!plain) {
         return;
     }
@@ -1597,10 +1629,10 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
                      {Square, MenuSquare},
                      {SetOption, SetMap},
                      {Square2Option, R1ToMap},
+                     {RunOptions, PromptsRunOptions},
                      {OpenPause, PromptsOpenPause}},
                     {{"grrportOpenMap", &OpenMap}});
     Scripts::Change(SelectScript, {{Forward, TabsForward}, {OpenPause, PromptsOpenSelect}});
 }
 
 } // namespace GrrPort::Grr::VitaMenus
-                     {RunOptions, PromptsRunOptions},
