@@ -2417,11 +2417,9 @@ bool Thread::CreateSky() {
 
 bool Thread::CreateShadows() {
     const auto& dl = d.dispatch;
-    // Filling the far cascades takes a tenth of an integrated GPU's frame. Not where Intel's driver
-    // for Windows runs it: it would gain a few hundredths, and is quick to lose the device.
+    // Filling the far cascades takes a tenth of an integrated GPU's frame.
     SceneRing::far_cascades_kept =
-        d.gpu.getProperties(dl).deviceType == vk::PhysicalDeviceType::eIntegratedGpu &&
-        d.driver_id != vk::DriverId::eIntelProprietaryWindows;
+        d.gpu.getProperties(dl).deviceType == vk::PhysicalDeviceType::eIntegratedGpu;
     vk::AttachmentDescription attachment{
         .samples = vk::SampleCountFlagBits::e1,
         .storeOp = vk::AttachmentStoreOp::eStore,
