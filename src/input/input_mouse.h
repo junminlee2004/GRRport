@@ -40,6 +40,8 @@ void EnableTouchpadSwipe(bool enable);
 bool IsTouchpadSwipeEnabled();
 void TouchpadSwipeOnFingerDown(GameController* controller, float abs_x, float abs_y);
 void TouchpadSwipeOnFingerUp(GameController* controller, float abs_x, float abs_y);
+/// GRRport: forgets the finger that is down: lifting it plays nothing back.
+void CancelTouchpadSwipe();
 // Delay between the centre press and the direction press of a button-triggered swipe, in
 // milliseconds (default 200). The hold at the endpoint before release is fixed at 100 ms.
 void SetTouchpadSwipeButtonDelay(int delay_ms);
@@ -49,6 +51,8 @@ void TriggerButtonSwipe(GameController* controller, int direction);
 
 // A mouse event: its movement goes to the camera, when the mouse stands for the right stick.
 void OnMouseMotion(float dx, float dy);
+/// GRRport: whether SDL's mouse movement is that of fingers that do not turn the camera.
+void IgnoreMouseMovement(bool ignore);
 
 void MouseToJoystick(GameController* controller, u32 interval);
 void MouseToGyro(GameController* controller, u32 interval);

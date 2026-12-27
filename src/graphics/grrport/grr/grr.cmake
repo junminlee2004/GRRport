@@ -76,6 +76,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/textures.h
     ${CMAKE_CURRENT_LIST_DIR}/tilt.cpp
     ${CMAKE_CURRENT_LIST_DIR}/tilt.h
+    ${CMAKE_CURRENT_LIST_DIR}/touch.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/touch.h
     ${CMAKE_CURRENT_LIST_DIR}/title_comic.cpp
     ${CMAKE_CURRENT_LIST_DIR}/title_comic.h
     ${CMAKE_CURRENT_LIST_DIR}/title_exit.cpp

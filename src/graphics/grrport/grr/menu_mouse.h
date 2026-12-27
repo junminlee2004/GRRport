@@ -10,6 +10,7 @@
 
 #include "common/types.h"
 #include "graphics/grrport/grr/screen.h"
+#include "graphics/grrport/grr/touch.h"
 
 namespace Xbyak {
 class CodeGenerator;
@@ -32,6 +33,7 @@ struct State {
     bool held = false;
     /// Notches of the wheel, up is more.
     float wheel = 0.0f;
+    Touch::Pinch pinch;
 };
 
 /// Game's thread, within an update of the menu: the mouse, still while something else plays.

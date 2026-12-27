@@ -808,10 +808,21 @@ u32 ClickMap(u64 page, std::array<float, 2> point) {
 std::optional<std::array<float, 2>> g_map_from;
 bool g_map_dragged = false;
 
-// The wheel zooms, dragging is the stick, which goes from place to place, and a click selects the
-// place under it and shows its details, where one more click confirms.
+// The steps of the map's zoom that two fingers have gone.
+s32 TakePinchSteps() {
+    // As much farther apart, or closer together, for each step.
+    constexpr float Step = 1.25f;
+    static float pinched = 0.0f;
+    pinched = g_now.pinch.second ? pinched + g_now.pinch.growth / std::log(Step) : 0.0f;
+    const s32 steps = static_cast<s32>(pinched);
+    pinched -= static_cast<float>(steps);
+    return steps;
+}
+
+// The wheel and two fingers zoom, dragging is the stick, which goes from place to place, and a
+// click selects the place under it and shows its details, where one more click confirms.
 u32 MapButtons(u64 page) {
-    const s32 notches = TakeNotches();
+    const s32 notches = TakeNotches() + TakePinchSteps();
     s32 zoom = Load<s32>(page + MapZoom);
     const s32 restriction = Call<s32>(MapRestriction);
     // The button goes from the city to a district, nearer, and back to the city. The wheel goes out
@@ -825,8 +836,10 @@ u32 MapButtons(u64 page) {
     u32 buttons = (notches > 0 && zoom < MapNearest) || (notches < 0 && zoom == MapNearest)
                       ? ButtonTriangle
                       : 0;
-    if (g_now.pressed && g_now.x >= 45.0f && g_now.x < 611.0f && g_now.y >= 83.0f &&
-        g_now.y < 490.0f) {
+    if (g_now.pinch.second) {
+        g_map_from.reset();
+    } else if (g_now.pressed && g_now.x >= 45.0f && g_now.x < 611.0f && g_now.y >= 83.0f &&
+               g_now.y < 490.0f) {
         g_map_from = {g_now.x, g_now.y};
         g_map_dragged = false;
     } else if (g_now.pressed && g_now.x >= 695.0f && g_now.x < 895.0f && g_now.y >= 383.0f &&
@@ -970,6 +983,7 @@ void ReadMouse() {
         .pressed = g_pressed.exchange(false),
         .held = g_held,
         .wheel = g_wheel.exchange(0.0f),
+        .pinch = Touch::TakePinch(),
     };
 }
 
@@ -1016,8 +1030,8 @@ std::optional<s32> GalleryItem(bool categories) {
     return std::nullopt;
 }
 
-// The wheel zooms the Gallery's picture at the mouse, and dragging moves it. The game keeps it on
-// the screen.
+// The wheel and two fingers zoom the Gallery's picture at the mouse, and dragging moves it. The
+// game keeps it on the screen.
 void MovePicture(u64 gallery, u64 list) {
     const float zoom = Load<float>(gallery + PictureZoom);
     // Until it is loaded.
@@ -1028,9 +1042,9 @@ void MovePicture(u64 gallery, u64 list) {
                                static_cast<u64>(Load<s32>(list + ItemSelected)) * sizeof(u64));
     constexpr float Notch = 1.1f;
     constexpr float MostZoom = 2.0f;
-    const float wanted = std::min(std::max(zoom * std::pow(Notch, g_now.wheel),
-                                           Call<float>(FitZoom, Load<u64>(item + ItemPicture))),
-                                  MostZoom);
+    const float growth = std::pow(Notch, g_now.wheel) * std::exp(g_now.pinch.growth);
+    const float wanted = std::min(
+        std::max(zoom * growth, Call<float>(FitZoom, Load<u64>(item + ItemPicture))), MostZoom);
     const std::array at{(g_now.x - 480.0f) / 480.0f, (270.0f - g_now.y) / 270.0f};
     const std::array was{(g_gallery_mouse[0] - 480.0f) / 480.0f,
                          (270.0f - g_gallery_mouse[1]) / 270.0f};
@@ -1039,12 +1053,12 @@ void MovePicture(u64 gallery, u64 list) {
         if (g_now.held && !g_now.pressed) {
             place[i] += at[i] - was[i];
         }
-        if (g_now.wheel != 0.0f) {
+        if (growth != 1.0f) {
             place[i] = at[i] - (at[i] - place[i]) * wanted / zoom;
         }
     }
     Store(gallery + PicturePlace, place);
-    if (g_now.wheel != 0.0f) {
+    if (growth != 1.0f) {
         Store(gallery + PictureZoom, wanted);
     }
 }

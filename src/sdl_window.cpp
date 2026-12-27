@@ -27,6 +27,7 @@
 #include "core/port_settings.h"
 #include "core/prompt_packs/prompt_packs.h"
 #include "graphics/grrport/grr/menu_mouse.h"
+#include "graphics/grrport/grr/touch.h"
 #include "graphics/grrport/screenshot.h"
 #include "graphics/grrport/window.h"
 #include "imgui/renderer/imgui_core.h"
@@ -150,10 +151,11 @@ void WindowSDL::WaitEvent() {
 
     PromptPacks::OnInput(event);
     GrrPort::Grr::MenuMouse::Watch(event);
+    const bool touched = GrrPort::Grr::Touch::Take(event);
     if (ImGui::Core::ProcessEvent(&event)) {
         return;
     }
-    if (GrrPort::Grr::MenuMouse::Take(event)) {
+    if (touched || GrrPort::Grr::MenuMouse::Take(event)) {
         return;
     }
 

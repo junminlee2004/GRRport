@@ -675,6 +675,9 @@ void ActivateOutputsFromInputs();
 // GRRport: after a change of what the pause menu shows, on the main thread.
 void FollowPauseMenu();
 
+/// GRRport: main thread: whether two fingers on the screen hold the gravity slide, beside its key.
+void HoldSlide(bool held);
+
 // Lets go of every pad input as if each were released: the buttons and sticks, the touchpads'
 // fingers and the gyro's turn.
 void ReleasePadInputs();

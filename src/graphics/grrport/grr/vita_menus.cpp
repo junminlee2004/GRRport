@@ -839,7 +839,7 @@ void MoveLock(bool allowed, bool pause) {
 }
 
 // Puts the finger where the mouse's button holds it, for a frame at least after each click, or
-// where the lock taps.
+// where the lock taps, and beside it the second one on a touch screen: the map zooms by both.
 void PlaceFinger(bool allowed) {
     static std::array<float, 2> last;
     static bool down = false;
@@ -855,11 +855,23 @@ void PlaceFinger(bool allowed) {
                : clicks ? std::array{mouse.x, mouse.y}
                         : std::array{1.0f, 1.0f};
     }
-    if (down || was_down) {
-        // It is lifted where it was.
+    // It is lifted where it was.
+    const auto place = [](int finger, bool touches, const std::array<float, 2>& at) {
         (*Common::Singleton<Input::GameControllers>::Instance())[0]->SetTouchpadState(
-            0, down, std::clamp(last[0] / 960.0f, 0.0f, 1.0f),
-            std::clamp(last[1] / 540.0f, 0.0f, 1.0f));
+            finger, touches, std::clamp(at[0] / 960.0f, 0.0f, 1.0f),
+            std::clamp(at[1] / 540.0f, 0.0f, 1.0f));
+    };
+    if (down || was_down) {
+        place(0, down, last);
+    }
+    static std::array<float, 2> second;
+    static bool pinches = false;
+    const bool pinched = std::exchange(pinches, down && !taps && clicks && mouse.pinch.second);
+    if (pinches) {
+        second = *mouse.pinch.second;
+    }
+    if (pinches || pinched) {
+        place(1, pinches, second);
     }
 }
 

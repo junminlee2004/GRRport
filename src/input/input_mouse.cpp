@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -205,6 +206,12 @@ void OnMouseMotion(float dx, float dy) {
     }
 }
 
+static std::atomic<bool> ignore_movement{false};
+
+void IgnoreMouseMovement(bool ignore) {
+    ignore_movement = ignore;
+}
+
 static bool GetMouseJoystickAxes(Axis& axis_x, Axis& axis_y) {
     switch (mouse_joystick_binding) {
     case 1:
@@ -250,7 +257,10 @@ void MouseToJoystick(GameController* controller, u32 interval) {
     // GRRport: a still mouse centres the stick once, so a pad's stick keeps working beside it.
     // While a camera takes the mouse directly, the mouse does not move the stick.
     static bool moved = false;
-    if (IsMouseRightStick() && MouseLook::Taken()) {
+    // The look after the fingers still finds some of their movement.
+    static bool ignored = false;
+    const bool ignores = ignore_movement;
+    if (std::exchange(ignored, ignores) || ignores || (IsMouseRightStick() && MouseLook::Taken())) {
         d_x = 0;
         d_y = 0;
     }
@@ -301,6 +311,10 @@ void TouchpadSwipeOnFingerDown(GameController* controller, float abs_x, float ab
     swipe_active = true;
     swipe_start_x = abs_x;
     swipe_start_y = abs_y;
+}
+
+void CancelTouchpadSwipe() {
+    swipe_active = false;
 }
 
 // Finger up snaps the motion to one of eight directions (or a tap) and starts staged playback.

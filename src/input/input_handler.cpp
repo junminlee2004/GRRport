@@ -1458,6 +1458,9 @@ static void ProcessTouchpadSwipeCombo() {
     }
 }
 
+// GRRport: whether two fingers on the screen hold the gravity slide.
+static bool slide_held = false;
+
 void ActivateOutputsFromInputs() {
 
     // todo find a better solution
@@ -1484,6 +1487,11 @@ void ActivateOutputsFromInputs() {
             }
         }
 
+        if (slide_held && i == 0) {
+            static ControllerOutput slide{GR2_GRAVITY_SLIDE};
+            slide.AddUpdate(InputEvent(InputID(), true));
+        }
+
         // Update all outputs
         for (auto& it : output_arrays[i].data) {
             it.FinalizeUpdate(i);
@@ -1494,6 +1502,15 @@ void ActivateOutputsFromInputs() {
 void FollowPauseMenu() {
     MenuKeys::Follow(pressed_keys);
     ActivateOutputsFromInputs();
+}
+
+void HoldSlide(bool held) {
+    if (held) {
+        CancelTouchpadSwipe();
+    }
+    if (std::exchange(slide_held, held) != held) {
+        ActivateOutputsFromInputs();
+    }
 }
 
 void ReleasePadInputs() {

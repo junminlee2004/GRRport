@@ -37,6 +37,7 @@
 #include "graphics/grrport/grr/texts.h"
 #include "graphics/grrport/grr/tilt.h"
 #include "graphics/grrport/grr/title_exit.h"
+#include "graphics/grrport/grr/touch.h"
 #include "graphics/grrport/grr/vita_menus.h"
 #include "graphics/grrport/grrport.h"
 #include "graphics/grrport/hooks.h"
@@ -253,6 +254,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::FieldOfView::Install(module_base, c, StubAreaSize);
     // It observes the pause menu's update from in front of the other hooks.
     Grr::MenuMouse::Install(module_base, c, StubAreaSize);
+    Grr::Touch::Install(module_base, c, StubAreaSize);
 }
 
 } // namespace GrrPort
