@@ -434,16 +434,17 @@ struct Distance {
     u64 address;
     float metres;
     bool squared = false;
-    // Never less than the game's: gems, which the player looks for from afar.
+    // Never less than the game's: gems, which the player looks for from afar, and the people, whose
+    // streets would stand empty; pedestrian_density thins them out.
     bool only_farther = false;
 };
 constexpr std::array Distances{
     // FUN_00739cc0 and FUN_0073b940: the places people stand in, from the player and, the plane
     // that ends the view, from the camera.
-    Distance{0x1458304, 50.0f, true},
-    Distance{0x1458410, -50.0f},
-    Distance{0x1458414, -50.0f},
-    Distance{0x14583e8, -50.0f},
+    Distance{0x1458304, 50.0f, true, true},
+    Distance{0x1458410, -50.0f, false, true},
+    Distance{0x1458414, -50.0f, false, true},
+    Distance{0x14583e8, -50.0f, false, true},
     // FUN_0054e8e0 and FUN_00554310: the boxes around props and around effects, x and y, then z.
     Distance{0x14377f0, -80.0f},
     Distance{0x14377f4, -80.0f},
