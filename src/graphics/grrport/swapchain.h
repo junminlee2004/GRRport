@@ -4,8 +4,6 @@
 #pragma once
 
 #include <atomic>
-#include <condition_variable>
-#include <mutex>
 #include <vector>
 
 #include "graphics/grrport/device.h"
@@ -24,46 +22,30 @@ public:
     /// be idle.
     bool Create(u32 width, u32 height);
 
-    /// Acquires the next image, signalling acquired; false when the swapchain needs creating.
-    bool Acquire(vk::Semaphore acquired, u32& index);
+    /// Acquires the next image, signalling a semaphore or a fence, whichever is given; false when
+    /// the swapchain needs creating. No more than one at a time: AMD's Windows driver presents
+    /// through DXGI, which hands out one after the other, and may never signal for a second.
+    bool Acquire(vk::Semaphore acquired, vk::Fence fence, u32& index);
 
-    /// Presents image index after its rendered semaphore, by an id if it is not 0; false when the
-    /// swapchain needs creating.
-    bool Present(u32 index, u64 id = 0);
-
-    /// The thread of the paced presents: presents as Present does, through the device's present
-    /// queue. Outdated tells when the swapchain needs creating.
-    void PresentPaced(u32 index, u64 id = 0);
+    /// Presents image index through queue after its rendered semaphore, by an id if it is not 0;
+    /// false when the swapchain needs creating.
+    bool Present(vk::Queue queue, u32 index, u64 id = 0);
 
     /// The settings' VSync choice changed since Create.
     bool Stale() const;
 
-    /// A paced present did not fit the window: the swapchain needs creating.
+    /// The swapchain needs creating, as another thread than the renderer's found.
     bool Outdated() const {
         return outdated;
     }
-
-    /// If two is true, Create makes room for two images acquired at once, for frame generation; not
-    /// in an HDR10 swapchain, which shows no generated frames.
-    void SetTwoAcquired(bool two) {
-        two_wanted = two;
+    void SetOutdated() {
+        outdated = true;
     }
 
-    /// Two images can be acquired at once.
-    bool TakesTwo() const {
-        return takes_two;
-    }
-
-    /// Frame generation's presents go through the present queue on a thread of their own, while the
-    /// next frame acquires its images. Not with FIFO: a fast monitor would show a late second image
-    /// one refresh after the first.
-    bool Paced() const {
-        return paced;
-    }
-
-    /// Each present waits for a refresh of its own.
-    bool Fifo() const {
-        return fifo;
+    /// If two is true, Create makes a swapchain that shows two images a frame, for frame
+    /// generation.
+    void SetTwoPresents(bool two) {
+        two_presents = two;
     }
 
     vk::Format Format() const {
@@ -93,17 +75,10 @@ public:
 
 private:
     void Destroy();
-    bool PresentOn(vk::Queue queue, u32 index, u64 id);
 
     const Device& d;
-    // Acquires and presents may come from two threads; a paced present signals presented.
-    std::mutex mutex;
-    std::condition_variable presented;
     std::atomic<bool> outdated = false;
-    bool two_wanted = false;
-    bool takes_two = false;
-    bool paced = false;
-    bool fifo = false;
+    bool two_presents = false;
     const bool hdr_wanted;
     bool hdr = false;
     Settings::VSync vsync{};

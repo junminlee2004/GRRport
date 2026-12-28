@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <chrono>
+#include <optional>
 
 #include "graphics/grrport/device.h"
 #include "graphics/grrport/grr/low_latency.h"
@@ -16,7 +16,9 @@ class Swapchain;
 
 // Frame generation, on the render thread: FSR 3.1 makes the frame halfway between each two of the
 // game's, which the window shows half a frame before the later one. It interpolates the picture
-// without the 2D pass's drawing, and the later frame's 2D drawing goes over both.
+// without the 2D pass's drawing, and the later frame's 2D drawing goes over both. The renderer
+// draws both into pictures of its own, and a thread copies one after the other into the window's
+// images: so the renderer's queue never waits for the display.
 namespace GrrPort::Grr::FrameGeneration {
 
 /// After Upscaler::Start: with frame generation chosen and the GPU able to run it, gets ready.
@@ -31,8 +33,18 @@ bool Active();
 void Resize(vk::Extent2D render, vk::Extent2D picture, bool hdr, vk::Image depth,
             vk::ImageView depth_view, vk::Image motion, vk::ImageView motion_view);
 
-/// Whether the next frame takes two of the swapchain's images, a generated frame's and its own.
-bool Presents(const Swapchain& swapchain);
+/// Whether a frame may take two pictures, a generated one and its own: Resize made what they need.
+bool Made();
+
+/// With the GPU idle, after the swapchain is made: makes the pictures that the frames of so many
+/// slots are drawn into, as the window's images are, two for each. False without room for them.
+bool MakePictures(const Swapchain& swapchain, u32 slots);
+
+/// A picture, whose passes leave it in the transfer source layout.
+vk::ImageView PictureView(u32 picture);
+
+/// After a pass into a picture: gives it to the queue that copies it.
+void ReleasePicture(vk::CommandBuffer cmd, u32 picture);
 
 /// After a frame without a scene of its own, or one that the generated frames do not follow: the
 /// next generated frame has no history.
@@ -55,18 +67,18 @@ bool Record(vk::CommandBuffer cmd, u64 frame, u64 completed, vk::Image picture,
 /// again by a Resize to another size, and null before the first.
 vk::ImageView GeneratedView();
 
-/// Has the thread of the paced presents show both images of a submitted frame, whose fence is done:
-/// the generated one as soon as the GPU has made both, and its own half a frame later.
-void HandPresents(Swapchain& swapchain, vk::Fence done, u32 generated, u32 image,
+/// Has the thread of the presents show the pictures of a submitted frame, whose fence is done: the
+/// generated one, if there is one, as soon as the GPU has made both, and its own half a frame
+/// later.
+void HandPresents(Swapchain& swapchain, vk::Fence done, std::optional<u32> generated, u32 picture,
                   const LowLatency::Frame& input);
 
-/// Before a frame's own image is presented, whose generated one was at presented: waits until half
-/// a frame after it.
-void WaitHalfFrame(std::chrono::steady_clock::time_point presented);
-
-/// Before the fence done is reset: waits until that thread has waited for it. Without a fence,
-/// before the device is waited for or an image is presented without that thread: waits until it has
-/// presented every image.
+/// Before the fence done is reset and its frame's pictures are drawn into: waits until that thread
+/// has copied them. Without a fence, before the device is waited for: waits until it has presented
+/// every one.
 void WaitPresents(vk::Fence done = {});
+
+/// Logs the thread's longest waits since the last report.
+void Report();
 
 } // namespace GrrPort::Grr::FrameGeneration

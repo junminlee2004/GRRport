@@ -325,7 +325,7 @@ void Splash::Run(std::stop_token stop) {
 bool Splash::Draw(bool first) {
     const auto& dl = d.dispatch;
     u32 index = 0;
-    if (!swapchain.Acquire(acquired, index)) {
+    if (!swapchain.Acquire(acquired, nullptr, index)) {
         return false;
     }
     (void)d.device.resetFences(done, dl);
@@ -398,7 +398,7 @@ bool Splash::Draw(bool first) {
     if (d.queue.submit(submit, done, dl) != vk::Result::eSuccess) {
         return false;
     }
-    const bool presented = swapchain.Present(index);
+    const bool presented = swapchain.Present(d.queue, index);
     return d.device.waitForFences(done, true, UINT64_MAX, dl) == vk::Result::eSuccess && presented;
 }
 

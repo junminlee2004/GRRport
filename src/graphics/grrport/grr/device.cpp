@@ -322,35 +322,48 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     features12.drawIndirectCount = d.draw_indirect_count;
 
     const auto families = d.gpu.getQueueFamilyProperties(d.dispatch);
-    // A present waits for the work submitted to its queue before it, so the paced presents of frame
-    // generation take a queue of their own: another of the family, else one of a family that
-    // presents.
+    // A present waits for the work submitted to its queue before it, so frame generation's take a
+    // queue of their own: another of the graphics family, where overlays draw as they do without
+    // it, else one of a family that presents. The copies take one of a compute family if there is
+    // one: the queues of the graphics family may share the hardware that draws the next frame.
     std::optional<u32> present_family;
+    std::optional<u32> copy_family;
     if (Settings::Get().graphics.frame_generation != Settings::FrameGeneration::Off) {
         if (families[d.queue_family].queueCount > 1) {
             present_family = d.queue_family;
         }
+        constexpr auto Graphics = vk::QueueFlagBits::eGraphics;
+        constexpr auto Compute = vk::QueueFlagBits::eCompute;
         for (u32 i = 0; !present_family && i < families.size(); i++) {
             const auto [result, presents] = d.gpu.getSurfaceSupportKHR(i, d.surface, d.dispatch);
-            if (i != d.queue_family && result == vk::Result::eSuccess && presents) {
+            const bool copies = static_cast<bool>(
+                families[i].queueFlags & (Graphics | Compute | vk::QueueFlagBits::eTransfer));
+            if (i != d.queue_family && result == vk::Result::eSuccess && presents && copies) {
                 present_family = i;
+            }
+        }
+        copy_family = present_family;
+        for (u32 i = 0; present_family == d.queue_family && i < families.size(); i++) {
+            if ((families[i].queueFlags & (Graphics | Compute)) == Compute) {
+                copy_family = i;
+                break;
             }
         }
     }
     const bool present_in_family = present_family == d.queue_family;
-    const std::array priorities{1.0f, 1.0f};
-    const std::array queue_infos{
-        vk::DeviceQueueCreateInfo{
-            .queueFamilyIndex = d.queue_family,
-            .queueCount = present_in_family ? 2u : 1u,
-            .pQueuePriorities = priorities.data(),
-        },
-        vk::DeviceQueueCreateInfo{
-            .queueFamilyIndex = present_family.value_or(0),
+    constexpr std::array Priorities{1.0f, 1.0f};
+    std::vector<vk::DeviceQueueCreateInfo> queue_infos{{
+        .queueFamilyIndex = d.queue_family,
+        .queueCount = present_in_family ? 2u : 1u,
+        .pQueuePriorities = Priorities.data(),
+    }};
+    if (copy_family && copy_family != d.queue_family) {
+        queue_infos.push_back({
+            .queueFamilyIndex = *copy_family,
             .queueCount = 1,
-            .pQueuePriorities = priorities.data(),
-        },
-    };
+            .pQueuePriorities = Priorities.data(),
+        });
+    }
     std::vector<const char*> extensions{NeededExtensions.begin(), NeededExtensions.end()};
     const auto [extensions_result, available] =
         d.gpu.enumerateDeviceExtensionProperties(nullptr, d.dispatch);
@@ -375,7 +388,7 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     LowLatency::ExtendDevice(d, extensions, features, features12);
     vk::DeviceCreateInfo info{
         .pNext = &features,
-        .queueCreateInfoCount = present_family && !present_in_family ? 2u : 1u,
+        .queueCreateInfoCount = static_cast<u32>(queue_infos.size()),
         .pQueueCreateInfos = queue_infos.data(),
         .enabledExtensionCount = static_cast<u32>(extensions.size()),
         .ppEnabledExtensionNames = extensions.data(),
@@ -392,8 +405,12 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     if (present_family) {
         d.present_family = *present_family;
         d.present_queue = device.getQueue(*present_family, present_in_family ? 1 : 0, d.dispatch);
-        LOG_INFO(Render_Vulkan, "GRRport: frame generation presents through queue family {}",
-                 d.present_family);
+        d.copy_family = *copy_family;
+        d.copy_queue = copy_family == present_family ? d.present_queue
+                                                     : device.getQueue(*copy_family, 0, d.dispatch);
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: frame generation copies through queue family {} and presents through {}",
+                 d.copy_family, d.present_family);
     }
     Pipelines::LoadCache(d, info);
     Upscaler::OnDeviceCreated(d);

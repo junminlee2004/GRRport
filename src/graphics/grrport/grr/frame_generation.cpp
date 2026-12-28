@@ -3,12 +3,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "common/logging/log.h"
 #include "common/thread.h"
@@ -86,29 +89,39 @@ u64 g_frame_id = 0;
 std::deque<std::pair<u64, u64>> g_kept;
 bool g_failure_logged = false;
 
-// The game's frame time, from the presents of the generated frames, on the thread that makes them.
+// Two for each of the renderer's slots, of the window's size and format.
+std::vector<Image> g_pictures;
+
+// The game's frame time, from each frame's first present, on the thread that shows the pictures.
 Clock::duration g_interval{};
 Clock::time_point g_last_present{};
 
-// A frame whose two presents the thread of the paced presents makes.
+// That thread's, for the copy into the window's image, one at a time.
+vk::CommandPool g_copy_pool;
+vk::CommandBuffer g_copy;
+vk::Fence g_copied;
+vk::Fence g_acquired;
+
+// A frame to show, whose pictures the thread copies once its fence is done.
 struct PacedFrame {
     Swapchain* swapchain = nullptr;
     vk::Fence done;
-    u32 generated = 0;
-    u32 image = 0;
+    std::optional<u32> generated;
+    u32 picture = 0;
     LowLatency::Frame input;
-    // The thread has waited for done.
-    bool waited = false;
+    // The pictures and the fence are free again.
+    bool copied = false;
 };
 
 std::mutex g_paced_mutex;
 std::condition_variable g_paced_moved;
 // The frames handed over whose presents are not done, the oldest first.
 std::deque<PacedFrame> g_paced;
-
-bool Made() {
-    return g_context_316 != nullptr || g_context != nullptr;
-}
+// For the log: what the thread does now, and since the last report the longest waits for one of the
+// window's images and for a copy into it.
+std::atomic<const char*> g_doing = "";
+std::atomic<double> g_image_ms = 0.0;
+std::atomic<double> g_copy_ms = 0.0;
 
 vk::Format ColourFormat() {
     return g_hdr ? HdrFormat : SdrFormat;
@@ -494,6 +507,133 @@ void ObserveFrame(Clock::time_point presented) {
     g_last_present = presented;
 }
 
+// The queue that copies the pictures is of another family than the one that draws them.
+bool OtherFamily() {
+    return g_device->copy_queue && g_device->copy_family != g_device->queue_family;
+}
+
+vk::ImageMemoryBarrier PictureBarrier(u32 picture, vk::AccessFlags before, vk::AccessFlags after) {
+    constexpr auto Source = vk::ImageLayout::eTransferSrcOptimal;
+    vk::ImageMemoryBarrier barrier =
+        Barrier(g_pictures[picture].image, Source, Source, before, after);
+    if (OtherFamily()) {
+        barrier.srcQueueFamilyIndex = g_device->queue_family;
+        barrier.dstQueueFamilyIndex = g_device->copy_family;
+    }
+    return barrier;
+}
+
+// Waits for a fence of the thread's own, which it resets. On a lost device the wait returns at
+// once, and the render thread's next submit fails.
+void WaitFor(vk::Fence fence) {
+    (void)g_device->device.waitForFences(fence, true, UINT64_MAX, g_device->dispatch);
+    (void)g_device->device.resetFences(fence, g_device->dispatch);
+}
+
+// Takes the window's next image and copies a picture into it, which is ready to be presented then.
+// Nothing when the swapchain needs creating.
+std::optional<u32> CopyToWindow(Swapchain& swapchain, u32 picture) {
+    // It may still hold an image that it could not present.
+    if (swapchain.Outdated()) {
+        return std::nullopt;
+    }
+    const auto& dl = g_device->dispatch;
+    auto note = [start = Clock::now()](std::atomic<double>& longest) mutable {
+        const Clock::time_point now = Clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - start).count();
+        longest = std::max(longest.load(), ms);
+        start = now;
+    };
+    u32 image = 0;
+    g_doing = "asking for an image of the window";
+    if (!swapchain.Acquire(nullptr, g_acquired, image)) {
+        swapchain.SetOutdated();
+        return std::nullopt;
+    }
+    g_doing = "waiting for the display to give an image back";
+    WaitFor(g_acquired);
+    note(g_image_ms);
+    g_doing = "copying a picture into the window's image";
+    constexpr auto Target = vk::ImageLayout::eTransferDstOptimal;
+    constexpr auto Transfer = vk::PipelineStageFlagBits::eTransfer;
+    constexpr auto Write = vk::AccessFlagBits::eTransferWrite;
+    (void)g_copy.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, dl);
+    const std::array before{
+        PictureBarrier(picture, {}, vk::AccessFlagBits::eTransferRead),
+        Barrier(swapchain.Image(image), vk::ImageLayout::eUndefined, Target, {}, Write),
+    };
+    g_copy.pipelineBarrier(Transfer, Transfer, {}, {}, {}, before, dl);
+    const vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    const vk::Extent2D extent = swapchain.Extent();
+    g_copy.copyImage(g_pictures[picture].image, vk::ImageLayout::eTransferSrcOptimal,
+                     swapchain.Image(image), Target,
+                     vk::ImageCopy{.srcSubresource = layers,
+                                   .dstSubresource = layers,
+                                   .extent = {extent.width, extent.height, 1}},
+                     dl);
+    g_copy.pipelineBarrier(
+        Transfer, vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {},
+        Barrier(swapchain.Image(image), Target, vk::ImageLayout::ePresentSrcKHR, Write, {}), dl);
+    (void)g_copy.end(dl);
+    const vk::Semaphore rendered = swapchain.Rendered(image);
+    const vk::Queue queue = g_device->copy_queue ? g_device->copy_queue : g_device->queue;
+    if (queue.submit(vk::SubmitInfo{.commandBufferCount = 1,
+                                    .pCommandBuffers = &g_copy,
+                                    .signalSemaphoreCount = 1,
+                                    .pSignalSemaphores = &rendered},
+                     g_copied, dl) != vk::Result::eSuccess) {
+        swapchain.SetOutdated();
+        return std::nullopt;
+    }
+    WaitFor(g_copied);
+    note(g_copy_ms);
+    return image;
+}
+
+void Present(Swapchain& swapchain, std::optional<u32> image, u64 id = 0) {
+    g_doing = "presenting an image";
+    const vk::Queue queue = g_device->present_queue ? g_device->present_queue : g_device->queue;
+    if (image && !swapchain.Present(queue, *image, id)) {
+        swapchain.SetOutdated();
+    }
+}
+
+void WaitHalfFrame(Clock::time_point presented) {
+    const Clock::duration wait = presented + std::min(g_interval / 2, MaxHalfFrame) - Clock::now();
+    if (wait > Clock::duration::zero()) {
+        Common::AccurateSleep(std::chrono::duration_cast<std::chrono::nanoseconds>(wait), nullptr,
+                              false);
+    }
+}
+
+// Shows a frame's pictures, whose fence is done or is waited for here. Calls copied once they and
+// the fence are free. Never holds two of the window's images (Swapchain::Acquire).
+void ShowPictures(const PacedFrame& frame, const auto& copied) {
+    g_doing = "waiting for the GPU to finish a frame";
+    // On a lost device it returns at once, and the render thread's next submit fails.
+    (void)g_device->device.waitForFences(frame.done, true, UINT64_MAX, g_device->dispatch);
+    std::optional<u32> image =
+        CopyToWindow(*frame.swapchain, frame.generated.value_or(frame.picture));
+    if (!frame.generated) {
+        copied();
+    }
+    const Clock::time_point shown = Clock::now();
+    ObserveFrame(shown);
+    LowLatency::BeforePresent(frame.input);
+    Present(*frame.swapchain, image, LowLatency::PresentId(frame.input));
+    LowLatency::AfterPresent(frame.input);
+    if (frame.generated) {
+        image = CopyToWindow(*frame.swapchain, frame.picture);
+        copied();
+        // On the render thread the wait would hold up the next frame, and with VSync, which is FIFO
+        // here, the second picture takes the next refresh anyway.
+        if (g_device->present_queue || Settings::LiveVSync() == Settings::VSync::Off) {
+            WaitHalfFrame(shown);
+        }
+        Present(*frame.swapchain, image);
+    }
+}
+
 void PresentPaced() {
     Common::SetCurrentThreadName("GRRport Paced");
     for (;;) {
@@ -503,25 +643,46 @@ void PresentPaced() {
             g_paced_moved.wait(lock, [] { return !g_paced.empty(); });
             frame = g_paced.front();
         }
-        // On a lost device it returns at once, and the render thread's next submit fails.
-        (void)g_device->device.waitForFences(frame.done, true, UINT64_MAX, g_device->dispatch);
-        const Clock::time_point shown = Clock::now();
-        {
-            std::scoped_lock lock{g_paced_mutex};
-            g_paced.front().waited = true;
-        }
-        g_paced_moved.notify_all();
-        LowLatency::BeforePresent(frame.input);
-        frame.swapchain->PresentPaced(frame.generated, LowLatency::PresentId(frame.input));
-        LowLatency::AfterPresent(frame.input);
-        WaitHalfFrame(shown);
-        frame.swapchain->PresentPaced(frame.image);
+        ShowPictures(frame, [] {
+            {
+                std::scoped_lock lock{g_paced_mutex};
+                g_paced.front().copied = true;
+            }
+            g_paced_moved.notify_all();
+        });
         {
             std::scoped_lock lock{g_paced_mutex};
             g_paced.pop_front();
         }
         g_paced_moved.notify_all();
     }
+}
+
+bool MakeCopy() {
+    const auto& dl = g_device->dispatch;
+    const vk::Device device = g_device->device;
+    g_copy_pool =
+        device
+            .createCommandPool({.flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
+                                .queueFamilyIndex = g_device->copy_queue ? g_device->copy_family
+                                                                         : g_device->queue_family},
+                               nullptr, dl)
+            .value;
+    g_copied = device.createFence({}, nullptr, dl).value;
+    g_acquired = device.createFence({}, nullptr, dl).value;
+    if (!g_copy_pool || !g_copied || !g_acquired) {
+        return false;
+    }
+    const auto [result, commands] =
+        device.allocateCommandBuffers({.commandPool = g_copy_pool,
+                                       .level = vk::CommandBufferLevel::ePrimary,
+                                       .commandBufferCount = 1},
+                                      dl);
+    if (result != vk::Result::eSuccess) {
+        return false;
+    }
+    g_copy = commands[0];
+    return true;
 }
 
 } // namespace
@@ -553,7 +714,7 @@ void Start(const Device& device, Memory& memory) {
         LOG_INFO(Render_Vulkan, "GRRport: frame generation: the device takes no derivatives in "
                                 "compute shaders, which FSR 3.1.6 needs; FSR 3.1.4 runs");
     }
-    if (!MakeInputsPass()) {
+    if (!MakeInputsPass() || !MakeCopy()) {
         LOG_ERROR(Render_Vulkan, "GRRport: frame generation: no pass for its inputs; it stays off");
         return;
     }
@@ -565,6 +726,42 @@ void Start(const Device& device, Memory& memory) {
 
 bool Active() {
     return g_active;
+}
+
+bool Made() {
+    return g_context_316 != nullptr || g_context != nullptr;
+}
+
+bool MakePictures(const Swapchain& swapchain, u32 slots) {
+    for (Image& picture : g_pictures) {
+        g_memory->Destroy(picture);
+    }
+    g_pictures.clear();
+    for (u32 i = 0; i < slots * 2; i++) {
+        g_pictures.push_back(g_memory->CreateImage(swapchain.Format(), swapchain.Extent(),
+                                                   vk::ImageUsageFlagBits::eColorAttachment |
+                                                       vk::ImageUsageFlagBits::eTransferSrc,
+                                                   vk::ImageAspectFlagBits::eColor));
+        if (!g_pictures.back().image) {
+            LOG_ERROR(Render_Vulkan, "GRRport: frame generation: no room for its pictures");
+            return false;
+        }
+    }
+    return true;
+}
+
+vk::ImageView PictureView(u32 picture) {
+    return g_pictures[picture].view;
+}
+
+void ReleasePicture(vk::CommandBuffer cmd, u32 picture) {
+    if (!OtherFamily()) {
+        return;
+    }
+    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                        vk::PipelineStageFlagBits::eBottomOfPipe, {}, {}, {},
+                        PictureBarrier(picture, vk::AccessFlagBits::eColorAttachmentWrite, {}),
+                        g_device->dispatch);
 }
 
 void Resize(vk::Extent2D render, vk::Extent2D picture, bool hdr, vk::Image,
@@ -612,30 +809,6 @@ void Resize(vk::Extent2D render, vk::Extent2D picture, bool hdr, vk::Image,
         },
     };
     g_device->device.updateDescriptorSets(writes, {}, g_device->dispatch);
-}
-
-bool Presents(const Swapchain& swapchain) {
-    if (!Made()) {
-        return false;
-    }
-    const char* paused = nullptr;
-    if (!swapchain.TakesTwo()) {
-        paused = "the window has too few images";
-    }
-    static const char* logged = "";
-    if (std::exchange(logged, paused) != paused) {
-        if (paused == nullptr) {
-            LOG_INFO(Render_Vulkan,
-                     "GRRport: frame generation: on, a generated frame before each of the game's "
-                     "{} fps, {}",
-                     g_frame_rate,
-                     swapchain.Paced() ? "presented by a thread of their own"
-                                       : "presented by the render thread");
-        } else {
-            LOG_INFO(Render_Vulkan, "GRRport: frame generation: paused, {}", paused);
-        }
-    }
-    return paused == nullptr;
 }
 
 void Reset() {
@@ -741,37 +914,51 @@ vk::ImageView GeneratedView() {
     return g_output.view;
 }
 
-void HandPresents(Swapchain& swapchain, vk::Fence done, u32 generated, u32 image,
+void HandPresents(Swapchain& swapchain, vk::Fence done, std::optional<u32> generated, u32 picture,
                   const LowLatency::Frame& input) {
+    const PacedFrame frame{.swapchain = &swapchain,
+                           .done = done,
+                           .generated = generated,
+                           .picture = picture,
+                           .input = input};
+    if (!g_device->present_queue) {
+        // The renderer's queue is this thread's alone.
+        ShowPictures(frame, [] {});
+        return;
+    }
     static std::once_flag started;
     std::call_once(started, [] { std::thread(PresentPaced).detach(); });
     {
         std::scoped_lock lock{g_paced_mutex};
-        g_paced.push_back({.swapchain = &swapchain,
-                           .done = done,
-                           .generated = generated,
-                           .image = image,
-                           .input = input});
+        g_paced.push_back(frame);
     }
     g_paced_moved.notify_all();
 }
 
-void WaitHalfFrame(Clock::time_point presented) {
-    ObserveFrame(presented);
-    const Clock::duration wait = presented + std::min(g_interval / 2, MaxHalfFrame) - Clock::now();
-    if (wait > Clock::duration::zero()) {
-        Common::AccurateSleep(std::chrono::duration_cast<std::chrono::nanoseconds>(wait), nullptr,
-                              false);
-    }
-}
-
 void WaitPresents(vk::Fence done) {
     std::unique_lock lock{g_paced_mutex};
-    g_paced_moved.wait(lock, [done] {
+    const auto shown = [done] {
         return std::ranges::none_of(g_paced, [done](const PacedFrame& frame) {
-            return !done || (frame.done == done && !frame.waited);
+            return !done || (frame.done == done && !frame.copied);
         });
-    });
+    };
+    const Clock::time_point start = Clock::now();
+    if (g_paced_moved.wait_for(lock, std::chrono::seconds{1}, shown)) {
+        return;
+    }
+    LOG_WARNING(Render_Vulkan, "GRRport: frame generation: a second later its thread is still {}",
+                g_doing.load());
+    Common::Log::Flush();
+    g_paced_moved.wait(lock, shown);
+    LOG_WARNING(Render_Vulkan, "GRRport: frame generation: that took {:.1f} s",
+                std::chrono::duration<double>(Clock::now() - start).count());
+}
+
+void Report() {
+    LOG_INFO(Render_Vulkan,
+             "GRRport: frame generation: an image of the window came after {:.2f} ms at most, a "
+             "copy into it took {:.2f} ms at most",
+             g_image_ms.exchange(0.0), g_copy_ms.exchange(0.0));
 }
 
 } // namespace GrrPort::Grr::FrameGeneration

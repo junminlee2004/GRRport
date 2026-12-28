@@ -512,8 +512,6 @@ struct Slot {
     vk::CommandBuffer cmd;
     vk::Fence done;
     vk::Semaphore acquired;
-    // For the second image, which a generated frame takes.
-    vk::Semaphore acquired_generated;
     // The scene ring slot the GPU reads until done.
     u32 scene = SceneRing::Slots;
     // The slot's timestamps hold a submitted frame's times.
@@ -611,8 +609,7 @@ private:
     void RecordGain(vk::CommandBuffer cmd, const SceneRing::Packet& packet);
     void RecordFiltered(vk::CommandBuffer cmd, vk::RenderPass pass, vk::Framebuffer framebuffer,
                         vk::Extent2D extent, vk::Pipeline pipeline, vk::DescriptorSet source);
-    void RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
-                     std::optional<u32> generated);
+    void RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image);
     void RecordScreenshot(vk::CommandBuffer cmd, u32 slot_index);
     void RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated = false);
     void DrawHdr(vk::CommandBuffer cmd, vk::Pipeline pipeline);
@@ -632,7 +629,7 @@ private:
     void KeepPicture();
     void Await(const Slot& slot);
     bool Frame(const SceneRing::Packet& packet);
-    void Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
+    bool Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
                 const SceneRing::Packet& packet);
     bool Show(const Slot& slot, u32 image, std::optional<u32> generated,
               const LowLatency::Frame& input);
@@ -1366,7 +1363,8 @@ bool Thread::CreateRenderPass() {
            kept_overlay_pass && late_pass;
 }
 
-// The passes into the window's images, in the format they have now.
+// The passes into the window's images, in the format they have now, or into frame generation's
+// pictures, which are copied into them.
 bool Thread::CreateWindowPass() {
     // The present writes every pixel of the swapchain image once the acquire's semaphore, waited
     // at the colour stage, has signalled, reading the screen's target once it is written.
@@ -1378,7 +1376,8 @@ bool Thread::CreateWindowPass() {
         .stencilLoadOp = vk::AttachmentLoadOp::eDontCare,
         .stencilStoreOp = vk::AttachmentStoreOp::eDontCare,
         .initialLayout = vk::ImageLayout::eUndefined,
-        .finalLayout = vk::ImageLayout::ePresentSrcKHR,
+        .finalLayout = FrameGeneration::Active() ? vk::ImageLayout::eTransferSrcOptimal
+                                                 : vk::ImageLayout::ePresentSrcKHR,
     };
     const vk::AttachmentReference window_reference{
         .attachment = 0,
@@ -1389,24 +1388,34 @@ bool Thread::CreateWindowPass() {
         .colorAttachmentCount = 1,
         .pColorAttachments = &window_reference,
     };
-    const vk::SubpassDependency window_dependency{
-        .srcSubpass = VK_SUBPASS_EXTERNAL,
-        .dstSubpass = 0,
-        .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
-        .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput |
-                        vk::PipelineStageFlagBits::eFragmentShader,
-        .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
-        .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
-                         vk::AccessFlagBits::eColorAttachmentWrite |
-                         vk::AccessFlagBits::eShaderRead,
+    const std::array window_dependencies{
+        vk::SubpassDependency{
+            .srcSubpass = VK_SUBPASS_EXTERNAL,
+            .dstSubpass = 0,
+            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput |
+                            vk::PipelineStageFlagBits::eFragmentShader,
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
+                             vk::AccessFlagBits::eColorAttachmentWrite |
+                             vk::AccessFlagBits::eShaderRead,
+        },
+        // Before FrameGeneration::ReleasePicture's barrier.
+        vk::SubpassDependency{
+            .srcSubpass = 0,
+            .dstSubpass = VK_SUBPASS_EXTERNAL,
+            .srcStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput,
+            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+        },
     };
     const vk::RenderPassCreateInfo info{
         .attachmentCount = 1,
         .pAttachments = &window,
         .subpassCount = 1,
         .pSubpasses = &window_subpass,
-        .dependencyCount = 1,
-        .pDependencies = &window_dependency,
+        .dependencyCount = static_cast<u32>(window_dependencies.size()),
+        .pDependencies = window_dependencies.data(),
     };
     const auto [window_result, window_pass] = d.device.createRenderPass(info, nullptr, d.dispatch);
     composite_pass = window_pass;
@@ -2983,7 +2992,10 @@ bool Thread::GrowRing(const Scene::Capacities& wanted) {
     if (only_in_window) {
         KeepPicture();
     }
-    (void)d.queue.waitIdle(dl);
+    {
+        const auto lock = d.LockQueue();
+        (void)d.queue.waitIdle(dl);
+    }
     for (Slot& slot : slots) {
         if (slot.scene != SceneRing::Slots) {
             SceneRing::Release(slot.scene);
@@ -3536,7 +3548,7 @@ bool Thread::Init() {
     FrameGeneration::Start(d, *memory);
     LowLatency::Start(d);
     swapchain = std::make_unique<Swapchain>(d, hdr);
-    swapchain->SetTwoAcquired(FrameGeneration::Active());
+    swapchain->SetTwoPresents(FrameGeneration::Active());
     // A minimised window has no size to create a swapchain with.
     while ((SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
@@ -3555,7 +3567,8 @@ bool Thread::Init() {
         !Ssao::Create(d, *memory, shade_pass) || !Dof::Create(d, *memory, overlay_pass) ||
         !Particles::Create(d, overlay_pass, half_pass) ||
         !ImGuiRelay::Start(d, *memory, composite_pass, window_hdr ? hdr_white : 0.0f) ||
-        !CreatePipelines() || !CreateTargets()) {
+        !CreatePipelines() || !CreateTargets() ||
+        (FrameGeneration::Active() && !FrameGeneration::MakePictures(*swapchain, slot_count))) {
         return false;
     }
     splash.reset();
@@ -3575,7 +3588,6 @@ bool Thread::Init() {
         slots[i].done =
             d.device.createFence({.flags = vk::FenceCreateFlagBits::eSignaled}, nullptr, dl).value;
         slots[i].acquired = d.device.createSemaphore({}, nullptr, dl).value;
-        slots[i].acquired_generated = d.device.createSemaphore({}, nullptr, dl).value;
     }
     if (d.timestamp_period != 0.0) {
         const vk::QueryPoolCreateInfo query_info{
@@ -3850,6 +3862,11 @@ bool Thread::Recreate(bool keep_picture) {
     if ((!same || !present) && !RebuildWindow()) {
         return false;
     }
+    if (FrameGeneration::Active() && !FrameGeneration::MakePictures(*swapchain, slot_count)) {
+        DestroyTargets();
+        swapchain->SetOutdated();
+        return false;
+    }
     if (keep_picture) {
         if (screen_target.image) {
             PointPresent();
@@ -3874,14 +3891,17 @@ bool Thread::Recreate(bool keep_picture) {
     return true;
 }
 
-// The image's for composite_pass and windows_pass, or, direct, for Screen::WindowPass.
+// The image's, or with frame generation the picture's, for composite_pass and windows_pass, or,
+// direct, for Screen::WindowPass.
 vk::Framebuffer Thread::Framebuffer(u32 image, bool direct) {
     std::vector<vk::Framebuffer>& made = framebuffers[direct];
     if (image >= made.size()) {
         made.resize(image + 1);
     }
     if (!made[image]) {
-        const vk::ImageView view = direct ? swapchain->SrgbView(image) : swapchain->View(image);
+        const vk::ImageView view = direct                      ? swapchain->SrgbView(image)
+                                   : FrameGeneration::Active() ? FrameGeneration::PictureView(image)
+                                                               : swapchain->View(image);
         const vk::Extent2D extent = swapchain->Extent();
         made[image] = d.device
                           .createFramebuffer(
@@ -4523,7 +4543,8 @@ void Thread::RecordLate(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     cmd.endRenderPass(dl);
 }
 
-void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
+// True if it made the generated picture, which shows before the frame's own.
+bool Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optional<u32> generated,
                     const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
@@ -4570,9 +4591,9 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
         (alone ? cover != 0 || !keeps
                : hidden || empty || finished_target.image ||
                      Within(header, header.effects[Scene::LateEffects]).count == 0) &&
-        header.capture == 0 && swapchain->SrgbView(image) &&
-        picture.extent == swapchain->Extent() && slot_count > 1 && !generated &&
-        !Screenshot::Wanted() && Screen::CanRepeat(packet);
+        header.capture == 0 && !FrameGeneration::Active() && swapchain->SrgbView(image) &&
+        picture.extent == swapchain->Extent() && slot_count > 1 && !Screenshot::Wanted() &&
+        Screen::CanRepeat(packet);
     const vk::Framebuffer window = direct ? Framebuffer(image, true) : vk::Framebuffer{};
     only_in_window = direct ? std::optional{packet} : std::nullopt;
     if (Motion::Wanted() && !alone && (empty || !follows)) {
@@ -4593,7 +4614,7 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     scene_drawn = header.screen_only == 0 || header.screen_held != 0;
     Mark(cmd, CrashCatcher::Part::Screen);
     // The generated frame is made from two scenes on end, and the 2D pass's drawing stays in place
-    // over it. Any other frame shows twice.
+    // over it. Any other frame shows alone.
     const bool interpolates = generated && !empty && header.screen_only == 0 &&
                               header.screen_held == 0 && header.capture == 0;
     const vk::Image source = window_hdr ? encoded.image : screen_target.image;
@@ -4614,14 +4635,14 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
         RecordScreenshot(cmd, slot_index);
     }
     Mark(cmd, CrashCatcher::Part::Present);
-    if (generated) {
-        if (interpolates && window_hdr) {
-            RecordEncoded(cmd);
-        }
-        const bool made =
-            interpolates && FrameGeneration::Record(cmd, frame, completed, source, camera);
-        RecordPresent(cmd, *generated, made);
-        generated_frames += made;
+    if (interpolates && window_hdr) {
+        RecordEncoded(cmd);
+    }
+    const bool made =
+        interpolates && FrameGeneration::Record(cmd, frame, completed, source, camera);
+    if (made) {
+        RecordPresent(cmd, *generated, true);
+        generated_frames++;
     }
     if (direct) {
         const vk::Extent2D extent = swapchain->Extent();
@@ -4639,18 +4660,15 @@ void Thread::Record(vk::CommandBuffer cmd, u32 slot_index, u32 image, std::optio
     }
     Mark(cmd, CrashCatcher::Part::End);
     (void)cmd.end(dl);
+    return made;
 }
 
 // The picture on screen again, under the overlays of now.
-void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
-                         std::optional<u32> generated) {
+void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image) {
     (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, d.dispatch);
     ImGuiRelay::Update(cmd, frame, completed);
     RecordScreenshot(cmd, slot_index);
     FrameGeneration::Reset();
-    if (generated) {
-        RecordPresent(cmd, *generated);
-    }
     RecordPresent(cmd, image);
     (void)cmd.end(d.dispatch);
 }
@@ -5483,6 +5501,9 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated) {
     }
     ImGuiRelay::Record(cmd, extent);
     cmd.endRenderPass(dl);
+    if (FrameGeneration::Active()) {
+        FrameGeneration::ReleasePicture(cmd, image);
+    }
 }
 
 // Whether each of to pixels lies on at most four of from texels along an axis.
@@ -5758,33 +5779,18 @@ void Thread::ReadTimes(u32 slot_index) {
     }
 }
 
-// Presents the frame's image, half a frame after the generated one if there is one. False when the
+// Presents the frame's image, or has frame generation show the frame's pictures. False when the
 // swapchain needs creating.
 bool Thread::Show(const Slot& slot, u32 image, std::optional<u32> generated,
                   const LowLatency::Frame& input) {
-    const auto present = [&](u32 index) {
-        LowLatency::BeforePresent(input);
-        const bool current = swapchain->Present(index, LowLatency::PresentId(input));
-        LowLatency::AfterPresent(input);
-        return current;
-    };
-    if (!generated) {
-        FrameGeneration::WaitPresents();
-        return present(image);
-    }
-    if (swapchain->Paced()) {
-        FrameGeneration::HandPresents(*swapchain, slot.done, *generated, image, input);
+    if (FrameGeneration::Active()) {
+        FrameGeneration::HandPresents(*swapchain, slot.done, generated, image, input);
         return true;
     }
-    // The half frame counts from when the GPU has made both, unless FIFO gives each image a refresh
-    // of its own.
-    if (!swapchain->Fifo()) {
-        (void)d.device.waitForFences(slot.done, true, UINT64_MAX, d.dispatch);
-    }
-    const auto shown = std::chrono::steady_clock::now();
-    const bool current = present(*generated);
-    FrameGeneration::WaitHalfFrame(shown);
-    return swapchain->Present(image) && current;
+    LowLatency::BeforePresent(input);
+    const bool current = swapchain->Present(d.queue, image, LowLatency::PresentId(input));
+    LowLatency::AfterPresent(input);
+    return current;
 }
 
 // Draws the packet, or without one shows the last picture again. False when the window took no
@@ -5857,14 +5863,17 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         // Another quality, or an upscaler that turned itself off, takes another size.
         scene_extent = Upscaler::RenderExtent(output_extent);
     }
-    const bool resized =
-        !present || swapchain->Stale() || size.width != extent.width ||
-        size.height != extent.height ||
-        (!again && (depth.extent != scene_extent || screen_target.extent != picture.extent ||
-                    window_hdr != static_cast<bool>(gain.image)));
+    const auto unfit = [&] {
+        return !again && (depth.extent != scene_extent || screen_target.extent != picture.extent ||
+                          window_hdr != static_cast<bool>(gain.image));
+    };
+    const bool resized = !present || swapchain->Stale() || size.width != extent.width ||
+                         size.height != extent.height || unfit();
     u32 image = 0;
+    // A new swapchain of another size or of HDR's other state needs other targets: the next
+    // frame's.
     if (size.width == 0 || size.height == 0 ||
-        (resized ? !Recreate(again) : swapchain->Outdated() && !Recreate(true))) {
+        (resized ? !Recreate(again) : swapchain->Outdated() && (!Recreate(true) || unfit()))) {
         return false;
     }
     if (const std::pair wanted{Settings::LiveGraphics().anisotropic_filtering, Upscaler::LodBias()};
@@ -5900,63 +5909,54 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
         CreateHeldFrame();
     }
     const auto acquiring = std::chrono::steady_clock::now();
-    // A generated frame takes a second image. The two show in the order they were acquired: AMD's
-    // Windows driver answers a present out of that order with out of date.
+    // With frame generation the frame takes none of the window's images: it is drawn into the
+    // slot's pictures, the generated frame's first.
+    const bool copied = FrameGeneration::Active();
     std::optional<u32> generated;
-    const bool generates = FrameGeneration::Presents(*swapchain);
-    Vblank::SetTwoPresents(generates);
-    if (u32 first = 0; generates) {
-        if (!swapchain->Acquire(slot.acquired_generated, first)) {
-            Recreate(true);
-            return false;
-        }
-        generated = first;
+    if (copied && FrameGeneration::Made()) {
+        generated = slot_index * 2;
     }
-    if (!swapchain->Acquire(slot.acquired, image)) {
-        if (generated) {
-            // Waits for the first image's semaphore, which its next use needs unsignalled.
-            const vk::PipelineStageFlags all = vk::PipelineStageFlagBits::eAllCommands;
-            (void)d.queue.submit(vk::SubmitInfo{.waitSemaphoreCount = 1,
-                                                .pWaitSemaphores = &slot.acquired_generated,
-                                                .pWaitDstStageMask = &all},
-                                 nullptr, dl);
-        }
+    Vblank::SetTwoPresents(generated.has_value());
+    if (copied) {
+        image = slot_index * 2 + 1;
+        FrameGeneration::WaitPresents(slot.done);
+    } else if (!swapchain->Acquire(slot.acquired, nullptr, image)) {
         Recreate(true);
         return false;
     }
-    FrameGeneration::WaitPresents(slot.done);
     waited += std::chrono::steady_clock::now() - acquiring;
     (void)d.device.resetFences(slot.done, dl);
     frame++;
     if (again) {
         repeats++;
-        RecordAgain(slot.cmd, slot_index, image, generated);
+        RecordAgain(slot.cmd, slot_index, image);
+        generated.reset();
     } else {
-        Record(slot.cmd, slot_index, image, generated, packet);
+        if (!Record(slot.cmd, slot_index, image, generated, packet)) {
+            generated.reset();
+        }
         screen_drawn = true;
     }
-    // The second of each is the generated frame's, if there is one.
-    const u32 images = generated ? 2 : 1;
-    const std::array<vk::PipelineStageFlags, 2> wait_stages{
-        vk::PipelineStageFlagBits::eColorAttachmentOutput,
-        vk::PipelineStageFlagBits::eColorAttachmentOutput};
-    const std::array acquired{slot.acquired, slot.acquired_generated};
-    const std::array rendered{swapchain->Rendered(image),
-                              swapchain->Rendered(generated.value_or(image))};
+    const u32 images = copied ? 0 : 1;
+    const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
+    const vk::Semaphore rendered = copied ? vk::Semaphore{} : swapchain->Rendered(image);
     const LowLatency::Frame input = again ? LowLatency::Frame{} : LowLatency::FrameOf(packet.frame);
     const vk::LatencySubmissionPresentIdNV latency{.presentID = LowLatency::PresentId(input)};
     const vk::SubmitInfo submit{
         .pNext = latency.presentID != 0 ? &latency : nullptr,
         .waitSemaphoreCount = images,
-        .pWaitSemaphores = acquired.data(),
-        .pWaitDstStageMask = wait_stages.data(),
+        .pWaitSemaphores = &slot.acquired,
+        .pWaitDstStageMask = &wait_stage,
         .commandBufferCount = 1,
         .pCommandBuffers = &slot.cmd,
         .signalSemaphoreCount = images,
-        .pSignalSemaphores = rendered.data(),
+        .pSignalSemaphores = &rendered,
     };
-    if (const vk::Result result = d.queue.submit(submit, slot.done, dl);
-        result != vk::Result::eSuccess) {
+    const vk::Result result = [&] {
+        const auto lock = d.LockQueue();
+        return d.queue.submit(submit, slot.done, dl);
+    }();
+    if (result != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "GRRport: the renderer's submit failed: {}",
                   vk::to_string(result));
         // Any failed submit leaves the slot's fence unsignalled: the next wait on it never ends.
@@ -5973,13 +5973,14 @@ bool Thread::Frame(const SceneRing::Packet& packet) {
     slot.timed = timestamps && !again;
     const auto showing = std::chrono::steady_clock::now();
     const bool shown = Show(slot, image, generated, input);
-    if (generated) {
+    if (copied) {
         waited += std::chrono::steady_clock::now() - showing;
     }
     if (!shown) {
         Recreate(true);
     }
     if (serial) {
+        const auto lock = d.LockQueue();
         (void)d.queue.waitIdle(dl);
     }
     if (again) {
@@ -6048,6 +6049,9 @@ void Thread::Report() {
              "GRRport: GPU ms within the parts: {}; both far shadow maps drawn in {} of {} frames",
              parts, both_far, frames);
     LOG_INFO(Render_Vulkan, "GRRport: {}", LowLatency::Report());
+    if (FrameGeneration::Active()) {
+        FrameGeneration::Report();
+    }
     // An overlay can enter the process after the renderer started.
     KeepOverlayOff();
     const Meshes::Stats m = Meshes::TakeStats();
@@ -6105,8 +6109,15 @@ void Thread::Run() {
     KeepOverlayOff();
     u64 seen = 0;
     while (!lost) {
-        // The newest scene is taken once the GPU has room for it, not before.
+        // The newest scene is taken once the GPU has room for it, not before, and frame generation
+        // has copied what the GPU is done with: the scene would age in that wait.
         Await(slots[next_slot]);
+        for (u32 i = 0; i < slot_count; i++) {
+            const vk::Fence done = slots[(next_slot + i) % slot_count].done;
+            if (d.device.getFenceStatus(done, d.dispatch) == vk::Result::eSuccess) {
+                FrameGeneration::WaitPresents(done);
+            }
+        }
         SceneRing::Packet packet;
         LowLatency::BeforeTake();
         const bool taken = SceneRing::Take(seen, packet);

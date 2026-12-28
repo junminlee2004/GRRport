@@ -1713,6 +1713,7 @@ void UploadJobs(vk::CommandBuffer cmd, u32 slot_index, u64 frame, u64 completed,
     // The frames in flight may sample a texture left behind, still white, by the descriptor its
     // upload writes.
     if (std::exchange(g_left_behind, false)) {
+        const auto lock = g_device->LockQueue();
         (void)g_device->queue.waitIdle(g_device->dispatch);
     }
 
