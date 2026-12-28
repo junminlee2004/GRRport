@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Once all is marked: hands what the larger cells hold down to the first level's, then each level
+// the farthest of the one's before. Of the cascade whose layer the last frame drew, only the cells
+// that look farther than then stay marked. A group takes a cell of the last level.
+
+#include "receivers.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform Constants {
+    layout(offset = 116) uint turn;
+    layout(offset = 124) uint kept;
+} pc;
+
+shared uint below[8][8];
+
+void main() {
+    const uint cascade = gl_WorkGroupID.z;
+    const ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    uint farthest = 0;
+    for (int level = 0; level < CellLevels; level++) {
+        const ivec2 at = cell >> level;
+        farthest = max(farthest, cells_farthest[CellsOf(pc.turn, cascade, level) +
+                                                uint(at.y * (Cells >> level) + at.x)]);
+    }
+    const uint place = uint(cell.y * Cells + cell.x);
+    if (cascade == pc.kept && farthest <= cells_farthest[CellsOf(pc.turn ^ 1, cascade, 0) + place]) {
+        farthest = 0;
+    }
+    barrier();
+    cells_farthest[CellsOf(pc.turn, cascade, 0) + place] = farthest;
+    below[local.y][local.x] = farthest;
+    for (int level = 1; level < CellLevels; level++) {
+        barrier();
+        const ivec2 at = local >> level;
+        if (at << level == local) {
+            const int next = 1 << (level - 1);
+            farthest =
+                max(max(below[local.y][local.x], below[local.y][local.x + next]),
+                    max(below[local.y + next][local.x], below[local.y + next][local.x + next]));
+            below[local.y][local.x] = farthest;
+            const ivec2 to = cell >> level;
+            cells_farthest[CellsOf(pc.turn, cascade, level) +
+                           uint(to.y * (Cells >> level) + to.x)] = farthest;
+        }
+    }
+}

@@ -13,6 +13,7 @@
 layout(location = 0) in vec3 position;
 
 #ifdef SHADOW
+#include "cascade.glsl"
 // Of a solid caster the frame holds World alone.
 layout(set = 1, binding = 6, std430) readonly buffer Worlds {
     mat4 worlds[];
@@ -30,13 +31,10 @@ invariant gl_Position;
 
 void main() {
 #ifdef SHADOW
-    precise vec4 clip = Transform(worlds[gl_InstanceIndex], position);
-    clip = Transform(pc.light_view_proj, clip.xyz);
-    clip.xy = clip.xy * pc.crop.xy + pc.crop.zw;
-    clip.z = (clip.z + clip.w) * 0.5;
+    gl_Position = InCascade(worlds[gl_InstanceIndex], position, pc.light_view_proj, pc.crop);
 #else
     precise vec4 clip = Transform(draws.records[gl_InstanceIndex].world_view_proj, position);
     clip.z = ViewportDepth(clip);
-#endif
     gl_Position = clip;
+#endif
 }

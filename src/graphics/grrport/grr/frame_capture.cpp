@@ -531,6 +531,11 @@ constexpr u32 OccluderCategory = 0x3d;
 constexpr u32 CloudCategory = 0x44;
 constexpr u64 CloudsOn = 0x4c68;
 constexpr u32 SkyCategory = 0x27;
+// Of the categories that AddCommand takes those whose programs look no shadow up (mesh.frag): the
+// glow, the sky, the clouds, the stones, the shells, the stand-ins and the occluders.
+constexpr std::array<u32, 7> UnshadowedCategories{
+    0x28,          SkyCategory,     CloudCategory, GStoneCategory, ContourCategory,
+    DummyCategory, OccluderCategory};
 // The categories whose pass binds the item's texture at +0x78 to slot 1 itself, whatever the
 // item's class: the sky (FUN_0044d850), the clouds (FUN_00442d40), and the opaque pass's loops
 // over G_BG_Main (0x13 and 0x14: FUN_00447970, FUN_00449b50), G_BG_Vblend (0x16: FUN_0044e330),
@@ -1011,6 +1016,7 @@ struct Output {
     Scene::Draw* draws;
     Scene::DrawCommand* commands;
     Scene::DrawCommand* solid_commands;
+    u32* receivers;
     Scene::Draw* casters;
     Scene::DrawCommand* cascade_commands;
     u8* bone_rows;
@@ -1339,6 +1345,14 @@ void WriteSolidDepths(Output& out) {
     g_solid_orders[false].Write(out.solid_commands + (out.room.draws - header.other_solids));
 }
 
+// Adds the last command, of count draws, to those that look the shadow up (mesh.frag).
+void AddReceiver(Output& out, u32 count) {
+    for (u32 first = 0; first < count; first += Scene::FewDraws) {
+        out.receivers[out.header.receivers++] =
+            (out.header.commands - 1) | first / Scene::FewDraws << Scene::ReceiverShift;
+    }
+}
+
 // As WriteCommand, keeping the commands of the categories drawn apart together, and the solid ones
 // also in commands of their own. draw: one of the command's.
 void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene::Draw& draw) {
@@ -1360,8 +1374,14 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     if (command.instance_count > Scene::FewDraws) {
         out.large.push_back(header.commands - 1);
     }
+    const u32 receivers = header.receivers;
+    if (!Holds(UnshadowedCategories, category)) {
+        AddReceiver(out, command.instance_count);
+    }
     const bool culled = (flags & Scene::DrawCull) != 0;
-    out.states.back() = culled ? SceneRing::CullsBack : 0;
+    out.states.back() =
+        (culled ? SceneRing::CullsBack : 0) |
+        (category == ContourCategory && draw.contour_cut > 0.0f ? SceneRing::Cuts : 0);
     if (category == DummyCategory && culled && draw.texture == 0 && !range.skinned &&
         (flags & VariantDither << Scene::DrawVariantShift) == 0) {
         Extend(header.stand_ins, header.commands - 1);
@@ -1407,11 +1427,14 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     if (middle[3] > reach[3] &&
         reach[0] * reach[1] < SmallSolid * SmallSolid * middle[3] * middle[3]) {
         // The scene pass gives it its depth.
-    } else if (command.instance_count == 1) {
-        g_solid_lists.Add(m, range, culled, first_draw, depth);
     } else {
-        command.first_index = range.first_depth_index;
-        AddSolidDepth(command, culled, depth);
+        header.receivers = receivers;
+        if (command.instance_count == 1) {
+            g_solid_lists.Add(m, range, culled, first_draw, depth);
+        } else {
+            command.first_index = range.first_depth_index;
+            AddSolidDepth(command, culled, depth);
+        }
     }
     const bool main = ((category == 0x13 && draw.pixel_rows >= MainRows) ||
                        (category == 0x14 && draw.pixel_rows >= PointLitRows)) &&
@@ -2000,10 +2023,8 @@ struct CasterRuns {
     // The next caster, instance, shows in the cascades of showing; none ends all runs before it.
     void Add(u32 instance, u32 showing, float depth = 0.0f) {
         for (u32 c = 0; c < Scene::MaxCascades; c++) {
-            if (((showing >> c) & 1) != 0) {
-                depths[c] = lengths[c] == 0 ? depth : std::min(depths[c], depth);
-                lengths[c]++;
-            } else if (lengths[c] != 0) {
+            const bool shows = ((showing >> c) & 1) != 0;
+            if (lengths[c] != 0 && (!shows || lengths[c] == Scene::CasterRun)) {
                 command.instance_count = lengths[c];
                 command.first_instance = instance - lengths[c];
                 if (orders != nullptr) {
@@ -2015,6 +2036,10 @@ struct CasterRuns {
                 counts[c]++;
                 triangles[c] += command.index_count / 3 * lengths[c];
                 lengths[c] = 0;
+            }
+            if (shows) {
+                depths[c] = lengths[c] == 0 ? depth : std::min(depths[c], depth);
+                lengths[c]++;
             }
         }
     }
@@ -2953,6 +2978,7 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
             CaptureBones(out, item, range), extra, pixel);
     Extend(commands, header.commands);
     WriteCommand(out, range, first_draw);
+    AddReceiver(out, 1);
     return true;
 }
 
@@ -3432,6 +3458,8 @@ void Capture(u64 packet, u64 renderer) {
     CaptureCharacterShadow(packet, block, overflow, header.shadow_size, frame);
     header.character_shadow = frame.character_shadow;
     header.cascade_texture = frame.cascade_texture;
+    header.shadow_split = frame.shadow_split;
+    header.shadow_offset = frame.shadow_offset;
     CaptureComposite(packet, renderer, header);
     CaptureSsao(packet, header);
     CaptureSky(packet, frame, header);
@@ -3442,6 +3470,7 @@ void Capture(u64 packet, u64 renderer) {
         .draws = reinterpret_cast<Scene::Draw*>(slot + layout.draws),
         .commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.commands),
         .solid_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.solid_commands),
+        .receivers = reinterpret_cast<u32*>(slot + layout.receivers),
         .casters = reinterpret_cast<Scene::Draw*>(slot + layout.caster_draws),
         .cascade_commands = reinterpret_cast<Scene::DrawCommand*>(slot + layout.caster_commands),
         .bone_rows = slot + layout.bones,

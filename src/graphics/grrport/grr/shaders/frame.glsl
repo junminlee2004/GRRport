@@ -24,6 +24,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING, std140) uniform Frame {
     vec2 pixel;
     vec3 clear_colour;
     uvec4 dither;
+    vec4 to_cascades[12];
 } frame;
 
 // The distance along the view of a depth, by the near plane and 1 - near / far.

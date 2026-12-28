@@ -42,6 +42,8 @@ u8* Begin(Scene::Layout& layout, bool keep);
 /// that depth alone.
 inline constexpr u8 CullsBack = 1;
 inline constexpr u8 DepthFirst = 2;
+/// A contour shell's: its texture cuts pixels.
+inline constexpr u8 Cuts = 4;
 
 /// What the render thread reads of a slot beside its header: the CPU reads the ring's memory
 /// slowly.

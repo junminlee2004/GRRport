@@ -29,3 +29,14 @@ vec3 Wind(vec3 p, vec3 normal, vec4 wind, vec4 terms) {
     precise vec3 placed = sqrt(square) * unit;
     return placed;
 }
+
+// How far at most Wind moves a vertex of a mesh that lies between low and high: along its unit
+// normal, by its height, then no farther than that again, to where its distance from the mesh's
+// origin was.
+float WindReach(vec3 low, vec3 high, vec4 wind, vec4 terms) {
+    const float height = max(abs(low.y), abs(high.y)) * abs(terms.x);
+    const float bend = length(wind.xyz) * abs(wind.w) * (abs(terms.z) + abs(terms.w) * height);
+    // A normal's rounding makes it no longer than that.
+    const float unit = 1.02;
+    return 2.0 * unit * unit * height * (abs(terms.y) + bend);
+}

@@ -69,6 +69,10 @@ struct Mover {
 };
 /// cull.comp's Few: a command of more draws takes a group of its own.
 inline constexpr u32 FewDraws = 4;
+/// The bit of a receiver's number (Header::receivers) from which it counts its command's draws.
+inline constexpr u32 ReceiverShift = 20;
+/// The most instances of a caster that share a command, as casters.comp takes one after another.
+inline constexpr u32 CasterRun = 8;
 /// A command of the queue that draws a character (G_CH_Main_2) or an enemy's core (G_EN_Core) whose
 /// geometry program splits each triangle in four (split.vert), and its mesh's range. With
 /// first_split, the first of its indices into split.vert's vertices, those are of the whole mesh's
@@ -307,6 +311,10 @@ struct FrameConstants {
     std::array<float, 3> clear_colour;
     /// The descriptor of the pattern the Dither programs cut by (frame packet +0x2ce8, slot 6).
     alignas(16) std::array<u32, 4> dither;
+    /// From the render thread, for Casters: for each cascade three rows that take a clip position's
+    /// x, y and w to where the scene looks the cascade's layer up, in cells (receivers.glsl), and
+    /// to the depth it compares there.
+    std::array<std::array<std::array<float, 4>, 3>, MaxCascades> to_cascades;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
@@ -465,6 +473,7 @@ struct Layout {
     u64 draws;
     u64 commands;
     u64 solid_commands;
+    u64 receivers;
     u64 frame;
     u64 caster_draws;
     u64 caster_commands;
@@ -493,7 +502,8 @@ constexpr Layout MakeLayout(const Capacities& c) {
     l.draws = Align256(MaxMarkers * sizeof(Marker));
     l.commands = l.draws + u64{c.draws} * sizeof(Draw);
     l.solid_commands = l.commands + u64{c.draws} * sizeof(DrawCommand);
-    l.frame = Align256(l.solid_commands + u64{c.draws} * sizeof(DrawCommand));
+    l.receivers = Align256(l.solid_commands + u64{c.draws} * sizeof(DrawCommand));
+    l.frame = Align256(l.receivers + u64{c.draws} * sizeof(u32));
     l.caster_draws = l.frame + 1024;
     l.caster_commands = l.caster_draws + u64{c.casters} * sizeof(Draw);
     l.cascade_commands_bytes = u64{c.casters} * sizeof(DrawCommand);
@@ -608,6 +618,11 @@ struct Header {
     /// FrameConstants' own, for the CPU to read.
     std::array<float, 16> character_shadow{};
     std::array<std::array<float, 4>, MaxCascades> cascade_texture{};
+    std::array<float, 4> shadow_split{};
+    std::array<float, 4> shadow_offset{};
+    /// The commands that look the shadow up and whose depth the solid ones' does not hold: how many
+    /// numbers of theirs the slot holds, one for each FewDraws of their draws.
+    u32 receivers = 0;
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
     std::array<u32, MaxCascades> cascade_triangles{};

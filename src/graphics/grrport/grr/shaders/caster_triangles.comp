@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Lists the triangles of a chunk that shade something the frame shows (receivers.glsl), without
+// those that the shadow pass culls or that cover no texel's middle. A group takes a chunk, a lane a
+// triangle.
+
+#include "receivers.glsl"
+#include "reach.glsl"
+#include "chunks.glsl"
+#include "transform.glsl"
+#include "cascade.glsl"
+
+layout(local_size_x = ChunkTriangles) in;
+
+// The part of a texel by which a GPU may move a corner: they all keep 4 bits of it or more.
+const float Snap = 1.0 / 16.0;
+
+shared uint group_triangles;
+shared uint group_first;
+
+bool Shades(uint turn, ivec2 from, ivec2 to, int level, uint nearest) {
+    const uint first = CellsOf(turn, pc.cascade, level);
+    const uvec4 at = first + uvec4(from.x, to.x, from.x, to.x) +
+                     uvec4(from.y, from.y, to.y, to.y) * uint(Cells >> level);
+    return nearest <= max(max(cells_farthest[at.x], cells_farthest[at.y]),
+                          max(cells_farthest[at.z], cells_farthest[at.w]));
+}
+
+bool Needed(vec3 a, vec3 b, vec3 c) {
+    // In texels, y down.
+    const vec2 scale = vec2(0.5, -0.5) * pc.texels;
+    const vec2 middle = vec2(0.5 * pc.texels);
+    const mat3x2 at = mat3x2(a.xy * scale, b.xy * scale, c.xy * scale);
+    const vec2 ab = at[1] - at[0];
+    const vec2 ac = at[2] - at[0];
+    if (ab.x * ac.y - ab.y * ac.x > Snap * (abs(ab.x) + abs(ab.y) + abs(ac.x) + abs(ac.y))) {
+        return false;
+    }
+    const vec2 low = min(min(at[0], at[1]), at[2]) + middle;
+    const vec2 high = max(max(at[0], at[1]), at[2]) + middle;
+    if (any(equal(floor(low - 0.5 - Snap), floor(high - 0.5 + Snap)))) {
+        return false;
+    }
+    ivec2 from;
+    ivec2 to;
+    int level;
+    const float cells = float(Cells) / pc.texels;
+    const float around = 1.0 / 16.0;
+    if (!CellsWithin(low * cells - around, high * cells + around, 2, from, to, level)) {
+        return false;
+    }
+    if (any(greaterThan(to - from, ivec2(1)))) {
+        return true;
+    }
+    const uint nearest = floatBitsToUint(max(min(min(a.z, b.z), c.z), 0.0));
+    return Shades(pc.turn, from, to, level, nearest) &&
+           (pc.kept == 0 || !Shades(pc.turn ^ 1, from, to, level, nearest));
+}
+
+void main() {
+    const uint lane = gl_LocalInvocationIndex;
+    if (lane == 0) {
+        group_triangles = 0;
+    }
+    barrier();
+    const uint chunk = pc.first_chunk + gl_WorkGroupID.x;
+    const uint word = chunk * 3;
+    const uint command = chunk_words[word] * CommandWords;
+    const uint first = chunk_words[word + 2] + lane * 3;
+    bool needed = first + 2 < commands[command];
+    if (needed) {
+        vec3 corners[3];
+        const mat4 world = WorldAt(chunk_words[word + 1] * 4);
+        const uint start = commands[command + 2] + first;
+        const int mesh = int(commands[command + 3]);
+        for (uint i = 0; i < 3; i++) {
+            const vec3 position = PositionAt(mesh + int(IndexAt(start + i)));
+            corners[i] = InCascade(world, position, pc.light_view_proj, pc.crop).xyz;
+        }
+        needed = Needed(corners[0], corners[1], corners[2]);
+    }
+    const uint before = needed ? atomicAdd(group_triangles, 1) : 0;
+    barrier();
+    if (lane == 0 && group_triangles != 0) {
+        uint room = 0;
+        for (uint c = FirstCascade; c < pc.cascade; c++) {
+            room += cascades[c].triangles;
+        }
+        cascades[pc.cascade].first_vertex = room * 3;
+        group_first = room + atomicAdd(cascades[pc.cascade].vertices, group_triangles * 3) / 3;
+    }
+    barrier();
+    if (needed) {
+        triangles[group_first + before] = chunk * ChunkTriangles + lane;
+    }
+}

@@ -15,9 +15,9 @@ namespace GrrPort::CrashCatcher {
 /// The parts of a frame, in the order they are drawn.
 enum class Part : u32 {
     Uploads,
-    Shadows,
     Depth,
     Culling,
+    Shadows,
     Sky,
     Scene,
     Occlusion,

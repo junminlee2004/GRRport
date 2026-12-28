@@ -29,6 +29,7 @@ struct Device {
     /// The device reports the process's memory use and budget (VK_EXT_memory_budget).
     bool memory_budget = false;
     bool geometry_shaders = false;
+    bool draw_indirect_count = false;
     /// Swapchains take the HDR metadata of their content (VK_EXT_hdr_metadata).
     bool hdr_metadata = false;
     /// Swapchain images take views of a second format (VK_KHR_swapchain_mutable_format).

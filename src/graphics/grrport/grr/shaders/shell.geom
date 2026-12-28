@@ -10,22 +10,27 @@
 // pushed out by the corners' normals where the two corners' fourth position values add up above 0;
 // without, the triangle goes through. AMD's compiler keeps the corners on the chip up to 128
 // values, those of three corners in and eight out: 12 and 8 each are 100. Above, they would go
-// through memory.
+// through memory. CUT, for the shells that their texture cuts, hands its coordinates on.
 
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 8) out;
 
 // The vertex in the mesh's space comes as gl_Position, with the fourth value.
 layout(location = 0) in vec3 model_normal[];
+#ifdef CUT
 layout(location = 1) in vec2 vertex_uv[];
 
 layout(location = 0) out vec2 uv;
+#endif
 
 #include "draw.glsl"
 #include "transform.glsl"
 
-void Emit(vec3 at, vec2 its_uv) {
-    uv = its_uv;
+// The corner i, or the middle of the edge from it to corner j, at a place in the mesh's space.
+void Emit(vec3 at, int i, int j) {
+#ifdef CUT
+    uv = (vertex_uv[i] + vertex_uv[j]) * 0.5;
+#endif
     vec4 clip = Transform(draws.records[command.first_draw].world_view_proj, at);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = ViewportDepth(clip);
@@ -50,25 +55,23 @@ void main() {
     }
     const float curve = uintBitsToFloat(draws.records[command.first_draw].contour.w);
     if (curve == 0.0) {
-        Emit(a, vertex_uv[0]);
-        Emit(b, vertex_uv[1]);
-        Emit(c, vertex_uv[2]);
+        Emit(a, 0, 0);
+        Emit(b, 1, 1);
+        Emit(c, 2, 2);
         EndPrimitive();
         return;
     }
     const vec3 ab = MiddleOf(0, 1, curve);
     const vec3 bc = MiddleOf(1, 2, curve);
     const vec3 ca = MiddleOf(2, 0, curve);
-    const vec2 ab_uv = (vertex_uv[0] + vertex_uv[1]) * 0.5;
-    const vec2 bc_uv = (vertex_uv[1] + vertex_uv[2]) * 0.5;
-    Emit(a, vertex_uv[0]);
-    Emit(ab, ab_uv);
-    Emit(ca, (vertex_uv[2] + vertex_uv[0]) * 0.5);
-    Emit(bc, bc_uv);
-    Emit(c, vertex_uv[2]);
+    Emit(a, 0, 0);
+    Emit(ab, 0, 1);
+    Emit(ca, 2, 0);
+    Emit(bc, 1, 2);
+    Emit(c, 2, 2);
     EndPrimitive();
-    Emit(ab, ab_uv);
-    Emit(b, vertex_uv[1]);
-    Emit(bc, bc_uv);
+    Emit(ab, 0, 1);
+    Emit(b, 1, 1);
+    Emit(bc, 1, 2);
     EndPrimitive();
 }

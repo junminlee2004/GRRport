@@ -25,6 +25,7 @@
 #include "core/language/language.h"
 #include "graphics/grrport/crash_catcher.h"
 #include "graphics/grrport/frame_stats.h"
+#include "graphics/grrport/grr/casters.h"
 #include "graphics/grrport/grr/cull.h"
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/dof.h"
@@ -78,13 +79,16 @@
 #include "graphics/grrport/grr/shaders/grr_mesh_toon_frag.h"
 #include "graphics/grrport/grr/shaders/grr_mesh_vert.h"
 #include "graphics/grrport/grr/shaders/grr_picture_vert.h"
+#include "graphics/grrport/grr/shaders/grr_placed_vert.h"
 #include "graphics/grrport/grr/shaders/grr_present_frag.h"
 #include "graphics/grrport/grr/shaders/grr_present_hdr_frag.h"
 #include "graphics/grrport/grr/shaders/grr_scale_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shadow_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shadow_vert.h"
+#include "graphics/grrport/grr/shaders/grr_shell_cut_fogged_frag.h"
+#include "graphics/grrport/grr/shaders/grr_shell_cut_frag.h"
+#include "graphics/grrport/grr/shaders/grr_shell_cut_geom.h"
 #include "graphics/grrport/grr/shaders/grr_shell_fogged_frag.h"
-#include "graphics/grrport/grr/shaders/grr_shell_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shell_geom.h"
 #include "graphics/grrport/grr/shaders/grr_shell_vert.h"
 #include "graphics/grrport/grr/shaders/grr_sky_far_frag.h"
@@ -146,11 +150,11 @@ constexpr u32 PartsEvery = 31;
 // What the parts of such a frame split into, timed from where each begins to the next stamp. Count
 // ends the last.
 enum class Step : u32 {
-    FirstCascade,
-    Occluders = FirstCascade + Scene::MaxCascades,
+    Occluders,
     SolidDepths,
     DepthHandover,
-    Walls,
+    FirstCascade,
+    Walls = FirstCascade + Scene::MaxCascades,
     Solids,
     StandIns,
     Others,
@@ -173,13 +177,13 @@ enum class Step : u32 {
     Count,
 };
 constexpr std::array<std::string_view, static_cast<u32>(Step::Count)> StepNames{
+    "the occluders' depth",
+    "the solids' depth",
+    "the depths' handover",
     "cascade 0",
     "cascade 1",
     "cascade 2",
     "cascade 3",
-    "the occluders' depth",
-    "the solids' depth",
-    "the depths' handover",
     "the walls",
     "the other solids",
     "the stand-ins",
@@ -315,9 +319,9 @@ constexpr vk::BufferUsageFlags RingUsage =
 // Intel's Windows driver queues a command buffer's indirect draws and dispatches. It writes the
 // queue to a block of 64 KiB before a call that would take it to the limit, but more than 1360
 // overrun the block. DrawIndirect leaves at most the safe number queued, which keeps room for 64
-// indirect dispatches of an upscaler.
+// indirect dispatches of an upscaler and the 6 calls of Casters.
 constexpr u32 IntelQueueLimit = 1364;
-constexpr u32 IntelQueueSafe = 1360 - 64;
+constexpr u32 IntelQueueSafe = 1360 - 64 - 6;
 constexpr u32 IntelEmptyDraws = IntelQueueLimit - IntelQueueSafe;
 
 // shortcut: past this many turns to the half target in a frame, between draws only the full size
@@ -372,6 +376,8 @@ struct PipelineStates {
     bool depth_write;
     const Particles::HalfBlend* half{};
     bool depth_equal = false;
+    // Another layout than the pass's own.
+    vk::PipelineLayout layout;
 };
 
 // The push constants of composite.frag, which names them: the game's of a frame, with what a
@@ -538,10 +544,11 @@ private:
                      const PipelineStates& states, std::span<const u32> geometry_code = {});
     bool CreateShadows();
     bool SizeShadows(u32 sides);
-    std::optional<u32> KeepCascade(const SceneRing::Packet& packet);
-    void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
-                       std::optional<u32> kept);
-    void RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+    std::optional<Casters::Kept> KeepCascade(const SceneRing::Packet& packet, bool culls);
+    void ClearShadows(vk::CommandBuffer cmd);
+    void RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet, u32 begin, u32 end,
+                       const std::optional<Casters::Kept>& kept, bool culled);
+    void RecordDepths(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet,
                       const Constants& constants);
     bool CreatePipelines();
     bool CreateSplit(std::span<const vk::PushConstantRange> ranges);
@@ -560,10 +567,13 @@ private:
                     const Constants& constants, vk::DescriptorSet set = {});
     void DrawCommands(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                       Scene::CommandRange range);
-    // Those of range among the commands at an offset of the ring.
-    void DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range);
+    // Those of range among the commands at an offset of the ring, or of buffer.
+    void DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range,
+                      vk::Buffer buffer = {});
     void DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                     Scene::CommandRange range);
+    void DrawContours(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                      Scene::CommandRange range);
     void DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_draws,
                     std::span<const Scene::Split> splits);
     void RecordSkyTarget(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
@@ -677,8 +687,9 @@ private:
     Image scene_mask;
     vk::Framebuffer depth_framebuffer;
     vk::RenderPass depth_pass;
-    // The scene's, by whether a shader read its depth before it (Cull::Runs) and whether one will
-    // after it (ReadsDepthBetween): some drivers rewrite a whole depth image before a shader may.
+    // The scene's, by whether a shader read its depth before it (ReadsDepthBefore) and whether one
+    // will after it (ReadsDepthBetween): some drivers rewrite a whole depth image before a shader
+    // may.
     std::array<std::array<vk::RenderPass, 2>, 2> render_passes;
     vk::RenderPass shade_pass;
     vk::RenderPass overlay_pass;
@@ -840,8 +851,9 @@ private:
     // The set of the frame being recorded, null when the meshes' buffers are too large for one.
     vk::DescriptorSet split_set;
     // The characters' contour shells (Scene::Header::contours): with a geometry stage where the
-    // device has one, which leaves out and splits their triangles as the game's does.
-    vk::Pipeline split_contours;
+    // device has one, which leaves out and splits their triangles as the game's does. By whether
+    // their texture cuts pixels.
+    std::array<vk::Pipeline, 2> split_contours{};
     // The clouds, blended over after the sky (Scene::Header).
     vk::Pipeline clouds;
     // The solid draws (Scene::Header::solids): the depth of those culled and of the others, among
@@ -904,6 +916,8 @@ private:
     // passes below, by half_shadows.
     std::array<vk::Pipeline, 2> shadows{};
     std::array<vk::Pipeline, 2> solid_shadows{};
+    // For Casters::DrawTriangles.
+    std::array<vk::Pipeline, 2> placed_shadows{};
     // The shadow map, a view and a framebuffer per cascade, the depth-only pass that fills one, and
     // the set the mesh pass reads the frame's constants and the shadow map from.
     Image shadow_map;
@@ -931,6 +945,9 @@ private:
     // keep it.
     struct DrawnCascade {
         CascadeLookup lookup;
+        Casters::View view;
+        // Without the casters that shaded nothing that frame showed (Casters).
+        bool culled;
         u64 kept_by;
     };
     std::array<DrawnCascade, Scene::MaxCascades> drawn_cascades{};
@@ -1582,9 +1599,10 @@ vk::Pipeline Thread::CreatePipeline(std::span<const u32> vertex_code,
                     target == Pass::Generated || target == Pass::Window ||
                     target == Pass::HalfDepth || target == Pass::HalfApply
                 ? post_layout
-            : sky                   ? sky_layout
-            : target == Pass::Split ? split_layout
-                                    : layout,
+            : sky                                 ? sky_layout
+            : target == Pass::Split               ? split_layout
+            : states != nullptr && states->layout ? states->layout
+                                                  : layout,
         .renderPass = shadow       ? shadow_passes[target == Pass::HalfShadow]
                       : depth_only ? depth_pass
                       : scene      ? render_passes[1][1]
@@ -1904,7 +1922,8 @@ bool Thread::CreatePipelines() {
         }
     }
     scene_states.cull = vk::CullModeFlagBits::eFront;
-    split_contours = split(GRR_SHELL_VERT, GRR_SHELL_FOGGED_FRAG, GRR_SHELL_GEOM);
+    split_contours = {split(GRR_SHELL_VERT, GRR_SHELL_FOGGED_FRAG, GRR_SHELL_GEOM),
+                      split(GRR_SHELL_VERT, GRR_SHELL_CUT_FOGGED_FRAG, GRR_SHELL_CUT_GEOM)};
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, scene_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
@@ -1939,6 +1958,8 @@ bool Thread::CreatePipelines() {
         .depth_test = true,
         .depth_write = true,
     };
+    PipelineStates placed_states = caster_states;
+    placed_states.layout = Casters::TrianglesLayout();
     for (const bool half : {false, true}) {
         const Pass pass = half ? Pass::HalfShadow : Pass::Shadow;
         shadows[half] = CreatePipeline(GRR_SHADOW_VERT, GRR_SHADOW_FRAG, scene_input,
@@ -1946,12 +1967,16 @@ bool Thread::CreatePipelines() {
         solid_shadows[half] =
             CreatePipeline(GRR_SOLID_SHADOW_VERT, {}, solid_input,
                            vk::PrimitiveTopology::eTriangleList, pass, &caster_states);
+        placed_shadows[half] = CreatePipeline(
+            GRR_PLACED_VERT, {}, {}, vk::PrimitiveTopology::eTriangleList, pass, &placed_states);
     }
     if (!lines || std::ranges::contains(meshes, vk::Pipeline{}) || !cut_depths[0] ||
-        !cut_depths[1] || !split_contours || !clouds || !solid_depths[0] || !solid_depths[1] ||
-        !solids[0] || !solids[1] || std::ranges::contains(main_solids, vk::Pipeline{}) ||
-        !stand_ins || std::ranges::contains(shadows, vk::Pipeline{}) ||
-        std::ranges::contains(solid_shadows, vk::Pipeline{}) || !CreateBloom() ||
+        !cut_depths[1] || !split_contours[0] || !split_contours[1] || !clouds || !solid_depths[0] ||
+        !solid_depths[1] || !solids[0] || !solids[1] ||
+        std::ranges::contains(main_solids, vk::Pipeline{}) || !stand_ins ||
+        std::ranges::contains(shadows, vk::Pipeline{}) ||
+        std::ranges::contains(solid_shadows, vk::Pipeline{}) ||
+        std::ranges::contains(placed_shadows, vk::Pipeline{}) || !CreateBloom() ||
         !CreateComposite() || !CreateSky()) {
         return false;
     }
@@ -2111,8 +2136,8 @@ bool Thread::CreatePipelines() {
         };
         split(Scene::ListCharacterState, GRR_MESH_SPLIT_VERT, GRR_MESH_FRAG, list_states,
               GRR_CONTOUR_GEOM);
-        split(Scene::ListContourState, GRR_SHELL_VERT, GRR_SHELL_FRAG, shell_states,
-              GRR_SHELL_GEOM);
+        split(Scene::ListContourState, GRR_SHELL_VERT, GRR_SHELL_CUT_FRAG, shell_states,
+              GRR_SHELL_CUT_GEOM);
         enemy(Scene::ListEnemyState, list_states);
         enemy(Scene::ListEnemyContourState, shell_states);
     }
@@ -2870,6 +2895,9 @@ void Thread::WriteRingDescriptors() {
     ShareFrameSet({0, 2, 3, 6});
     Screen::Rebind(ring.buffer, ring_layout);
     Particles::Rebind(ring.buffer);
+    if (!Casters::Resize(ring_layout)) {
+        LOG_WARNING(Render_Vulkan, "GRRport: no room for the commands of the casters that show");
+    }
     if (Motion::Wanted() && !Motion::Rebind(ring.buffer, ring_layout.size.bone_rows)) {
         LOG_WARNING(Render_Vulkan, "GRRport: no room for the last frame's bones");
     }
@@ -3503,6 +3531,7 @@ bool Thread::Init() {
     start_step = "building the shaders";
     std::optional<Splash> splash{std::in_place, d, *memory, *swapchain};
     if (!CreateRenderPass() || !Cull::Create(d, *memory, slot_count) ||
+        !Casters::Create(d, *memory, slot_count) ||
         (Motion::Wanted() && !Motion::Create(d, *memory, slot_count)) ||
         !Ssao::Create(d, *memory, shade_pass) || !Dof::Create(d, *memory, overlay_pass) ||
         !Particles::Create(d, overlay_pass, half_pass) ||
@@ -3981,6 +4010,21 @@ void Thread::DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     }
 }
 
+// The characters' contour shells, those in a row that their texture cuts or does not at a time.
+void Thread::DrawContours(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+                          Scene::CommandRange range) {
+    const std::vector<u8>& states = SceneRing::ListsOf(packet.slot).states;
+    const auto cuts = [&](u32 i) { return (states[i] & SceneRing::Cuts) != 0; };
+    const u32 end = range.first + range.count;
+    for (u32 first = range.first, last = first; first != end; first = last) {
+        while (last != end && cuts(last) == cuts(first)) {
+            last++;
+        }
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, split_contours[cuts(first)], d.dispatch);
+        DrawCommands(cmd, packet, {first, last - first});
+    }
+}
+
 // The draws of commands in a row that split.vert splits. They leave the meshes' indices bound.
 void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_draws,
                         std::span<const Scene::Split> splits) {
@@ -4019,14 +4063,16 @@ void Thread::DrawSplits(vk::CommandBuffer cmd, const std::vector<u32>& first_dra
     MarkStep(cmd, Step::Others);
 }
 
-void Thread::DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range) {
-    const auto draw = [&](vk::Buffer buffer, u64 offset, u32 count) {
-        cmd.drawIndexedIndirect(buffer, offset, count, sizeof(Scene::DrawCommand), d.dispatch);
+void Thread::DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRange range,
+                          vk::Buffer buffer) {
+    buffer = buffer ? buffer : ring.buffer;
+    const auto draw = [&](vk::Buffer from, u64 offset, u32 count) {
+        cmd.drawIndexedIndirect(from, offset, count, sizeof(Scene::DrawCommand), d.dispatch);
     };
     u64 offset = commands + range.first * sizeof(Scene::DrawCommand);
     if (!empty_draws.buffer) {
         if (range.count != 0) {
-            draw(ring.buffer, offset, range.count);
+            draw(buffer, offset, range.count);
         }
         return;
     }
@@ -4041,7 +4087,7 @@ void Thread::DrawIndirect(vk::CommandBuffer cmd, u64 commands, Scene::CommandRan
             queued_draws = IntelEmptyDraws;
             continue;
         }
-        draw(ring.buffer, offset, count);
+        draw(buffer, offset, count);
         queued_draws = queued_draws + count < IntelQueueLimit ? queued_draws + count : count;
         offset += u64{count} * sizeof(Scene::DrawCommand);
         range.count -= count;
@@ -4095,6 +4141,11 @@ void Thread::DrawSky(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                            dl);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
     cmd.draw(3, 1, 0, 0, dl);
+}
+
+// Whether a shader reads the depth of the scene's solid draws before its other ones.
+bool ReadsDepthBefore(const Scene::Header& header) {
+    return Cull::Runs(header) || Casters::Runs(header);
 }
 
 // Whether a pass reads the scene's depth after its opaque draws and before the effects over it.
@@ -4577,22 +4628,24 @@ void Thread::RecordAgain(vk::CommandBuffer cmd, u32 slot_index, u32 image,
 
 // The cascade whose layer stays as the frame before drew it, if one does, which the scene's shaders
 // then look into from here. The two far ones, which take the most casters, are so drawn every
-// other frame.
-std::optional<u32> Thread::KeepCascade(const SceneRing::Packet& packet) {
+// other frame. If culls is true, the frame leaves casters out (Casters) and draws those that such a
+// layer lacks.
+std::optional<Casters::Kept> Thread::KeepCascade(const SceneRing::Packet& packet, bool culls) {
     const Scene::Header& header = *packet.header;
     const u64 now = frame - repeats;
     const auto lookup = [&](u32 c) {
         return CascadeLookup{header.character_shadow, header.cascade_texture[c]};
     };
-    std::optional<u32> kept;
+    std::optional<Casters::Kept> kept;
     const auto drawn = [&](u32 c) {
-        return c < header.cascades && ((header.cascades_with_casters >> c) & 1) != 0 && kept != c;
+        return c < header.cascades && ((header.cascades_with_casters >> c) & 1) != 0 &&
+               !(kept && kept->cascade == c);
     };
     // The game shows a captured frame for minutes: it keeps nothing.
     const bool may_keep =
         SceneRing::far_cascades_kept && !header.far_caster_moved && header.capture == 0;
     for (u32 c = Scene::MaxCascades - 1; c >= 2 && may_keep && !kept; c--) {
-        if (!drawn(c) || drawn_cascades[c].kept_by != now) {
+        if (!drawn(c) || drawn_cascades[c].kept_by != now || (drawn_cascades[c].culled && !culls)) {
             continue;
         }
         const float sides = static_cast<float>(shadow_map.extent.width);
@@ -4604,21 +4657,50 @@ std::optional<u32> Thread::KeepCascade(const SceneRing::Packet& packet) {
             constants.cascade_texture[c] = (*through)[0];
             constants.kept_turn = (*through)[1];
             constants.kept_cascade = c;
-            kept = c;
+            kept = {c, drawn_cascades[c].culled, drawn_cascades[c].view, (*through)[0],
+                    (*through)[1]};
         }
     }
     for (u32 c = 0; c < Scene::MaxCascades; c++) {
         if (drawn(c)) {
-            drawn_cascades[c] = {lookup(c), now + 1};
+            drawn_cascades[c] = {
+                lookup(c), {header.light_view_proj, header.cascade_crops[c]}, culls, now + 1};
         }
     }
     return kept;
 }
 
-// Records the depth of the frame's casters into each cascade the frame's shadow pass draws, but
-// the one kept.
-void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
-                           std::optional<u32> kept) {
+// Whole layers: a lookup just past the part in use finds light. All at once: AMD's driver clears
+// single layers of an image by writing all their texels.
+void Thread::ClearShadows(vk::CommandBuffer cmd) {
+    const auto& dl = d.dispatch;
+    const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
+    const vk::Rect2D layer{.extent = shadow_map.extent};
+    cmd.beginRenderPass(
+        {
+            .renderPass = shadow_clear_passes[half_shadows],
+            .framebuffer = shadow_clear_framebuffer,
+            .renderArea = layer,
+            .clearValueCount = 1,
+            .pClearValues = &clear,
+        },
+        vk::SubpassContents::eInline, dl);
+    cmd.endRenderPass(dl);
+    const vk::MemoryBarrier cleared{
+        .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+        .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead |
+                         vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+    };
+    constexpr vk::PipelineStageFlags tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                                             vk::PipelineStageFlagBits::eLateFragmentTests;
+    cmd.pipelineBarrier(tests, tests, {}, cleared, {}, {}, dl);
+}
+
+// Records the depth of the frame's casters into each cascade from begin to end that the frame's
+// shadow pass draws, but the one kept unless it lacks some. If culled is true, by what Casters left
+// of their commands.
+void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packet, u32 begin,
+                           u32 end, const std::optional<Casters::Kept>& kept, bool culled) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
     const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
@@ -4641,36 +4723,18 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                            static_cast<u32>(packet.offset + where.bones),
                                            static_cast<u32>(packet.offset + where.pixels),
                                            static_cast<u32>(packet.offset + where.caster_draws)};
-    if (header.cascades_with_casters != 0) {
-        // Whole layers: a lookup just past the part in use finds light. All at once: AMD's driver
-        // clears single layers of an image by writing all their texels.
-        cmd.beginRenderPass(
-            {
-                .renderPass = shadow_clear_passes[half_shadows],
-                .framebuffer = shadow_clear_framebuffer,
-                .renderArea = layer,
-                .clearValueCount = 1,
-                .pClearValues = &clear,
-            },
-            vk::SubpassContents::eInline, dl);
-        cmd.endRenderPass(dl);
-        const vk::MemoryBarrier cleared{
-            .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
-            .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentRead |
-                             vk::AccessFlagBits::eDepthStencilAttachmentWrite,
-        };
-        constexpr vk::PipelineStageFlags tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
-                                                 vk::PipelineStageFlagBits::eLateFragmentTests;
-        cmd.pipelineBarrier(tests, tests, {}, cleared, {}, {}, dl);
-    }
-    for (u32 c = 0; c < header.cascades; c++) {
+    for (u32 c = begin; c < end; c++) {
+        if (culled) {
+            Casters::Finish(cmd, c);
+        }
         // The mesh pass reads no layer of a cascade without casters.
-        if (((header.cascades_with_casters >> c) & 1) == 0 || c == kept) {
+        const bool keep = kept && kept->cascade == c;
+        if (((header.cascades_with_casters >> c) & 1) == 0 || (keep && !kept->lacks)) {
             continue;
         }
         MarkStep(cmd, static_cast<Step>(static_cast<u32>(Step::FirstCascade) + c));
         // An image of its own is not cleared yet.
-        const bool own = c >= 2 && far_shadow_maps[c - 2].image;
+        const bool own = c >= 2 && far_shadow_maps[c - 2].image && !keep;
         cmd.beginRenderPass(
             {
                 .renderPass = (own ? shadow_clear_passes : shadow_passes)[half_shadows],
@@ -4688,24 +4752,39 @@ void Thread::RecordShadows(vk::CommandBuffer cmd, const SceneRing::Packet& packe
                                dl);
         cmd.bindVertexBuffers(0, buffers, offsets, dl);
         cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
-        const Constants constants{.matrix = header.light_view_proj, .eye = header.cascade_crops[c]};
+        const Constants constants{.matrix =
+                                      keep ? kept->view.light_view_proj : header.light_view_proj,
+                                  .eye = keep ? kept->view.crop : header.cascade_crops[c]};
         cmd.pushConstants(layout, vk::ShaderStageFlagBits::eVertex, 0, sizeof(constants),
                           &constants, dl);
         const u32 solid = header.solid_casters[c];
+        const vk::Buffer buffer = culled ? Casters::Commands() : ring.buffer;
         const u64 commands =
-            packet.offset + where.caster_commands + c * where.cascade_commands_bytes;
+            (culled ? 0 : packet.offset + where.caster_commands) + c * where.cascade_commands_bytes;
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, solid_shadows[half_shadows], dl);
-        DrawIndirect(cmd, commands, {0, solid});
+        // Mostly DrawTriangles draws them all, and the GPU need not read their commands. Intel's
+        // driver for Windows needs DrawIndirect's care.
+        if (culled && d.draw_indirect_count && !empty_draws.buffer) {
+            cmd.drawIndexedIndirectCount(buffer, commands, Casters::Counts(),
+                                         Casters::CountOffset(c), solid, sizeof(Scene::DrawCommand),
+                                         dl);
+        } else {
+            DrawIndirect(cmd, commands, {0, solid}, buffer);
+        }
         cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, shadows[half_shadows], dl);
-        DrawIndirect(cmd, commands, {solid, header.cascade_commands[c] - solid});
+        DrawIndirect(cmd, commands, {solid, header.cascade_commands[c] - solid}, buffer);
+        if (culled) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, placed_shadows[half_shadows], dl);
+            Casters::DrawTriangles(cmd, c);
+        }
         cmd.endRenderPass(dl);
     }
     MarkStep(cmd, Step::Count);
 }
 
-// The depths the scene reads, the shadow maps' and that of its own solid draws: they wait together
-// for the frame before, and their readers for them all, not one for another.
-void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
+// The depths the scene reads: that of its own solid draws, what it hides left out of the frame's
+// commands, then the shadow maps'. They wait together for the frame before.
+void Thread::RecordDepths(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet,
                           const Constants& constants) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
@@ -4742,22 +4821,24 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
         .image = depth.image,
         .subresourceRange = {vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1},
     };
-    // The map kept, a far cascade's, stays readable.
-    const std::optional<u32> kept = KeepCascade(packet);
+    const bool culls = Casters::Runs(header);
+    const std::optional<Casters::Kept> kept = KeepCascade(packet, culls);
     both_far += !kept && (header.cascades_with_casters >> 2) == 3 ? 1 : 0;
     u32 count = 1;
     for (u32 i = 0; i < maps.size() && header.cascades_with_casters != 0; i++) {
-        if (maps[i] && (i == 0 || i + 1 != kept)) {
+        const bool keep = i != 0 && kept && kept->cascade == i + 1;
+        // The map kept, a far cascade's, stays readable unless it takes more casters.
+        if (maps[i] && (!keep || kept->lacks)) {
             barriers[count] = barriers[0];
             barriers[count].image = maps[i];
+            barriers[count].oldLayout =
+                keep ? vk::ImageLayout::eShaderReadOnlyOptimal : vk::ImageLayout::eUndefined;
             barriers[count++].subresourceRange.layerCount = vk::RemainingArrayLayers;
         }
     }
     cmd.pipelineBarrier(tests | vk::PipelineStageFlagBits::eFragmentShader |
                             vk::PipelineStageFlagBits::eComputeShader,
                         tests, {}, 0, nullptr, 0, nullptr, count, barriers.data(), dl);
-    Mark(cmd, CrashCatcher::Part::Shadows);
-    RecordShadows(cmd, packet, kept);
     Mark(cmd, CrashCatcher::Part::Depth);
     const vk::ClearValue clear{.depthStencil = vk::ClearDepthStencilValue{.depth = 1.0f}};
     const vk::Rect2D area{.extent = scene_extent};
@@ -4805,14 +4886,42 @@ void Thread::RecordDepths(vk::CommandBuffer cmd, const SceneRing::Packet& packet
     }
     barriers[0].newLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
     // The culling alone reads the scene's before its pass, which waits for its writes itself.
-    const std::span moved = std::span{barriers}.first(count).subspan(Cull::Runs(header) ? 0 : 1);
-    if (!moved.empty()) {
+    if (culls) {
+        Casters::Clear(cmd);
+    }
+    if (ReadsDepthBefore(header)) {
+        // And for the programs of the frame before, whose data it writes anew.
+        const vk::MemoryBarrier cleared{
+            .srcAccessMask = vk::AccessFlagBits::eShaderWrite | vk::AccessFlagBits::eTransferWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite,
+        };
         cmd.pipelineBarrier(
-            tests,
+            tests | vk::PipelineStageFlagBits::eVertexShader |
+                vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eTransfer,
             vk::PipelineStageFlagBits::eFragmentShader | vk::PipelineStageFlagBits::eComputeShader,
-            {}, 0, nullptr, 0, nullptr, static_cast<u32>(moved.size()), moved.data(), dl);
+            {}, cleared, {}, barriers[0], dl);
     }
     MarkStep(cmd, Step::Count);
+    Mark(cmd, CrashCatcher::Part::Culling);
+    if (header.cascades_with_casters != 0) {
+        ClearShadows(cmd);
+    }
+    // The culling mostly waits for memory: the GPU draws the cascade that needs none of it
+    // meanwhile.
+    const u32 before = std::min(header.cascades, Casters::FirstCascade);
+    RecordShadows(cmd, packet, 0, before, {}, false);
+    Cull::Record(cmd, slot_index, packet, ring, culls);
+    if (culls) {
+        const float sides = static_cast<float>(shadow_map.extent.width);
+        Casters::Record(cmd, slot_index, packet, ring, scene_extent,
+                        std::min(static_cast<float>(header.shadow_size) / sides, 1.0f), kept);
+    }
+    Mark(cmd, CrashCatcher::Part::Shadows);
+    RecordShadows(cmd, packet, before, header.cascades, kept, culls);
+    if (count != 1) {
+        cmd.pipelineBarrier(tests, vk::PipelineStageFlagBits::eFragmentShader, {}, 0, nullptr, 0,
+                            nullptr, count - 1, barriers.data() + 1, dl);
+    }
 }
 
 // The 3D frame: its shadows, the sky's target, the scene, the passes over it, the bloom and the
@@ -4860,9 +4969,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             scene_turn ^= 1;
         }
     }
-    RecordDepths(cmd, packet, constants);
-    Mark(cmd, CrashCatcher::Part::Culling);
-    Cull::Record(cmd, slot_index, packet, ring);
+    RecordDepths(cmd, slot_index, packet, constants);
     PointSplit(slot_index);
     Mark(cmd, CrashCatcher::Part::Sky);
     if (!sky_cleared) {
@@ -4875,7 +4982,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             header.clear_colour[0], header.clear_colour[1], header.clear_colour[2], 0.0f}}},
         vk::ClearValue{vk::ClearColorValue{std::array<float, 4>{}}},
     };
-    begin(render_passes[Cull::Runs(header)][ReadsDepthBetween(header)],
+    begin(render_passes[ReadsDepthBefore(header)][ReadsDepthBetween(header)],
           scene_turns[scene_turn].scene_framebuffer, clear);
     if (header.commands != 0) {
         BindMeshes(cmd, packet, constants);
@@ -4898,7 +5005,7 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
             {Within(header, header.enemy_veins), {}},
             {Within(header, header.enemies), enemies},
             {Within(header, header.enemy_contours), enemy_contours},
-            {Within(header, header.contours), split_contours},
+            {Within(header, header.contours), split_contours[0]},
             {Within(header, header.leaves), leaves},
             {Within(header, header.stand_ins), stand_ins},
         }};
@@ -4929,7 +5036,10 @@ void Thread::RecordScene(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
                               : a.pipeline == stand_ins                      ? Step::StandIns
                                                                              : Step::Shells);
                 cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, a.pipeline, dl);
-                if (a.pipeline == stand_ins || std::ranges::contains(main_solids, a.pipeline)) {
+                if (a.pipeline == split_contours[0]) {
+                    DrawContours(cmd, packet, a.range);
+                } else if (a.pipeline == stand_ins ||
+                           std::ranges::contains(main_solids, a.pipeline)) {
                     DrawIndirect(cmd, packet.offset + header.layout.commands, a.range);
                 } else {
                     DrawCommands(cmd, packet, a.range);

@@ -9,12 +9,15 @@
 
 #include "common/alignment.h"
 #include "common/logging/log.h"
+#include "graphics/grrport/grr/casters.h"
 #include "graphics/grrport/grr/cull.h"
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/meshes.h"
 #include "graphics/grrport/grr/shaders/grr_cull_comp.h"
 #include "graphics/grrport/grr/shaders/grr_cull_few_comp.h"
 #include "graphics/grrport/grr/shaders/grr_farthest_comp.h"
+#include "graphics/grrport/grr/shaders/grr_farthest_spans_comp.h"
+#include "graphics/grrport/grr/shaders/grr_farthest_spans_together_comp.h"
 #include "graphics/grrport/grr/shaders/grr_farthest_together_comp.h"
 
 namespace GrrPort::Grr::Cull {
@@ -24,6 +27,8 @@ namespace {
 // farthest.glsl's tiles: the first level's size, and the last's.
 constexpr u32 TileSize = 8;
 constexpr u32 LastTileSize = 64;
+// spans.glsl's.
+constexpr u32 SpanSize = 16;
 // cull.comp's lanes a group.
 constexpr u32 GroupLanes = 32;
 // The most groups a dispatch may have on any GPU; a frame's further commands draw all they hold.
@@ -39,20 +44,23 @@ vk::DescriptorPool g_pool;
 std::vector<vk::DescriptorSet> g_sets;
 vk::PipelineLayout g_layout;
 vk::Pipeline g_farthest;
+vk::Pipeline g_farthest_spans;
 vk::Pipeline g_cull;
 vk::Pipeline g_cull_few;
 u64 g_max_range = 0;
 vk::Extent2D g_extent{};
 vk::ImageView g_depth;
 Buffer g_tiles;
+Buffer g_spans;
 bool g_culled = false;
 
-// farthest.comp reads the extent alone.
+// farthest.comp reads the extent and the depth's terms alone.
 struct Constants {
     vk::Extent2D extent;
     u32 commands;
     // The word at which the large commands' numbers start.
     u32 large;
+    std::array<float, 2> depth_terms;
 };
 
 vk::Pipeline CreatePipeline(std::span<const u32> code) {
@@ -95,7 +103,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
                         },
                         nullptr, dl)
                     .value;
-    std::array<vk::DescriptorSetLayoutBinding, 5> bindings;
+    std::array<vk::DescriptorSetLayoutBinding, 6> bindings;
     for (u32 b = 0; b < bindings.size(); b++) {
         bindings[b] = {b,
                        b == 0 ? vk::DescriptorType::eCombinedImageSampler
@@ -110,7 +118,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
             .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, slots},
-        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, slots * 4},
+        vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, slots * 5},
     };
     g_pool = device.device
                  .createDescriptorPool({.maxSets = slots,
@@ -142,12 +150,14 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     if (!g_layout) {
         return false;
     }
-    g_farthest = device.driver_id == vk::DriverId::eNvidiaProprietary
-                     ? CreatePipeline(GRR_FARTHEST_TOGETHER_COMP)
-                     : CreatePipeline(GRR_FARTHEST_COMP);
+    const bool together = device.driver_id == vk::DriverId::eNvidiaProprietary;
+    g_farthest =
+        together ? CreatePipeline(GRR_FARTHEST_TOGETHER_COMP) : CreatePipeline(GRR_FARTHEST_COMP);
+    g_farthest_spans = together ? CreatePipeline(GRR_FARTHEST_SPANS_TOGETHER_COMP)
+                                : CreatePipeline(GRR_FARTHEST_SPANS_COMP);
     g_cull = CreatePipeline(GRR_CULL_COMP);
     g_cull_few = CreatePipeline(GRR_CULL_FEW_COMP);
-    return g_farthest && g_cull && g_cull_few;
+    return g_farthest && g_farthest_spans && g_cull && g_cull_few;
 }
 
 bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
@@ -158,11 +168,23 @@ bool CreateTargets(vk::Extent2D extent, vk::ImageView depth) {
     // The levels after the first hold a third of its tiles at most.
     g_tiles = g_memory->CreateBuffer(tiles * 2 * sizeof(float),
                                      vk::BufferUsageFlagBits::eStorageBuffer, Placement::Device);
-    return static_cast<bool>(g_tiles.buffer);
+    g_spans = g_memory->CreateBuffer(SpanTiles() * 4 * sizeof(float),
+                                     vk::BufferUsageFlagBits::eStorageBuffer, Placement::Device);
+    return g_tiles.buffer && g_spans.buffer;
 }
 
 void DestroyTargets() {
     g_memory->Destroy(g_tiles);
+    g_memory->Destroy(g_spans);
+}
+
+u32 SpanTiles() {
+    const auto side = [](u32 pixels) { return Common::AlignUp(pixels, LastTileSize) / SpanSize; };
+    return side(g_extent.width) * side(g_extent.height);
+}
+
+vk::Buffer Spans() {
+    return g_spans.buffer;
 }
 
 vk::Buffer Farthest() {
@@ -177,12 +199,13 @@ bool Runs(const Scene::Header& header) {
     return header.queue_triangles >= LeastTriangles && Meshes::SurfacesOffset() <= g_max_range;
 }
 
-void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring) {
+void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring,
+            bool spans) {
     const Scene::Header& header = *packet.header;
     const u64 offset = packet.offset;
     const u64 positions = Meshes::SurfacesOffset();
     g_culled = Runs(header);
-    if (!g_culled) {
+    if (!g_culled && !spans) {
         return;
     }
     const auto& dl = g_device->dispatch;
@@ -203,6 +226,7 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, co
         vk::DescriptorBufferInfo{ring.buffer, offset + where.draws,
                                  header.draws * sizeof(Scene::Draw)},
         vk::DescriptorBufferInfo{ring.buffer, offset + where.commands, command_bytes + large_bytes},
+        vk::DescriptorBufferInfo{g_spans.buffer, 0, g_spans.size},
     };
     const vk::DescriptorSet set = g_sets[slot];
     const std::array writes{
@@ -224,25 +248,27 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, co
     g_device->device.updateDescriptorSets(writes, {}, dl);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, g_layout, 0, set, {}, dl);
     const Constants constants{g_extent, header.queue_commands,
-                              static_cast<u32>(command_bytes / sizeof(u32))};
+                              static_cast<u32>(command_bytes / sizeof(u32)),
+                              Casters::DepthTerms(header)};
     cmd.pushConstants(g_layout, vk::ShaderStageFlagBits::eCompute, 0, sizeof(constants), &constants,
                       dl);
     // The tiles once the frame before has read them, then their readers, then the draws.
-    const auto wait = [&](vk::PipelineStageFlags next, vk::AccessFlags reads,
-                          vk::PipelineStageFlags last = vk::PipelineStageFlagBits::eComputeShader) {
+    const auto wait = [&](vk::PipelineStageFlags next, vk::AccessFlags reads) {
         const vk::MemoryBarrier barrier{
             .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
             .dstAccessMask = reads,
         };
-        cmd.pipelineBarrier(last, next, {}, barrier, {}, {}, dl);
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, next, {}, barrier, {}, {},
+                            dl);
     };
     constexpr vk::AccessFlags shader =
         vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite;
-    wait(vk::PipelineStageFlagBits::eComputeShader, shader,
-         vk::PipelineStageFlagBits::eComputeShader | vk::PipelineStageFlagBits::eVertexShader);
-    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_farthest, dl);
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, spans ? g_farthest_spans : g_farthest, dl);
     cmd.dispatch((g_extent.width + LastTileSize - 1) / LastTileSize,
                  (g_extent.height + LastTileSize - 1) / LastTileSize, 1, dl);
+    if (!g_culled) {
+        return;
+    }
     wait(vk::PipelineStageFlagBits::eComputeShader, shader);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_cull_few, dl);
     cmd.dispatch((header.queue_commands + GroupLanes - 1) / GroupLanes, 1, 1, dl);
@@ -253,7 +279,8 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, co
         cmd.dispatch(std::min(static_cast<u32>(large.size()), MaxGroups), 1, 1, dl);
     }
     // The host writes the slot again for a later frame.
-    wait(vk::PipelineStageFlagBits::eAllGraphics | vk::PipelineStageFlagBits::eHost,
+    wait(vk::PipelineStageFlagBits::eAllGraphics | vk::PipelineStageFlagBits::eComputeShader |
+             vk::PipelineStageFlagBits::eHost,
          vk::AccessFlagBits::eIndirectCommandRead | vk::AccessFlagBits::eVertexAttributeRead |
              vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eHostWrite);
 }

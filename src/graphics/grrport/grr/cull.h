@@ -17,6 +17,10 @@ bool Create(const Device& device, Memory& memory, u32 slots);
 bool CreateTargets(vk::Extent2D extent, vk::ImageView depth);
 void DestroyTargets();
 
+/// Render thread: what the tiles of spans.glsl hold, and how many they are.
+vk::Buffer Spans();
+u32 SpanTiles();
+
 /// Render thread: the farthest depths of the tiles (farthest.glsl), and whether the last Record
 /// wrote its frame's. The frame's depth only gets nearer after that.
 vk::Buffer Farthest();
@@ -26,7 +30,10 @@ bool FarthestWritten();
 bool Runs(const Scene::Header& header);
 
 /// Render thread, outside a render pass, once the solid draws' depth is written: lowers the counts
-/// of the frame's commands, which lie in ring, and moves their draws together.
-void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring);
+/// of the frame's commands, which lie in ring, and moves their draws together, where Runs says so.
+/// If spans is true, writes Spans in any frame. The compute and vertex programs of the frame before
+/// must be done.
+void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, const Buffer& ring,
+            bool spans);
 
 } // namespace GrrPort::Grr::Cull

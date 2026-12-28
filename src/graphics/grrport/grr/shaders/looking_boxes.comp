@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: Copyright 2026 GRRport
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Marks where the draws whose depth the solid ones' does not hold look the shadow maps up, by the
+// boxes of their meshes: a lane takes a few draws of a command.
+
+#include "looking.glsl"
+#include "reach.glsl"
+#include "wind.glsl"
+
+layout(local_size_x = 64) in;
+
+// The most cells a side that a box marks.
+const int BoxCells = 8;
+
+// Scene::Draw.
+struct Draw {
+    mat4 world_view_proj;
+    uvec4 material;
+    vec4 contour_plane;
+    uvec4 contour;
+    uvec4 pixel;
+};
+layout(std430, set = 0, binding = 4) readonly buffer Draws {
+    Draw draws[];
+};
+// Scene::DrawCommand.
+const uint CommandWords = 5;
+layout(std430, set = 0, binding = 5) readonly buffer Commands {
+    uint commands[];
+};
+// The numbers of those commands, and from the bit ReceiverShift on of the few draws
+// (Scene::FewDraws) of theirs.
+const uint ReceiverShift = 20;
+const uint Few = 4;
+layout(std430, set = 0, binding = 6) readonly buffer Receivers {
+    uint receivers[];
+};
+layout(std430, set = 0, binding = 8) readonly buffer PixelRows {
+    vec4 pixel_rows[];
+};
+
+// Scene::NoBones, Scene::DrawOpaque, Scene::DrawLeaf and Scene::LeafSlide.
+const uint NoBones = 0xffffffffu;
+const uint DrawOpaque = 0x40000000u;
+const uint DrawLeaf = 0x04000000u;
+const uint LeafSlideBit = 32u << 8;
+
+// How far along toward Slide (slide.glsl) moves p.
+float Slid(vec3 p, vec3 toward, vec3 corner) {
+    float t = 3.0e38;
+    for (int i = 0; i < 3; i++) {
+        if (toward[i] != 0.0) {
+            t = min(t, (corner[i] - p[i]) / toward[i]);
+        }
+    }
+    return any(notEqual(toward, vec3(0.0))) ? t : 0.0;
+}
+
+void MarkDraw(Draw draw, Box box) {
+    if ((draw.material.x & DrawWind) != 0u) {
+        const float reach =
+            WindReach(box.low, box.high, draw.contour_plane, uintBitsToFloat(draw.contour));
+        box = Box(box.low - reach, box.high + reach);
+    }
+    if (draw.material.z != NoBones) {
+        box = Skinned(box, draw.material.z, draw.material.w);
+    }
+    // The split of a character's triangles pushes their edges' middles out.
+    if ((draw.material.x & DrawOpaque) != 0u) {
+        const vec3 out_by = (box.high - box.low) / 16.0;
+        box.low -= out_by;
+        box.high += out_by;
+    }
+    const vec3 middle = 0.5 * (box.low + box.high);
+    const vec3 half_size = 0.5 * (box.high - box.low);
+    // Clip x, y and w.
+    const mat4 m = draw.world_view_proj;
+    const mat4x3 clip = mat4x3(m[0].xyw, m[1].xyw, m[2].xyw, m[3].xyw);
+    const float along = (clip * vec4(middle, 1.0)).z;
+    const float reach = dot(abs(vec3(clip[0].z, clip[1].z, clip[2].z)), half_size);
+    vec3 toward = vec3(0.0);
+    vec3 corner = vec3(0.0);
+    if ((draw.material.x & DrawOpaque) != 0u) {
+        toward = draw.contour_plane.xyz;
+        corner = vec3(draw.contour_plane.w, uintBitsToFloat(draw.contour.xy));
+    } else if ((draw.material.x & (DrawLeaf | LeafSlideBit)) == (DrawLeaf | LeafSlideBit)) {
+        toward = pixel_rows[draw.pixel.z].xyz;
+        corner = pixel_rows[draw.pixel.z + 1u].xyz;
+    }
+    const bool slides = any(notEqual(toward, vec3(0.0)));
+    for (uint cascade = FirstCascade; cascade < 4; cascade++) {
+        if (!Drawn(cascade) || along + reach < pc.from[cascade] ||
+            along - reach > pc.to[cascade]) {
+            continue;
+        }
+        vec3 at;
+        vec3 around;
+        vec4 depth_row;
+        for (int k = 0; k < 3; k++) {
+            const vec4 row = frame.to_cascades[cascade * 3 + k];
+            const vec4 through = row.xyz * clip + vec4(0.0, 0.0, 0.0, row.w);
+            at[k] = dot(through, vec4(middle, 1.0));
+            around[k] = dot(abs(through.xyz), half_size);
+            depth_row = through;
+        }
+        vec3 high = at + around;
+        if (slides) {
+            // Towards the light, which moves the depth alone: farthest from one of the corners.
+            const float turn = cascade == frame.kept_cascade ? frame.kept_turn.z : 1.0;
+            const float per_step = (frame.character_shadow * vec4(toward, 0.0)).z * turn;
+            high.z = -1e30;
+            for (int i = 0; i < 8; i++) {
+                const vec4 p =
+                    vec4(mix(box.low, box.high, notEqual(ivec3(i) & ivec3(1, 2, 4), ivec3(0))),
+                         1.0);
+                const vec3 world = frame.eye.xyz + (pc.clip_to_world * (m * p)).xyz;
+                high.z = max(high.z, dot(depth_row, p) + per_step * Slid(world, toward, corner));
+            }
+        }
+        Mark(cascade, at - around, high, BoxCells);
+    }
+}
+
+void main() {
+    if (gl_GlobalInvocationID.x >= pc.receivers) {
+        return;
+    }
+    const uint receiver = receivers[gl_GlobalInvocationID.x];
+    const uint command = (receiver & ((1u << ReceiverShift) - 1)) * CommandWords;
+    const uint begin = (receiver >> ReceiverShift) * Few;
+    const uint end = min(commands[command + 1], begin + Few);
+    const Box box = BoxOf(int(commands[command + 3]));
+    const uint first = commands[command + 4];
+    for (uint i = begin; i < end; i++) {
+        MarkDraw(draws[first + i], box);
+    }
+}
