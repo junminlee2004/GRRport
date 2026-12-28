@@ -97,11 +97,12 @@ float Fade(vec4 eye_row, float low, float high) {
 }
 
 // With alpha 0 every blend leaves the scene as it is, and a pixel dropped costs no blending. One
-// that writes the depth stays.
+// that writes the depth stays. main drops it, where the items' branches have met again: AMD's
+// compiler for Vega lets a pixel dropped inside a branch run the other one too, where the smoke
+// would read its normal map's descriptor from another item's rows, and the GPU hangs.
+bool empty = false;
 void DropEmpty(uint programs, float alpha) {
-    if (alpha == 0.0 && (programs & DepthWritten) != DepthWritten) {
-        discard;
-    }
+    empty = alpha == 0.0 && (programs & DepthWritten) != DepthWritten;
 }
 
 void DrawSmoke(uint programs, uint first) {
@@ -228,6 +229,9 @@ void DrawItem() {
 
 void main() {
     DrawItem();
+    if (empty) {
+        discard;
+    }
 #ifdef HALF
     WriteHalf(target);
 #endif
