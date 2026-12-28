@@ -149,12 +149,6 @@ void WindowSDL::WaitEvent() {
         return;
     }
 
-    // Windows' own copy of the screen misses the game where the graphics driver has the screen to
-    // itself, so the game's picture takes its place on the clipboard.
-    if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_PRINTSCREEN &&
-        !event.key.repeat) {
-        GrrPort::Screenshot::Request(true);
-    }
     PromptPacks::OnInput(event);
     GrrPort::Grr::MenuMouse::Watch(event);
     const bool touched = GrrPort::Grr::Touch::Take(event);

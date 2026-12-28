@@ -2,17 +2,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <array>
 #include <atomic>
 #include <chrono>
-#include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <string_view>
 #include <utility>
-#include <SDL3/SDL_clipboard.h>
-#include <SDL3/SDL_error.h>
-#include <SDL3/SDL_init.h>
 #include <fmt/chrono.h>
 #include <stb_image_write.h>
 
@@ -29,7 +23,6 @@ namespace GrrPort::Screenshot {
 namespace {
 
 std::atomic<bool> g_asked{false};
-std::atomic<bool> g_copy{false};
 
 std::filesystem::path NewPath() {
     using namespace std::chrono;
@@ -48,58 +41,9 @@ std::filesystem::path NewPath() {
                              Common::ElfInfo::Instance().GameSerial(), local, ms);
 }
 
-void Append(void* bytes, void* data, int size) {
-    const auto* from = static_cast<const u8*>(data);
-    auto& to = *static_cast<std::vector<u8>*>(bytes);
-    to.insert(to.end(), from, from + size);
-}
-
-// A picture for the clipboard. Windows takes the first of the types, which every program reads.
-struct Copied {
-    std::vector<u8> bmp;
-    std::vector<u8> png;
-};
-constexpr const char* Bmp = "image/bmp";
-constexpr const char* Png = "image/png";
-
-void SDLCALL CopyOnMainThread(void* copied) {
-    std::array types{Bmp, Png};
-    if (!SDL_SetClipboardData(
-            [](void* data, const char* type, size_t* size) -> const void* {
-                const auto& picture = *static_cast<const Copied*>(data);
-                const std::vector<u8>& bytes =
-                    std::string_view{type} == Png ? picture.png : picture.bmp;
-                *size = bytes.size();
-                return bytes.data();
-            },
-            [](void* data) { delete static_cast<Copied*>(data); }, copied, types.data(),
-            types.size())) {
-        LOG_ERROR(Render_Vulkan, "GRRport: no copy of the screenshot: {}", SDL_GetError());
-    }
-}
-
-void Copy(const std::vector<u8>& rgba, u32 width, u32 height, const std::vector<u8>& png) {
-    std::vector<u8> rgb;
-    rgb.reserve(rgba.size() / 4 * 3);
-    for (size_t pixel = 0; pixel < rgba.size(); pixel += 4) {
-        rgb.insert(rgb.end(), &rgba[pixel], &rgba[pixel] + 3);
-    }
-    auto* const copied = new Copied{.png = png};
-    stbi_write_bmp_to_func(&Append, &copied->bmp, static_cast<int>(width), static_cast<int>(height),
-                           3, rgb.data());
-    // The pixels' size in the header, which stb leaves 0 and SDL needs.
-    constexpr size_t SizeImage = 34;
-    const u32 pixels = static_cast<u32>(copied->bmp.size() - 54);
-    std::memcpy(&copied->bmp[SizeImage], &pixels, sizeof(pixels));
-    SDL_RunOnMainThread(&CopyOnMainThread, copied, false);
-}
-
 } // namespace
 
-void Request(bool copy) {
-    if (copy) {
-        g_copy = true;
-    }
+void Request() {
     g_asked = true;
 }
 
@@ -116,14 +60,16 @@ void Save(std::vector<u8> rgba, u32 width, u32 height) {
         rgba[alpha] = 0xff;
     }
     std::vector<u8> png;
-    const int made = stbi_write_png_to_func(&Append, &png, static_cast<int>(width),
-                                            static_cast<int>(height), 4, rgba.data(), 0);
-    if (g_copy.exchange(false)) {
-        Copy(rgba, width, height, png);
-    }
+    const auto append = [](void* context, void* data, int size) {
+        const auto* bytes = static_cast<const u8*>(data);
+        static_cast<std::vector<u8>*>(context)->insert(
+            static_cast<std::vector<u8>*>(context)->end(), bytes, bytes + size);
+    };
     const auto path = NewPath();
     const std::string name = Common::FS::PathToUTF8String(path);
-    if (made == 0 || Common::FS::IOFile::WriteBytes(path, png) != png.size()) {
+    if (stbi_write_png_to_func(append, &png, static_cast<int>(width), static_cast<int>(height), 4,
+                               rgba.data(), 0) == 0 ||
+        Common::FS::IOFile::WriteBytes(path, png) != png.size()) {
         LOG_ERROR(Render_Vulkan, "Failed saving screenshot to {}", name);
         return;
     }
