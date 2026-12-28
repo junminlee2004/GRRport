@@ -201,7 +201,7 @@ The mouse turns the camera (native mouse input). Keys can be changed in the laun
 | Evade | Swipe quickly in the direction to evade |
 | Gravity Slide (Hold) | Hold two fingers on the screen |
 | Finishing move on a boss | Tap the marker on the boss |
-| Next and previous comic panel | Swipe right and left |
+| Next and previous comic panel | Swipe left and right |
 | Zoom in/out on the map | Move two fingers apart or together |
 | Press a button in a menu | Tap it |
 

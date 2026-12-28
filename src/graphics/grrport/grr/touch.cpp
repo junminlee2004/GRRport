@@ -172,7 +172,7 @@ void PS4_SYSV_ABI BeforeComics(u32 reader, const Hooks::Registers*, u64) {
         TakeSwipe(g_dodge);
     }
     if (const auto way = TakeSwipe(g_turn); way && std::abs((*way)[0]) > std::abs((*way)[1])) {
-        Show(reader, 1u << Load<u8>(Data((*way)[0] > 0.0f ? ConfirmButton : CancelButton)));
+        Show(reader, 1u << Load<u8>(Data((*way)[0] < 0.0f ? ConfirmButton : CancelButton)));
     }
 }
 

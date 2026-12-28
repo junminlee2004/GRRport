@@ -17,8 +17,9 @@ union SDL_Event;
 
 // The fingers on a touch screen, beyond the one that SDL lets move the mouse. As on the PS Vita,
 // two of them hold a gravity slide, a tap on the mark of a boss starts the finishing attack, and a
-// swipe dodges that way. In a comic a swipe to the right goes to the next panel, and to the left to
-// the one before. The touch pad of a controller dodges by the game's own code.
+// swipe dodges that way. In a comic a swipe to the left goes to the next panel, and to the right to
+// the one before, as the page goes with the finger. The touch pad of a controller dodges by the
+// game's own code.
 namespace GrrPort::Grr::Touch {
 
 /// Two fingers in a menu.
