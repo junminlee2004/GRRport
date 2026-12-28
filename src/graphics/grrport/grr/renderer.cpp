@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -43,6 +44,7 @@
 #include "graphics/grrport/grr/shaders/grr_bloom_blur_frag.h"
 #include "graphics/grrport/grr/shaders/grr_bloom_blur_twice_frag.h"
 #include "graphics/grrport/grr/shaders/grr_bloom_down_frag.h"
+#include "graphics/grrport/grr/shaders/grr_bloom_down_once_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_post_frag.h"
 #include "graphics/grrport/grr/shaders/grr_composite_post_tall_frag.h"
@@ -400,7 +402,8 @@ struct CompositeConstants {
 static_assert(sizeof(CompositeConstants) == 96);
 
 // The push constants of bloom.frag: the blur's texel and the step between those it reads, as parts
-// of the source; the down-sample's scale and the source's texels each of its pixels covers.
+// of the source; the down-sample's scale and the source's texels each of its pixels covers (step
+// in one pass).
 struct BloomConstants {
     std::array<float, 2> texel;
     std::array<float, 2> step;
@@ -742,6 +745,7 @@ private:
     vk::PipelineLayout post_layout;
     vk::Pipeline bloom_down_across;
     vk::Pipeline bloom_down;
+    vk::Pipeline bloom_down_once;
     vk::Pipeline bloom_blur;
     vk::Pipeline bloom_blur_twice;
     // The composite's set (the scene, read by texel and, for its ink contours, filtered; its mask,
@@ -2275,6 +2279,8 @@ bool Thread::CreateBloom() {
                                        vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     bloom_down = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_DOWN_FRAG, no_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
+    bloom_down_once = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_DOWN_ONCE_FRAG, no_input,
+                                     vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     bloom_blur = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_BLUR_FRAG, no_input,
                                 vk::PrimitiveTopology::eTriangleList, Pass::Bloom);
     bloom_blur_twice = CreatePipeline(GRR_COMPOSITE_VERT, GRR_BLOOM_BLUR_TWICE_FRAG, no_input,
@@ -2310,8 +2316,8 @@ bool Thread::CreateBloom() {
     half_ink_apply =
         CreatePipeline(GRR_COMPOSITE_VERT, GRR_HALF_INK_FRAG, no_input,
                        vk::PrimitiveTopology::eTriangleList, Pass::HalfApply, &half_apply_states);
-    return bloom_down_across && bloom_down && bloom_blur && bloom_blur_twice && half_depths &&
-           half_apply && half_ink_apply;
+    return bloom_down_across && bloom_down && bloom_down_once && bloom_blur && bloom_blur_twice &&
+           half_depths && half_apply && half_ink_apply;
 }
 
 bool Thread::CreateComposite() {
@@ -3296,7 +3302,7 @@ bool Thread::CreateTargets() {
     std::array<vk::WriteDescriptorSet, 5> source_writes{};
     for (size_t i = 0; i < sources.size(); i++) {
         source_infos[i] = {
-            .sampler = i == 2 || i == 3 ? blur_sampler : target_sampler,
+            .sampler = i == 1 ? target_sampler : blur_sampler,
             .imageView = sources[i]->view,
             .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
         };
@@ -5456,8 +5462,13 @@ void Thread::RecordPresent(vk::CommandBuffer cmd, u32 image, bool generated) {
     cmd.endRenderPass(dl);
 }
 
+// Whether each of to pixels lies on at most four of from texels along an axis.
+constexpr bool OnFourTexels(u32 from, u32 to) {
+    return from - std::gcd(from, to) <= 3 * to;
+}
+
 // The bloom (FUN_00670e20), every frame so its targets are always ready to read: the scene times
-// the exposure averaged a quarter across, then a quarter down, then the blurs across and down.
+// the exposure averaged a quarter across and a quarter down, then the blurs across and down.
 void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing::Packet& packet) {
     const auto& dl = d.dispatch;
     const Scene::Header& header = *packet.header;
@@ -5487,10 +5498,19 @@ void Thread::RecordBloom(vk::CommandBuffer cmd, u32 slot_index, const SceneRing:
     };
     const float exposure = header.exposure[1];
     MarkStep(cmd, Step::BloomDown);
-    pass(0, bloom_across, bloom_down_across, scene_turn == 0 ? 0 : 4,
-         {.scale = exposure, .span = static_cast<float>(scene_extent.width) / bloom.extent.width});
-    pass(1, bloom, bloom_down, 1,
-         {.scale = 1.0f, .span = static_cast<float>(scene_extent.height) / bloom.extent.height});
+    const u32 scene = scene_turn == 0 ? 0 : 4;
+    const std::array<float, 2> spans{static_cast<float>(scene_extent.width) / bloom.extent.width,
+                                     static_cast<float>(scene_extent.height) / bloom.extent.height};
+    if (OnFourTexels(scene_extent.width, bloom.extent.width) &&
+        OnFourTexels(scene_extent.height, bloom.extent.height)) {
+        pass(1, bloom, bloom_down_once, scene,
+             {.texel = {1.0f / scene_extent.width, 1.0f / scene_extent.height},
+              .step = spans,
+              .scale = exposure});
+    } else {
+        pass(0, bloom_across, bloom_down_across, scene, {.scale = exposure, .span = spans[0]});
+        pass(1, bloom, bloom_down, 1, {.scale = 1.0f, .span = spans[1]});
+    }
     // The auto exposure's measure of the down-sample, before the blurs (FUN_00670e20's order).
     MarkStep(cmd, Step::Exposure);
     Exposure::Record(cmd, slot_index, header.exposure_result, packet.frame, header.exposure[0]);

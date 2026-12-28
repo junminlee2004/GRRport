@@ -8,14 +8,15 @@
 // that axis (four at the game's 1920 x 1080, span at ours), each by the share the pixel covers,
 // times scale; 2 a blur (GfxRenderPassBloomNew_Blur_fso) of seven texels along step, weighted 0.2
 // at the middle and 0.15, 0.13 and 0.12 out on both sides; 3 that blur twice, as the game's second
-// turn of blurs does the same along an axis after its first. The sampler filters two neighbours in
-// one load of a blur, between them by their weights. Texels outside the source read as 0, as the
-// game's loads do, by the sampler's border. Nothing reads the alpha.
+// turn of blurs does the same along an axis after its first; 4 is 0 and 1 at once, for
+// at most four texels a pixel along an axis. The sampler filters two neighbours in one load of 2 to
+// 4, between them by their weights. Texels outside the source read as 0, as the game's loads do, by
+// the sampler's border. Nothing reads the alpha.
 
 layout(set = 0, binding = 0) uniform sampler2D source;
 
 // The blur's texel and the step between those it reads, as parts of the source; the down-sample's
-// scale and the source's texels each of its pixels covers.
+// scale and the source's texels each of its pixels covers (step in 4).
 layout(push_constant) uniform Constants {
     vec2 texel;
     vec2 step;
@@ -25,14 +26,14 @@ layout(push_constant) uniform Constants {
 
 layout(location = 0) out vec4 target;
 
-#if PASS >= 2
+#if PASS == 2 || PASS == 3
 vec3 Load(float steps) {
     return textureLod(source, gl_FragCoord.xy * pc.texel + steps * pc.step, 0.0).rgb;
 }
 #elif PASS == 0
 #define AXIS x
 #define TEXEL(t) ivec2(t, gl_FragCoord.y)
-#else
+#elif PASS == 1
 #define AXIS y
 #define TEXEL(t) ivec2(gl_FragCoord.x, t)
 #endif
@@ -65,6 +66,26 @@ void main() {
         }
     }
     target = vec4(sum, 1.0);
+#elif PASS == 4
+    // The pixel's shares of four columns and rows. Each row ends at 1, as PASS 0's target does.
+    const vec2 start = floor(gl_FragCoord.xy) * pc.step;
+    const vec2 corner = floor(start);
+    const vec2 past = start - corner;
+    const vec2 end = past + pc.step;
+    const vec4 places = vec4(0.0, 1.0, 2.0, 3.0);
+    const vec4 columns = clamp(end.x - places, 0.0, 1.0) - vec4(past.x, 0.0, 0.0, 0.0);
+    const vec4 rows = clamp(end.y - places, 0.0, 1.0) - vec4(past.y, 0.0, 0.0, 0.0);
+    const vec2 pairs = columns.xz + columns.yw;
+    const vec2 x = (corner.x + vec2(0.5, 2.5) + columns.yw / max(pairs, 1e-6)) * pc.texel.x;
+    const vec2 shares = pairs * pc.scale / pc.step.x;
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+        const float y = (corner.y + float(i) + 0.5) * pc.texel.y;
+        const vec3 row = shares.x * textureLod(source, vec2(x.x, y), 0.0).rgb +
+                         shares.y * textureLod(source, vec2(x.y, y), 0.0).rgb;
+        sum += rows[i] * clamp(row, 0.0, 1.0);
+    }
+    target = vec4(sum / pc.step.y, 1.0);
 #else
     const float start = floor(gl_FragCoord.AXIS) * pc.span;
     const float end = start + pc.span;
