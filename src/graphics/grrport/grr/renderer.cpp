@@ -92,6 +92,7 @@
 #include "graphics/grrport/grr/shaders/grr_shell_cut_geom.h"
 #include "graphics/grrport/grr/shaders/grr_shell_fogged_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shell_geom.h"
+#include "graphics/grrport/grr/shaders/grr_shell_shaded_frag.h"
 #include "graphics/grrport/grr/shaders/grr_shell_vert.h"
 #include "graphics/grrport/grr/shaders/grr_sky_far_frag.h"
 #include "graphics/grrport/grr/shaders/grr_sky_frag.h"
@@ -501,6 +502,11 @@ struct SplitConstants {
 };
 // Where draw.glsl has a command's first draw.
 constexpr u32 CommandOffset = sizeof(Constants) + sizeof(SplitConstants);
+// From there on with a contour shell's colour (shell.frag).
+struct ShellConstants {
+    u32 first_draw;
+    std::array<float, 3> colour;
+};
 
 struct Slot {
     vk::CommandBuffer cmd;
@@ -856,8 +862,9 @@ private:
     vk::DescriptorSet split_set;
     // The characters' contour shells (Scene::Header::contours): with a geometry stage where the
     // device has one, which leaves out and splits their triangles as the game's does. By whether
-    // their texture cuts pixels.
+    // their texture cuts pixels; those with the fog in their colour (Scene::Shell) apart.
     std::array<vk::Pipeline, 2> split_contours{};
+    vk::Pipeline shaded_contours;
     // The clouds, blended over after the sky (Scene::Header).
     vk::Pipeline clouds;
     // The solid draws (Scene::Header::solids): the depth of those culled and of the others, among
@@ -1745,7 +1752,7 @@ bool Thread::CreatePipelines() {
         vk::PushConstantRange{
             .stageFlags = command_stages,
             .offset = CommandOffset,
-            .size = sizeof(u32),
+            .size = sizeof(ShellConstants),
         },
     };
     const std::array set_layouts{Textures::SetLayout(), frame_set_layout};
@@ -1928,6 +1935,12 @@ bool Thread::CreatePipelines() {
     scene_states.cull = vk::CullModeFlagBits::eFront;
     split_contours = {split(GRR_SHELL_VERT, GRR_SHELL_FOGGED_FRAG, GRR_SHELL_GEOM),
                       split(GRR_SHELL_VERT, GRR_SHELL_CUT_FOGGED_FRAG, GRR_SHELL_CUT_GEOM)};
+    if (d.geometry_shaders) {
+        shaded_contours = split(GRR_SHELL_VERT, GRR_SHELL_SHADED_FRAG, GRR_SHELL_GEOM);
+        if (!shaded_contours) {
+            return false;
+        }
+    }
     clouds = CreatePipeline(GRR_MESH_VERT, GRR_MESH_FRAG, scene_input,
                             vk::PrimitiveTopology::eTriangleList, Pass::Over);
     // FUN_00673c90 turns the colour off and culls nothing around the occluders.
@@ -4016,18 +4029,28 @@ void Thread::DrawMeshes(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
     }
 }
 
-// The characters' contour shells, those in a row that their texture cuts or does not at a time.
+// The characters' contour shells.
 void Thread::DrawContours(vk::CommandBuffer cmd, const SceneRing::Packet& packet,
                           Scene::CommandRange range) {
-    const std::vector<u8>& states = SceneRing::ListsOf(packet.slot).states;
-    const auto cuts = [&](u32 i) { return (states[i] & SceneRing::Cuts) != 0; };
-    const u32 end = range.first + range.count;
-    for (u32 first = range.first, last = first; first != end; first = last) {
-        while (last != end && cuts(last) == cuts(first)) {
-            last++;
+    const auto& dl = d.dispatch;
+    const SceneRing::Lists& lists = SceneRing::ListsOf(packet.slot);
+    auto shell = std::ranges::lower_bound(lists.shells, range.first, {}, &Scene::Shell::command);
+    vk::Pipeline bound;
+    for (u32 i = range.first; i != range.first + range.count; i++) {
+        const bool shaded = shaded_contours && shell != lists.shells.end() && shell->command == i;
+        const vk::Pipeline pipeline =
+            shaded ? shaded_contours : split_contours[(lists.states[i] & SceneRing::Cuts) != 0];
+        if (std::exchange(bound, pipeline) != pipeline) {
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline, dl);
         }
-        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, split_contours[cuts(first)], d.dispatch);
-        DrawCommands(cmd, packet, {first, last - first});
+        if (!shaded) {
+            DrawCommands(cmd, packet, {i, 1});
+            continue;
+        }
+        const ShellConstants constants{lists.first_draws[i], shell->colour};
+        cmd.pushConstants(layout, command_stages, CommandOffset, sizeof(constants), &constants, dl);
+        DrawIndirect(cmd, packet.offset + packet.header->layout.commands, {i, 1});
+        ++shell;
     }
 }
 

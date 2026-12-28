@@ -33,10 +33,13 @@ vec3 Middle(vec3 a, vec3 a_normal, vec3 b, vec3 b_normal, float flat_to, float c
     precise float off_b = edge.z * b_normal.z;
     off_b = off_b + edge.y * b_normal.y;
     off_b = off_b + edge.x * b_normal.x;
+    // flat_to is 1 or 0, so that it may as well take these to 0.
+    off_a = flat_to * off_a;
+    off_b = flat_to * off_b;
     precise float half_curve = curve * 0.5;
-    precise vec3 from_a = edge - flat_to * (a_normal * off_a);
+    precise vec3 from_a = edge - a_normal * off_a;
     from_a = a + from_a * half_curve;
-    precise vec3 from_b = edge - flat_to * (b_normal * off_b);
+    precise vec3 from_b = edge - b_normal * off_b;
     from_b = b - from_b * half_curve;
     precise vec3 middle = from_b - from_a;
     middle = from_a + middle * 0.5;

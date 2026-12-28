@@ -91,6 +91,7 @@ u8* Begin(Scene::Layout& layout, bool keep) {
         lists.movers.clear();
         lists.first_draws.clear();
         lists.splits.clear();
+        lists.shells.clear();
         lists.large.clear();
         lists.states.clear();
         lists.particle_draws.clear();

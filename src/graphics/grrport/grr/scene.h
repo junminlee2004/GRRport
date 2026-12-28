@@ -86,6 +86,11 @@ struct Split {
     // An opaque character with a texture and the nine rows of its material mesh.frag's TOON reads.
     bool toon;
 };
+/// A command that draws a contour shell of one colour, the fog in it (fogged.glsl).
+struct Shell {
+    u32 command;
+    std::array<float, 3> colour;
+};
 /// split.vert's vertices of a triangle, its corners and then its edges' middles, as the four that
 /// the game's geometry programs make of it, in the order of their strips.
 inline constexpr std::array<u32, 12> SplitPattern{0, 3, 5, 3, 4, 5, 5, 4, 2, 3, 1, 4};

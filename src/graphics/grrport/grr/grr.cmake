@@ -221,6 +221,7 @@ grr_add_shader(shell.geom grr_shell_geom)
 grr_add_shader(shell.geom grr_shell_cut_geom CUT)
 grr_add_shader(shell.frag grr_shell_cut_frag CUT)
 grr_add_shader(shell.frag grr_shell_fogged_frag FOGGED)
+grr_add_shader(shell.frag grr_shell_shaded_frag SHADED)
 grr_add_shader(shell.frag grr_shell_cut_fogged_frag CUT FOGGED)
 # The upscalers' passes (upscale_passes.cpp).
 grr_add_shader(sgsr2_activate.comp grr_sgsr2_activate_comp)

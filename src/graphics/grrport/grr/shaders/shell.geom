@@ -26,14 +26,19 @@ layout(location = 0) out vec2 uv;
 #include "draw.glsl"
 #include "transform.glsl"
 
-// The corner i, or the middle of the edge from it to corner j, at a place in the mesh's space.
-void Emit(vec3 at, int i, int j) {
-#ifdef CUT
-    uv = (vertex_uv[i] + vertex_uv[j]) * 0.5;
-#endif
+// A place in the mesh's space on the screen.
+vec4 Clip(vec3 at) {
     vec4 clip = Transform(draws.records[command.first_draw].world_view_proj, at);
     // The game's depth runs from -w to w; Vulkan's from 0 to w.
     clip.z = ViewportDepth(clip);
+    return clip;
+}
+
+// The corner i, or the middle of the edge from it to corner j.
+void Emit(vec4 clip, int i, int j) {
+#ifdef CUT
+    uv = (vertex_uv[i] + vertex_uv[j]) * 0.5;
+#endif
     gl_Position = clip;
     EmitVertex();
 }
@@ -53,25 +58,28 @@ void main() {
     if (dot(cross(b - a, c - a), model_normal[0]) < 0.0) {
         return;
     }
+    const vec4 clip_a = Clip(a);
+    const vec4 clip_b = Clip(b);
+    const vec4 clip_c = Clip(c);
     const float curve = uintBitsToFloat(draws.records[command.first_draw].contour.w);
     if (curve == 0.0) {
-        Emit(a, 0, 0);
-        Emit(b, 1, 1);
-        Emit(c, 2, 2);
+        Emit(clip_a, 0, 0);
+        Emit(clip_b, 1, 1);
+        Emit(clip_c, 2, 2);
         EndPrimitive();
         return;
     }
-    const vec3 ab = MiddleOf(0, 1, curve);
-    const vec3 bc = MiddleOf(1, 2, curve);
-    const vec3 ca = MiddleOf(2, 0, curve);
-    Emit(a, 0, 0);
+    const vec4 ab = Clip(MiddleOf(0, 1, curve));
+    const vec4 bc = Clip(MiddleOf(1, 2, curve));
+    const vec4 ca = Clip(MiddleOf(2, 0, curve));
+    Emit(clip_a, 0, 0);
     Emit(ab, 0, 1);
     Emit(ca, 2, 0);
     Emit(bc, 1, 2);
-    Emit(c, 2, 2);
+    Emit(clip_c, 2, 2);
     EndPrimitive();
     Emit(ab, 0, 1);
-    Emit(b, 1, 1);
+    Emit(clip_b, 1, 1);
     Emit(bc, 1, 2);
     EndPrimitive();
 }

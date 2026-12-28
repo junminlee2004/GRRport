@@ -55,6 +55,7 @@ struct Lists {
     std::vector<u32> first_draws;
     /// By their commands.
     std::vector<Scene::Split> splits;
+    std::vector<Scene::Shell> shells;
     /// The queue's commands of more than Scene::FewDraws draws.
     std::vector<u32> large;
     /// Each command's state, as first_draws by command.

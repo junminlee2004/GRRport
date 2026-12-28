@@ -655,7 +655,7 @@ struct Peaks {
     u32 lost_pixel_constants = 0;
 };
 Peaks g_peaks{};
-// The last frame's sky constants, for the report.
+// The frame's sky constants.
 std::array<std::array<float, 4>, Scene::SkyRows> g_sky{};
 std::array<u32, Categories> g_drawn{};
 std::array<u32, Categories> g_not_drawn{};
@@ -853,6 +853,13 @@ u32 PackHalves(float low, float high) {
     return Meshes::ToHalf(low) | (u32{Meshes::ToHalf(high)} << 16);
 }
 
+// One of them back, a colour's: ToHalf makes no denormal, and none is infinite.
+float UnpackHalf(u32 half) {
+    const u32 size = half & 0x7fff;
+    const u32 bits = size == 0 ? 0 : (size + ((127 - 15) << 10)) << 13;
+    return std::bit_cast<float>(bits | (half & 0x8000) << 16);
+}
+
 // The first 4 values of the pixel constants whose descriptor is at item + offset; false when they
 // are not in the frame's constant memory.
 bool ReadPixelConstants(u64 item, u64 offset, u64 block, u64 overflow,
@@ -1023,6 +1030,7 @@ struct Output {
     u8* pixel_rows;
     std::vector<u32>& first_draws;
     std::vector<Scene::Split>& splits;
+    std::vector<Scene::Shell>& shells;
     std::vector<u32>& large;
     std::vector<u8>& states;
     // The solid casters, captured before the others.
@@ -1073,6 +1081,61 @@ Bones CaptureBones(Output& out, u64 item, const MeshRange& range) {
         out.palettes[out.palette_count++] = {address, first};
     }
     return {first, count};
+}
+
+// Adds the next command's Scene::Shell, for a contour shell that no texture cuts, where the fog
+// changes too little over it to show.
+void AddShell(Output& out, u64 item, const MeshRange& range, const Matrix& m, const Extra& extra) {
+    // The rows of fog.glsl's Fog.
+    const auto& [starts, lengths, fog, values] = g_sky;
+    // The composite divides a character's colours by their tone: two of the picture's darkest steps
+    // (1 / (12.92 * 255)) at the shell's ends.
+    const float unseen = values[1] / 1648.0f;
+    // The middle of the mesh's box, where its first bone puts it, by the clip w.
+    std::array<float, 3> middle;
+    float square = 0.0f;
+    for (u32 i = 0; i < 3; i++) {
+        const float half = 0.5f * (range.box[1][i] - range.box[0][i]);
+        middle[i] = range.box[0][i] + half;
+        square += half * half;
+    }
+    const u64 palette = Read<u64>(item + ItemBones);
+    if (range.skinned && palette != 0 && Read<u32>(item + ItemBones + 12) >= BoneBytes) {
+        const auto bone = Read<std::array<std::array<float, 4>, 3>>(
+            Read<u64>(palette) + Read<s32>(item + ItemBones + 8));
+        const std::array<float, 3> at = middle;
+        for (u32 i = 0; i < 3; i++) {
+            middle[i] = bone[i][0] * at[0] + bone[i][1] * at[1] + bone[i][2] * at[2] + bone[i][3];
+        }
+    }
+    const float along = m[3] * middle[0] + m[7] * middle[1] + m[11] * middle[2] + m[15];
+    // Other bones may hold a part further out: of the game's meshes Queen Alua's scarf the most.
+    constexpr float Loose = 0.9f;
+    const float reach =
+        (std::sqrt(square) + Loose) * std::sqrt(m[3] * m[3] + m[7] * m[7] + m[11] * m[11]);
+    if (lengths[1] > 0.0f && along + reach > starts[1]) {
+        // The sky shows through, which the GPU alone knows.
+        return;
+    }
+    const auto cover = [&](float z) {
+        const float in = std::clamp((z - starts[0]) * lengths[0], 0.0f, 1.0f);
+        return in == 0.0f ? 0.0f : values[3] * in / (in + values[2]);
+    };
+    const float least = cover(along - reach);
+    const float half_change = 0.5f * (cover(along + reach) - least);
+    Scene::Shell shell{out.header.commands,
+                       {UnpackHalf(extra.contour_colour[0]),
+                        UnpackHalf(extra.contour_colour[0] >> 16),
+                        UnpackHalf(extra.contour_colour[1])}};
+    for (u32 i = 0; i < 3; i++) {
+        // Toned as fog.glsl does on a character.
+        const float gain = fog[i] * values[1] - shell.colour[i];
+        if (!(std::abs(half_change * gain) <= unseen)) {
+            return;
+        }
+        shell.colour[i] += (least + half_change) * gain;
+    }
+    out.shells.push_back(shell);
 }
 
 // The item's pixel constants (its material, pixel slot 1), copied into the frame's pixel rows.
@@ -3489,6 +3552,7 @@ void Capture(u64 packet, u64 renderer) {
         .pixel_rows = slot + layout.pixels,
         .first_draws = SceneRing::NewLists().first_draws,
         .splits = SceneRing::NewLists().splits,
+        .shells = SceneRing::NewLists().shells,
         .large = SceneRing::NewLists().large,
         .states = SceneRing::NewLists().states,
         .movers = Motion::Wanted() ? &SceneRing::NewLists().movers : nullptr,
@@ -3722,6 +3786,9 @@ void Capture(u64 packet, u64 renderer) {
                 const Scene::Draw draw = AddDraw(out, world_view_proj, category, texture,
                                                  CaptureBones(out, item, range), extra, pixel);
                 AddMover(out, item, range, draw);
+                if (category == ContourCategory && extra.contour_cut <= 0.0f) {
+                    AddShell(out, item, range, world_view_proj, extra);
+                }
                 if (Holds(SplitCategories, category) && extra.fixed_depth != 0.0f &&
                     range.index_count <= Scene::MaxSplitTriangles * 3) {
                     out.splits.push_back(
