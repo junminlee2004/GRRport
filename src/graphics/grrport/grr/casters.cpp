@@ -66,6 +66,8 @@ vk::Pipeline g_levels;
 vk::Pipeline g_casters;
 vk::Pipeline g_triangles;
 u64 g_max_range = 0;
+// Whether the culling can cost the GPU less than it saves.
+bool g_pays = true;
 Buffer g_cells;
 Buffer g_commands;
 Buffer g_chunks;
@@ -218,7 +220,11 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     g_device = &device;
     g_memory = &memory;
     const auto& dl = device.dispatch;
-    g_max_range = device.gpu.getProperties(dl).limits.maxStorageBufferRange;
+    const vk::PhysicalDeviceProperties properties = device.gpu.getProperties(dl);
+    g_max_range = properties.limits.maxStorageBufferRange;
+    // On Intel's integrated GPUs it costs more.
+    g_pays = device.driver_id != vk::DriverId::eIntelProprietaryWindows ||
+             properties.deviceType != vk::PhysicalDeviceType::eIntegratedGpu;
     std::array<vk::DescriptorSetLayoutBinding, 15> bindings;
     for (u32 b = 0; b < bindings.size(); b++) {
         bindings[b] = {
@@ -301,8 +307,9 @@ bool Resize(const Scene::Layout& layout) {
 
 bool Runs(const Scene::Header& header) {
     const auto& light = header.light_view_proj;
-    return header.cascades == Scene::MaxCascades && header.commands != 0 && g_commands.buffer &&
-           light[3] == 0.0f && light[7] == 0.0f && light[11] == 0.0f && light[15] == 1.0f &&
+    return g_pays && header.cascades == Scene::MaxCascades && header.commands != 0 &&
+           g_commands.buffer && light[3] == 0.0f && light[7] == 0.0f && light[11] == 0.0f &&
+           light[15] == 1.0f &&
            std::accumulate(header.cascade_triangles.begin() + FirstCascade,
                            header.cascade_triangles.end(), 0u) >= LeastTriangles &&
            std::max(Meshes::SurfacesOffset(), Meshes::IndexBytes) <= g_max_range;
