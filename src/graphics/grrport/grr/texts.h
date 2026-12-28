@@ -63,6 +63,11 @@ size_t Characters(std::string_view text);
 /// The count characters of text from the first, counted from 0.
 std::string_view Part(std::string_view text, size_t first, size_t count);
 
+/// Draw thread: the stretches with the pad's buttons of the text whose picture has its texture
+/// object at texture, which is PictureTexture into it; none for other textures.
+std::vector<Run> ButtonsOf(u64 texture);
+inline constexpr u64 PictureTexture = 0x78;
+
 /// Asked at every lookup: the record of a key, from Keep, or null to leave it to the game.
 using Source = const u8* (*)(std::string_view key, u32 language);
 

@@ -22,6 +22,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/device.h
     ${CMAKE_CURRENT_LIST_DIR}/field_of_view.cpp
     ${CMAKE_CURRENT_LIST_DIR}/field_of_view.h
+    ${CMAKE_CURRENT_LIST_DIR}/buttons.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/buttons.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.cpp
     ${CMAKE_CURRENT_LIST_DIR}/frame_capture.h
     ${CMAKE_CURRENT_LIST_DIR}/frame_generation.cpp

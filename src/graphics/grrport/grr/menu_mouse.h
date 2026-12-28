@@ -63,6 +63,10 @@ void Point(std::optional<std::array<float, 2>> at);
 /// Any thread: where the cursor shows, or nothing.
 std::optional<std::array<float, 2>> Pointed();
 
+/// Any thread: the pad's buttons, as the game's bits, that a character of its font of icons stands
+/// for, or 0.
+u32 ButtonOf(char icon);
+
 /// Main thread, for every event: where the mouse is, and whether the player uses it.
 void Watch(const SDL_Event& event);
 

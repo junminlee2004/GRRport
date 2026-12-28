@@ -2,17 +2,23 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <span>
 #include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_touch.h>
 
 #include "common/logging/log.h"
+#include "graphics/grrport/grr/buttons.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/screen.h"
 #include "graphics/grrport/grr/touch.h"
@@ -103,6 +109,8 @@ constexpr u64 PlayerPoint = 0x3c0;
 constexpr Hooks::Entry StartDodge{0x6f2350, 6, Hooks::FramePrologue};
 constexpr u64 InputsPressed = 0x84;
 constexpr u32 PressedDodge = 0x800;
+// Both triggers, which hold the gravity slide.
+constexpr u32 ButtonsSlide = 0x300;
 
 // The pad the game reads, as menu_mouse.cpp's.
 constexpr u64 ActivePlayer = 0x22a34e4;
@@ -115,8 +123,11 @@ constexpr u64 PadPressed = 0x4;
 // and a slower finger moves the camera. A tap or a swipe waits that long for the game to take it.
 constexpr float TapReach = 100.0f;
 constexpr float SwipeWay = 80.0f;
+constexpr float TapWay = 24.0f;
 constexpr u64 SwipeTime = 300'000'000;
 constexpr u64 Patience = 250'000'000;
+// How long a tap presses its button at least: a few frames.
+constexpr u32 PressMilliseconds = 80;
 // The mouse's movement, in counts, for a finger that goes across the whole screen: half a turn.
 constexpr float TurnAcross = 8000.0f;
 // Fingers closer than this count as this far apart.
@@ -133,8 +144,14 @@ struct Finger {
     u64 since;
     // SDL makes the mouse's events of this one.
     bool leads;
-    // It came down in play, not on a menu.
+    // It came down in play, not on a menu or on a button.
     bool plays;
+    // Those of the pad it holds, by the button on the screen that it came down on, and those that a
+    // tap presses, by the panel of one.
+    u32 buttons;
+    u32 taps;
+    // Within what time it is a tap.
+    u64 tap_time;
     bool swiped = false;
 };
 
@@ -153,6 +170,14 @@ std::mutex g_mutex;
 std::vector<Finger> g_fingers;
 float g_growth = 0.0f;
 std::optional<Tap> g_tap;
+// The buttons that a tap presses for a moment, and until when.
+struct Pressed {
+    u32 buttons = 0;
+    u64 until = 0;
+};
+Pressed g_pressed;
+// When a comic or a talk was last open, whose pages turn by swipes from anywhere.
+std::atomic<u64> g_pages_at{0};
 // One swipe, for a comic and for a dodge.
 std::optional<Swipe> g_turn;
 std::optional<Swipe> g_dodge;
@@ -226,9 +251,12 @@ s32 TakeTurn(bool keep = false) {
 
 void PS4_SYSV_ABI BeforeComics(u32 reader, const Hooks::Registers*, u64) {
     using IsOpenFunction = bool PS4_SYSV_ABI (*)(const char* name);
-    if (!reinterpret_cast<IsOpenFunction>(Data(ComicOpen))(nullptr)) {
+    const bool open = reinterpret_cast<IsOpenFunction>(Data(ComicOpen))(nullptr);
+    Buttons::InComic(open);
+    if (!open) {
         return;
     }
+    g_pages_at = SDL_GetTicksNS();
     // The swipe is the comic's: the play that may go on right after it does not dodge.
     TakeSwipe(g_dodge);
     if (const s32 turn = TakeTurn(); turn != 0) {
@@ -362,6 +390,7 @@ bool GoBack(u64 scene) {
 
 // The swipe waits until the page has come to rest.
 void PS4_SYSV_ABI BeforeTalk(u32 reader, const Hooks::Registers* registers, u64) {
+    g_pages_at = SDL_GetTicksNS();
     TakeSwipe(g_dodge);
     const s32 turn = TakeTurn(true);
     if (turn > 0 || (turn < 0 && PagesOf(registers->rdi).before >= 0)) {
@@ -428,6 +457,15 @@ void PS4_SYSV_ABI BeforeMark(u32 reader, const Hooks::Registers* registers, u64)
     Show(reader, ButtonTriangle);
 }
 
+// Whether a finger is one of play: that on the panel of a button is not until it is no tap.
+bool Counts(const Finger& finger, u64 time) {
+    return finger.plays && (finger.taps == 0 || time >= finger.since + SwipeTime);
+}
+
+bool PlaysAlone(const Finger& finger) {
+    return finger.plays && std::ranges::count(g_fingers, true, &Finger::plays) == 1;
+}
+
 // The two fingers' distance, or 0 without two.
 float Apart() {
     const auto first = std::ranges::find(g_fingers, true, &Finger::leads);
@@ -439,10 +477,31 @@ float Apart() {
                     LeastApart);
 }
 
-// Whether the camera goes with the fingers: with one alone that is no swipe.
-bool MovesCamera(u64 time) {
-    return g_fingers.size() == 1 && g_fingers[0].plays && !g_fingers[0].swiped &&
-           time >= g_fingers[0].since + SwipeTime;
+// The finger that the camera goes with: one alone that is no swipe. Null without.
+const Finger* MovesCamera(u64 time) {
+    const auto counts = [time](const Finger& finger) { return Counts(finger, time); };
+    const auto finger = std::ranges::find_if(g_fingers, counts);
+    return std::ranges::count_if(g_fingers, counts) == 1 && !finger->swiped &&
+                   time >= finger->since + SwipeTime
+               ? &*finger
+               : nullptr;
+}
+
+void Press(u32 buttons) {
+    if (buttons == 0) {
+        return;
+    }
+    g_pressed = {buttons, SDL_GetTicksNS() + SDL_MS_TO_NS(PressMilliseconds)};
+    // An event has Take look again, that of a finger which is not down.
+    SDL_AddTimer(
+        PressMilliseconds + 1,
+        [](void*, SDL_TimerID, Uint32) -> Uint32 {
+            SDL_Event event{};
+            event.type = SDL_EVENT_FINGER_CANCELED;
+            SDL_PushEvent(&event);
+            return 0;
+        },
+        nullptr);
 }
 
 void Follow(const SDL_TouchFingerEvent& event, bool plays) {
@@ -451,9 +510,18 @@ void Follow(const SDL_TouchFingerEvent& event, bool plays) {
     });
     if (event.type == SDL_EVENT_FINGER_UP || event.type == SDL_EVENT_FINGER_CANCELED) {
         if (finger != g_fingers.end()) {
+            const bool up = event.type == SDL_EVENT_FINGER_UP;
             // A tap has not dodged, turned the camera or held the slide.
-            if (event.type == SDL_EVENT_FINGER_UP && finger->plays && !finger->swiped &&
-                g_fingers.size() == 1 && event.timestamp < finger->since + SwipeTime) {
+            const bool taps = up && finger->plays && !finger->swiped &&
+                              event.timestamp - finger->since < finger->tap_time;
+            const float moved =
+                std::hypot(finger->at[0] - finger->from[0], finger->at[1] - finger->from[1]);
+            if (up && event.timestamp < finger->since + SDL_MS_TO_NS(PressMilliseconds)) {
+                Press(finger->buttons);
+            }
+            if (taps && finger->taps != 0 && moved < TapWay) {
+                Press(finger->taps);
+            } else if (taps && finger->taps == 0 && PlaysAlone(*finger)) {
                 g_tap = {finger->from, event.timestamp};
             }
             g_fingers.erase(finger);
@@ -469,7 +537,20 @@ void Follow(const SDL_TouchFingerEvent& event, bool plays) {
         }
         // SDL's mouse goes with the first one until it leaves, and then with the next to come.
         const bool leads = std::ranges::none_of(g_fingers, &Finger::leads);
-        g_fingers.push_back({event.touchID, event.fingerID, at, at, event.timestamp, leads, plays});
+        Buttons::Want();
+        auto [button, panel] = plays ? Buttons::At(at) : Buttons::Touched{};
+        const bool pages = SDL_GetTicksNS() < g_pages_at + Patience;
+        if (pages && button != 0) {
+            // The finger may turn the page: its button waits until it is lifted.
+            panel = std::exchange(button, 0);
+        }
+        g_fingers.push_back({event.touchID, event.fingerID, at, at, event.timestamp, leads,
+                             plays && button == 0, button, panel,
+                             pages ? std::numeric_limits<u64>::max() : SwipeTime});
+        if ((button | panel) != 0) {
+            // The touch pad does not get the tap as well.
+            Input::CancelTouchpadSwipe();
+        }
         g_growth = 0.0f;
         return;
     }
@@ -484,7 +565,7 @@ void Follow(const SDL_TouchFingerEvent& event, bool plays) {
     const float x = at[0] - finger->from[0];
     const float y = at[1] - finger->from[1];
     const float way = std::hypot(x, y);
-    if (finger->plays && !finger->swiped && g_fingers.size() == 1 && way >= SwipeWay &&
+    if (!finger->swiped && PlaysAlone(*finger) && way >= SwipeWay &&
         event.timestamp - finger->since < SwipeTime) {
         finger->swiped = true;
         g_turn = g_dodge = Swipe{{x / way, y / way}, event.timestamp};
@@ -502,6 +583,18 @@ Pinch TakePinch() {
 }
 
 bool Take(const SDL_Event& event) {
+    // Windows tells of a touch screen before SDL does, which waits for the first touch.
+    static const bool has_screen = [] {
+        int count = 0;
+        SDL_free(SDL_GetTouchDevices(&count));
+#ifdef _WIN32
+        count += GetSystemMetrics(SM_MAXIMUMTOUCHES);
+#endif
+        return count > 0;
+    }();
+    if (has_screen) {
+        Buttons::Want();
+    }
     const bool plays = !MenuMouse::MenuOpen() && !ImGui::Core::IsGamepadInputCaptured();
     std::unique_lock lock{g_mutex};
     bool of_finger = false;
@@ -524,15 +617,26 @@ bool Take(const SDL_Event& event) {
     default:
         break;
     }
-    const bool slides = plays && std::ranges::count(g_fingers, true, &Finger::plays) >= 2;
-    const bool turns = plays && MovesCamera(event.common.timestamp);
-    const bool rests = plays && !g_fingers.empty() && !turns;
+    const auto counts = [&](const Finger& finger) {
+        return Counts(finger, event.common.timestamp);
+    };
+    u32 buttons = plays && std::ranges::count_if(g_fingers, counts) >= 2 ? ButtonsSlide : 0;
+    if (plays && SDL_GetTicksNS() < g_pressed.until) {
+        buttons |= g_pressed.buttons;
+    }
+    for (const Finger& finger : g_fingers) {
+        buttons |= plays ? finger.buttons : 0;
+    }
+    const Finger* const turning = plays ? MovesCamera(event.common.timestamp) : nullptr;
+    const bool turns = turning != nullptr && turning->screen == event.tfinger.touchID &&
+                       turning->id == event.tfinger.fingerID;
+    const bool rests = plays && !g_fingers.empty() && (turning == nullptr || !turning->leads);
     lock.unlock();
-    Input::HoldSlide(slides);
+    Input::HoldButtons(buttons);
     // While the window holds the mouse, as it does in play, SDL sends no mouse motion of a finger
     // but counts it to the mouse's movement.
     Input::IgnoreMouseMovement(rests);
-    if (turns && event.type == SDL_EVENT_FINGER_MOTION) {
+    if (event.type == SDL_EVENT_FINGER_MOTION && turns) {
         const Window::Size window = Window::PixelSize();
         const float shape = static_cast<float>(window.height) / static_cast<float>(window.width);
         Input::OnMouseMotion(event.tfinger.dx * TurnAcross, event.tfinger.dy * TurnAcross * shape);

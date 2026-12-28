@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -60,6 +61,13 @@ constexpr size_t StyleOutlineStrength = 0x4c;
 // byte at PictureMark is unused.
 constexpr Hooks::Entry MakePicture{0x125c4a0, 6, Hooks::FramePrologue};
 constexpr u64 PictureMark = 0x45;
+// The text's runs, which a picture keeps only until it is made.
+constexpr u64 StyleRunCount = 0x18;
+constexpr u64 StyleRuns = 0x20;
+// void FUN_0125c1c0(where, pictures, entry): leaves a picture, in the entry, to the thread that
+// frees them once no frame draws them.
+constexpr Hooks::Entry DropPicture{0x125c1c0, 6, Hooks::FramePrologue};
+constexpr u64 DroppedPicture = 0x8;
 // void FUN_005ac8e0(drawn, page): draws one of a page's items, a text, whose picture is made once,
 // when the page is or when it gets another key. The item, in the page's array of them: its class,
 // whose kind is TextKind, and the text's own object, with its picture, its style or null, and its
@@ -151,10 +159,19 @@ std::vector<u8> Encode(const Record& record) {
     return bytes;
 }
 
-bool HasPrompt(std::span<const Run> runs) {
-    return std::ranges::any_of(
-        runs, [](const Run& run) { return std::ranges::contains(ButtonFonts, run.look[1]); });
+bool HasButtons(const Run& run) {
+    return std::ranges::contains(ButtonFonts, run.look[1]);
 }
+
+bool HasPrompt(std::span<const Run> runs) {
+    return std::ranges::any_of(runs, &HasButtons);
+}
+
+// The runs with buttons of the texts that have some, by the texture object of their picture. Their
+// count spares the draws the lock.
+std::mutex g_buttons_mutex;
+std::unordered_map<u64, std::vector<Run>> g_buttons;
+std::atomic<size_t> g_button_count{0};
 
 // The game keeps the texts it has drawn by what they say and by their runs, whose last byte it does
 // not read. It tells the prompts of one layout from another's, whose font may use the same
@@ -347,9 +364,27 @@ const char* StringAt(u64 address) {
                : reinterpret_cast<const char*>(address + StringBytes);
 }
 
-// Marks a picture with the prompts of the text it is made of, which the game has just looked up.
+// Marks a picture with the prompts of the text it is made of, which the game has just looked up,
+// and keeps where the text has buttons.
 void PS4_SYSV_ABI OnMakePicture(u32, const Hooks::Arguments* arguments, u64) {
     *reinterpret_cast<u8*>(arguments->rdi + PictureMark) = g_found;
+    const auto* const runs = Load<const Run*>(arguments->rdx + StyleRuns);
+    const std::span text{runs, runs != nullptr ? Load<u32>(arguments->rdx + StyleRunCount) : 0};
+    if (HasPrompt(text)) {
+        std::vector<Run> buttons;
+        std::ranges::copy_if(text, std::back_inserter(buttons), &HasButtons);
+        std::scoped_lock lock{g_buttons_mutex};
+        g_buttons.insert_or_assign(arguments->rdi + PictureTexture, std::move(buttons));
+        g_button_count = g_buttons.size();
+    }
+}
+
+void PS4_SYSV_ABI OnDropPicture(u32, const Hooks::Registers* registers, u64) {
+    if (g_button_count != 0) {
+        std::scoped_lock lock{g_buttons_mutex};
+        g_buttons.erase(Load<u64>(registers->rdx + DroppedPicture) + PictureTexture);
+        g_button_count = g_buttons.size();
+    }
 }
 
 // Gives the captions in the game's queue the prompts shown now. It holds a caption's text and runs
@@ -481,6 +516,15 @@ u64 PS4_SYSV_ABI OnFindPicture(u64* text_picture, u64* found) {
 }
 
 } // namespace
+
+std::vector<Run> ButtonsOf(u64 texture) {
+    if (g_button_count == 0) {
+        return {};
+    }
+    std::scoped_lock lock{g_buttons_mutex};
+    const auto found = g_buttons.find(texture);
+    return found != g_buttons.end() ? found->second : std::vector<Run>{};
+}
 
 size_t Characters(std::string_view text) {
     return static_cast<size_t>(
@@ -625,6 +669,8 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     g_find_picture = reinterpret_cast<FindPictureFunction>(const_cast<void*>(original));
     if (Hooks::ObserveReturn(module_base, MakePicture, c, capacity, &OnMakePicture, 0) !=
+            Hooks::Result::Hooked ||
+        Hooks::ObserveEntry(module_base, DropPicture, c, capacity, &OnDropPicture, 0) !=
             Hooks::Result::Hooked ||
         Hooks::ObserveEntry(module_base, DrawPageText, c, capacity, &OnDrawPageText, 0) !=
             Hooks::Result::Hooked ||

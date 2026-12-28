@@ -1458,8 +1458,32 @@ static void ProcessTouchpadSwipeCombo() {
     }
 }
 
-// GRRport: whether two fingers on the screen hold the gravity slide.
-static bool slide_held = false;
+// GRRport: the buttons that fingers on the screen hold.
+static u32 screen_buttons = 0;
+constexpr std::array ScreenTriggers{
+    std::pair{SDL_GAMEPAD_AXIS_LEFT_TRIGGER, static_cast<u32>(OrbisPadButtonDataOffset::L2)},
+    std::pair{SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, static_cast<u32>(OrbisPadButtonDataOffset::R2)}};
+
+static void PressScreenButtons(ControllerAllOutputs& outputs) {
+    for (const auto button :
+         {SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH,
+          SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
+          SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_LEFT_STICK,
+          SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_DPAD_UP,
+          SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+          SDL_GAMEPAD_BUTTON_DPAD_RIGHT}) {
+        if ((screen_buttons & static_cast<u32>(SDLGamepadToOrbisButton(button))) != 0) {
+            std::ranges::find(outputs.data, ControllerOutput(button))
+                ->AddUpdate(InputEvent(InputID(), true));
+        }
+    }
+    for (const auto& [axis, button] : ScreenTriggers) {
+        if ((screen_buttons & button) != 0) {
+            *std::ranges::find(outputs.data, ControllerOutput(SDL_GAMEPAD_BUTTON_INVALID, axis))
+                 ->new_param += 127;
+        }
+    }
+}
 
 void ActivateOutputsFromInputs() {
 
@@ -1487,9 +1511,8 @@ void ActivateOutputsFromInputs() {
             }
         }
 
-        if (slide_held && i == 0) {
-            static ControllerOutput slide{GR2_GRAVITY_SLIDE};
-            slide.AddUpdate(InputEvent(InputID(), true));
+        if (i == 0) {
+            PressScreenButtons(output_arrays[i]);
         }
 
         // Update all outputs
@@ -1504,11 +1527,12 @@ void FollowPauseMenu() {
     ActivateOutputsFromInputs();
 }
 
-void HoldSlide(bool held) {
-    if (held) {
+void HoldButtons(u32 buttons) {
+    if (std::ranges::all_of(ScreenTriggers,
+                            [&](const auto& t) { return (buttons & t.second) != 0; })) {
         CancelTouchpadSwipe();
     }
-    if (std::exchange(slide_held, held) != held) {
+    if (std::exchange(screen_buttons, buttons) != buttons) {
         ActivateOutputsFromInputs();
     }
 }

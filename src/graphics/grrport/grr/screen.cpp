@@ -9,6 +9,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -19,6 +20,7 @@
 #include <xbyak/xbyak.h>
 
 #include "common/logging/log.h"
+#include "graphics/grrport/grr/buttons.h"
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/screen.h"
@@ -904,6 +906,105 @@ Part Scroll(std::array<u8, MaxBlockBytes>& constants, u64 vertex_data, u32 verti
     return Part::Scrolled;
 }
 
+// The buttons in the draw's texture.
+std::vector<Buttons::Mark> g_marks;
+
+// A draw whose corners the CPU wants, as the slot has it, with the game's data.
+struct Shape {
+    const Scene::ScreenDraw& draw;
+    const Placing& placing;
+    u64 vertices;
+    u64 indices;
+    u32 count;
+    u64 skin;
+    u64 bones;
+    u32 bone_count;
+};
+
+// Where screen.vert puts a vertex, on the game's screen of 960 x 540, or nothing behind the eye.
+std::optional<std::array<float, 2>> OnScreen(const Shape& shape, u32 v) {
+    const Placing& m = shape.placing;
+    auto p = Read<std::array<float, 3>>(shape.vertices + u64{v} * shape.draw.stride * 4 +
+                                        (shape.draw.attributes & 0xff) * 4);
+    if (shape.bone_count != 0) {
+        const u64 at = shape.skin + u64{v} * SkinBytes;
+        const auto bones = Read<std::array<u8, 4>>(at);
+        const auto weights = Read<std::array<float, 4>>(at + 4);
+        std::array<float, 3> moved{};
+        for (u32 i = 0; i < 4; i++) {
+            const u32 bone = std::min<u32>(bones[i], shape.bone_count - 1);
+            const auto rows =
+                Read<std::array<float, 4 * BoneRows>>(shape.bones + u64{bone} * BoneRows * 16);
+            for (u32 axis = 0; axis < 3; axis++) {
+                moved[axis] += weights[i] * (p[0] * rows[axis] + p[1] * rows[4 + axis] +
+                                             p[2] * rows[8 + axis] + rows[12 + axis]);
+            }
+        }
+        p = moved;
+    }
+    const auto on = [&](u32 axis) {
+        return p[0] * m[axis] + p[1] * m[4 + axis] + p[2] * m[8 + axis] + m[12 + axis];
+    };
+    const float w = on(3);
+    if (w <= 0.0f) {
+        return std::nullopt;
+    }
+    return std::array{480.0f + 480.0f * on(0) / (w * g_fit[0]),
+                      270.0f - 270.0f * on(1) / (w * g_fit[1])};
+}
+
+// Tells where the triangles of a draw with buttons lie on the screen.
+void ShowButtons(const Shape& shape, u32 vertex) {
+    const Placing& m = shape.placing;
+    const u32 texture_word = (shape.draw.attributes >> 8) & 0xff;
+    if (texture_word == NoAttribute) {
+        return;
+    }
+    const bool turned =
+        vertex == Scene::ScreenVertex3DMap1Color || vertex == Scene::ScreenVertex3DMap1ColorSkin;
+    std::vector<Buttons::Corner> corners;
+    const u32 step = (shape.draw.programs & Scene::ScreenStrip) != 0 ? 1 : 3;
+    for (u32 first = 0; first + 2 < shape.count; first += step) {
+        for (u32 i = first; i < first + 3; i++) {
+            const u32 v = VertexAt(shape.draw, shape.indices, i);
+            const auto on_screen = OnScreen(shape, v);
+            if (!on_screen) {
+                corners.resize(corners.size() - (i - first));
+                break;
+            }
+            auto [s, t] = Read<std::array<float, 2>>(
+                shape.vertices + u64{v} * shape.draw.stride * 4 + texture_word * 4);
+            if (turned) {
+                const std::array from_middle{s - 0.5f, t - 0.5f};
+                s = m[22] + m[20] * from_middle[0] + m[21] * from_middle[1];
+                t = m[24] + m[25] * (m[23] + m[20] * from_middle[1] - m[21] * from_middle[0]);
+            }
+            corners.push_back({{s, t}, *on_screen});
+        }
+    }
+    Buttons::Show(g_marks, corners);
+}
+
+// Tells where a draw lies on the screen, which a button may stand on.
+void ShowPanel(const Shape& shape) {
+    // The panels are simple shapes.
+    constexpr u32 MostCorners = 600;
+    if (shape.count > MostCorners) {
+        return;
+    }
+    constexpr float Far = std::numeric_limits<float>::max();
+    std::array area{Far, Far, -Far, -Far};
+    for (u32 i = 0; i < shape.count; i++) {
+        const auto at = OnScreen(shape, VertexAt(shape.draw, shape.indices, i));
+        if (!at) {
+            return;
+        }
+        area = {std::min(area[0], (*at)[0]), std::min(area[1], (*at)[1]),
+                std::max(area[2], (*at)[0]), std::max(area[3], (*at)[1])};
+    }
+    Buttons::ShowPanel(area);
+}
+
 // Writes the draw the device is making into the slot, or says why it is left out.
 Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     Scene::Header& header = *g_header;
@@ -1049,6 +1150,7 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
     u32 luma = 0;
     u32 crop = 0;
     u32 queued = 0;
+    g_marks.clear();
     if (kind == Scene::ScreenPixelTexture || kind == Scene::ScreenPixelTextureGamma ||
         kind == Scene::ScreenPixelMap1 || kind == Scene::ScreenPixelText) {
         const u64 object = Read<u64>(device + DeviceTextures);
@@ -1072,6 +1174,9 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         }
         if (texture == 0) {
             return LostTexture;
+        }
+        if (Buttons::Wanted()) {
+            Buttons::Find(object, g_marks);
         }
         const auto words = Read<std::array<u32, 3>>(device + DeviceSamplers);
         sampler =
@@ -1184,6 +1289,13 @@ Lost Capture(u64 device, bool indexed, u32 primitive, u32 first, u32 count) {
         g_page_texts.emplace_back(draw, call);
     } else if (!FadedOut(vertex, pixel, blend, vertex_block, constants)) {
         AddDraw(draw, call);
+        const Shape shape{draw, placing, vertex_data, indices, count, skin_data, bone_data, bones};
+        if (!g_marks.empty()) {
+            ShowButtons(shape, vertex);
+        }
+        if (Buttons::WantsPanels()) {
+            ShowPanel(shape);
+        }
     }
     return Kept;
 }
@@ -1745,6 +1857,7 @@ void End() {
         DrawPage();
     }
     DrawTriangles(MenuMouse::Cursor());
+    Buttons::EndLayer();
     g_active = false;
     g_peak_draws = std::max(g_peak_draws, g_header->screen_draws);
     g_peak_words = std::max(g_peak_words, g_header->screen_words);

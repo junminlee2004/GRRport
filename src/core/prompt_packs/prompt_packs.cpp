@@ -44,6 +44,7 @@
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "core/prompt_packs/pad_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "graphics/grrport/grr/buttons.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/settings.h"
 #include "input/input_handler.h"
@@ -1149,6 +1150,7 @@ std::unordered_map<std::string, std::shared_ptr<const Overlay>> BuildOverlays(
         AppendBlocks(member->second, archive.toc, overlay->toc, entry.block, archive.compress,
                      overlay->data);
         ++replaced[key.first];
+        GrrPort::Grr::Buttons::Learn(key.second, member->second);
         g_start_files.insert(members.extract(member));
     }
     std::unordered_map<std::string, std::shared_ptr<const Overlay>> overlays;

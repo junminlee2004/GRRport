@@ -103,6 +103,10 @@ MoviePlanes FindMovie(u64 texture);
 /// now on, become next's. started are those in the files the game reads.
 void ShowPrompts(const PromptPacks::Prompts& started, const PromptPacks::Prompts& next);
 
+/// Any thread: the hash of the pixels of the GNF data at that place in a file of the game, by which
+/// a picture with buttons is known; 0 without such data there.
+u64 HashPixels(std::span<const u8> file, u64 at);
+
 /// Any thread: queues a picture of the port's own, sRGB R8G8B8A8 texels in rows, whose image is
 /// never freed. Its serial, 0 without room; FindPicture finds its descriptor, 0 until its upload.
 u32 AddPicture(u32 width, u32 height, std::span<const u8> texels);

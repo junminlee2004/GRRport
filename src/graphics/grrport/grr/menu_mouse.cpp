@@ -425,48 +425,6 @@ constexpr std::string_view MeasureKey = "grrmouse:";
 // Space in the Settings tab's caption, which presses no button of the pad.
 constexpr u32 SwitchRow = 1u << 31;
 
-// The pad's buttons by their characters in the game's font of icons.
-u32 ButtonOf(char icon) {
-    constexpr std::array<std::pair<char, u32>, 15> Icons{{{'A', 0x100},
-                                                          {'B', 0x200},
-                                                          {'C', 0x2},
-                                                          {'D', 0x4},
-                                                          {'e', 0x2000},
-                                                          {'f', 0x1000},
-                                                          {'g', 0x8000},
-                                                          {'h', 0x4000},
-                                                          {'i', ButtonL1},
-                                                          {'j', ButtonR1},
-                                                          {'n', 0x8},
-                                                          {'o', 0x10},
-                                                          {'p', 0x40},
-                                                          {'q', 0x80},
-                                                          {'r', 0x20}}};
-    // The keyboard's own keys of this menu stand in characters the game leaves empty.
-    switch (icon) {
-    case '0': // Escape
-        return Bit(CancelButton);
-    case '1':
-        return 0x8000;
-    case '2':
-    case '5': // Space
-        return Bit(ConfirmButton);
-    case '3': // Backspace
-        return ButtonTriangle;
-    case '4': // Delete, which leaves for the desktop as R2 does
-    case '8':
-        return 0x200;
-    case '7':
-        return 0x100;
-    case '9':
-        return ButtonR1;
-    default:
-        break;
-    }
-    const auto it = std::ranges::find(Icons, icon, &std::pair<char, u32>::first);
-    return it != Icons.end() ? it->second : 0;
-}
-
 // A caption's icons and labels take turns, each a run of its own.
 Caption ReadCaption(const u8* record) {
     const Texts::Record text = Texts::Decode(record);
@@ -1282,6 +1240,48 @@ void Add(std::vector<Screen::Point>& points, const Corners& corners, std::array<
 }
 
 } // namespace
+
+u32 ButtonOf(char icon) {
+    constexpr std::array<std::pair<char, u32>, 16> Icons{{{'A', 0x100},
+                                                          {'B', 0x200},
+                                                          {'C', 0x2},
+                                                          {'D', 0x4},
+                                                          {'E', 0x300},
+                                                          {'e', 0x2000},
+                                                          {'f', 0x1000},
+                                                          {'g', 0x8000},
+                                                          {'h', 0x4000},
+                                                          {'i', ButtonL1},
+                                                          {'j', ButtonR1},
+                                                          {'n', 0x8},
+                                                          {'o', 0x10},
+                                                          {'p', 0x40},
+                                                          {'q', 0x80},
+                                                          {'r', 0x20}}};
+    // The keyboard's own keys of this menu stand in characters the game leaves empty.
+    switch (icon) {
+    case '0': // Escape
+        return Bit(CancelButton);
+    case '1':
+        return 0x8000;
+    case '2':
+    case '5': // Space
+        return Bit(ConfirmButton);
+    case '3': // Backspace
+        return ButtonTriangle;
+    case '4': // Delete, which leaves for the desktop as R2 does
+    case '8':
+        return 0x200;
+    case '7':
+        return 0x100;
+    case '9':
+        return ButtonR1;
+    default:
+        break;
+    }
+    const auto it = std::ranges::find(Icons, icon, &std::pair<char, u32>::first);
+    return it != Icons.end() ? it->second : 0;
+}
 
 const State& Now() {
     return g_now;

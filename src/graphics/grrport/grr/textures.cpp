@@ -25,6 +25,7 @@
 #include "graphics/amdgpu/pixel_format.h"
 #include "graphics/amdgpu/resource.h"
 #include "graphics/amdgpu/tiling.h"
+#include "graphics/grrport/grr/buttons.h"
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/scene_ring.h"
 #include "graphics/grrport/grr/serial_table.h"
@@ -823,6 +824,7 @@ void PS4_SYSV_ABI OnBuilt(u32, const Hooks::Arguments* arguments, u64) {
     const u64 hash = HashPixels(arguments->rdx);
     std::scoped_lock lock{g_prompt_mutex};
     g_prompts.insert_or_assign(texture, Prompt{Read<u32>(texture + SerialOffset), hash, index});
+    Buttons::Built(texture, hash);
     const auto shown = g_prompt_data.find(hash);
     Register(texture, shown != g_prompt_data.end() ? shown->second : arguments->rdx, index);
 }
@@ -833,6 +835,7 @@ void PS4_SYSV_ABI OnFree(u32, const Hooks::Registers* registers, u64) {
             std::scoped_lock lock{g_prompt_mutex};
             g_prompts.erase(registers->rdi);
         }
+        Buttons::Freed(registers->rdi);
         DropPictures(Read<u32>(registers->rdi + SerialOffset));
         Unregister(registers->rdi);
     }
@@ -1444,6 +1447,14 @@ MoviePlanes FindMovie(u64 texture) {
         }
     }
     return {};
+}
+
+u64 HashPixels(std::span<const u8> file, u64 at) {
+    const u64 gnf = reinterpret_cast<u64>(file.data()) + at;
+    return at + GnfSharps <= file.size() && MayPrompt(gnf) &&
+                   at + Read<u32>(gnf + GnfBytes) <= file.size()
+               ? HashPixels(gnf)
+               : 0;
 }
 
 void ShowPrompts(const PromptPacks::Prompts& started, const PromptPacks::Prompts& next) {
