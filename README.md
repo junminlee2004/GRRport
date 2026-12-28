@@ -76,7 +76,7 @@ maCOS and Android releases are planned in the near future, stay tuned!
 At least 4 GB of RAM is recommended. At least 1.5 GB of VRAM is required.
 
 
-| | 720p 60 LOW PRESET | 800p 144 PS4 ORIGINAL PRESET | 1080p 700 PS4 ORIGINAL PRESET | 4K 360 MAX PRESET |
+| | 720p 60fps LOW PRESET | 800p 144fps PS4 ORIGINAL PRESET | 1080p 700fps PS4 ORIGINAL PRESET | 4K 360fps MAX PRESET |
 |---|---|---|---|---|
 | CPU | intel i3 8130u | STEAM DECK | Ryzen 5 5600x | Ryzen 5 5600x |
 | GPU | intel UHD 620 | STEAM DECK | RTX 2080ti 11 GB | RTX 5070 ti 16 GB |
