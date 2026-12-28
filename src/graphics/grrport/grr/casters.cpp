@@ -312,7 +312,7 @@ bool Runs(const Scene::Header& header) {
            light[15] == 1.0f &&
            std::accumulate(header.cascade_triangles.begin() + FirstCascade,
                            header.cascade_triangles.end(), 0u) >= LeastTriangles &&
-           std::max(Meshes::SurfacesOffset(), Meshes::IndexBytes) <= g_max_range;
+           std::max(Meshes::SurfacesOffset(), Meshes::IndexSize()) <= g_max_range;
 }
 
 void Clear(vk::CommandBuffer cmd) {
@@ -349,7 +349,7 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, co
         in_ring(where.caster_draws, where.size.casters * sizeof(Scene::Draw)),
         in_ring(where.caster_commands, command_bytes),
         vk::DescriptorBufferInfo{g_commands.buffer, 0, command_bytes},
-        vk::DescriptorBufferInfo{Meshes::IndexBuffer(), 0, Meshes::IndexBytes},
+        vk::DescriptorBufferInfo{Meshes::IndexBuffer(), 0, Meshes::IndexSize()},
         vk::DescriptorBufferInfo{g_chunks.buffer, 0, g_chunks.size},
         vk::DescriptorBufferInfo{g_listed.buffer, 0, g_listed.size},
     };

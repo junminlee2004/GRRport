@@ -1222,6 +1222,10 @@ vk::Buffer IndexBuffer() {
     return g_indices.buffer.buffer;
 }
 
+vk::DeviceSize IndexSize() {
+    return g_indices.buffer.size;
+}
+
 vk::DeviceSize LargestBuffer() {
     return std::max(g_vertices.buffer.size, g_indices.buffer.size);
 }

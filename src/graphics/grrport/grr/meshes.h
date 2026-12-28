@@ -105,6 +105,7 @@ vk::Buffer VertexBuffer();
 vk::DeviceSize SurfacesOffset();
 vk::DeviceSize AttributesOffset();
 vk::Buffer IndexBuffer();
+vk::DeviceSize IndexSize();
 /// The larger one's size.
 vk::DeviceSize LargestBuffer();
 
