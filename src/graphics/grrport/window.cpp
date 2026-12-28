@@ -10,6 +10,9 @@
 #include <filesystem>
 #include <mach-o/dyld.h>
 #endif
+#ifdef _WIN32
+#include <Windows.h>
+#endif
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_messagebox.h>
@@ -82,6 +85,20 @@ Size WantedSize(const Settings::Display& display) {
     return desktop.width != 0 ? desktop : Size{display.width, display.height};
 }
 
+#ifdef _WIN32
+// NVIDIA's driver takes the screen from Windows for a popup window that covers it: PrtScr and other
+// captures then miss the game and its overlays. It leaves the screen alone for one without that
+// style. VK_EXT_full_screen_exclusive can forbid it as well, but costs a quarter more GPU time.
+void LeaveScreenToWindows() {
+    const auto window = static_cast<HWND>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+    SetWindowLongPtrW(window, GWL_STYLE, style & ~LONG_PTR{WS_POPUP});
+    SetWindowPos(window, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+#endif
+
 // Exclusive fullscreen switches the monitor to the closest mode; otherwise the window covers the
 // monitor at its desktop mode.
 void EnterFullscreen(SDL_DisplayID screen, const Settings::Display& display) {
@@ -97,7 +114,13 @@ void EnterFullscreen(SDL_DisplayID screen, const Settings::Display& display) {
     if (!SDL_SetWindowFullscreenMode(g_window, wanted) ||
         !SDL_SetWindowFullscreen(g_window, true)) {
         LOG_ERROR(Render_Vulkan, "GRRport: no fullscreen: {}", SDL_GetError());
+        return;
     }
+#ifdef _WIN32
+    if (wanted == nullptr) {
+        LeaveScreenToWindows();
+    }
+#endif
 }
 
 void SDLCALL ShowOnMainThread(void*) {
