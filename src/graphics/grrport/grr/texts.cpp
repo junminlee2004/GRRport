@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <ranges>
 #include <set>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <fmt/format.h>
@@ -40,6 +43,8 @@ constexpr size_t BankKeys = 0x10;
 // A record: its length in characters and in bytes and its count of runs, 2 bytes each, its layout,
 // the text and a zero, then from the next multiple of 4 the runs.
 constexpr size_t RecordHead = 8;
+// The fonts, by their numbers in a run's look, that have the buttons.
+constexpr std::array<u8, 2> ButtonFonts{3, 6};
 
 // void FUN_0046b7f0(float x, float y, style, key): draws a text on a screen of 960 x 544. The
 // style's size and its colour and opacity after it.
@@ -76,6 +81,13 @@ constexpr u64 PictureOf = 0x46fba0;
 constexpr u64 StyledPictureOf = 0x46fb20;
 constexpr float PageMargin = 6.0f;
 
+// u64 FUN_0046fd30(text's picture, found): what a draw of a text asks for its picture's texture: 2
+// with it, 1 while the picture is made, which such a call only takes a step further, or 0 without
+// one. The job that makes the next step, null once it is done.
+constexpr Hooks::Entry FindPicture{0x46fd30, 6, Hooks::FramePrologue};
+constexpr u64 PictureJob = 0x8;
+constexpr u64 BeingMade = 1;
+
 // void FUN_0057f800(): draws the captions at the bottom of the screen, which wait in Captions, each
 // with the runs of its style and its text.
 constexpr Hooks::Entry DrawCaptions{0x57f800, 6, Hooks::FramePrologue};
@@ -97,9 +109,13 @@ constexpr u64 AssignString = 0x125d620;
 using DrawTextFunction = void PS4_SYSV_ABI (*)(float x, float y, const void* style,
                                                const char* key);
 using FindTextFunction = const u8* PS4_SYSV_ABI (*)(u64 texts, const char* key, u32 language);
+using FindPictureFunction = u64 PS4_SYSV_ABI (*)(u64* text_picture, u64* found);
 
 VAddr g_base = 0;
 FindTextFunction g_find_text = nullptr;
+FindPictureFunction g_find_picture = nullptr;
+// How many texts the port has drawn itself.
+std::atomic<u32> g_own_texts{0};
 std::vector<Source> g_sources;
 
 template <typename T>
@@ -135,10 +151,18 @@ std::vector<u8> Encode(const Record& record) {
     return bytes;
 }
 
+bool HasPrompt(std::span<const Run> runs) {
+    return std::ranges::any_of(
+        runs, [](const Run& run) { return std::ranges::contains(ButtonFonts, run.look[1]); });
+}
+
 // The game keeps the texts it has drawn by what they say and by their runs, whose last byte it does
 // not read. It tells the prompts of one layout from another's, whose font may use the same
-// characters.
+// characters. A text without prompts stays the one it has drawn.
 void Mark(Record& record, u8 prompts) {
+    if (!HasPrompt(record.runs)) {
+        return;
+    }
     for (Run& run : record.runs) {
         run.look[3] = prompts;
     }
@@ -343,13 +367,12 @@ void PS4_SYSV_ABI OnDrawCaptions(u32, const Hooks::Registers*, u64) {
         }
         const u64 runs = Load<u64>(caption + CaptionRuns);
         const u8 number = Load<Run>(runs).look[3];
-        if (number == prompts->number) {
+        const std::span shown{reinterpret_cast<const Run*>(runs),
+                              Load<u32>(caption + CaptionRunCount)};
+        if (number == prompts->number || !HasPrompt(shown)) {
             continue;
         }
-        Record now{.text = StringAt(caption + CaptionText)};
-        now.runs.resize(Load<u32>(caption + CaptionRunCount));
-        std::memcpy(now.runs.data(), reinterpret_cast<const void*>(runs),
-                    now.runs.size() * sizeof(Run));
+        Record now{.text = StringAt(caption + CaptionText), .runs{shown.begin(), shown.end()}};
         const PromptPacks::Prompts* const made = PromptPacks::Of(number);
         const char* const language = NameOf(Shown());
         const auto hash = made != nullptr ? KeyOf(*made, now, language) : std::nullopt;
@@ -393,7 +416,16 @@ void PS4_SYSV_ABI OnDrawPageText(u32, const Hooks::Registers* registers, u64) {
     }
     const char* const key = StringAt(text + TextKey);
     const u64 style = Load<u64>(text + TextStyle);
-    if (OnFindText(Bank(), key, Shown()) == nullptr) {
+    const u8* const record = OnFindText(Bank(), key, Shown());
+    // A few texts without a prompt have other words for another device.
+    const auto words = [&](const PromptPacks::Prompts* made) {
+        const auto found =
+            made != nullptr ? InFiles(*made, HashOf(key), NameOf(Shown())) : std::nullopt;
+        return found ? found->text : std::string{};
+    };
+    if (record == nullptr ||
+        (!HasPrompt(Decode(record).runs) &&
+         words(PromptPacks::Of(Load<u8>(picture + PictureMark))) == words(prompts))) {
         *reinterpret_cast<u8*>(picture + PictureMark) = prompts->number;
         return;
     }
@@ -410,6 +442,42 @@ void PS4_SYSV_ABI OnDrawPageText(u32, const Hooks::Registers* registers, u64) {
     reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*, u64)>(at(StyledPictureOf))(
         text + TextPicture, key, style);
     margin = before;
+}
+
+// The game leaves a text out until its picture is made, for two frames or more. That would take all
+// texts with prompts when the prompts change, and on the port's own settings page each value that
+// does. So the draw waits for theirs, for as long as a slow frame in all: another job may keep the
+// thread that makes them.
+u64 PS4_SYSV_ABI OnFindPicture(u64* text_picture, u64* found) {
+    using Clock = std::chrono::steady_clock;
+    constexpr std::chrono::milliseconds Longest{20};
+    thread_local const PromptPacks::Prompts* prompts = nullptr;
+    thread_local u32 own_texts = 0;
+    thread_local Clock::duration left{};
+    const PromptPacks::Prompts* const shown = PromptPacks::Shown();
+    const u32 drawn = g_own_texts;
+    if (shown != prompts || drawn != own_texts) {
+        prompts = shown;
+        own_texts = drawn;
+        left = Longest;
+    }
+    u64 state = g_find_picture(text_picture, found);
+    if (state != BeingMade || left <= Clock::duration::zero()) {
+        return state;
+    }
+    const auto start = Clock::now();
+    while (state == BeingMade && Clock::now() - start < left) {
+        // A step taken before the last one's job has ended would lose the next one's.
+        const u64 picture = std::atomic_ref{*text_picture}.load();
+        if (picture != 0 &&
+            std::atomic_ref{*reinterpret_cast<u64*>(picture + PictureJob)}.load() != 0) {
+            std::this_thread::yield();
+            continue;
+        }
+        state = g_find_picture(text_picture, found);
+    }
+    left -= Clock::now() - start;
+    return state;
 }
 
 } // namespace
@@ -510,6 +578,7 @@ void Draw(float x, float y, float size, const std::array<float, 4>& colour, cons
         std::memcpy(style.data() + StyleOutline, &None, sizeof(None));
         std::memcpy(style.data() + StyleOutlineStrength, &None, sizeof(None));
     }
+    g_own_texts++;
     reinterpret_cast<DrawTextFunction>(at(DrawTextAt))(x, y * 544.0f / 540.0f, style.data(),
                                                        key.c_str());
 }
@@ -548,6 +617,13 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         return false;
     }
     g_find_text = reinterpret_cast<FindTextFunction>(const_cast<void*>(original));
+    if (Hooks::Replace(module_base, FindPicture, c, capacity,
+                       reinterpret_cast<const void*>(&OnFindPicture),
+                       &original) != Hooks::Result::Hooked) {
+        LOG_ERROR(Loader, "GRRport: the texts' pictures are not found by the expected code: texts "
+                          "blink when the button prompts change");
+    }
+    g_find_picture = reinterpret_cast<FindPictureFunction>(const_cast<void*>(original));
     if (Hooks::ObserveReturn(module_base, MakePicture, c, capacity, &OnMakePicture, 0) !=
             Hooks::Result::Hooked ||
         Hooks::ObserveEntry(module_base, DrawPageText, c, capacity, &OnDrawPageText, 0) !=
