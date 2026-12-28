@@ -5,8 +5,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Marks where the solid draws look the shadow maps up, from what tiles of their depth hold
-// (spans.glsl): a lane takes a part of a tile. It is a prism in the view, long in the light's where
-// the view runs along a wall, so that it is marked piece by piece.
+// (spans.glsl): a lane takes a part of a tile and a cascade. It is a prism in the view, long in the
+// light's where the view runs along a wall, so that it is marked piece by piece.
 
 #include "looking.glsl"
 #define SPANS_BINDING 0
@@ -20,12 +20,14 @@ const float MostPieces = 16.0;
 
 void main() {
     const ivec2 tiles = SpanTiles(pc.extent);
-    const int at = int(gl_GlobalInvocationID.x >> 1);
-    if (at >= tiles.x * tiles.y) {
+    const uint cascade = FirstCascade + gl_GlobalInvocationID.x % LookedCascades;
+    const uint part = gl_GlobalInvocationID.x / LookedCascades;
+    const int at = int(part >> 1);
+    if (at >= tiles.x * tiles.y || !Drawn(cascade)) {
         return;
     }
     const vec4 span = spans[at];
-    const vec2 ends = (gl_GlobalInvocationID.x & 1u) == 0u ? span.xy : span.zw;
+    const vec2 ends = (part & 1u) == 0u ? span.xy : span.zw;
     if (!(ends.x <= ends.y)) {
         return;
     }
@@ -35,28 +37,26 @@ void main() {
     const vec2 middle = (vec2(at % tiles.x, at / tiles.x) + 0.5) * SpanSize * texel;
     const vec2 place = vec2(middle.x * 2.0 - 1.0, 1.0 - middle.y * 2.0);
     const vec2 around = float(SpanSize + 2) * texel;
-    for (uint cascade = FirstCascade; cascade < 4; cascade++) {
-        const float begin = max(along.x, pc.from[cascade]);
-        const float end = min(along.y, pc.to[cascade]);
-        if (!(begin <= end) || !Drawn(cascade)) {
-            continue;
-        }
-        // Along the view the tile's corners go from the eye's place by these ways a clip w.
-        const vec4 x = frame.to_cascades[cascade * 3];
-        const vec4 y = frame.to_cascades[cascade * 3 + 1];
-        const vec4 z = frame.to_cascades[cascade * 3 + 2];
-        const vec3 eye = vec3(x.w, y.w, z.w);
-        const vec3 way = vec3(dot(x.xyz, vec3(place, 1.0)), dot(y.xyz, vec3(place, 1.0)),
-                              dot(z.xyz, vec3(place, 1.0)));
-        const vec3 apart = vec3(dot(abs(x.xy), around), dot(abs(y.xy), around),
-                                dot(abs(z.xy), around));
-        const float longest = max(abs(way.x), abs(way.y)) * (end - begin);
-        const float pieces = clamp(ceil(longest / PieceCells), 1.0, MostPieces);
-        for (float piece = 0.0; piece < pieces; piece++) {
-            const float a = mix(begin, end, piece / pieces);
-            const float b = mix(begin, end, (piece + 1.0) / pieces);
-            Mark(cascade, eye + min(a * (way - apart), b * (way - apart)),
-                 eye + max(a * (way + apart), b * (way + apart)), Cells);
-        }
+    const float begin = max(along.x, pc.from[cascade]);
+    const float end = min(along.y, pc.to[cascade]);
+    if (!(begin <= end)) {
+        return;
+    }
+    // Along the view the tile's corners go from the eye's place by these ways a clip w.
+    const vec4 x = frame.to_cascades[cascade * 3];
+    const vec4 y = frame.to_cascades[cascade * 3 + 1];
+    const vec4 z = frame.to_cascades[cascade * 3 + 2];
+    const vec3 eye = vec3(x.w, y.w, z.w);
+    const vec3 way = vec3(dot(x.xyz, vec3(place, 1.0)), dot(y.xyz, vec3(place, 1.0)),
+                          dot(z.xyz, vec3(place, 1.0)));
+    const vec3 apart = vec3(dot(abs(x.xy), around), dot(abs(y.xy), around),
+                            dot(abs(z.xy), around));
+    const float longest = max(abs(way.x), abs(way.y)) * (end - begin);
+    const float pieces = clamp(ceil(longest / PieceCells), 1.0, MostPieces);
+    for (float piece = 0.0; piece < pieces; piece++) {
+        const float a = mix(begin, end, piece / pieces);
+        const float b = mix(begin, end, (piece + 1.0) / pieces);
+        Mark(cascade, eye + min(a * (way - apart), b * (way - apart)),
+             eye + max(a * (way + apart), b * (way + apart)), Cells);
     }
 }

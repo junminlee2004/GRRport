@@ -24,6 +24,10 @@ layout(push_constant) uniform Constants {
     uint receivers;
 } pc;
 
+// Those from FirstCascade on, each a lane's own: one after another they keep the GPU waiting for
+// the longest.
+const uint LookedCascades = 3;
+
 bool Drawn(uint cascade) {
     return ((frame.cascades_with_casters >> cascade) & 1u) != 0u;
 }

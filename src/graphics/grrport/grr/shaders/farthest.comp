@@ -6,8 +6,8 @@
 
 // The farthest depth in each tile of the scene's: a group of 8 by 8 tiles, then the three levels
 // above them. TOGETHER: for NVIDIA's GPUs, the group's lanes read a part of 16 by 16 pixels at a
-// time, neighbours at once, and hand what they read to the lane of its tile. SPANS: also what each
-// 2 by 2 tiles hold, for looking_tiles.comp.
+// time, neighbours at once, and hand the farthest of each four to the lane of its tile. SPANS: also
+// what each 2 by 2 tiles hold, for looking_tiles.comp, which needs every pixel.
 
 #include "farthest.glsl"
 
@@ -88,8 +88,7 @@ void main() {
     const int part = (local.y >> 1) * 4 + (local.x >> 1);
     const int first = (local.y & 1) * 32 + (local.x & 1) * 4;
     for (int i = 0; i < 16; i++) {
-        read[i] = vec4(parts[part][first + (i >> 2) * 8 + (i & 3)]);
-        farthest = max(farthest, read[i].x);
+        farthest = max(farthest, parts[part][first + (i >> 2) * 8 + (i & 3)]);
     }
 #else
     for (int y = 1; y < TileSize; y += 2) {

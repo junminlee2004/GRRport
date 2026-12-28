@@ -57,8 +57,10 @@ bool Needed(vec3 a, vec3 b, vec3 c) {
         return true;
     }
     const uint nearest = floatBitsToUint(max(min(min(a.z, b.z), c.z), 0.0));
+    // The layer holds what the last frame needed. Larger cells than the first level's reach past
+    // the caster's box, by which casters.comp may have left it out then.
     return Shades(pc.turn, from, to, level, nearest) &&
-           (pc.kept == 0 || !Shades(pc.turn ^ 1, from, to, level, nearest));
+           (pc.kept == 0 || level != 0 || !Shades(pc.turn ^ 1, from, to, level, nearest));
 }
 
 void main() {

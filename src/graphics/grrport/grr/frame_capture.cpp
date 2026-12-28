@@ -1345,8 +1345,16 @@ void WriteSolidDepths(Output& out) {
     g_solid_orders[false].Write(out.solid_commands + (out.room.draws - header.other_solids));
 }
 
-// Adds the last command, of count draws, to those that look the shadow up (mesh.frag).
-void AddReceiver(Output& out, u32 count) {
+// Adds the last command, of count draws, to those that look the shadow up (mesh.frag). one: one of
+// them.
+void AddReceiver(Output& out, u32 count, const Scene::Draw& one) {
+    if (one.bones != Scene::NoBones) {
+        for (u32 draw = 0; draw < count; draw++) {
+            out.receivers[out.room.draws - 1 - out.header.skinned_receivers++] =
+                (out.header.commands - 1) | draw << Scene::ReceiverShift;
+        }
+        return;
+    }
     for (u32 first = 0; first < count; first += Scene::FewDraws) {
         out.receivers[out.header.receivers++] =
             (out.header.commands - 1) | first / Scene::FewDraws << Scene::ReceiverShift;
@@ -1376,7 +1384,7 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
     }
     const u32 receivers = header.receivers;
     if (!Holds(UnshadowedCategories, category)) {
-        AddReceiver(out, command.instance_count);
+        AddReceiver(out, command.instance_count, draw);
     }
     const bool culled = (flags & Scene::DrawCull) != 0;
     out.states.back() =
@@ -1428,7 +1436,10 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
         reach[0] * reach[1] < SmallSolid * SmallSolid * middle[3] * middle[3]) {
         // The scene pass gives it its depth.
     } else {
-        header.receivers = receivers;
+        // Its depth tells where it looks the shadow up, but for a leaf, which may slide there.
+        if ((flags & Scene::DrawLeaf) == 0) {
+            header.receivers = receivers;
+        }
         if (command.instance_count == 1) {
             g_solid_lists.Add(m, range, culled, first_draw, depth);
         } else {
@@ -2974,11 +2985,12 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
         }
     }
     const u32 first_draw = header.draws;
-    AddDraw(out, world_view_proj, category, FindItemTexture(item, category, *item_class),
-            CaptureBones(out, item, range), extra, pixel);
+    const Scene::Draw draw =
+        AddDraw(out, world_view_proj, category, FindItemTexture(item, category, *item_class),
+                CaptureBones(out, item, range), extra, pixel);
     Extend(commands, header.commands);
     WriteCommand(out, range, first_draw);
-    AddReceiver(out, 1);
+    AddReceiver(out, 1, draw);
     return true;
 }
 

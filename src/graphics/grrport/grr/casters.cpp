@@ -17,6 +17,7 @@
 #include "graphics/grrport/grr/shaders/grr_casters_comp.h"
 #include "graphics/grrport/grr/shaders/grr_looking_boxes_comp.h"
 #include "graphics/grrport/grr/shaders/grr_looking_levels_comp.h"
+#include "graphics/grrport/grr/shaders/grr_looking_skinned_comp.h"
 #include "graphics/grrport/grr/shaders/grr_looking_tiles_comp.h"
 
 namespace GrrPort::Grr::Casters {
@@ -29,8 +30,9 @@ constexpr u32 Cells = 64;
 constexpr u32 LastCells = 8;
 constexpr u32 CascadeCells = 5440;
 constexpr u64 TurnBytes = u64{Scene::MaxCascades} * CascadeCells * sizeof(u32);
-// The lanes a group of the shaders.
+// The lanes a group of the shaders, and the cascades from FirstCascade on.
 constexpr u32 GroupLanes = 64;
+constexpr u32 LookedCascades = Scene::MaxCascades - FirstCascade;
 // mesh.frag's four taps reach a texel and a half, and the filter another.
 constexpr float TapTexels = 3.0f;
 // Below this many triangles in a frame's cascades, finding those that shade nothing costs more
@@ -62,6 +64,7 @@ std::vector<vk::DescriptorSet> g_sets;
 vk::PipelineLayout g_layout;
 vk::Pipeline g_tiles;
 vk::Pipeline g_boxes;
+vk::Pipeline g_skinned;
 vk::Pipeline g_levels;
 vk::Pipeline g_casters;
 vk::Pipeline g_triangles;
@@ -134,15 +137,19 @@ vk::Pipeline CreatePipeline(std::span<const u32> code) {
 }
 
 // The parts of the view, by the clip w, that look into each cascade (mesh.frag's Shadow): the
-// next one too from 0.9 of the way on.
-void FindParts(const std::array<float, 4>& split, Looking& looking) {
+// next one too from 0.9 of the way on. The shadow's offset, a part of the distance, moves a lookup
+// along the view as well.
+void FindParts(const Scene::Header& header, Looking& looking) {
+    const std::array<float, 4>& split = header.shadow_split;
+    const std::array<float, 4>& offset = header.shadow_offset;
+    const double moved = std::hypot(offset[0], offset[1], offset[2]) + 0.0001;
     const auto at = [&](double cascade) {
         const double near = (std::exp2(cascade / split[2]) - 1.0) / split[3];
         return near < 1.0 ? near / split[1] - split[0] : std::numeric_limits<double>::infinity();
     };
     for (u32 c = 0; c < Scene::MaxCascades; c++) {
-        looking.from[c] = c == 0 ? 0.0f : static_cast<float>(at(c - 0.1) * 0.999);
-        looking.to[c] = static_cast<float>(at(c + 1.0) * 1.001);
+        looking.from[c] = c == 0 ? 0.0f : static_cast<float>(at(c - 0.1) / (1.0 + moved));
+        looking.to[c] = static_cast<float>(at(c + 1.0) / (1.0 - moved));
     }
     looking.to.back() = std::numeric_limits<float>::infinity();
 }
@@ -274,6 +281,7 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
     }
     g_tiles = CreatePipeline(GRR_LOOKING_TILES_COMP);
     g_boxes = CreatePipeline(GRR_LOOKING_BOXES_COMP);
+    g_skinned = CreatePipeline(GRR_LOOKING_SKINNED_COMP);
     g_levels = CreatePipeline(GRR_LOOKING_LEVELS_COMP);
     g_casters = CreatePipeline(GRR_CASTERS_COMP);
     g_triangles = CreatePipeline(GRR_CASTER_TRIANGLES_COMP);
@@ -283,8 +291,8 @@ bool Create(const Device& device, Memory& memory, u32 slots) {
                                   Placement::Device);
     g_listed = memory.CreateBuffer(u64{MostTriangles} * sizeof(u32),
                                    vk::BufferUsageFlagBits::eStorageBuffer, Placement::Device);
-    return g_tiles && g_boxes && g_levels && g_casters && g_triangles && g_cells.buffer &&
-           g_listed.buffer;
+    return g_tiles && g_boxes && g_skinned && g_levels && g_casters && g_triangles &&
+           g_cells.buffer && g_listed.buffer;
 }
 
 bool Resize(const Scene::Layout& layout) {
@@ -393,15 +401,20 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, co
         .receivers = header.receivers,
         .kept = kept ? kept->cascade : Scene::NoCascade,
     };
-    FindParts(header.shadow_split, looking);
+    FindParts(header, looking);
     WriteWays(header, used, kept,
               *reinterpret_cast<Scene::FrameConstants*>(ring.mapped + packet.offset + where.frame));
     push(looking);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_tiles, dl);
-    cmd.dispatch((Cull::SpanTiles() * 2 + GroupLanes - 1) / GroupLanes, 1, 1, dl);
+    cmd.dispatch((Cull::SpanTiles() * 2 * LookedCascades + GroupLanes - 1) / GroupLanes, 1, 1, dl);
     if (header.receivers != 0) {
         cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_boxes, dl);
-        cmd.dispatch((header.receivers + GroupLanes - 1) / GroupLanes, 1, 1, dl);
+        const u32 lanes = header.receivers * Scene::FewDraws * LookedCascades;
+        cmd.dispatch((lanes + GroupLanes - 1) / GroupLanes, 1, 1, dl);
+    }
+    if (header.skinned_receivers != 0) {
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_skinned, dl);
+        cmd.dispatch(header.skinned_receivers, 1, 1, dl);
     }
     Wait(cmd, Stage::eComputeShader, Access::eShaderWrite, Stage::eComputeShader, shader);
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute, g_levels, dl);
@@ -423,7 +436,7 @@ void Record(vk::CommandBuffer cmd, u32 slot, const SceneRing::Packet& packet, co
             .texels = static_cast<float>(header.shadow_size),
         };
         push(g_cascades[c]);
-        cmd.dispatch((count + GroupLanes - 1) / GroupLanes, 1, 1, dl);
+        cmd.dispatch((count * Scene::CasterRun + GroupLanes - 1) / GroupLanes, 1, 1, dl);
     }
     Wait(cmd, Stage::eComputeShader, Access::eShaderWrite,
          Stage::eDrawIndirect | Stage::eComputeShader, Access::eIndirectCommandRead | shader);

@@ -71,7 +71,7 @@ struct Mover {
 inline constexpr u32 FewDraws = 4;
 /// The bit of a receiver's number (Header::receivers) from which it counts its command's draws.
 inline constexpr u32 ReceiverShift = 20;
-/// The most instances of a caster that share a command, as casters.comp takes one after another.
+/// The most instances of a caster that share a command: casters.comp takes a lane for each.
 inline constexpr u32 CasterRun = 8;
 /// A command of the queue that draws a character (G_CH_Main_2) or an enemy's core (G_EN_Core) whose
 /// geometry program splits each triangle in four (split.vert), and its mesh's range. With
@@ -620,9 +620,11 @@ struct Header {
     std::array<std::array<float, 4>, MaxCascades> cascade_texture{};
     std::array<float, 4> shadow_split{};
     std::array<float, 4> shadow_offset{};
-    /// The commands that look the shadow up and whose depth the solid ones' does not hold: how many
-    /// numbers of theirs the slot holds, one for each FewDraws of their draws.
+    /// The commands that look the shadow up and whose depth the solid ones' does not hold, and the
+    /// leaves': how many numbers of theirs the slot holds, one for each FewDraws of their draws.
     u32 receivers = 0;
+    /// And from the end of their room on back, one for each draw with bones.
+    u32 skinned_receivers = 0;
     u32 casters = 0;
     std::array<u32, MaxCascades> cascade_commands{};
     std::array<u32, MaxCascades> cascade_triangles{};

@@ -24,27 +24,28 @@ Box BoxOf(int mesh) {
     return Box(PositionAt(mesh - 2), PositionAt(mesh - 1));
 }
 
-// A vertex lies between the places its bones put it.
-Box Skinned(Box box, uint first, uint count) {
-    const vec3 middle = 0.5 * (box.low + box.high);
+Box Nothing() {
+    return Box(vec3(1e30), vec3(-1e30));
+}
+
+Box Joined(Box a, Box b) {
+    return Box(min(a.low, b.low), max(a.high, b.high));
+}
+
+// Where bones put a box: every so manyth of those from the row first on, from the one begin on. A
+// vertex lies between the places its bones put it.
+Box Skinned(Box box, uint first, uint count, uint begin, uint every) {
+    const vec4 middle = vec4(0.5 * (box.low + box.high), 1.0);
     const vec3 half_size = 0.5 * (box.high - box.low);
-    Box posed = Box(vec3(1e30), vec3(-1e30));
-    // Eight at a time, whose rows the GPU then fetches together.
-    for (uint bone = 0; bone < count; bone += 8) {
-        vec4 rows[24];
-        for (uint r = 0; r < 24; r++) {
-            rows[r] = bone_rows[first + min(bone + r / 3, count - 1) * 3 + r % 3];
-        }
-        for (uint r = 0; r < 24; r += 3) {
-            const vec3 at = vec3(dot(rows[r], vec4(middle, 1.0)),
-                                 dot(rows[r + 1], vec4(middle, 1.0)),
-                                 dot(rows[r + 2], vec4(middle, 1.0)));
-            const vec3 reach = vec3(dot(abs(rows[r].xyz), half_size),
-                                    dot(abs(rows[r + 1].xyz), half_size),
-                                    dot(abs(rows[r + 2].xyz), half_size));
-            posed.low = min(posed.low, at - reach);
-            posed.high = max(posed.high, at + reach);
-        }
+    Box posed = Nothing();
+    for (uint bone = begin; bone < count; bone += every) {
+        const vec4 x = bone_rows[first + bone * 3];
+        const vec4 y = bone_rows[first + bone * 3 + 1];
+        const vec4 z = bone_rows[first + bone * 3 + 2];
+        const vec3 at = vec3(dot(x, middle), dot(y, middle), dot(z, middle));
+        const vec3 reach = vec3(dot(abs(x.xyz), half_size), dot(abs(y.xyz), half_size),
+                                dot(abs(z.xyz), half_size));
+        posed = Joined(posed, Box(at - reach, at + reach));
     }
     return posed;
 }
