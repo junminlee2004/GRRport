@@ -137,11 +137,12 @@ constexpr std::array<std::string_view, 5> Layouts{"xbox", "switch", "steamdeck",
 // The game's own prompts, which need no pack.
 constexpr std::string_view OwnPrompts = "playstation";
 
-// A pad's stick or trigger counts as input from half its way, and the mouse once it has moved this
-// many pixels with no pad input for PadQuiet ns: Steam Input and gyro aiming move it while a pad
-// plays.
+// A pad's stick or trigger counts as input when it passes half its way, and the mouse once it has
+// moved this many pixels within MouseTime ns, with no pad input for PadQuiet ns: Steam Input and
+// gyro aiming move it while a pad plays.
 constexpr int AxisInput = 16384;
 constexpr float MouseInput = 64.0f;
+constexpr Uint64 MouseTime = 500'000'000;
 constexpr Uint64 PadQuiet = 2'000'000'000;
 
 // The packs built into the program, in folders like those of the user folder's prompt_mods.
@@ -1349,6 +1350,9 @@ void FollowInput() {
         const Prompts* shown = &started;
         for (u32 current = 0;;) {
             g_wanted.wait(current);
+            // One press may come from two devices, a pad and the key a program sends for its
+            // button: the prompts are those of the last.
+            std::this_thread::sleep_for(Again);
             const u32 wanted = g_wanted;
             const auto [prompts, first] = made.try_emplace(wanted);
             if (first) {
@@ -1408,15 +1412,26 @@ void OnInput(const SDL_Event& event) {
     if (!g_automatic) {
         return;
     }
-    // The layout of each pad, the time of the last pad input and the mouse's move since.
+    // The layout of each pad, which of its sticks' and triggers' axes are past half their way, the
+    // time of the last pad input, and the mouse's move since then and its begin.
     static std::unordered_map<SDL_JoystickID, std::string_view> pads;
+    static std::array<bool, SDL_GAMEPAD_AXIS_COUNT> tilted{};
     static Uint64 pad_time{};
+    static Uint64 move_time{};
     static float moved{};
+    // Only the first pad plays. Steam Input and the like add one of their own to the real one, and
+    // both send each press.
+    const auto plays = [](SDL_JoystickID id) {
+        return Input::ControllerOutput::controllers.GetGamepadIndexFromJoystickId(id) == 0;
+    };
     std::optional<SDL_JoystickID> pad;
     std::string_view layout;
     switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
-        layout = "keyboard";
+        // A key that is held, or that something lies on, repeats.
+        if (!event.key.repeat) {
+            layout = "keyboard";
+        }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         // The mouse events SDL makes of touches are the touch screen's, which shows no prompts.
@@ -1438,6 +1453,10 @@ void OnInput(const SDL_Event& event) {
             moved = 0.0f;
             break;
         }
+        if (event.motion.timestamp > move_time + MouseTime) {
+            move_time = event.motion.timestamp;
+            moved = 0.0f;
+        }
         moved += std::abs(event.motion.xrel) + std::abs(event.motion.yrel);
         if (moved >= MouseInput) {
             moved = 0.0f;
@@ -1448,8 +1467,16 @@ void OnInput(const SDL_Event& event) {
         pad = event.gbutton.which;
         break;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-        if (std::abs(event.gaxis.value) >= AxisInput) {
-            pad = event.gaxis.which;
+        if (event.gaxis.axis < tilted.size() && plays(event.gaxis.which)) {
+            // One that rests there sends an event for each bit of its noise.
+            const bool before = tilted[event.gaxis.axis];
+            const bool now = std::abs(event.gaxis.value) >= (before ? AxisInput / 2 : AxisInput);
+            tilted[event.gaxis.axis] = now;
+            if (now && !before) {
+                pad = event.gaxis.which;
+            } else if (now) {
+                pad_time = event.common.timestamp;
+            }
         }
         break;
     case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
@@ -1458,7 +1485,7 @@ void OnInput(const SDL_Event& event) {
     default:
         break;
     }
-    if (pad) {
+    if (pad && plays(*pad)) {
         const auto it = pads.find(*pad);
         layout = it != pads.end() ? it->second : pads[*pad] = LayoutOfPad(*pad);
         pad_time = event.common.timestamp;
