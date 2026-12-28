@@ -97,7 +97,7 @@ At least 4 GB of RAM is recommended. At least 1.5 GB of VRAM is required.
 - Support for Intel CPUs as old as Sandy Bridge (no AVX2, BMI1, F16C, MOVBE)
 - Support for AMD CPUs as old as Bulldozer (no AVX2, BMI1, F16C, MOVBE)
 - Gravity Slide Motion Steering: use a controller's motion sensor to steer when gravity sliding (off by default)
-- Touch screen gestures: pinch to zoom the map, hold two fingers for a gravity slide, swipe to evade or to turn comic panels, tap a boss's marker for the finishing move (see below for details)
+- Touch screen gestures: pinch to zoom the map, hold two fingers for a gravity slide, swipe to evade or to turn comic and dialogue pages, tap a boss's marker for the finishing move (see below for details)
 - Fully customizable graphics presets
 - Menu Style: you can customize the menu UI of the game to either have the default PS4 remastered UI or the Vita UI for the classic look
 
@@ -201,7 +201,7 @@ The mouse turns the camera (native mouse input). Keys can be changed in the laun
 | Evade | Swipe quickly in the direction to evade |
 | Gravity Slide (Hold) | Hold two fingers on the screen |
 | Finishing move on a boss | Tap the marker on the boss |
-| Next and previous comic panel | Swipe left and right |
+| Next and previous comic panel or line of dialogue | Swipe left and right |
 | Zoom in/out on the map | Move two fingers apart or together |
 | Press a button in a menu | Tap it |
 

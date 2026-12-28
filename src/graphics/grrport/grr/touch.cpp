@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <span>
 #include <utility>
 #include <vector>
 #include <SDL3/SDL_events.h>
@@ -32,6 +33,52 @@ constexpr u64 ConfirmButton = 0x19e83b8;
 constexpr u64 CancelButton = 0x19e83bc;
 // bool FUN_005a0d00(const char* name): whether the comic of that name is open, or any for null.
 constexpr u64 ComicOpen = 0x5a0d00;
+
+// void FUN_00756fb0(scene): a frame of a scene in which two characters talk in bubbles, a page at a
+// time. Both the button that confirms and the one that cancels go to the next page, once the last
+// one's has come to rest.
+constexpr Hooks::Entry UpdateTalk{0x756fb0, 6, Hooks::FramePrologue};
+// u64 FUN_00757900(scene): goes to the next page: does what the one made ready says, and makes the
+// one after it ready. void FUN_00757dd0(scene, page) does that.
+constexpr Hooks::Entry NextPage{0x757900, 6, Hooks::FramePrologue};
+constexpr u64 MakePageReady = 0x757dd0;
+// In the scene: its pages, the end of them and the one to make ready next, a page's commands and
+// their end, what the page made ready has loaded, the window with the text, what the scene waits
+// for, 0 for nothing, and whether its first page shows.
+constexpr u64 TalkPages = 0x298;
+constexpr u64 TalkPagesEnd = 0x2a0;
+constexpr u64 TalkNext = 0x2c0;
+constexpr u64 PageBytes = 0x20;
+constexpr u64 PageCommands = 0x8;
+constexpr u64 TalkReady = 0x2d0;
+constexpr u64 TalkReadyEnd = 0x2d8;
+constexpr u64 ReadyBytes = 0x30;
+constexpr u64 ReadyObject = 0x10;
+constexpr u64 TalkWindow = 0x318;
+constexpr u64 TalkWaits = 0x320;
+constexpr s32 WaitsForButton = 1;
+constexpr u64 TalkStarted = 0x332;
+
+// A command of a page. The parts: the one at the left, the one at the right, the backdrop and the
+// window. Create names one of the kinds and then the part, and Play an animation, by the hash of
+// its name. A text is said by the one at the left or the right, or by who spoke last.
+enum class Does : u32 { Create, Play, ChangeText, Delete, Wait };
+struct Command {
+    Does does;
+    u32 part;
+    u32 value;
+    std::array<char, 32> name;
+};
+static_assert(sizeof(Command) == 0x2c);
+constexpr u32 Backdrop = 2;
+constexpr u32 KindBackdrop = 1;
+constexpr u32 KindWindow = 3;
+constexpr u32 LastSpeaker = 5;
+constexpr u32 FrameIn = 0x942311c9;
+constexpr u32 FrameOut = 0x64762eca;
+constexpr u32 ChangeFace = 0xc14e9df9;
+constexpr u32 ScaleDown = 0xf7148201;
+constexpr u32 BackdropIn = 0xae01fb20;
 
 // void FUN_01292bb0(mark): a frame of the mark on a boss that is open to the finishing attack. It
 // waits for triangle, which it takes while the mark is in reach and near the screen's middle.
@@ -114,9 +161,11 @@ VAddr g_base = 0;
 
 using StartDodgeFunction = void PS4_SYSV_ABI (*)(u64 controls, u64 inputs);
 StartDodgeFunction g_start_dodge = nullptr;
+using NextPageFunction = u64 PS4_SYSV_ABI (*)(u64 scene);
+NextPageFunction g_next_page = nullptr;
 
 // The button that a hooked function sees pressed, where it was not, until it returns.
-enum Reader : u32 { Comics, Mark, ReaderCount };
+enum Reader : u32 { Comics, Talk, Mark, ReaderCount };
 struct Press {
     u8* pressed = nullptr;
     u32 added = 0;
@@ -156,29 +205,184 @@ void PS4_SYSV_ABI GiveBack(u32 reader, const Hooks::Arguments*, u64) {
 }
 
 // The way of a swipe that is not too old.
-std::optional<Point> TakeSwipe(std::optional<Swipe>& waiting) {
+std::optional<Point> TakeSwipe(std::optional<Swipe>& waiting, bool keep = false) {
     std::scoped_lock lock{g_mutex};
-    const std::optional<Swipe> swipe = std::exchange(waiting, std::nullopt);
+    const std::optional<Swipe> swipe = waiting;
+    if (!keep) {
+        waiting.reset();
+    }
     if (!swipe || SDL_GetTicksNS() >= swipe->time + Patience) {
         return std::nullopt;
     }
     return swipe->way;
 }
 
+// Where a swipe turns to, as the page under the finger goes with it: 1 to the next one, -1 to the
+// one before, or 0.
+s32 TakeTurn(bool keep = false) {
+    const auto way = TakeSwipe(g_turn, keep);
+    return !way || std::abs((*way)[0]) <= std::abs((*way)[1]) ? 0 : (*way)[0] < 0.0f ? 1 : -1;
+}
+
 void PS4_SYSV_ABI BeforeComics(u32 reader, const Hooks::Registers*, u64) {
     using IsOpenFunction = bool PS4_SYSV_ABI (*)(const char* name);
-    if (reinterpret_cast<IsOpenFunction>(Data(ComicOpen))(nullptr)) {
-        // The swipe is the comic's: the play that may go on right after it does not dodge.
-        TakeSwipe(g_dodge);
+    if (!reinterpret_cast<IsOpenFunction>(Data(ComicOpen))(nullptr)) {
+        return;
     }
-    if (const auto way = TakeSwipe(g_turn); way && std::abs((*way)[0]) > std::abs((*way)[1])) {
-        Show(reader, 1u << Load<u8>(Data((*way)[0] < 0.0f ? ConfirmButton : CancelButton)));
+    // The swipe is the comic's: the play that may go on right after it does not dodge.
+    TakeSwipe(g_dodge);
+    if (const s32 turn = TakeTurn(); turn != 0) {
+        Show(reader, 1u << Load<u8>(Data(turn > 0 ? ConfirmButton : CancelButton)));
     }
+}
+
+std::span<const Command> CommandsOf(u64 page) {
+    return {Load<const Command*>(page + PageCommands),
+            Load<const Command*>(page + PageCommands + sizeof(u64))};
+}
+
+// What a scene shows once a page is done: the commands that made its people and its backdrop, by
+// their parts, null for what is not there, and that of its text, with who says it.
+struct Stage {
+    std::array<const Command*, 3> parts{};
+    const Command* text = nullptr;
+    u32 speaker = 0;
+};
+
+Stage StageAfter(u64 pages, s64 last) {
+    Stage stage;
+    std::array<const Command*, 3> made{};
+    for (s64 i = 0; i <= last; i++) {
+        for (const Command& command : CommandsOf(pages + static_cast<u64>(i) * PageBytes)) {
+            const u32 part = command.part;
+            if (command.does == Does::ChangeText ||
+                (command.does == Does::Create && part == KindWindow)) {
+                stage.text = &command;
+                stage.speaker = command.value != LastSpeaker ? command.value : stage.speaker;
+            } else if (command.does == Does::Create) {
+                const u32 at = part == KindBackdrop ? Backdrop : command.value;
+                if (at < made.size()) {
+                    stage.parts[at] = made[at] = &command;
+                }
+            } else if (part < made.size() &&
+                       (command.does == Does::Delete ||
+                        (command.does == Does::Play && command.value == FrameOut))) {
+                stage.parts[part] = nullptr;
+            } else if (part < made.size() && command.does == Does::Play &&
+                       command.value == FrameIn) {
+                stage.parts[part] = made[part];
+            }
+        }
+    }
+    return stage;
+}
+
+// The page a scene shows, and the last one before it that waits for a button, -1 without.
+struct Pages {
+    u64 first;
+    s64 shown;
+    s64 before = -1;
+};
+Pages PagesOf(u64 scene) {
+    const u64 first = Load<u64>(scene + TalkPages);
+    const u64 next = Load<u64>(scene + TalkNext);
+    // After the last page none is made ready. One without commands has nothing ready either.
+    const bool ready = next != Load<u64>(scene + TalkPagesEnd) ||
+                       Load<u64>(scene + TalkReady) != Load<u64>(scene + TalkReadyEnd);
+    Pages pages{first, static_cast<s64>((next - first) / PageBytes) - (ready ? 2 : 1)};
+    for (s64 i = pages.shown - 1; i >= 0 && pages.before < 0; i--) {
+        const auto commands = CommandsOf(first + static_cast<u64>(i) * PageBytes);
+        if (std::ranges::none_of(commands, [](const Command& command) {
+                return command.does == Does::Wait && command.part != WaitsForButton;
+            })) {
+            pages.before = i;
+        }
+    }
+    return pages;
+}
+
+bool WaitsForPage(u64 scene) {
+    return Load<u8>(scene + TalkStarted) != 0 && Load<s32>(scene + TalkWaits) == WaitsForButton;
+}
+
+// Goes a page back, which the game does not: makes a page ready that undoes what has changed since
+// the one before. The scene shows it as soon as it is ready.
+bool GoBack(u64 scene) {
+    const auto [first, shown, before] = PagesOf(scene);
+    if (before < 0 || Load<u64>(scene + TalkWindow) == 0) {
+        return false;
+    }
+    const Stage now = StageAfter(first, shown);
+    const Stage then = StageAfter(first, before);
+    if (then.text == nullptr) {
+        return false;
+    }
+    std::vector<Command> commands;
+    for (u32 part = 0; part < now.parts.size(); part++) {
+        const Command* const from = now.parts[part];
+        const Command* const to = then.parts[part];
+        if (from == to || (from != nullptr && to != nullptr &&
+                           std::strcmp(from->name.data(), to->name.data()) == 0)) {
+            continue;
+        }
+        if (to != nullptr) {
+            commands.push_back(*to);
+            commands.push_back({Does::Play, part,
+                                part == Backdrop  ? BackdropIn
+                                : from != nullptr ? ChangeFace
+                                                  : FrameIn});
+            if (part < Backdrop && part != then.speaker && now.speaker == then.speaker) {
+                // Who does not speak is smaller: the game sees to it when the speaker changes.
+                commands.push_back({Does::Play, part, ScaleDown});
+            }
+        } else {
+            commands.push_back(part == Backdrop ? Command{Does::Delete, part}
+                                                : Command{Does::Play, part, FrameOut});
+        }
+    }
+    commands.push_back({Does::ChangeText, KindWindow, then.speaker, then.text->name});
+
+    // The next page's are not used. As the game frees one.
+    for (u64 at = Load<u64>(scene + TalkReady); at != Load<u64>(scene + TalkReadyEnd);
+         at += ReadyBytes) {
+        const u64 object = Load<u64>(at + ReadyObject);
+        if (Load<Does>(at) == Does::Create && object != 0) {
+            reinterpret_cast<void PS4_SYSV_ABI (*)(u64)>(
+                Load<u64>(Load<u64>(object) + sizeof(u64)))(object);
+        }
+    }
+    const std::array page{u64{0}, reinterpret_cast<u64>(commands.data()),
+                          reinterpret_cast<u64>(commands.data() + commands.size()), u64{0}};
+    reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const u64*)>(Data(MakePageReady))(scene,
+                                                                                  page.data());
+    Store(scene + TalkNext, first + static_cast<u64>(before + 1) * PageBytes);
+    Store<s32>(scene + TalkWaits, 0);
+    return true;
+}
+
+// The swipe waits until the page has come to rest.
+void PS4_SYSV_ABI BeforeTalk(u32 reader, const Hooks::Registers* registers, u64) {
+    TakeSwipe(g_dodge);
+    const s32 turn = TakeTurn(true);
+    if (turn > 0 || (turn < 0 && PagesOf(registers->rdi).before >= 0)) {
+        Show(reader, 1u << Load<u8>(Data(ConfirmButton)));
+    }
+}
+
+u64 PS4_SYSV_ABI OnNextPage(u64 scene) {
+    if (WaitsForPage(scene) && TakeTurn() < 0 && GoBack(scene)) {
+        return 0;
+    }
+    return g_next_page(scene);
 }
 
 // Shows the game R2 and the stick for this one look, and leaves both as they were.
 void PS4_SYSV_ABI OnStartDodge(u64 controls, u64 inputs) {
     const auto way = TakeSwipe(g_dodge);
+    if (way) {
+        // It turns no page of what may open right after it.
+        TakeSwipe(g_turn);
+    }
     // With the setting on, the swipe goes to the touch pad, where the game takes it.
     if (!way || Input::IsTouchpadSwipeEnabled()) {
         return g_start_dodge(controls, inputs);
@@ -350,8 +554,16 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         }
     };
     hook(UpdateComics, &BeforeComics, Comics);
+    hook(UpdateTalk, &BeforeTalk, Talk);
     hook(UpdateMark, &BeforeMark, Mark);
     const void* original = nullptr;
+    if (Hooks::Replace(module_base, NextPage, c, capacity,
+                       reinterpret_cast<const void*>(&OnNextPage),
+                       &original) == Hooks::Result::Hooked) {
+        g_next_page = reinterpret_cast<NextPageFunction>(const_cast<void*>(original));
+    } else {
+        LOG_ERROR(Input, "GRRport: the pages of a talk are not turned by the expected code");
+    }
     if (Hooks::Replace(module_base, StartDodge, c, capacity,
                        reinterpret_cast<const void*>(&OnStartDodge),
                        &original) == Hooks::Result::Hooked) {
