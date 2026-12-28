@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <thread>
 #include <SDL3/SDL_events.h>
@@ -44,6 +46,14 @@ CMRC_DECLARE(res);
 namespace Frontend {
 
 using namespace Libraries::Pad;
+
+// SDL makes the 2015 Steam Controller's touch pads its right stick and directional pad as well.
+static bool PadsAreSticks(SDL_JoystickID id) {
+    constexpr std::array<Uint16, 7> Products{0x1101, 0x1102, 0x1105, 0x1106,
+                                             0x1142, 0x1201, 0x1202};
+    return SDL_GetGamepadVendorForID(id) == 0x28DE &&
+           std::ranges::contains(Products, SDL_GetGamepadProductForID(id));
+}
 
 static OrbisPadButtonDataOffset SDLGamepadToOrbisButton(u8 button) {
     using OPBDO = OrbisPadButtonDataOffset;
@@ -362,6 +372,9 @@ void WindowSDL::OnGamepadEvent(const SDL_Event* event) {
     case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
     case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
     case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+        if (PadsAreSticks(event->gtouchpad.which)) {
+            return;
+        }
         controllers[controllers.GetGamepadIndexFromJoystickId(event->gtouchpad.which)]
             ->SetTouchpadState(event->gtouchpad.finger,
                                event->type != SDL_EVENT_GAMEPAD_TOUCHPAD_UP, event->gtouchpad.x,
