@@ -39,3 +39,12 @@ path = "dlss/**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2018-2025 NVIDIA CORPORATION"
 SPDX-License-Identifier = "LicenseRef-NVIDIA-DLSS-SDK"
+
+[[annotations]]
+path = "sdl3/**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = [
+    "1997-2026 Sam Lantinga <slouken@libsdl.org>",
+    "2020-2021 Valve Corporation",
+]
+SPDX-License-Identifier = "Zlib"

@@ -163,6 +163,17 @@ if (ENABLE_SYSTEM_LIBRARIES)
 endif()
 
 add_subdirectory(externals)
+
+# SDL's driver for the Steam Controller of 2026 comes from its release-3.4.x branch at 48d9c4de58,
+# which reads the controller's newer reports. Its two headers lie beside it.
+if (TARGET SDL3-static)
+    get_target_property(SDL3_SOURCES SDL3-static SOURCES)
+    list(FILTER SDL3_SOURCES EXCLUDE REGEX "/SDL_hidapi_steam_triton\\.c$")
+    set_property(TARGET SDL3-static PROPERTY SOURCES ${SDL3_SOURCES}
+                 ${CMAKE_CURRENT_SOURCE_DIR}/third_party/sdl3/SDL_hidapi_steam_triton.c)
+    target_include_directories(SDL3-static PRIVATE externals/sdl3/src/joystick/hidapi)
+endif()
+
 include_directories(src)
 
 set(AUDIO_LIB src/core/libraries/audio/audioout.cpp
