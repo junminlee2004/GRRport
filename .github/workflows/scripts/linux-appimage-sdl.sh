@@ -41,5 +41,7 @@ for line in 'readlink -f "${APPDIR:-$(dirname "$0")}"' \
 		exit 1
 	fi
 done
+# RecompLauncher reads it at the root, and unpacks the AppImage there.
+cp "$GITHUB_WORKSPACE"/recomplauncher.json AppDir
 ./linuxdeploy-x86_64.AppImage --appdir AppDir -d "$GITHUB_WORKSPACE"/src/dist/grrport.desktop  -e "$GITHUB_WORKSPACE"/build/grrport -i "$GITHUB_WORKSPACE"/src/dist/grrport.png --plugin qt --output appimage
 mv GRRport-x86_64.AppImage "Gravity Rush Remastered™.AppImage"

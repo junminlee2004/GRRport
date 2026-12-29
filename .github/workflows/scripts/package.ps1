@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # Gathers what a release holds: the program, the Visual C++ runtime it needs, the upscalers' files
-# in the user folder, and the licences.
+# in the user folder, the licences, and what RecompLauncher reads.
 param([string]$Build = 'build', [string]$Out = 'dist')
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path "$PSScriptRoot/../../.."
 New-Item -ItemType Directory -Force $Out | Out-Null
-Copy-Item "$Build/Gravity Rush Remastered$([char]0x2122).exe", "$root/LICENSE", "$root/README.md" $Out
+Copy-Item "$Build/Gravity Rush Remastered$([char]0x2122).exe", "$root/LICENSE", "$root/README.md",
+    "$root/recomplauncher.json" $Out
 
 $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
 $runtime = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory |

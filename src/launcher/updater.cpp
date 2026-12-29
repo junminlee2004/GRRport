@@ -118,6 +118,10 @@ std::optional<Release> FindRelease() {
         return std::nullopt;
     }
 #endif
+    // RecompLauncher updates the games it starts itself, and keeps account of their files.
+    if (std::getenv("RECOMPLAUNCHER") != nullptr) {
+        return std::nullopt;
+    }
     // GitHub's latest release is the newest that is neither a pre-release nor a draft.
     const std::optional<nlohmann::json> latest = Ask(std::string{Repository} + "/releases/latest");
     if (!latest) {

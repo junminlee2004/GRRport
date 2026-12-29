@@ -171,6 +171,7 @@ jobs:
       run: |
         mkdir -p dist/userdata/fsr4_lite dist/userdata/dlss
         mv "Gravity Rush Remastered™.AppImage" dist
+        cp recomplauncher.json dist
         tar -xJf third_party/upscaler-files/fsr4_lite.tar.xz -C dist/userdata/fsr4_lite
         tar -xJf third_party/upscaler-files/dlss-linux.tar.xz -C dist/userdata/dlss
         cp third_party/dlss/LICENSE.txt dist/userdata/dlss/LICENSE-DLSS.txt

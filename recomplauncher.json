@@ -1,0 +1,114 @@
+{
+    "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+    "format": 1,
+    "repo": "junminlee2004/GRRport",
+    "name": "GRRport",
+    "inputs": [
+        {
+            "id": "game",
+            "label": "Your Gravity Rush Remastered dump: its folder (for example CUSA01130) or .zar archive",
+            "help": "Extract .pkg files first. An update goes beside the dump (for example CUSA01130-patch) or copied over it.",
+            "formats": [
+                {
+                    "type": "folder"
+                },
+                {
+                    "type": "file",
+                    "extensions": [
+                        "zar"
+                    ]
+                }
+            ],
+            "check": {
+                "file": "eboot.bin",
+                "ids": [
+                    "CUSA01130",
+                    "CUSA02318",
+                    "CUSA01112",
+                    "CUSA01113",
+                    "CUSA02443",
+                    "CUSA00546",
+                    "CUSA04246",
+                    "PCJS50004",
+                    "PCJS50008",
+                    "PCJS66015",
+                    "PCJS66029"
+                ]
+            }
+        }
+    ],
+    "start": {
+        "program": [
+            "Gravity Rush Remastered™.exe",
+            "Gravity Rush Remastered™.AppImage"
+        ],
+        "args": [
+            "--game",
+            "{input:game}"
+        ],
+        "opens": "launcher"
+    },
+    "settings": [
+        {
+            "id": "window",
+            "label": "Window",
+            "help": "Windowed runs the game in a window. Fullscreen fills the screen. Either one is also saved as the game's own Fullscreen option. Game's option keeps what you set in the game's own launcher.",
+            "in": "args",
+            "choices": [
+                {
+                    "label": "Game's option",
+                    "args": []
+                },
+                {
+                    "label": "Windowed",
+                    "args": [
+                        "--fullscreen",
+                        "false"
+                    ]
+                },
+                {
+                    "label": "Fullscreen",
+                    "args": [
+                        "--fullscreen",
+                        "true"
+                    ]
+                }
+            ]
+        },
+        {
+            "id": "fps_counter",
+            "label": "FPS counter",
+            "help": "Shows the frame rate in the corner of the game.",
+            "in": "args",
+            "choices": [
+                {
+                    "label": "Off",
+                    "args": []
+                },
+                {
+                    "label": "On",
+                    "args": [
+                        "--show-fps"
+                    ]
+                }
+            ]
+        }
+    ],
+    "saves": [
+        "{install}/userdata/savedata"
+    ],
+    "folders": {
+        "logs": [
+            {
+                "path": "{install}/userdata/log"
+            }
+        ]
+    },
+    "actions": [
+        {
+            "id": "logs",
+            "label": "Open Log Folder",
+            "open": "logs"
+        }
+    ]
+}
