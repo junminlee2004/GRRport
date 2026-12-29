@@ -10,8 +10,10 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_timer.h>
 
 #include "core/prompt_packs/prompt_packs.h"
+#include "input/valve_keys.h"
 #include "launcher/pad_commands.h"
 
 namespace GrrPort::Launcher::PadCommands {
@@ -51,6 +53,7 @@ constexpr std::array DPad{
 
 struct State {
     bool started = false;
+    SDL_TimerID keys = 0;
     std::vector<SDL_Gamepad*> pads;
     std::array<bool, Buttons.size()> held{};
     std::optional<Command> direction;
@@ -82,6 +85,7 @@ void FindPads() {
         if (!open) {
             if (SDL_Gamepad* const pad = SDL_OpenGamepad(ids[i])) {
                 g_state.pads.push_back(pad);
+                Input::ValveKeys::Stop(pad);
             }
         }
     }
@@ -184,10 +188,13 @@ void Look(bool give) {
 void Start() {
     if (!g_state.started) {
         g_state.started = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+        g_state.keys =
+            SDL_AddTimer(Input::ValveKeys::StopEvery, Input::ValveKeys::StopAll, nullptr);
     }
 }
 
 void Stop() {
+    SDL_RemoveTimer(g_state.keys);
     for (SDL_Gamepad* const pad : g_state.pads) {
         SDL_CloseGamepad(pad);
     }

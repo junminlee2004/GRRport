@@ -37,6 +37,7 @@
 #include "input/input_handler.h"
 #include "input/input_mouse.h"
 #include "input/steam_overlay.h"
+#include "input/valve_keys.h"
 #include "sdl_window.h"
 
 #include <core/port_settings.h>
@@ -279,6 +280,7 @@ void WindowSDL::InitTimers() {
         }
     });
     SDL_AddTimer(33, Input::MousePolling, (void*)controllers[0]);
+    SDL_AddTimer(Input::ValveKeys::StopEvery, Input::ValveKeys::StopAll, nullptr);
 }
 
 void WindowSDL::OnResize() {

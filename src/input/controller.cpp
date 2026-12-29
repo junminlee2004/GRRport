@@ -24,6 +24,7 @@
 #include "input/input_handler.h"
 #include "input/pad_speaker.h"
 #include "input/selected_pad.h"
+#include "input/valve_keys.h"
 
 namespace Input {
 
@@ -451,8 +452,10 @@ void GameControllers::TryOpenSDLControllers() {
                               // Player N won't be registered at all
                 }
                 auto* c = controllers[i];
-                LOG_INFO(Input, "Gamepad registered for slot {}! Handle: {}", i,
-                         SDL_GetGamepadID(pad));
+                const bool silent = ValveKeys::Stop(pad);
+                LOG_INFO(Input, "Gamepad registered for slot {}! Handle: {}, {:04x}:{:04x}{}", i,
+                         SDL_GetGamepadID(pad), SDL_GetGamepadVendor(pad),
+                         SDL_GetGamepadProduct(pad), silent ? ", told to type no keys" : "");
                 slot_taken[i] = true;
                 c->user_id = u->user_id;
                 UserManagement.LoginUser(u, i + 1);
