@@ -397,7 +397,14 @@ bool Set(const Values& values) {
 
 std::string Describe() {
     std::scoped_lock lock{g_mutex};
-    return ToJson(Loaded()).dump(-1, ' ', false, json::error_handler_t::replace);
+    json settings = ToJson(Loaded());
+    // Players give their logs to others.
+    for (const char* own : {"proxy_host", "proxy_username", "proxy_password"}) {
+        if (const auto it = settings.find(own); it != settings.end() && *it != "") {
+            *it = "set";
+        }
+    }
+    return settings.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 } // namespace GrrPort::Settings

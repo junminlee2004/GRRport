@@ -310,13 +310,12 @@ Socket Connect(const std::string& host, u16 port, std::chrono::milliseconds time
     const Clock::time_point deadline = Clock::now() + timeout;
     const Socket socket = Reach(proxy, deadline);
     if (socket == NoSocket) {
-        LOG_ERROR(ShadNet, "Proxy {}:{} could not be reached", proxy.host, proxy.port);
+        LOG_ERROR(ShadNet, "The proxy could not be reached");
         return NoSocket;
     }
     if (const std::string_view failure = Ask(socket, proxy, host, port, deadline);
         !failure.empty()) {
-        LOG_ERROR(ShadNet, "Proxy {}:{} made no connection to {}:{}: {}", proxy.host, proxy.port,
-                  host, port, failure);
+        LOG_ERROR(ShadNet, "The proxy made no connection to {}:{}: {}", host, port, failure);
         Close(socket);
         return NoSocket;
     }
@@ -324,8 +323,7 @@ Socket Connect(const std::string& host, u16 port, std::chrono::milliseconds time
         Close(socket);
         return NoSocket;
     }
-    LOG_DEBUG(ShadNet, "Connected to {}:{} through proxy {}:{}", host, port, proxy.host,
-              proxy.port);
+    LOG_DEBUG(ShadNet, "Connected to {}:{} through the proxy", host, port);
     return socket;
 }
 
