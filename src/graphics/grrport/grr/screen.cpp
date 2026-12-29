@@ -1507,12 +1507,21 @@ bool CreateSet() {
         vk::DescriptorSetLayoutBinding{8, vk::DescriptorType::eCombinedImageSampler, 1,
                                        vk::ShaderStageFlagBits::eFragment},
     };
-    g_set_layout =
-        d.device
-            .createDescriptorSetLayout(
-                {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
-                nullptr, dl)
-            .value;
+    std::array<vk::DescriptorBindingFlags, bindings.size()> flags{};
+    flags[3] = SamplerArrayFlags(d);
+    const vk::DescriptorSetLayoutBindingFlagsCreateInfo flags_info{
+        .bindingCount = static_cast<u32>(flags.size()),
+        .pBindingFlags = flags.data(),
+    };
+    g_set_layout = d.device
+                       .createDescriptorSetLayout(
+                           {
+                               .pNext = &flags_info,
+                               .bindingCount = static_cast<u32>(bindings.size()),
+                               .pBindings = bindings.data(),
+                           },
+                           nullptr, dl)
+                       .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
         vk::DescriptorPoolSize{vk::DescriptorType::eCombinedImageSampler, 2},
@@ -1666,6 +1675,10 @@ vk::Pipeline BackPipeline(const Scene::ScreenCall& call, bool over_scene) {
                                                            (blend << 16) | (u32{over_scene} << 24));
     std::atomic<VkPipeline>& pipeline = made->second;
     if (added) {
+        LOG_INFO(Render_Vulkan,
+                 "GRRport: 2D program {:#x} drawn first: source {}, blend {}, sampler {}, "
+                 "texture {}",
+                 own.program, own.source, blend, call.sampler, call.texture);
         g_making = true;
         Pipelines::Later([&pipeline, own, blend, over_scene] {
             pipeline = CreatePipeline(g_vertex, g_fragment,

@@ -22,6 +22,10 @@ inline constexpr vk::Format DepthFormat = vk::Format::eD32Sfloat;
 /// shaderInt64 is not among the features.
 bool CreateDevice(SDL_Window* window, Device& device);
 
+/// For a layout's array of samplers that shaders index beside the textures' array: Mesa 26.3's new
+/// compiler for Intel's Xe2 garbles such a read, unless this makes the samplers bindless too.
+vk::DescriptorBindingFlags SamplerArrayFlags(const Device& device);
+
 /// Makes a shader module of code and notes, under its handle, the 64-bit sum of its bytes (FNV-1a)
 /// and its words, for BuildNote.
 vk::ShaderModule CreateModule(const Device& device, std::span<const u32> code);

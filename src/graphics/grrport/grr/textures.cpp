@@ -1190,7 +1190,7 @@ bool CreateSet(const Device& d) {
         },
     };
     const std::array<vk::DescriptorBindingFlags, 2> binding_flags{
-        vk::DescriptorBindingFlags{},
+        SamplerArrayFlags(d),
         vk::DescriptorBindingFlagBits::ePartiallyBound |
             vk::DescriptorBindingFlagBits::eUpdateAfterBind |
             vk::DescriptorBindingFlagBits::eUpdateUnusedWhilePending |

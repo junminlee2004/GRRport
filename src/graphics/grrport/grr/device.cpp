@@ -443,6 +443,12 @@ bool CreateDevice(SDL_Window* window, Device& d) {
     return true;
 }
 
+vk::DescriptorBindingFlags SamplerArrayFlags(const Device& d) {
+    return d.driver_id == vk::DriverId::eIntelOpenSourceMESA
+               ? vk::DescriptorBindingFlagBits::ePartiallyBound
+               : vk::DescriptorBindingFlags{};
+}
+
 vk::ShaderModule CreateModule(const Device& d, std::span<const u32> code) {
     const vk::ShaderModule module =
         d.device

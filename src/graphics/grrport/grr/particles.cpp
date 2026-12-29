@@ -467,12 +467,21 @@ bool CreateSet() {
         vk::DescriptorSetLayoutBinding{3, vk::DescriptorType::eSampledImage, 1,
                                        vk::ShaderStageFlagBits::eFragment},
     };
-    g_set_layout =
-        d.device
-            .createDescriptorSetLayout(
-                {.bindingCount = static_cast<u32>(bindings.size()), .pBindings = bindings.data()},
-                nullptr, dl)
-            .value;
+    std::array<vk::DescriptorBindingFlags, bindings.size()> flags{};
+    flags[2] = SamplerArrayFlags(d);
+    const vk::DescriptorSetLayoutBindingFlagsCreateInfo flags_info{
+        .bindingCount = static_cast<u32>(flags.size()),
+        .pBindingFlags = flags.data(),
+    };
+    g_set_layout = d.device
+                       .createDescriptorSetLayout(
+                           {
+                               .pNext = &flags_info,
+                               .bindingCount = static_cast<u32>(bindings.size()),
+                               .pBindings = bindings.data(),
+                           },
+                           nullptr, dl)
+                       .value;
     const std::array sizes{
         vk::DescriptorPoolSize{vk::DescriptorType::eStorageBufferDynamic, 2},
         vk::DescriptorPoolSize{vk::DescriptorType::eSampler, 4},
