@@ -23,6 +23,7 @@
 #include "common/logging/log.h"
 #include "common/thread.h"
 #include "graphics/grrport/grr/exposure.h"
+#include "graphics/grrport/grr/field_of_view.h"
 #include "graphics/grrport/grr/frame_capture.h"
 #include "graphics/grrport/grr/game_work.h"
 #include "graphics/grrport/grr/low_latency.h"
@@ -69,9 +70,10 @@ constexpr Hooks::Entry ScreenPass{0x467a20, 6, Hooks::FramePrologue};
 // The frame packet as FUN_0066cfc0 leaves it before the frame. The camera block's view-projection
 // and eye; the render queue: its 8-byte keys {category << 24 | order, item offset / 16}, their
 // count, the item memory and each category's count of keys; the two blocks of the frame's
-// constant memory (FUN_0066c450).
+// constant memory (FUN_0066c450); its number.
 constexpr u64 ViewProj = 0x140;
 constexpr u64 CameraPosition = 0x1c0;
+constexpr u64 PacketFrame = 0x2c00;
 constexpr u64 QueueCount = 0x2c0c;
 constexpr u64 Items = 0x2c20;
 constexpr u64 Keys = 0x2c28;
@@ -657,6 +659,8 @@ struct Peaks {
 Peaks g_peaks{};
 // The frame's sky constants.
 std::array<std::array<float, 4>, Scene::SkyRows> g_sky{};
+// Its Scene::FrameConstants::view_slopes.
+std::array<float, 2> g_view_slopes{};
 std::array<u32, Categories> g_drawn{};
 std::array<u32, Categories> g_not_drawn{};
 // The most queue keys a frame held of each category since the last report.
@@ -1108,7 +1112,13 @@ void AddShell(Output& out, u64 item, const MeshRange& range, const Matrix& m, co
             middle[i] = bone[i][0] * at[0] + bone[i][1] * at[1] + bone[i][2] * at[2] + bone[i][3];
         }
     }
-    const float along = m[3] * middle[0] + m[7] * middle[1] + m[11] * middle[2] + m[15];
+    const auto row = [&](u32 i) {
+        return m[i] * middle[0] + m[i + 4] * middle[1] + m[i + 8] * middle[2] + m[i + 12];
+    };
+    // As distance.glsl does.
+    const float along = g_view_slopes[0] == 0.0f ? row(3)
+                                                 : std::hypot(row(3), row(0) * g_view_slopes[0],
+                                                              row(1) * g_view_slopes[1]);
     // Other bones may hold a part further out: of the game's meshes Queen Alua's scarf the most.
     constexpr float Loose = 0.9f;
     const float reach =
@@ -2547,8 +2557,11 @@ void CaptureSsao(u64 packet, Scene::Header& header) {
     header.dof = dof ? 1 : 0;
 }
 
-// Whether the frame runs the sky pass and its fog, and the pass's constants as FUN_006759f0 sets
-// them.
+// A little more than the game's own 16:9, which its projection holds rounded.
+constexpr float GameAspect = 1.79f;
+
+// Whether the frame runs the sky pass and its fog, the pass's constants as FUN_006759f0 sets them,
+// and how the fog measures.
 void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header) {
     header.sky_pass = (Read<u32>(packet + SkyOn) != 0 ? Scene::SkyPass : 0) |
                       (Read<u8>(packet + FogOn) != 0 ? Scene::SkyFog : 0);
@@ -2576,6 +2589,13 @@ void CaptureSky(u64 packet, Scene::FrameConstants& frame, Scene::Header& header)
         c[0] = c[1] = {};
     }
     g_sky = c;
+    // For the player's cameras alone: an event's fog stays the game's.
+    const Matrix projection = Read<Matrix>(packet + Projection);
+    const bool wider = g_graphics.field_of_view > 100 || projection[5] > GameAspect * projection[0];
+    const float share =
+        wider ? std::sqrt(FieldOfView::KeptShare(Read<u32>(packet + PacketFrame))) : 0.0f;
+    g_view_slopes = {share / projection[0], share / projection[5]};
+    frame.view_slopes = g_view_slopes;
 }
 
 // The frame's point lights, copied into its pixel rows: none when they are not in the frame's

@@ -20,4 +20,9 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 /// attack's, and between them while the one eases to the other.
 float PlayersShare();
 
+/// Keeps PlayersShare for the game's frame of that number, for the draw thread to read as
+/// KeptShare: the game may update its next frame's camera by then.
+void KeepShare(u32 frame);
+float KeptShare(u32 frame);
+
 } // namespace GrrPort::Grr::FieldOfView

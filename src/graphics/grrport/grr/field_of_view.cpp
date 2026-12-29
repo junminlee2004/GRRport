@@ -51,6 +51,8 @@ u32 g_camera{};
 View g_from;
 View g_view;
 std::atomic<float> g_players_share{};
+// By a frame's number, for more frames than the game has under way.
+std::array<std::atomic<float>, 4> g_kept_shares{};
 
 template <typename T>
 T Read(const u8* at) {
@@ -95,6 +97,14 @@ void PS4_SYSV_ABI OnShake(u8* shaker, u8* camera) {
 
 float PlayersShare() {
     return g_players_share;
+}
+
+void KeepShare(u32 frame) {
+    g_kept_shares[frame % g_kept_shares.size()] = PlayersShare();
+}
+
+float KeptShare(u32 frame) {
+    return g_kept_shares[frame % g_kept_shares.size()];
 }
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {

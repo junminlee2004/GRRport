@@ -320,6 +320,9 @@ struct FrameConstants {
     /// x, y and w to where the scene looks the cascade's layer up, in cells (receivers.glsl), and
     /// to the depth it compares there.
     std::array<std::array<std::array<float, 4>, 3>, MaxCascades> to_cascades;
+    /// For distance.glsl, in a view wider than the game's own: the tangents of half its width and
+    /// height, times the root of the part of it that is the player's camera's; else 0.
+    alignas(16) std::array<float, 2> view_slopes;
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 

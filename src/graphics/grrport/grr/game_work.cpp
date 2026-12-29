@@ -18,6 +18,7 @@
 #include <xbyak/xbyak.h>
 
 #include "common/logging/log.h"
+#include "graphics/grrport/grr/field_of_view.h"
 #include "graphics/grrport/grr/game_work.h"
 #include "graphics/grrport/grr/scripts.h"
 #include "graphics/grrport/hooks.h"
@@ -1288,6 +1289,7 @@ void PS4_SYSV_ABI OnStartJob(u64 renderer) {
     g_particles_begun = false;
     g_emitters_made = 0;
     const u64 packet = At<u64>(renderer + RendererPacket);
+    FieldOfView::KeepShare(At<u32>(packet + PacketFrame));
     for (u32 i = 0; i < JobPlanes.size(); i++) {
         ToColumns(At<Planes>(packet + JobPlanes[i]), g_job_planes[i]);
     }

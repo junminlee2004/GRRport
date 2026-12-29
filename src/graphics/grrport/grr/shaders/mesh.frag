@@ -780,7 +780,8 @@ void Shade() {
             towards = max(dot(mirrored, normalize(to_eye)), 0.0);
         }
         if (!(by_category && category == MainCategory)) {
-            const float depth = clamp(dot(frame.light[0].xyz, -to_eye), fade.x, fade.y);
+            const float depth =
+                clamp(dot(frame.light[0].xyz, -to_eye) * Aslant(), fade.x, fade.y);
             // The shadow is looked up only where it counts: before its end and in the sun's light.
             const bool seen = depth < fade.y && (toward > 0.0 || towards > 0.0);
             const float shadow = seen ? Shadow() : 0.0;

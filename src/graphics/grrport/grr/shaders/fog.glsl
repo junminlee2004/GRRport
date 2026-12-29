@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "distance.glsl"
+
 // The fog the game's sky pass lays over the scene (GfxRenderPassSkyFog_fso, FUN_006759f0), for a
-// pixel at the distance z along the view: its colour, and how much of it covers the pixel. The
-// fog's colour, mixed to the sky by how far z is past where the sky shows through; the fog curve of
-// how far z is past where the fog starts.
+// pixel at the Distance z: its colour, and how much of it covers the pixel. The fog's colour, mixed
+// to the sky by how far z is past where the sky shows through; the fog curve of how far z is past
+// where the fog starts.
 
 vec4 Fog(float z) {
     // Rows: the starts and the near plane; the reciprocal lengths and 1 - near / far; the fog's

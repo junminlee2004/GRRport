@@ -54,7 +54,7 @@ void main() {
 #ifndef HALF
     const float drawn = texelFetch(character_mask, pixel, 0).r;
 #endif
-    const vec4 fog = Fog(Along(texelFetch(depth, pixel, 0).r));
+    const vec4 fog = Fog(Distance(texelFetch(depth, pixel, 0).r));
     const vec3 toned = Toned(fog.rgb, drawn);
     target = vec4(toned * (fog.a * (1.0 - light)), light);
 #endif
