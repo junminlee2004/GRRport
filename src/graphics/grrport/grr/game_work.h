@@ -19,6 +19,10 @@ namespace GrrPort::Grr::GameWork {
 /// port still reads of that work in its place. The stubs go to c, within capacity bytes.
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
+/// The most keys, one an item, that a frame packet's queue holds: Install makes room for them in
+/// place of the game's own 0x8000.
+inline constexpr u32 MaxKeys = 0x20000;
+
 /// Render thread: how far away the world's models and the characters change their level of detail,
 /// in percent of the game's own distances.
 void SetDetail(u32 world, u32 characters);

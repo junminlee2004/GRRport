@@ -295,7 +295,6 @@ constexpr u64 ConstantBase = 0x2c50;
 constexpr u64 ConstantsRoom = 0x2c54;
 constexpr u64 ConstantsUsed = 0x2c58;
 constexpr u64 CategoryCounts = 0x4b58;
-constexpr u32 MaxKeys = 0x8000;
 constexpr u32 ItemsChunk = 0x4000;
 constexpr u32 ConstantsChunk = 0x10000;
 
@@ -494,9 +493,21 @@ constexpr std::array BackBuffers{
     Patch{0x414e0b, "7422", "eb22"},
     Patch{0x414eab, "7422", "eb22"},
 };
-constexpr std::array<std::span<const Patch>, 9> Cuts{
+// A frame packet's room (FUN_00669f50) for the queue's items, 24 MB for 4, for their constants,
+// 16 MB for 6, and for its keys, 0x20000 for 0x8000, with the two checks of these (FUN_0066a5c0 and
+// FUN_006705a0). A wide field of view with the draw distances of the Max preset takes more than the
+// game's own, and without room the threads share a spare item, which crashes them.
+constexpr std::array FrameRoom{
+    Patch{0x66a03d, "ba00006000", "ba00000001"},
+    Patch{0x66a0dc, "c783102c000000004000", "c783102c000000008001"},
+    Patch{0x66a0f3, "be00004000", "be00008001"},
+    Patch{0x66a119, "be00000400", "be00001000"},
+    Patch{0x66a669, "483dff7f0000", "483dffff0100"},
+    Patch{0x6705dc, "4881f9ff7f0000", "4881f9ffff0100"},
+};
+constexpr std::array<std::span<const Patch>, 10> Cuts{
     StackCounters, RecordLocks, UndrawnItems, InstanceWorlds, AnimationCopies,
-    ParticleCopy,  FirstSort,   Commands,     BackBuffers,
+    ParticleCopy,  FirstSort,   Commands,     BackBuffers,    FrameRoom,
 };
 
 template <typename T>

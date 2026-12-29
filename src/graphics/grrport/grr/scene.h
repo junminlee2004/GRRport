@@ -323,7 +323,7 @@ struct FrameConstants {
 };
 static_assert(sizeof(FrameConstants) % 16 == 0);
 
-/// The game's queue holds at most this many keys (FUN_0066a5c0 writes none past them).
+/// The most markers of items that no pass draws; the capture leaves out what is past them.
 inline constexpr u32 MaxMarkers = 0x8000;
 static_assert(sizeof(FrameConstants) <= 1024);
 

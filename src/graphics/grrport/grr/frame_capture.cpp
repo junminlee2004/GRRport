@@ -3527,7 +3527,7 @@ void Capture(u64 packet, u64 renderer) {
     const u64 items = Read<u64>(packet + Items);
     const u64 block = Read<u64>(packet + ConstantBlock);
     const u64 overflow = Read<u64>(packet + OverflowBlock);
-    header.keys = std::min(Read<u32>(packet + QueueCount), Scene::MaxMarkers);
+    header.keys = std::min(Read<u32>(packet + QueueCount), GameWork::MaxKeys);
     Scene::FrameConstants frame = CaptureCascades(packet, header);
     CaptureLight(packet, block, overflow, frame, header);
     CaptureCharacterShadow(packet, block, overflow, header.shadow_size, frame);
@@ -3803,8 +3803,10 @@ void Capture(u64 packet, u64 renderer) {
             }
         }
         g_not_drawn[std::min<size_t>(category, Categories - 1)]++;
-        const Scene::Marker marker{position[0], position[1], position[2], category};
-        std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
+        if (header.markers < Scene::MaxMarkers) {
+            const Scene::Marker marker{position[0], position[1], position[2], category};
+            std::memcpy(&out.markers[header.markers++], &marker, sizeof(marker));
+        }
     }
     WriteSolidDepths(out);
     CaptureSolidCasters();
