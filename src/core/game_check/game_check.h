@@ -29,7 +29,7 @@ struct Game {
 /// A folder given takes the place of the one in the settings, which keep it once it passes.
 std::optional<Game> Find(const std::filesystem::path& given = {});
 
-/// Whether folder holds the game or its update, checked or not.
+/// Whether folder holds the game or its update, checked or not, or is the game itself.
 bool HoldsGame(const std::filesystem::path& folder);
 
 /// Holds the user folder for this process: copies of the game share its saves and its log. When

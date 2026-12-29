@@ -313,11 +313,31 @@ struct Dump {
     std::optional<std::filesystem::path> update;
 };
 
-std::optional<Dump> FindDump(const std::filesystem::path& folder) {
-    if (folder.empty()) {
+// Finds them in chosen. A chosen that is the game itself, as RecompLauncher gives it, counts with
+// the update beside it.
+std::optional<Dump> FindDump(const std::filesystem::path& chosen) {
+    if (chosen.empty()) {
         return std::nullopt;
     }
-    const std::vector<Part> parts = ListParts(folder);
+    std::error_code ignored;
+    const bool itself = Core::FileSys::IsZArchiveFile(chosen) ||
+                        std::filesystem::exists(chosen / ParamSfo, ignored);
+    const std::filesystem::path folder =
+        itself ? std::filesystem::absolute(chosen / ".." / "", ignored).lexically_normal() : chosen;
+    std::vector<Part> parts = ListParts(folder);
+    if (itself) {
+        const auto own = std::ranges::find_if(parts, [&](const Part& part) {
+            return std::filesystem::equivalent(part.root, chosen, ignored);
+        });
+        if (own == parts.end() ||
+            !std::ranges::contains(Common::GravityRushRemasteredSerials, own->title_id)) {
+            return std::nullopt;
+        }
+        std::erase_if(parts, [mine = *own](const Part& part) {
+            return part.title_id != mine.title_id ||
+                   (mine.game && part.game && !part.named_update && part.root != mine.root);
+        });
+    }
     // First the titles with a part that tells its title, then those known by a name alone, whose
     // check tells the player what is wrong with them.
     for (const bool by_name : {false, true}) {
