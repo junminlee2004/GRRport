@@ -489,16 +489,18 @@ std::optional<std::filesystem::path> AskGameFolder(const std::string& text) {
         places->addWidget(message, 0, 1);
         places->addWidget(ok, 1, 0, 1, 2, Qt::AlignHCenter);
         places->addWidget(link, 2, 0, 1, 2, Qt::AlignHCenter);
-        bool choose = false;
+        QString chosen;
         QObject::connect(ok, &QPushButton::clicked, &dialog, &QDialog::accept);
-        QObject::connect(link, &QPushButton::clicked, &dialog, [&dialog, &choose] {
-            choose = true;
-            dialog.accept();
+        // Over this window: one without a parent opens behind the terminal that started the game.
+        QObject::connect(link, &QPushButton::clicked, &dialog, [&dialog, &chosen] {
+            chosen = QFileDialog::getExistingDirectory(
+                &dialog, Tr("Choose the folder that holds your game and its update"));
+            if (!chosen.isEmpty()) {
+                dialog.accept();
+            }
         });
         dialog.exec();
-        return choose ? QFileDialog::getExistingDirectory(
-                            nullptr, Tr("Choose the folder that holds your game and its update"))
-                      : QString{};
+        return chosen;
     });
     return folder.isEmpty() ? std::nullopt
                             : std::optional{std::filesystem::path{folder.toStdString()}};
