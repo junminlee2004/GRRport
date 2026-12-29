@@ -382,6 +382,8 @@
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Cu cât este scena mai mică decât rezoluția de redare. „AA nativ” o desenează la dimensiune completă, „Ultra performanță” la o treime, cel mai rapid și mai puțin clar.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Mărește claritatea imaginii din upscaling. „Dezactivat” o lasă așa cum este.",
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Creează un cadru între fiecare două desenate de joc. Mișcarea este mai fluidă, cu o întârziere puțin mai mare a comenzilor.",
-    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Începe fiecare cadru cât mai târziu posibil, astfel încât imaginea să arate mai repede comenzile tale. Universal funcționează pe orice placă grafică."
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Începe fiecare cadru cât mai târziu posibil, astfel încât imaginea să arate mai repede comenzile tale. Universal funcționează pe orice placă grafică.",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Cu Steam Input activat, setează giroscopul pe „Joystick Camera” în setările controlerului pentru joc din Steam ca să îl activezi.",
+    "Don't show again": "Nu mai afișa"
   }
 }

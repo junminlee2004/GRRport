@@ -36,7 +36,9 @@
 
 #include "common/path_util.h"
 #include "common/scm_rev.h"
+#include "core/port_settings.h"
 #include "launcher/launcher.h"
+#include "launcher/pad_commands.h"
 #include "launcher/qt/art.h"
 #include "launcher/qt/pad_navigation.h"
 #include "launcher/qt/setup_dialog.h"
@@ -119,6 +121,27 @@ void ShowFolderNotice(QWidget* owner) {
         break;
     }
     QMessageBox::warning(owner, Tr("User Data Folder"), text);
+}
+
+// Steam turns the gyro of its own controls on for the games that use it through Steam Input.
+void ShowGyroNotice(QWidget* owner) {
+    if (!PortSettings.IsSteamGyroNotice() || !PadCommands::HasSteamPad()) {
+        return;
+    }
+    QMessageBox box{QMessageBox::Information, QString::fromLatin1(Title),
+                    Tr("With Steam Input on, set the gyro to \"Joystick Camera\" in the game's "
+                       "controller settings in Steam to enable gyro."),
+                    QMessageBox::Ok, owner};
+    const QPushButton* const never =
+        box.addButton(Tr("Don't show again"), QMessageBox::DestructiveRole);
+    // Escape and a pad's back button close it as OK does.
+    box.setEscapeButton(QMessageBox::Ok);
+    box.setDefaultButton(QMessageBox::Ok);
+    box.exec();
+    if (box.clickedButton() == never) {
+        PortSettings.SetSteamGyroNotice(false);
+        PortSettings.Save();
+    }
 }
 
 // Shows a release's name and notes, and returns whether the player wants the update.
@@ -516,6 +539,7 @@ bool Run(const std::filesystem::path& game) {
         window.show();
         window.activateWindow();
         ShowFolderNotice(&window);
+        ShowGyroNotice(&window);
         QApplication::exec();
         return window.Chosen();
     });

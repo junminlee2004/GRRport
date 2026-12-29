@@ -382,6 +382,8 @@
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Sahnenin işleme çözünürlüğünden ne kadar küçük çizildiği. \"Yerel AA\" tam boyutta, \"Ultra Performans\" üçte bir boyutta çizer: en hızlısı ve en yumuşağı.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Yükseltilen görüntüyü keskinleştirir. \"Kapalı\" olduğu gibi bırakır.",
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Oyunun çizdiği her iki kare arasına bir kare ekler. Hareket daha akıcı olur, giriş gecikmesi biraz artar.",
-    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Her kareyi olabildiğince geç başlatır, böylece görüntü girişinizi daha erken gösterir. Evrensel her ekran kartında çalışır."
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Her kareyi olabildiğince geç başlatır, böylece görüntü girişinizi daha erken gösterir. Evrensel her ekran kartında çalışır.",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Steam Input açıkken jiroyu etkinleştirmek için Steam'de oyunun kumanda ayarlarında jiroyu \"Joystick Camera\" olarak ayarlayın.",
+    "Don't show again": "Bir daha gösterme"
   }
 }

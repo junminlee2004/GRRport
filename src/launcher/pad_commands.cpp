@@ -11,6 +11,7 @@
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_init.h>
 
+#include "core/prompt_packs/prompt_packs.h"
 #include "launcher/pad_commands.h"
 
 namespace GrrPort::Launcher::PadCommands {
@@ -194,6 +195,17 @@ void Stop() {
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
     g_state = State{};
+}
+
+bool HasSteamPad() {
+    SDL_UpdateJoysticks();
+    int count = 0;
+    SDL_JoystickID* const ids = SDL_GetGamepads(&count);
+    const bool found = std::any_of(ids, ids + count, [](SDL_JoystickID id) {
+        return PromptPacks::LayoutOfPad(id).starts_with("steam");
+    });
+    SDL_free(ids);
+    return found;
 }
 
 std::optional<Command> Next() {

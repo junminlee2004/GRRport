@@ -415,6 +415,8 @@
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Hoeveel kleiner dan de renderresolutie de upscaler de scène tekent. Native AA tekent op volle grootte; Ultraprestaties op een derde, het snelst en het zachtst.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Verscherpt het beeld van de upscaler. Uit laat het zoals de upscaler het maakte.",
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Maakt een frame tussen elke twee die het spel tekent, voor vloeiendere beweging, ten koste van iets meer invoervertraging.",
-    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Start elk frame zo laat mogelijk, zodat het beeld je invoer eerder toont. Universeel werkt met elke grafische kaart."
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Start elk frame zo laat mogelijk, zodat het beeld je invoer eerder toont. Universeel werkt met elke grafische kaart.",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Zet met Steam Input aan de gyro op \"Joystick Camera\" in de controllerinstellingen van de game in Steam om de gyro te gebruiken.",
+    "Don't show again": "Niet meer tonen"
   }
 }

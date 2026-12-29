@@ -26,6 +26,9 @@ enum class Command {
 void Start();
 void Stop();
 
+/// After Start: whether a Steam Deck's controls or a Steam Controller are among the pads.
+bool HasSteamPad();
+
 /// Looks at the pads, then returns the oldest command not yet taken: a button's press, or a
 /// direction's, which repeats while it is held.
 std::optional<Command> Next();

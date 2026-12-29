@@ -382,6 +382,8 @@
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Cảnh được vẽ nhỏ hơn độ phân giải kết xuất bao nhiêu. \"AA gốc\" vẽ ở kích thước đầy đủ, \"Siêu hiệu năng\" ở một phần ba, nhanh nhất và mờ nhất.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Làm sắc nét hình đã nâng độ phân giải. \"Tắt\" giữ nguyên hình.",
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Tạo một khung hình giữa mỗi hai khung hình trò chơi vẽ. Chuyển động mượt hơn, nhưng độ trễ điều khiển tăng một chút.",
-    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Bắt đầu mỗi khung hình muộn nhất có thể để hình ảnh phản hồi thao tác của bạn sớm hơn. Phổ quát hoạt động trên mọi card đồ họa."
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Bắt đầu mỗi khung hình muộn nhất có thể để hình ảnh phản hồi thao tác của bạn sớm hơn. Phổ quát hoạt động trên mọi card đồ họa.",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Khi bật Steam Input, hãy đặt con quay thành \"Joystick Camera\" trong cài đặt tay cầm của trò chơi trên Steam để bật con quay.",
+    "Don't show again": "Không hiển thị lại"
   }
 }

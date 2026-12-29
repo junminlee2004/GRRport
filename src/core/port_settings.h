@@ -174,6 +174,8 @@ struct GeneralSettings {
     Setting<int> console_language{1};
     Setting<bool> redzone_patches{false};
     Setting<bool> legacy_cpu_patches{false};
+    // The launcher's word on Steam Input's gyro setting, until the player has it stay away.
+    Setting<bool> steam_gyro_notice{true};
     // return a vector of override descriptors (runtime, but tiny)
     std::vector<OverrideItem> GetOverrideableFields() const {
         return std::vector<OverrideItem>{
@@ -200,7 +202,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GeneralSettings, font_dir, game_directory, vo
                                    extra_fmem_in_mbytes, trophy_popup_disabled,
                                    trophy_notification_duration, trophy_notification_side,
                                    show_fps_counter, console_language, redzone_patches,
-                                   legacy_cpu_patches)
+                                   legacy_cpu_patches, steam_gyro_notice)
 
 // -------------------------------
 // Network settings
@@ -598,6 +600,7 @@ public:
     SETTING_FORWARD(m_general, GameDirectory, game_directory)
     SETTING_FORWARD_BOOL(m_general, RedZonePatchingEnabled, redzone_patches)
     SETTING_FORWARD_BOOL(m_general, LegacyCpuPatchesEnabled, legacy_cpu_patches)
+    SETTING_FORWARD_BOOL(m_general, SteamGyroNotice, steam_gyro_notice)
 
     // Network settings
     SETTING_FORWARD_BOOL(m_network, ConnectedToNetwork, connected_to_network)

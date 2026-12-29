@@ -85,6 +85,7 @@
     "Controller Sensitivity": "Sensibilidad de control",
     "The mouse turns the camera. Automatic follows the controller of player 1, or the keyboard when none is connected.": "El mouse gira la cámara. Automático sigue al control del jugador 1 o, si no hay ninguno conectado, al teclado.",
     "Playing on the controller's speaker.": "Sonando en el altavoz del control.",
-    "Playing on the default audio device, as the game does for this controller.": "Sonando en el dispositivo de audio predeterminado, como hace el juego con este control."
+    "Playing on the default audio device, as the game does for this controller.": "Sonando en el dispositivo de audio predeterminado, como hace el juego con este control.",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Con Steam Input activado, pon el giroscopio en «Joystick Camera» en la configuración de control del juego en Steam para activarlo."
   }
 }

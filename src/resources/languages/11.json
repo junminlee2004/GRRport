@@ -415,6 +415,8 @@
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "超分辨率以比渲染分辨率小多少的尺寸绘制场景。“原生 AA” 以完整尺寸绘制；“超级性能”以三分之一绘制，最快也最柔和。",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "让超分辨率后的画面更锐利。“关闭”时保持超分辨率的原始输出。",
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "在游戏绘制的每两帧之间生成一帧，让动作更流畅，但输入延迟会稍微增加。",
-    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "尽可能推迟每帧的开始时间，让画面更快反映你的操作。“通用”适用于任何显卡。"
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "尽可能推迟每帧的开始时间，让画面更快反映你的操作。“通用”适用于任何显卡。",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "启用 Steam 输入时，请在 Steam 的游戏控制器设置中将陀螺仪设为“Joystick Camera”，以启用陀螺仪。",
+    "Don't show again": "不再显示"
   }
 }

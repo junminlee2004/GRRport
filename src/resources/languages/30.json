@@ -382,6 +382,8 @@
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Наскільки сцена менша за роздільну здатність рендерингу. «Нативне AA» малює її в повному розмірі, «Ультрапродуктивність» — у третину, найшвидше й найм'якше.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Підвищує різкість зображення апскейлера. «Вимк.» лишає його як є.",
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Створює кадр між кожними двома, які малює гра. Рух плавніший, але затримка керування трохи більша.",
-    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Починає кожен кадр якомога пізніше, тож зображення швидше показує ваші дії. Універсальний працює на будь-якій відеокарті."
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Починає кожен кадр якомога пізніше, тож зображення швидше показує ваші дії. Універсальний працює на будь-якій відеокарті.",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Якщо Steam Input увімкнено, виберіть для гіроскопа «Joystick Camera» в налаштуваннях контролера гри в Steam, щоб він запрацював.",
+    "Don't show again": "Більше не показувати"
   }
 }

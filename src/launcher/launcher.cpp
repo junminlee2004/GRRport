@@ -23,9 +23,11 @@
 #include "common/scm_rev.h"
 #include "common/string_util.h"
 #include "core/language/language.h"
+#include "core/port_settings.h"
 #include "launcher/art.h"
 #include "launcher/folder_picker.h"
 #include "launcher/launcher.h"
+#include "launcher/pad_commands.h"
 #include "launcher/pad_navigation.h"
 #include "launcher/setup_dialog.h"
 #include "launcher/updater.h"
@@ -296,6 +298,37 @@ void ShowFolderNotice(HWND owner) {
     }
     MessageBoxW(owner, text.c_str(), Language::Text(L"User Data Folder").c_str(),
                 MB_OK | MB_ICONWARNING);
+}
+
+// Steam turns the gyro of its own controls on for the games that use it through Steam Input.
+void ShowGyroNotice(HWND owner) {
+    if (!PortSettings.IsSteamGyroNotice() || !PadCommands::HasSteamPad()) {
+        return;
+    }
+    const std::wstring text = Language::Text(
+        L"With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller "
+        L"settings in Steam to enable gyro.");
+    const std::wstring ok = Language::Text(L"OK");
+    const std::wstring never = Language::Text(L"Don't show again");
+    constexpr int DontShow = 100;
+    const std::array buttons{TASKDIALOG_BUTTON{IDOK, ok.c_str()},
+                             TASKDIALOG_BUTTON{DontShow, never.c_str()}};
+    TASKDIALOGCONFIG config{};
+    config.cbSize = sizeof(config);
+    config.hwndParent = owner;
+    // Escape and a pad's back button close it as OK does.
+    config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
+    config.pszWindowTitle = Title;
+    config.pszMainIcon = TD_INFORMATION_ICON;
+    config.pszContent = text.c_str();
+    config.cButtons = static_cast<UINT>(buttons.size());
+    config.pButtons = buttons.data();
+    config.nDefaultButton = IDOK;
+    int pressed = IDOK;
+    if (SUCCEEDED(TaskDialogIndirect(&config, &pressed, nullptr, nullptr)) && pressed == DontShow) {
+        PortSettings.SetSteamGyroNotice(false);
+        PortSettings.Save();
+    }
 }
 
 // Shows a release's name and notes, and returns whether the player wants the update.
@@ -621,6 +654,7 @@ bool Run(const std::filesystem::path& game) {
             SetForegroundWindow(window);
             PadNavigation::Start();
             ShowFolderNotice(window);
+            ShowGyroNotice(window);
             // The answer comes on a thread of its own; the window looks for it.
             state.found = Updater::Check();
             SetTimer(window, UpdateTimer, UpdatePoll, nullptr);

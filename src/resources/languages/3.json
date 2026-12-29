@@ -415,6 +415,8 @@
     "How much smaller than the render resolution the upscaler draws the scene. Native AA draws it at full size; Ultra Performance at a third, the fastest and softest.": "Cuánto más pequeña que la resolución de renderizado dibuja la escena el escalado. AA nativo la dibuja a tamaño completo; Ultrarrendimiento a un tercio, lo más rápido y menos nítido.",
     "Sharpens the upscaler's picture. Off leaves it as the upscaler made it.": "Aumenta la nitidez de la imagen del escalado. Desactivado la deja tal como sale.",
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Crea un fotograma entre cada dos que dibuja el juego para un movimiento más fluido, a cambio de algo más de retraso de entrada.",
-    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Empieza cada fotograma lo más tarde posible para que la imagen muestre antes lo que haces. Universal funciona con cualquier tarjeta gráfica."
+    "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Empieza cada fotograma lo más tarde posible para que la imagen muestre antes lo que haces. Universal funciona con cualquier tarjeta gráfica.",
+    "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Con Steam Input activado, pon el giroscopio en «Joystick Camera» en los ajustes de mando del juego en Steam para activarlo.",
+    "Don't show again": "No volver a mostrar"
   }
 }
