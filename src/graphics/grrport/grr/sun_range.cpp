@@ -14,16 +14,9 @@ namespace GrrPort::Grr::SunRange {
 
 namespace {
 
-// FUN_0043cad0(near, far, range, bias, shadow, mode, camera, light) sets a frame's shadow maps up
-// for the view between near and far: the light's matrix, its cascades and the volume that holds
-// what casts. They begin range metres, the scene's LightRange, before the corner of the view that
-// is nearest to the light. That corner moves as the camera turns, so far buildings were cut or left
-// out by where it looked, and their shadows slid over the ground or went; a wide field of view
-// moves it twice as far.
-//
-// With the player's cameras the maps begin at one distance before the camera instead: the greatest
-// that the game's own come to, when a corner of the view lies towards the light. The other cameras
-// keep the game's, by which their shots are lit.
+// FUN_0043cad0(near, far, range, bias, shadow, mode, camera, light) sets a frame's shadow maps up.
+// They begin range metres before the view's corner nearest to the light, which moves as the camera
+// turns. For the player's cameras OnSetUp holds that start where the farthest such corner puts it.
 constexpr Hooks::Entry SetUp{0x43cad0, 6, Hooks::FramePrologue};
 constexpr u32 Cascades = 2;
 
