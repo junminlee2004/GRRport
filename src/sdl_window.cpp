@@ -160,6 +160,9 @@ void WindowSDL::WaitEvent() {
         return;
     }
 
+    if (Input::ValveKeys::Take(event)) {
+        return;
+    }
     PromptPacks::OnInput(event);
     GrrPort::Grr::MenuMouse::Watch(event);
     const bool touched = GrrPort::Grr::Touch::Take(event);
