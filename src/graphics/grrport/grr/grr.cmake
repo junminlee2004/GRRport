@@ -72,6 +72,8 @@ target_sources(grrport PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/ssao.h
     ${CMAKE_CURRENT_LIST_DIR}/steps.cpp
     ${CMAKE_CURRENT_LIST_DIR}/steps.h
+    ${CMAKE_CURRENT_LIST_DIR}/sun_range.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/sun_range.h
     ${CMAKE_CURRENT_LIST_DIR}/sway.cpp
     ${CMAKE_CURRENT_LIST_DIR}/sway.h
     ${CMAKE_CURRENT_LIST_DIR}/texts.cpp

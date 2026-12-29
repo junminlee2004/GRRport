@@ -33,6 +33,7 @@
 #include "graphics/grrport/grr/settings_page.h"
 #include "graphics/grrport/grr/shake.h"
 #include "graphics/grrport/grr/steps.h"
+#include "graphics/grrport/grr/sun_range.h"
 #include "graphics/grrport/grr/sway.h"
 #include "graphics/grrport/grr/texts.h"
 #include "graphics/grrport/grr/tilt.h"
@@ -252,6 +253,7 @@ void Install(VAddr module_base, std::string_view name) {
         Grr::Scripts::Install(module_base, c, StubAreaSize);
     }
     Grr::FieldOfView::Install(module_base, c, StubAreaSize);
+    Grr::SunRange::Install(module_base, c, StubAreaSize);
     // It observes the pause menu's update from in front of the other hooks.
     Grr::MenuMouse::Install(module_base, c, StubAreaSize);
     Grr::Touch::Install(module_base, c, StubAreaSize);

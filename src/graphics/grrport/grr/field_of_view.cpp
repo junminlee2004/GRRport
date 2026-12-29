@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -39,10 +40,17 @@ using ShakeFunction = void PS4_SYSV_ABI (*)(u8* shaker, u8* camera);
 ShakeFunction g_shake{};
 const u8* g_player_cameras{};
 
+// What the setting makes of the field of view, and PlayersShare.
+struct View {
+    float scale{1.0f};
+    float players{};
+};
+
 // Of the camera at hand, of the one eased from, and of the last frame. The game's update thread's.
 u32 g_camera{};
-float g_from{1.0f};
-float g_scale{1.0f};
+View g_from;
+View g_view;
+std::atomic<float> g_players_share{};
 
 template <typename T>
 T Read(const u8* at) {
@@ -51,16 +59,17 @@ T Read(const u8* at) {
     return value;
 }
 
-float Scale(const u8* manager) {
+View ViewOf(const u8* manager) {
     const u32 camera = Read<u32>(manager + ManagerCamera);
     if (camera != g_camera) {
         g_camera = camera;
-        g_from = g_scale;
+        g_from = g_view;
     }
     const auto players = Read<std::array<u32, 5>>(g_player_cameras);
-    const float to = camera != 0 && std::ranges::contains(players, camera)
-                         ? static_cast<float>(Settings::LiveGraphics().field_of_view) / 100.0f
-                         : 1.0f;
+    const View to =
+        camera != 0 && std::ranges::contains(players, camera)
+            ? View{static_cast<float>(Settings::LiveGraphics().field_of_view) / 100.0f, 1.0f}
+            : View{};
     const u32 time = Read<u32>(manager + ManagerEaseTime);
     const u32 left = std::min(Read<u32>(manager + ManagerEaseLeft), time);
     if (left == 0) {
@@ -71,17 +80,22 @@ float Scale(const u8* manager) {
     const float share = Read<u32>(manager + ManagerEase) == EaseSquare
                             ? passed * passed
                             : (1.0f - std::cos(passed * std::numbers::pi_v<float>)) * 0.5f;
-    return std::lerp(g_from, to, share);
+    return {std::lerp(g_from.scale, to.scale, share), std::lerp(g_from.players, to.players, share)};
 }
 
 void PS4_SYSV_ABI OnShake(u8* shaker, u8* camera) {
     g_shake(shaker, camera);
-    g_scale = Scale(Read<const u8*>(shaker + ShakerManager));
-    const float field_of_view = Read<float>(camera + CameraFieldOfView) * g_scale;
+    g_view = ViewOf(Read<const u8*>(shaker + ShakerManager));
+    g_players_share = g_view.players;
+    const float field_of_view = Read<float>(camera + CameraFieldOfView) * g_view.scale;
     std::memcpy(camera + CameraFieldOfView, &field_of_view, sizeof(field_of_view));
 }
 
 } // namespace
+
+float PlayersShare() {
+    return g_players_share;
+}
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     g_player_cameras = reinterpret_cast<const u8*>(module_base + PlayerCameras - Hooks::CodeBase);

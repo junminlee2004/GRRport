@@ -16,4 +16,8 @@ namespace GrrPort::Grr::FieldOfView {
 /// When the executable loads. Its stubs go to c, within capacity bytes.
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity);
 
+/// How much of the last update's view is a camera of the player's: 1, 0 for an event's or an
+/// attack's, and between them while the one eases to the other.
+float PlayersShare();
+
 } // namespace GrrPort::Grr::FieldOfView
