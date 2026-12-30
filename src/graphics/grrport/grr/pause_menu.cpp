@@ -7,6 +7,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "common/logging/log.h"
 #include "core/prompt_packs/prompt_packs.h"
@@ -105,6 +106,17 @@ constexpr u32 HashOf(std::string_view key) {
     return hash;
 }
 
+// Puts the wheel in the place of L2 and R2, which scroll in these captions: "A/B Scroll". False for
+// a caption without them.
+bool ScrollByWheel(std::vector<Texts::Prompt>& prompts) {
+    const bool scrolls =
+        std::erase_if(prompts, [](const Texts::Prompt& prompt) { return prompt.icon == "A"; }) != 0;
+    for (Texts::Prompt& prompt : prompts) {
+        prompt.icon = scrolls && prompt.icon == "B" ? "O" : prompt.icon;
+    }
+    return scrolls;
+}
+
 const u8* FindText(std::string_view key, u32 language) {
     const bool own_name =
         key.starts_with(OfMenu) && key.substr(OfMenu.size()).starts_with("prompt_");
@@ -137,6 +149,9 @@ const u8* FindText(std::string_view key, u32 language) {
         return nullptr;
     }
     Texts::Record record = Texts::Decode(own);
+    if (std::vector<Texts::Prompt> prompts = Texts::PromptsOf(record); ScrollByWheel(prompts)) {
+        record = Texts::Caption(prompts, record);
+    }
     for (Texts::Run& run : record.runs) {
         run.look[0] = help ? 1 : run.look[0];
         if (run.look[1] != ButtonFont) {

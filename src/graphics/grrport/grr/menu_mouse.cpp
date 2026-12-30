@@ -121,8 +121,13 @@ constexpr u64 MapPart = 0xf8;
 constexpr s32 MapUnderground = 5;
 constexpr u64 MapDetails = 0x128;
 constexpr u64 MapState = 0x140;
+// The details with a text (FUN_0063b100), which the missions' and the powers' page have too: their
+// state, and how far the text is scrolled and can be, in pixels.
+constexpr u64 PageDetails = 0x60;
 constexpr s32 DetailsClosed = 0;
 constexpr s32 DetailsOpen = 5;
+constexpr u64 DetailsScroll = 0x4c;
+constexpr u64 DetailsEnd = 0x50;
 constexpr u64 PartScene = 0x8;
 constexpr u64 PartState = 0x24;
 constexpr s32 PartShown = 2;
@@ -537,6 +542,29 @@ void Store(u64 address, T value) {
 }
 
 // A list of the menu's, whose rows lie one below the other from the top on.
+// Where the button holds the text of the details, or nothing.
+std::optional<float> g_text_held;
+
+// Over the text of a mission, a power or a place on the map the wheel and dragging move that alone.
+// The game keeps it within its ends.
+void ScrollDetails(u64 details) {
+    constexpr float Notch = 40.0f;
+    const bool over = Load<s32>(details) == DetailsOpen && g_now.x >= 40.0f && g_now.x < 478.0f &&
+                      g_now.y >= 180.0f && g_now.y < 391.0f;
+    float way = over ? -Notch * std::exchange(g_now.wheel, 0.0f) : 0.0f;
+    if (!g_now.held) {
+        g_text_held.reset();
+    } else if (g_now.pressed && over) {
+        g_text_held = g_now.y;
+    }
+    if (g_text_held) {
+        way += *std::exchange(g_text_held, g_now.y) - g_now.y;
+    }
+    if (way != 0.0f && Load<float>(details + DetailsEnd) > 0.0f) {
+        Store(details + DetailsScroll, Load<float>(details + DetailsScroll) + way);
+    }
+}
+
 struct List {
     u64 selected;
     u64 first;
@@ -573,7 +601,7 @@ u32 ListButtons(const List& list) {
     const s32 selected = Load<s32>(list.selected);
     s32 row = selected;
     bool on_row = false;
-    if (g_now.x >= Left && g_now.x < Right && g_now.y >= list.top) {
+    if (!g_text_held && g_now.x >= Left && g_now.x < Right && g_now.y >= list.top) {
         const s32 under = first + static_cast<s32>((g_now.y - list.top) / list.height);
         on_row = under < std::min(first + list.shown, list.count);
         if (on_row && (g_now.moved || g_now.pressed || first != before)) {
@@ -780,6 +808,7 @@ s32 TakePinchSteps() {
 // The wheel and two fingers zoom, dragging is the stick, which goes from place to place, and a
 // click selects the place under it and shows its details, where one more click confirms.
 u32 MapButtons(u64 page) {
+    ScrollDetails(Load<u64>(page + MapDetails));
     const s32 notches = TakeNotches() + TakePinchSteps();
     s32 zoom = Load<s32>(page + MapZoom);
     const s32 restriction = Call<s32>(MapRestriction);
@@ -816,7 +845,9 @@ u32 MapButtons(u64 page) {
             g_map_from.reset();
         } else if (length >= Reach) {
             g_map_dragged = true;
-            g_menu_pad.Tilt({x / length, -y / length});
+            if (!g_text_held) {
+                g_menu_pad.Tilt({x / length, -y / length});
+            }
         }
     }
     return buttons;
@@ -843,6 +874,7 @@ u32 PageButtons(u64 menu) {
     // The rows' places are those of the marks of the selected ones (p_textHL1 and on) in the
     // pages' scenes.
     if (tab == TabMissions) {
+        ScrollDetails(Load<u64>(Load<u64>(menu + MissionsPage) + PageDetails));
         List list = list_of(Missions, Load<u32>(Load<u64>(menu + MissionsPage) + MissionsCategory),
                             MissionBytes);
         list.shown = 7;
@@ -853,6 +885,7 @@ u32 PageButtons(u64 menu) {
         return ListButtons(list) | CategoryButtons();
     }
     if (tab == TabSkills) {
+        ScrollDetails(Load<u64>(Load<u64>(menu + SkillsPage) + PageDetails));
         List list =
             list_of(Skills, Load<u32>(Load<u64>(menu + SkillsPage) + SkillsCategory), SkillBytes);
         // All of them show.

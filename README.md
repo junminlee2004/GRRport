@@ -222,7 +222,7 @@ The pause menu and maps always retain their keybindings regardless of the keybin
 | Set to Default (Settings tab) | Cross | 2 |
 | Exit to Title | Triangle | Backspace |
 | Exit to Desktop | R2 (Settings tab) | Delete |
-| Scroll a mission's text | L2 and R2 | Page Up and Page Down |
+| Scroll a mission's text | L2 and R2 | Mouse wheel over the text, or drag it |
 | Go to Kat (Map) | D-pad left | Left Arrow |
 | Go to the nearest manhole (Map) | D-pad down | Down Arrow |
 
