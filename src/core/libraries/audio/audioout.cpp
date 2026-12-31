@@ -214,6 +214,24 @@ static std::chrono::nanoseconds WaitForTurn(std::chrono::nanoseconds turn) {
     return turn;
 }
 
+// GRRport: the backends play a port at its loudest channel's volume. This brings the samples of its
+// other channels down to theirs.
+template <typename Sample>
+static void ApplyChannelVolumes(PortOut& port) {
+    const u32 channels = port.format_info.num_channels;
+    const s32 loudest = *std::max_element(port.volume.begin(), port.volume.begin() + channels);
+    Sample* const samples = static_cast<Sample*>(port.output_buffer);
+    for (u32 channel = 0; channel < channels; channel++) {
+        if (port.volume[channel] == loudest) {
+            continue;
+        }
+        const float gain = static_cast<float>(port.volume[channel]) / static_cast<float>(loudest);
+        for (u32 i = channel; i < port.buffer_frames * channels; i += channels) {
+            samples[i] = static_cast<Sample>(static_cast<float>(samples[i]) * gain);
+        }
+    }
+}
+
 static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_token& stop) {
     {
         const auto thread_name = fmt::format("GRRport:AudioOutputThread:{}", fmt::ptr(port.get()));
@@ -241,6 +259,11 @@ static void AudioOutputThread(std::shared_ptr<PortOut> port, const std::stop_tok
             }
 
             if (port->output_ready) {
+                if (port->format_info.is_float) {
+                    ApplyChannelVolumes<float>(*port);
+                } else {
+                    ApplyChannelVolumes<s16>(*port);
+                }
                 if (!Input::PadSpeaker::Output(*port)) {
                     port->impl->Output(port->output_buffer);
                 }
