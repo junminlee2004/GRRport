@@ -136,3 +136,7 @@
 	path = externals/xxhash
 	url = https://github.com/Cyan4973/xxHash.git
 	shallow = true
+[submodule "externals/zydis-4.1"]
+	path = externals/zydis-4.1
+	url = https://github.com/zyantific/zydis.git
+	shallow = true
