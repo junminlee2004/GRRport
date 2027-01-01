@@ -51,6 +51,7 @@
 #include "core/user_settings.h"
 #include "graphics/grr_fsr3/dlss_ngx.h"
 #include "graphics/grrport/start_error.h"
+#include "input/pad_speaker.h"
 
 #ifdef _WIN32
 #include <WinSock2.h>
@@ -112,6 +113,7 @@ void Port::Shutdown() {
     if (controllers) {
         controllers->StopVibration();
         controllers->ResetLightbarColors();
+        Input::PadSpeaker::DetachAll();
         // need to give SDL time to do this before the runtime exits
         std::this_thread::sleep_for(std::chrono::milliseconds{40});
     }
