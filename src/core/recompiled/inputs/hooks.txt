@@ -1,0 +1,377 @@
+# GRRport's hooks inside the game's functions: the GoldHEN address and size of the instructions a
+# stub's jump replaces and, where the stub goes on elsewhere than behind them, how many bytes past
+# the address that is. The generator makes a hook point at each (recompile --hooks). A function with a site it lacks
+# runs in the CPU runtime's translator, and GRRport's log names the first such site:
+# "has no hook point in the recompiled C". Keep every line, comments too, under 255 characters: the
+# generator reads 256-byte lines.
+# The sites that run most also name the registers their hook's code reads, with the arguments it
+# passes on to GRRport's functions, and those it changes: the recompiled C then stores and loads
+# only these there. rsp goes without saying. "writes volatile" is for code that calls a function of
+# GRRport's: the registers a call may change hold nothing of use after it, but those also named.
+0x423b5a 8 reads rbx,rcx,r9,r14 writes rax,rcx,r8,r9,r10
+0x437221 5 reads r12 writes volatile,rax
+0x4377e0 6 410 reads rbp,xmm4,xmm7,xmm10,xmm11,xmm12,xmm13,xmm14,xmm15 writes xmm0,xmm1,xmm2,xmm3,xmm4,xmm5,xmm6,xmm7,xmm8,xmm9,xmm10,xmm11,xmm14,xmm15
+0x4454f7 5 reads xmm0 writes volatile,xmm0
+0x44635e 5
+0x470b50 8
+0x470ba1 8
+0x470c48 9
+0x470d24 6
+0x470d47 6
+0x470d79 9
+0x48e939 9
+0x48eaa1 8
+0x48f5f2 6 168
+0x495bf6 5
+0x498f17 5 26
+0x498fef 10
+0x49ec84 10
+0x49fdd5 5
+0x4a0095 8
+0x4a1676 8
+0x4a23d9 6 158
+0x4a27be 8
+0x4a7ee0 8 16
+0x4a87a8 8 965
+0x4a97a1 8 20
+0x4aaa17 5
+0x4b652b 8 21
+0x4b658e 5 10
+0x4d58b4 8
+0x4d5982 5 10
+0x4dfe28 9
+0x4e6dcc 9
+0x4e78a0 5
+0x4e87e2 5
+0x4e8878 5
+0x4fe70f 8
+0x5135e9 10 20
+0x5139b9 10 20
+0x5142b9 10 20
+0x51b1d5 8
+0x5323f2 10
+0x53259a 5
+0x53d6a4 9
+0x54cfdd 10 reads rcx writes rax,r8,r9,r10,r15
+0x5bdc03 9
+0x5d927f 6
+0x5da938 9
+0x5e07ac 10
+0x5e3ae1 9
+0x5ea67d 5 reads rbx writes r8,r9,r10,xmm0
+0x60ba63 11
+0x610091 6
+0x6100bf 6
+0x61d925 6
+0x623b04 11
+0x632bc1 5
+0x6493de 10
+0x64d371 5
+0x66d2b0 8 reads rbx writes rcx,xmm1
+0x66d43e 7 130 reads rbp writes volatile
+0x66d4f1 15 491 reads rbp,r13 writes volatile
+0x66e4c5 10 1813 reads rbp,rsi writes volatile,rsi,xmm9
+0x66ec6d 8 91 reads rbp,r13 writes volatile,rsi
+0x679ba0 10 reads r15 writes r8,r9,r10,r14,r15
+0x693dd7 8
+0x697587 8
+0x6978da 9
+0x6a73e8 6
+0x6b8b8f 9
+0x6bd1d9 8
+0x6c92be 8
+0x6f0a94 10
+0x71af51 11
+0x7318f0 8
+0x7395e2 5
+0x73a517 6
+0x73a674 6
+0x752187 9
+0x759cb3 8
+0x768050 8
+0x768289 12 20
+0x7692a8 8
+0x76b03b 8
+0x76b1f6 8 12
+0x76d472 8
+0x7709d6 9
+0x7716c5 8 24
+0x771822 5 72
+0x772b59 8
+0x776f1c 5 10
+0x77730d 9
+0x7807f2 8
+0x780816 5 16
+0x782e8e 9
+0x78447a 8
+0x78789e 9
+0x799111 9
+0x7a0b38 5 60
+0x7a28cd 9
+0x7a4012 9
+0x7c3d15 8
+0x7e3874 9
+0x89564d 8 54
+0x8ca4a0 6 reads rdx writes rsi,r8,r9,r10
+0x1239da9 6
+0x1239e71 10
+0x1239f04 6
+0x1239f0f 7
+0x12699ed 7
+0x12918e8 5
+0x129384e 9
+0x129386a 9
+0x12a05bc 8
+0x12a05e9 8
+0x12a05fc 8
+0x12a0638 8
+0x12a0693 5
+0x12a06b7 5
+0x12a06c4 5
+0x12a06f0 5
+0x12a59a6 7
+0x12a5a6f 8
+0x12a5ad1 8
+0x12a818e 7
+0x12a81e3 9
+0x12abaa7 7
+0x12af869 8
+0x12b1e63 5
+0x12c82fe 5
+0x12c95f7 5
+
+# The game's functions that GRRport hooks at their entry or runs another in the place of: the
+# recompiled C looks for that at each call of them, and only there. GRRport stops with a message
+# when it hooks one that has no line here. A function that is only named in GRRport does no harm.
+0x4007e0 entry
+0x4018c0 entry
+0x402ca0 entry
+0x4052c0 entry
+0x40ae20 entry
+0x40ae60 entry
+0x40af50 entry
+0x40d1c0 entry
+0x40d320 entry
+0x40d360 entry
+0x40dbd0 entry
+0x40f490 entry
+0x4120e0 entry
+0x412520 entry
+0x412570 entry
+0x413d30 entry
+0x4142c0 entry
+0x4155b0 entry
+0x415e60 entry
+0x41ba60 entry
+0x41bb70 entry
+0x41bef0 entry
+0x41c040 entry
+0x41d670 entry
+0x41d8b0 entry
+0x423a60 entry
+0x426ab0 entry
+0x428de0 entry
+0x429f60 entry
+0x42ab10 entry
+0x42ae20 entry
+0x42ca10 entry
+0x43cad0 entry
+0x440600 entry
+0x442fe0 entry
+0x447270 entry
+0x464090 entry
+0x4655c0 entry
+0x4655e0 entry
+0x467a20 entry
+0x46b7f0 entry
+0x46b8e0 entry
+0x46e740 entry
+0x46f9c0 entry
+0x46fb20 entry
+0x46fba0 entry
+0x46fd30 entry
+0x4748c0 entry
+0x4748d0 entry
+0x4889f0 entry
+0x48dff0 entry
+0x492900 entry
+0x4938a0 entry
+0x499c00 entry
+0x49f4e0 entry
+0x4a14c0 entry
+0x4a2670 entry
+0x4a9e70 entry
+0x4d55e0 entry
+0x513470 entry
+0x513840 entry
+0x514140 entry
+0x5152b0 entry
+0x528ac0 entry
+0x542e10 entry
+0x543350 entry
+0x548540 entry
+0x548580 entry
+0x560680 entry
+0x57f800 entry
+0x581760 entry
+0x5833b0 entry
+0x583410 entry
+0x5898e0 entry
+0x5898f0 entry
+0x589ad0 entry
+0x5974d0 entry
+0x5996c0 entry
+0x599a00 entry
+0x59a050 entry
+0x59a240 entry
+0x59a910 entry
+0x59ea70 entry
+0x5a0ab0 entry
+0x5a0d00 entry
+0x5a13d0 entry
+0x5a8e00 entry
+0x5ac8e0 entry
+0x5b39a0 entry
+0x5b7fe0 entry
+0x5b8390 entry
+0x5c4340 entry
+0x5c6080 entry
+0x5cb0c0 entry
+0x5d0a70 entry
+0x5d2880 entry
+0x5df140 entry
+0x5df1e0 entry
+0x5df2c0 entry
+0x5dfbd0 entry
+0x5eb2e0 entry
+0x5eb320 entry
+0x5ed860 entry
+0x5ef0e0 entry
+0x5f9180 entry
+0x5f94c0 entry
+0x5f9510 entry
+0x5fcfc0 entry
+0x6031e0 entry
+0x605a10 entry
+0x605c80 entry
+0x605d20 entry
+0x60fda0 entry
+0x628190 entry
+0x635e60 entry
+0x636340 entry
+0x6365e0 entry
+0x63afc0 entry
+0x6544d0 entry
+0x665940 entry
+0x665f70 entry
+0x667170 entry
+0x668550 entry
+0x668de0 entry
+0x66a5c0 entry
+0x66cfc0 entry
+0x66d010 entry
+0x66d870 entry
+0x66db40 entry
+0x66dbe0 entry
+0x66dd30 entry
+0x6732b0 entry
+0x690d80 entry
+0x691220 entry
+0x692d40 entry
+0x69df60 entry
+0x6a1590 entry
+0x6a28c0 entry
+0x6a5ef0 entry
+0x6a5f30 entry
+0x6a62c0 entry
+0x6a6570 entry
+0x6a6830 entry
+0x6bfd90 entry
+0x6c3920 entry
+0x6d2260 entry
+0x6d3560 entry
+0x6e4880 entry
+0x6e5400 entry
+0x6f2350 entry
+0x719850 entry
+0x7318f0 entry
+0x756fb0 entry
+0x757900 entry
+0x757dd0 entry
+0x759ab0 entry
+0x761f00 entry
+0x764bd0 entry
+0x766d40 entry
+0x771ac0 entry
+0x1159f00 entry
+0x1159fb0 entry
+0x115a7c0 entry
+0x115ce20 entry
+0x1239d80 entry
+0x12447f0 entry
+0x1244c90 entry
+0x1245340 entry
+0x1245bd0 entry
+0x1245e10 entry
+0x1246560 entry
+0x1246f50 entry
+0x12480c0 entry
+0x1249440 entry
+0x1249640 entry
+0x12499f0 entry
+0x1249f90 entry
+0x124b600 entry
+0x124b890 entry
+0x124cdf0 entry
+0x124e540 entry
+0x124e5b0 entry
+0x124e720 entry
+0x124e790 entry
+0x1250180 entry
+0x12505b0 entry
+0x1252220 entry
+0x1252550 entry
+0x1252c00 entry
+0x1253440 entry
+0x1253630 entry
+0x1253b20 entry
+0x12544b0 entry
+0x1254600 entry
+0x1254a50 entry
+0x12553d0 entry
+0x12556e0 entry
+0x12568d0 entry
+0x1256c40 entry
+0x1256e10 entry
+0x1256ee0 entry
+0x12570d0 entry
+0x12572c0 entry
+0x1257630 entry
+0x1257d50 entry
+0x1257e40 entry
+0x12589a0 entry
+0x1258d60 entry
+0x1258df0 entry
+0x1258e40 entry
+0x1258f00 entry
+0x1259370 entry
+0x125c1c0 entry
+0x125c4a0 entry
+0x125d620 entry
+0x1291ba0 entry
+0x1292bb0 entry
+0x1296aa0 entry
+0x1298350 entry
+0x1299de0 entry
+0x12b0790 entry
+0x12b16b0 entry
+0x12b7330 entry
+0x12bd610 entry
+0x12bd720 entry
+0x12c1e70 entry
+0x12c2100 entry
+0x12c7bb0 entry
+0x12c7fb0 entry
+0x12c8700 entry
+0x12cc270 entry
+0x13bddf0 entry

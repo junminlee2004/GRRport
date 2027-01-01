@@ -11,6 +11,7 @@
 
 #include "common/logging/log.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/grr/texts.h"
 #include "graphics/grrport/grr/vita_menus.h"
@@ -79,7 +80,7 @@ u64 Data(u64 address) {
 
 bool Flag(const char* name) {
     using Function = u8 PS4_SYSV_ABI (*)(const char*);
-    return reinterpret_cast<Function>(Data(GetFlag))(name) != 0;
+    return Core::Recompiled::Call(reinterpret_cast<Function>(Data(GetFlag)), name) != 0;
 }
 
 Page PageOf(u64 menu) {

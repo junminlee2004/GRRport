@@ -7,6 +7,7 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "core/file_sys/fs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/loose_files.h"
 #include "graphics/grrport/hooks.h"
 
@@ -29,7 +30,7 @@ using FindFileFunction = s32 PS4_SYSV_ABI (*)(char* path, const char* name, s32 
 FindFileFunction g_find_file = nullptr;
 
 s32 PS4_SYSV_ABI OnFindFile(char* path, const char* name, s32 mode) {
-    const s32 result = g_find_file(path, name, mode);
+    const s32 result = Core::Recompiled::Call(g_find_file, path, name, mode);
     if (result >= 0 || mode == ToWrite || *name == '#') {
         return result;
     }

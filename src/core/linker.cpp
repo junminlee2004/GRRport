@@ -25,6 +25,7 @@
 #include "core/linker.h"
 #include "core/memory.h"
 #include "core/port_settings.h"
+#include "core/recompiled/recompiled.h"
 #include "core/tls.h"
 #include "graphics/grrport/grr/renderer.h"
 
@@ -39,6 +40,13 @@ static PS4_SYSV_ABI void ProgramExitFunc() {
 }
 
 static PS4_SYSV_ABI void* RunMainEntry [[noreturn]](EntryParams* params) {
+    // Recompiled mode: the entry runs on the thread's guest stack, which no host code uses then.
+    if (Recompiled::Enabled()) {
+        const auto* thread = Libraries::Kernel::g_curthread;
+        Recompiled::RunEntry(params->entry_addr, params,
+                             reinterpret_cast<const void*>(&ProgramExitFunc),
+                             thread->attr.stackaddr_attr, thread->attr.stacksize_attr);
+    }
 #ifdef ARCH_X86_64
     // Start shared library modules
     asm volatile("andq $-16, %%rsp\n" // Align to 16 bytes
@@ -136,7 +144,7 @@ void Linker::Execute(const std::vector<std::string>& args) {
         s32 result = Libraries::Kernel::sceKernelAllocateDirectMemory(
             0, Libraries::Kernel::sceKernelGetDirectMemorySize(), 0x10000, 0x10000, 3, &phys_addr);
         if (result == 0) {
-            void* addr{reinterpret_cast<void*>(0xfe0000000)};
+            void* addr{reinterpret_cast<void*>(LayoutOffset + 0xfe0000000)};
             result = Libraries::Kernel::sceKernelMapNamedDirectMemory(
                 &addr, 0x10000, 0x13, 0, phys_addr, 0x10000, "SceGnmDriver");
         }
@@ -447,7 +455,8 @@ void* Linker::TlsGetAddr(u64 module_index, u64 offset) {
         const u32 init_image_size = module->tls.init_image_size;
         u8* dest{};
         if (heap_api && heap_api->heap_malloc) {
-            dest = reinterpret_cast<u8*>(heap_api->heap_malloc(module->tls.image_size));
+            dest = reinterpret_cast<u8*>(
+                Recompiled::Call(heap_api->heap_malloc, module->tls.image_size));
         } else {
             dest = reinterpret_cast<u8*>(std::malloc(module->tls.image_size));
         }
@@ -468,7 +477,7 @@ void* Linker::AllocateTlsForThread(bool is_primary) {
     // If sceKernelMapNamedFlexibleMemory is being called from libkernel and addr = 0
     // it automatically places mappings in system reserved area instead of managed.
     // Since the system reserved area already has a mapping in it, this address is slightly higher.
-    static constexpr VAddr KernelAllocBase = 0x881000000ULL;
+    static constexpr VAddr KernelAllocBase = LayoutOffset + 0x881000000ULL;
 
     // The kernel module has a few different paths for TLS allocation.
     // For SDK < 1.7 it allocates both main and secondary thread blocks using libc mspace/malloc.
@@ -482,7 +491,7 @@ void* Linker::AllocateTlsForThread(bool is_primary) {
         ASSERT_MSG(ret == 0, "Unable to allocate TLS+TCB for the primary thread");
     } else {
         if (heap_api && heap_api->heap_malloc) {
-            addr_out = heap_api->heap_malloc(total_tls_size);
+            addr_out = Recompiled::Call(heap_api->heap_malloc, total_tls_size);
         } else {
             addr_out = std::malloc(total_tls_size);
         }
@@ -492,7 +501,7 @@ void* Linker::AllocateTlsForThread(bool is_primary) {
 
 void Linker::FreeTlsForNonPrimaryThread(void* pointer) {
     if (heap_api && heap_api->heap_free) {
-        heap_api->heap_free(pointer);
+        Recompiled::Call(heap_api->heap_free, pointer);
     } else {
         std::free(pointer);
     }

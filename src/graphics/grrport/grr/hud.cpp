@@ -7,6 +7,7 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/hud.h"
 #include "graphics/grrport/hooks.h"
 
@@ -51,7 +52,7 @@ void PS4_SYSV_ABI OnDrawCrosshair(u64 object) {
             }
         }
     }
-    g_draw_crosshair(object);
+    Core::Recompiled::Call(g_draw_crosshair, object);
 }
 
 DrawFunction g_draw_meter = nullptr;
@@ -60,13 +61,13 @@ std::array<std::atomic<bool>, PartNames.size()> g_shown{true, true, true};
 
 void PS4_SYSV_ABI OnDrawMeter(u64 object) {
     if (Shown(Part::GravityMeter)) {
-        g_draw_meter(object);
+        Core::Recompiled::Call(g_draw_meter, object);
     }
 }
 
 void PS4_SYSV_ABI OnDrawBar(u64 object) {
     if (Shown(Part::HealthBar)) {
-        g_draw_bar(object);
+        Core::Recompiled::Call(g_draw_bar, object);
     }
 }
 

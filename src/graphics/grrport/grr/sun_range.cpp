@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/field_of_view.h"
 #include "graphics/grrport/grr/sun_range.h"
 #include "graphics/grrport/hooks.h"
@@ -66,7 +67,7 @@ void PS4_SYSV_ABI OnSetUp(float near_by, float far_off, float range, float bias,
     if (mode == Cascades) {
         range += FieldOfView::PlayersShare() * TurnsReach(*camera, *light, near_by, far_off);
     }
-    g_set_up(near_by, far_off, range, bias, shadow, mode, camera, light);
+    Core::Recompiled::Call(g_set_up, near_by, far_off, range, bias, shadow, mode, camera, light);
 }
 
 } // namespace

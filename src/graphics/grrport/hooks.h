@@ -7,6 +7,7 @@
 #include <cstddef>
 
 #include "common/types.h"
+#include "core/recompiled/recompiled.h"
 
 namespace Xbyak {
 class CodeGenerator;
@@ -19,6 +20,9 @@ class CodeGenerator;
 // to a native function at the entry, or a return. Stubs are written by c within capacity bytes
 // of its buffer, which a rel32 jump from the executable reaches.
 namespace GrrPort::Hooks {
+
+/// Writes a call of a host function, which may change every register that a call may.
+void Call(Xbyak::CodeGenerator& c, const Core::Recompiled::Replacement& function);
 
 /// Addresses are GoldHEN patch addresses: the executable's first segment at 0x400000.
 inline constexpr u64 CodeBase = 0x400000;
@@ -94,9 +98,16 @@ inline constexpr u32 StackArguments = 2;
 /// caller left it: target takes the function's arguments and returns its result. The jump to
 /// target is written to c. With original, c also gets a trampoline that runs the function's own
 /// code, and original receives its address. The entry must hold the instructions the entry
-/// expects.
+/// expects. For a target that Core::Recompiled::Host gives, recompiled mode's calls are cheaper.
 Result Replace(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, size_t capacity,
-               const void* target, const void** original = nullptr);
+               const Core::Recompiled::Replacement& target, const void** original = nullptr);
+
+/// Recompiled mode: makes each call of the recompiled function at address run the host function
+/// target, without a write to its code. If unhooked is not null, it is guest code the game does not
+/// run, and a call of it runs the function itself. False in native mode or when no recompiled
+/// function starts there.
+bool ReplaceRecompiled(VAddr address, const Core::Recompiled::Replacement& target,
+                       const void* unhooked);
 
 /// Makes the function at entry return at once, so its own code no longer runs. The entry must
 /// hold the instructions the entry expects.

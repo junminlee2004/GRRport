@@ -9,6 +9,7 @@
 
 #include "common/logging/log.h"
 #include "core/libraries/system/systemservice.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/region.h"
 #include "graphics/grrport/hooks.h"
 
@@ -91,7 +92,7 @@ void PS4_SYSV_ABI OnSetLanguage(const char* code) {
     LOG_INFO(Loader,
              "GRRport: console language {}, the copy's region {}, played as {} with text {}",
              language, Names[region], Names[text.region], text.code);
-    g_set_language(text.code);
+    Core::Recompiled::Call(g_set_language, text.code);
 }
 
 void PS4_SYSV_ABI OnSetTitleId(u32, const Hooks::Arguments*, u64) {

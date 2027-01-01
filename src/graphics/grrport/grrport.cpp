@@ -17,6 +17,7 @@
 #include "core/game_check/game_check.h"
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/clock.h"
 #include "graphics/grrport/grr/comics.h"
 #include "graphics/grrport/grr/costumes.h"
@@ -91,12 +92,12 @@ s32 PS4_SYSV_ABI OnFiosStart(FiosParameters* parameters) {
     static std::vector<u64> ops(FiosOps * FiosOpBytes / 8 + FiosOps / 64);
     parameters->ops = ops.data();
     parameters->ops_bytes = ops.size() * sizeof(u64);
-    return g_fios_start(parameters);
+    return Core::Recompiled::Call(g_fios_start, parameters);
 }
 
 void* PS4_SYSV_ABI OnFiosTakeOp(const void* attributes, u32 kind) {
     for (;;) {
-        void* const op = g_fios_take_op(attributes, kind);
+        void* const op = Core::Recompiled::Call(g_fios_take_op, attributes, kind);
         if (op != nullptr || *g_fios_runs == 0) {
             return op;
         }
@@ -113,6 +114,10 @@ Function ReplaceFar(VAddr address, const std::array<u8, Size>& code, Function ou
     stubs.db(code.data(), Size);
     stubs.mov(rax, address + Size);
     stubs.jmp(rax);
+    if (Hooks::ReplaceRecompiled(address, reinterpret_cast<const void*>(ours),
+                                 reinterpret_cast<const void*>(theirs))) {
+        return theirs;
+    }
     Xbyak::CodeGenerator entry(Size, reinterpret_cast<void*>(address));
     entry.mov(rax, reinterpret_cast<u64>(ours));
     entry.jmp(rax);
@@ -158,12 +163,12 @@ WalkPicturesFunction g_walk_pictures = nullptr;
 
 void* PS4_SYSV_ABI OnAddPicture(const void* name, u32 kind) {
     std::scoped_lock lock{g_pictures_mutex};
-    return g_add_picture(name, kind);
+    return Core::Recompiled::Call(g_add_picture, name, kind);
 }
 
 void PS4_SYSV_ABI OnWalkPictures() {
     std::scoped_lock lock{g_pictures_mutex};
-    g_walk_pictures();
+    Core::Recompiled::Call(g_walk_pictures);
 }
 
 // The function itself, as its entry reads relative to rip and can't be copied: every picture that
@@ -210,15 +215,22 @@ void Install(VAddr module_base, std::string_view name) {
     }
     void* area =
         reinterpret_cast<void*>(module_base + MemoryPatcher::g_eboot_image_size + StubAreaOffset);
+    // In recompiled mode the stubs are guest code, which only the runtime executes.
+    const bool recompiled = Core::Recompiled::Enabled();
     if (Core::Memory::Instance()->MapMemory(
             &area, reinterpret_cast<VAddr>(area), StubAreaSize,
-            Core::MemoryProt::CpuReadWrite | Core::MemoryProt::CpuExec,
+            recompiled ? Core::MemoryProt::CpuReadWrite
+                       : Core::MemoryProt::CpuReadWrite | Core::MemoryProt::CpuExec,
             Core::MemoryMapFlags::NoFlags, Core::VMAType::Code, "GRRport") != ORBIS_OK ||
         reinterpret_cast<VAddr>(area) + StubAreaSize - module_base >
             std::numeric_limits<s32>::max()) {
         LOG_ERROR(Render_Vulkan, "GRRport: no memory for the hook stubs near the executable");
         Window::Fail(NotDrawn);
         return;
+    }
+    if (recompiled) {
+        Core::Recompiled::AddGuestCode(reinterpret_cast<VAddr>(area), StubAreaSize);
+        Core::Recompiled::AddHookCode(reinterpret_cast<VAddr>(area), StubAreaSize);
     }
     Xbyak::CodeGenerator c(StubAreaSize, area);
     // InstallFios writes them once the library is loaded.
@@ -257,6 +269,9 @@ void Install(VAddr module_base, std::string_view name) {
     // It observes the pause menu's update from in front of the other hooks.
     Grr::MenuMouse::Install(module_base, c, StubAreaSize);
     Grr::Touch::Install(module_base, c, StubAreaSize);
+    if (recompiled) {
+        Core::Recompiled::LoadHookLibrary();
+    }
 }
 
 } // namespace GrrPort

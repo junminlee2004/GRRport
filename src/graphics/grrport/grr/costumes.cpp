@@ -16,6 +16,7 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/costumes.h"
 #include "graphics/grrport/grr/scripts.h"
 #include "graphics/grrport/hooks.h"
@@ -334,7 +335,7 @@ void PS4_SYSV_ABI OnLoadSheet(u32, const Hooks::Arguments* arguments, u64 handle
     if (file == nullptr || Parameters != file) {
         return;
     }
-    const Row* characters = FindRow(g_top_sheet(handle), "character");
+    const Row* characters = FindRow(Core::Recompiled::Call(g_top_sheet, handle), "character");
     const Sheet* sheet =
         characters != nullptr ? reinterpret_cast<Sheet* const*>(characters->field)[2] : nullptr;
     // Every character's row names the one sheet of all outfits.
@@ -389,7 +390,7 @@ bool IsRaven(u64 player) {
     }
     for (s32 i = 0; i < channels->count; ++i) {
         if (channels->channel[i].name == EyeChannel) {
-            return g_model_picture(&channels->model, i) == RavenFace;
+            return Core::Recompiled::Call(g_model_picture, &channels->model, i) == RavenFace;
         }
     }
     return false;
@@ -422,7 +423,7 @@ u32 NameOf(u64 picture) {
 void PS4_SYSV_ABI OnTieMotion(u32, const Hooks::Arguments* arguments, u64) {
     const u64 motion = arguments->rsi;
     const u64 tracks = Read<u64>(motion + MotionTracks);
-    const Lists* lists = g_picture_lists(tracks);
+    const Lists* lists = Core::Recompiled::Call(g_picture_lists, tracks);
     if (lists == nullptr || lists->magic != ListsMagic) {
         return;
     }
@@ -448,13 +449,13 @@ void PS4_SYSV_ABI OnTieMotion(u32, const Hooks::Arguments* arguments, u64) {
         return;
     }
     Pictures own;
-    g_load_pictures(&own, 0, tracks, &renamer);
+    Core::Recompiled::Call(g_load_pictures, &own, 0, tracks, &renamer);
     for (size_t i = 0; i < wrong.size(); ++i) {
         if (wrong[i] != nullptr) {
             std::swap(*wrong[i], own.picture[i]);
         }
     }
-    g_free_pictures(&own);
+    Core::Recompiled::Call(g_free_pictures, &own);
 }
 
 // Raven's fringe has the names of Kat's but grows elsewhere, up to 10 cm away: Kat's motions
@@ -464,14 +465,16 @@ void PS4_SYSV_ABI OnMapBones(u32, const Hooks::Arguments* arguments, u64) {
     const u64 skeleton = arguments->rsi;
     const u64 source = arguments->rdx;
     if (skeleton == 0 || source == 0 || map->bone == nullptr ||
-        g_find_bone(skeleton, RavenHair) < 0 || g_find_bone(source, RavenHair) >= 0) {
+        Core::Recompiled::Call(g_find_bone, skeleton, RavenHair) < 0 ||
+        Core::Recompiled::Call(g_find_bone, source, RavenHair) >= 0) {
         return;
     }
     for (const char side : {'l', 'r'}) {
         for (const char lock : {'A', 'B'}) {
             for (u32 joint = 0; joint < 4; ++joint) {
-                const s32 bone = g_find_bone(
-                    skeleton, Hash(fmt::format("bn_{}_fr_hair{}{}", side, lock, joint)));
+                const s32 bone = Core::Recompiled::Call(
+                    g_find_bone, skeleton,
+                    Hash(fmt::format("bn_{}_fr_hair{}{}", side, lock, joint)));
                 if (bone >= 0 && bone < map->count) {
                     map->bone[bone] = -1;
                 }

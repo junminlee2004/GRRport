@@ -17,6 +17,7 @@
 #include "core/libraries/np/np_error.h"
 #include "core/libraries/np/np_handler/np_handler.h"
 #include "core/port_settings.h"
+#include "core/recompiled/recompiled.h"
 #include "np_web_api_internal.h"
 
 namespace Libraries::Np::NpWebApi {
@@ -1793,7 +1794,8 @@ void DrainPushEvents() {
                     if (ev.hasFrom) {
                         from_peer.onlineId = ev.fromOnlineId;
                     }
-                    reinterpret_cast<ServiceCb>(reinterpret_cast<void (*)()>(cb->cbFunc))(
+                    Core::Recompiled::Call(
+                        reinterpret_cast<ServiceCb>(reinterpret_cast<void (*)()>(cb->cbFunc)),
                         title_user_ctx_id, cbId, svc, flt->npServiceLabel, &to_peer, &from_peer,
                         &dt, svc_data, ev.data.size(), cb->pUserArg);
                 }
@@ -1834,7 +1836,8 @@ void DrainPushEvents() {
                             from_peer.onlineId = ev.fromOnlineId;
                         }
                         const char* p_data = ev.data.empty() ? nullptr : ev.data.data();
-                        reinterpret_cast<BasicCb>(reinterpret_cast<void (*)()>(cb->cbFunc))(
+                        Core::Recompiled::Call(
+                            reinterpret_cast<BasicCb>(reinterpret_cast<void (*)()>(cb->cbFunc)),
                             title_user_ctx_id, cbId, &to_peer, &from_peer, &dt, p_data,
                             ev.data.size(), cb->pUserArg);
                     }

@@ -29,7 +29,18 @@ NativeThread::~NativeThread() {}
 int NativeThread::Create(ThreadFunc func, void* arg) {
 #ifndef _WIN64
     pthread_t* pthr = reinterpret_cast<pthread_t*>(&native_handle);
+#if defined(__APPLE__) || defined(__ANDROID__)
+    // The default is 512 KB on macOS and 992 KB on Android. Recompiled mode needs Linux's 8 MB, as
+    // the recompiled C takes a frame of the host stack for each guest call.
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 8_MB);
+    const int result = pthread_create(pthr, &attributes, func, arg);
+    pthread_attr_destroy(&attributes);
+    return result;
+#else
     return pthread_create(pthr, nullptr, func, arg);
+#endif
 #else
     // Suspended: a short thread would end before its handle is stored, which Exit needs.
     native_handle = CreateThread(nullptr, 0, func, arg, CREATE_SUSPENDED, nullptr);

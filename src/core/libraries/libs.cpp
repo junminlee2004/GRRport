@@ -108,9 +108,7 @@ void InitPortLibs(Core::Loader::SymbolsResolver* sym) {
             {"libSceDiscMap.sprx", Libraries::DiscMap::RegisterLib},
             {"libSceInvitationDialog.sprx", Libraries::InvitationDialog::RegisterLib},
             {"libSceNpUtility.sprx", Libraries::Np::NpUtility::RegisterLib},
-#ifdef ARCH_X86_64
             {"libSceFiber.sprx", Libraries::Fiber::RegisterLib},
-#endif
         });
 
         for (const auto& mod : ModulesToLoad) {

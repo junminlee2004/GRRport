@@ -41,6 +41,7 @@
 #include "launcher/pad_commands.h"
 #include "launcher/qt/art.h"
 #include "launcher/qt/pad_navigation.h"
+#include "launcher/qt/recompile.h"
 #include "launcher/qt/setup_dialog.h"
 #include "launcher/qt/style.h"
 #include "launcher/qt/text.h"
@@ -460,6 +461,10 @@ auto InApplication(Show&& show) {
     // Qt takes the desktop's locale. The game keeps the one it started in.
     const std::string locale = std::setlocale(LC_ALL, nullptr);
     decltype(show()) shown{};
+#ifdef __APPLE__
+    // Qt swaps the Command and Control keys on macOS unless told; the game's input does not.
+    QCoreApplication::setAttribute(Qt::AA_MacDontSwapCtrlAndMeta);
+#endif
     {
         int argc = 1;
         std::string name{Title};
@@ -527,6 +532,10 @@ std::optional<std::filesystem::path> AskGameFolder(const std::string& text) {
     });
     return folder.isEmpty() ? std::nullopt
                             : std::optional{std::filesystem::path{folder.toStdString()}};
+}
+
+bool Recompile(const Core::Recompiled::Build::Job& job) {
+    return InApplication([&job] { return RecompileWindow(job); });
 }
 
 bool Run(const std::filesystem::path& game) {

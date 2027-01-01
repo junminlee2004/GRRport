@@ -9,6 +9,7 @@
 #include <numbers>
 
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/field_of_view.h"
 #include "graphics/grrport/hooks.h"
 #include "graphics/grrport/settings.h"
@@ -86,7 +87,7 @@ View ViewOf(const u8* manager) {
 }
 
 void PS4_SYSV_ABI OnShake(u8* shaker, u8* camera) {
-    g_shake(shaker, camera);
+    Core::Recompiled::Call(g_shake, shaker, camera);
     g_view = ViewOf(Read<const u8*>(shaker + ShakerManager));
     g_players_share = g_view.players;
     const float field_of_view = Read<float>(camera + CameraFieldOfView) * g_view.scale;

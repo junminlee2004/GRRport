@@ -12,6 +12,7 @@
 
 #include "common/assert.h"
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/comics.h"
 #include "graphics/grrport/grr/scripts.h"
 #include "graphics/grrport/hooks.h"
@@ -86,13 +87,13 @@ void PS4_SYSV_ABI OnLoadComic(u64 comic, u64 job) {
     // What is added would do nothing without the script's part.
     if (entry == nullptr || !Scripts::Changed(entry->script) ||
         !entry->loading.compare_exchange_strong(none, comic)) {
-        g_load_comic(comic, job);
+        Core::Recompiled::Call(g_load_comic, comic, job);
         return;
     }
     entry->changed = false;
     entry->file_chunks = 0;
     entry->job = job;
-    g_load_comic(comic, job);
+    Core::Recompiled::Call(g_load_comic, comic, job);
     entry->comic = {};
     entry->loading = 0;
     if (!entry->changed) {
@@ -108,7 +109,7 @@ void PS4_SYSV_ABI OnReadFile(u64 job, u32 file, u8* to, u32 size, u32 flag, u32 
         return comic != 0 && job == candidate.job && file == Load<u32>(comic + ComicFile);
     });
     if (found == g_entries.end()) {
-        g_read_file(job, file, to, size, flag, offset, priority, wait);
+        Core::Recompiled::Call(g_read_file, job, file, to, size, flag, offset, priority, wait);
         return;
     }
     Entry& entry = *found;
@@ -117,12 +118,12 @@ void PS4_SYSV_ABI OnReadFile(u64 job, u32 file, u8* to, u32 size, u32 flag, u32 
             std::memcpy(to, entry.comic.data.data() + (offset - TitleComic::DataOffset), size);
             return;
         }
-        g_read_file(job, file, to, size, flag, offset, priority, wait);
+        Core::Recompiled::Call(g_read_file, job, file, to, size, flag, offset, priority, wait);
         return;
     }
     // The header, then the table, for which the game makes room by the header's count.
     if (entry.file_chunks == 0) {
-        g_read_file(job, file, to, size, flag, offset, priority, wait);
+        Core::Recompiled::Call(g_read_file, job, file, to, size, flag, offset, priority, wait);
         std::array<u32, 4> header{};
         if (size == HeaderSize) {
             std::memcpy(header.data(), to, sizeof(header));
@@ -136,11 +137,12 @@ void PS4_SYSV_ABI OnReadFile(u64 job, u32 file, u8* to, u32 size, u32 flag, u32 
     }
     std::vector<TitleComic::Chunk> table(entry.file_chunks);
     const u32 table_size = static_cast<u32>(table.size() * sizeof(TitleComic::Chunk));
-    g_read_file(job, file, to, table_size, flag, offset, priority, wait);
+    Core::Recompiled::Call(g_read_file, job, file, to, table_size, flag, offset, priority, wait);
     std::memcpy(table.data(), to, table_size);
     std::optional<TitleComic::Comic> built =
         entry.build(table, [&](u8* chunk, u32 chunk_offset, u32 chunk_size) {
-            g_read_file(job, file, chunk, chunk_size, flag, chunk_offset, priority, wait);
+            Core::Recompiled::Call(g_read_file, job, file, chunk, chunk_size, flag, chunk_offset,
+                                   priority, wait);
         });
     if (built) {
         entry.comic = std::move(*built);

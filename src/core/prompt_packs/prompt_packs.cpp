@@ -44,6 +44,7 @@
 #include "core/prompt_packs/keyboard_prompts.h"
 #include "core/prompt_packs/pad_prompts.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/buttons.h"
 #include "graphics/grrport/grr/textures.h"
 #include "graphics/grrport/settings.h"
@@ -619,6 +620,7 @@ void RevertCodePatches(const Pack& pack) {
         u8* code = CodeAddress(patch);
         if (code != nullptr && std::memcmp(code, patch.patched.data(), patch.patched.size()) == 0) {
             std::memcpy(code, patch.orig.data(), patch.orig.size());
+            Core::Recompiled::Rewritten(reinterpret_cast<VAddr>(code), patch.orig.size());
         } else {
             LOG_ERROR(Loader, "Prompt packs: the code at {:#x} changed, the {} pack leaves it",
                       patch.address, pack.name);

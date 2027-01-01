@@ -12,6 +12,7 @@
 #include "core/libraries/kernel/kernel.h"
 #include "core/libraries/kernel/threads/exception.h"
 #include "core/libraries/kernel/threads/pthread.h"
+#include "core/recompiled/recompiled.h"
 #include "core/signals.h"
 #include "graphics/grrport/fault_report.h"
 
@@ -23,6 +24,8 @@ static constexpr DWORD MS_VC_EXCEPTION = 0x406D1388;
 static constexpr DWORD MS_CPP_EXCEPTION = 0xE06D7363;
 #else
 #include <csignal>
+#include <cstdio>
+#include <dlfcn.h>
 #include <pthread.h>
 #ifdef ARCH_X86_64
 #endif
@@ -255,7 +258,60 @@ static s32 NativeSiCodeToGuest(s32 sig, s32 code) {
     }
 }
 
+#if defined(__linux__) || (defined(__APPLE__) && defined(ARCH_ARM64))
+// The module of a host address and the address's offset in it, for reports.
+static const char* HostModule(u64 address, u64* offset) {
+    Dl_info module{};
+    if (dladdr(reinterpret_cast<void*>(address), &module) != 0 && module.dli_fbase) {
+        *offset = address - reinterpret_cast<u64>(module.dli_fbase);
+        return module.dli_fname;
+    }
+    *offset = address;
+    return "?";
+}
+#endif
+
+// Recompiled mode, on a fault at address that nothing handles. Prints to stderr, as the process can
+// end before the log is written: the host code that faulted (on an execution fault, the code that
+// called address, without Recompiled::Call if it is guest code) and its guest caller.
+static void ReportRecompiledFault(void* raw_context, void* address, bool is_exec) {
+#if defined(__linux__) || (defined(__APPLE__) && defined(ARCH_ARM64))
+    const auto* context = reinterpret_cast<const ucontext_t*>(raw_context);
+#ifdef ARCH_X86_64
+    const u64 host = is_exec ? *reinterpret_cast<const u64*>(context->uc_mcontext.gregs[REG_RSP])
+                             : static_cast<u64>(context->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__APPLE__)
+    const u64 host = is_exec ? context->uc_mcontext->__ss.__lr : context->uc_mcontext->__ss.__pc;
+#else
+    // A call's return address is in the link register, x30.
+    const u64 host = is_exec ? context->uc_mcontext.regs[30] : context->uc_mcontext.pc;
+#endif
+    u64 offset = 0;
+    const char* name = HostModule(host, &offset);
+    const char* what = !is_exec ? "faulted at"
+                       : Recompiled::IsGuestCode(reinterpret_cast<VAddr>(address))
+                           ? "called guest code at"
+                           : "executed";
+    std::fprintf(stderr,
+                 "Recompiled mode: host code at %#llx (%s + %#llx) %s %p; the guest's host call "
+                 "returns to %#llx\n",
+                 static_cast<unsigned long long>(host), name,
+                 static_cast<unsigned long long>(offset), what, address,
+                 static_cast<unsigned long long>(Recompiled::ImportReturn()));
+    std::fflush(stderr);
+#else
+    (void)raw_context;
+    (void)address;
+    (void)is_exec;
+#endif
+}
+
 void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
+    // On arm64 the runtime's translated code faults on an unaligned ordered access, and the
+    // runtime then makes the access.
+    if (sig == SIGBUS && Recompiled::HandleAlignmentFault(raw_context)) {
+        return;
+    }
     using namespace Libraries::Kernel;
     auto* thread = g_curthread;
     const auto* signals = Signals::Instance();
@@ -280,6 +336,9 @@ void SignalHandler(int sig, siginfo_t* info, void* raw_context) {
         const bool is_write = Common::IsWriteError(raw_context);
         const bool is_exec = Common::IsExecuteError(raw_context);
         if (!signals->DispatchAccessViolation(raw_context, info->si_addr)) {
+            if (Recompiled::Enabled()) {
+                ReportRecompiledFault(raw_context, info->si_addr, is_exec);
+            }
             // The guest's own handler runs with guest signals deliverable again.
             sigset_t guest_signal;
             sigemptyset(&guest_signal);

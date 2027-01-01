@@ -13,6 +13,20 @@
 
 namespace Core {
 
+/// How far the guest's addresses lie above the PS4's. On arm64, macOS maps nothing below 4 GiB and
+/// has its shared region at 0x180000000-0x7000000000. Android has ART's heap below 4 GiB, in 39-bit
+/// addresses, which arm64 Linux can have too. A guest address is the same address on the host.
+#if defined(__APPLE__) && defined(ARCH_ARM64)
+inline constexpr VAddr LayoutOffset = 0x8000000000ULL;
+#elif defined(__linux__) && defined(ARCH_ARM64)
+inline constexpr VAddr LayoutOffset = 0x1000000000ULL;
+#else
+inline constexpr VAddr LayoutOffset = 0;
+#endif
+
+/// Where the executable loads: the PS4's address of it, 0x400000, in the guest's address space.
+inline constexpr VAddr ExecutableLoadBase = LayoutOffset + 0x400000;
+
 enum class MemoryPermission : u32 {
     None = 0,
     Read = 1 << 0,

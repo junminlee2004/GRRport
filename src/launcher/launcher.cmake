@@ -45,8 +45,8 @@ if (WIN32)
             "language='*'")
         target_link_options(grrport PRIVATE /ENTRY:mainCRTStartup "${GRRPORT_COMMON_CONTROLS}")
     endif()
-elseif (UNIX AND NOT APPLE)
-    # The same launcher with Qt's widgets. Its classes need no moc.
+elseif (UNIX AND NOT ANDROID)
+    # The same launcher with Qt's widgets, on Linux and macOS. Its classes need no moc.
     find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
     target_sources(grrport PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/audio_devices.cpp
@@ -69,6 +69,8 @@ elseif (UNIX AND NOT APPLE)
         ${CMAKE_CURRENT_LIST_DIR}/qt/pad_navigation.h
         ${CMAKE_CURRENT_LIST_DIR}/qt/pad_test_dialog.cpp
         ${CMAKE_CURRENT_LIST_DIR}/qt/pad_test_dialog.h
+        ${CMAKE_CURRENT_LIST_DIR}/qt/recompile.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/qt/recompile.h
         ${CMAKE_CURRENT_LIST_DIR}/qt/setup_dialog.cpp
         ${CMAKE_CURRENT_LIST_DIR}/qt/setup_dialog.h
         ${CMAKE_CURRENT_LIST_DIR}/qt/style.cpp

@@ -9,6 +9,7 @@
 
 #include "common/logging/log.h"
 #include "common/singleton.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/tilt.h"
 #include "graphics/grrport/hooks.h"
 #include "graphics/grrport/settings.h"
@@ -98,7 +99,7 @@ Stick RightStick() {
         return {};
     }
     const auto state = reinterpret_cast<PadStateFunction>(Load<u64>(Load<u64>(pad) + PadState));
-    return Load<Stick>(state(pad, 0) + StateRightStick);
+    return Load<Stick>(Core::Recompiled::Call(state, pad, 0) + StateRightStick);
 }
 
 // The right stick, eased as the game eases a page back from the pad's turn, for the mouse and
@@ -129,12 +130,12 @@ s32 PS4_SYSV_ABI OnComicUpdate(u64 comic, u64 input) {
         };
         std::memcpy(reinterpret_cast<void*>(input + ComicTurn), &turn, sizeof(turn));
     }
-    return g_comic_update(comic, input);
+    return Core::Recompiled::Call(g_comic_update, comic, input);
 }
 
 Vector3 PS4_SYSV_ABI OnMapTurn() {
     const Stick stick = EasedStick();
-    Vector3 turn = g_map_turn();
+    Vector3 turn = Core::Recompiled::Call(g_map_turn);
     turn.x = std::clamp(turn.x + stick.y * MaxMapAngle, -MaxMapAngle, MaxMapAngle);
     turn.y = std::clamp(turn.y - stick.x * MaxMapAngle, -MaxMapAngle, MaxMapAngle);
     return turn;
@@ -158,12 +159,12 @@ void WithLean(u64 character, const Function& run) {
 }
 
 void PS4_SYSV_ABI OnSteerSlide(float share, u64 character) {
-    WithLean(character, [&] { g_steer_slide(share, character); });
+    WithLean(character, [&] { Core::Recompiled::Call(g_steer_slide, share, character); });
 }
 
 void PS4_SYSV_ABI OnSlideCamera(u64 camera, u64 view) {
     WithLean(Load<u64>(g_base + Player - Hooks::CodeBase) + PlayerCharacter,
-             [&] { g_slide_camera(camera, view); });
+             [&] { Core::Recompiled::Call(g_slide_camera, camera, view); });
 }
 
 } // namespace

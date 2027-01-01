@@ -18,10 +18,10 @@
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
-#include <immintrin.h>
 
 #include "common/logging/log.h"
 #include "common/thread.h"
+#include "common/x86_vectors.h"
 #include "graphics/grrport/grr/exposure.h"
 #include "graphics/grrport/grr/field_of_view.h"
 #include "graphics/grrport/grr/frame_capture.h"

@@ -22,6 +22,7 @@
 #include "common/logging/log.h"
 #include "core/libraries/avplayer/avplayer.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/amdgpu/pixel_format.h"
 #include "graphics/amdgpu/resource.h"
 #include "graphics/amdgpu/tiling.h"
@@ -1271,6 +1272,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     constexpr std::array<u8, 5> Nop{0x0f, 0x1f, 0x44, 0x00, 0x00};
     std::ranges::copy(Nop, copy);
+    Core::Recompiled::Rewritten(reinterpret_cast<VAddr>(copy), Nop.size());
     return true;
 }
 

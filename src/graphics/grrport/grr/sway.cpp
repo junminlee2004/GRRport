@@ -16,6 +16,7 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/clock.h"
 #include "graphics/grrport/grr/sway.h"
 #include "graphics/grrport/hooks.h"
@@ -246,7 +247,7 @@ void PS4_SYSV_ABI OnRootStep(u64 root) {
             steps.before = before;
             steps.steps += reset ? 2 : 1;
         }
-        g_root_step(root);
+        Core::Recompiled::Call(g_root_step, root);
     }
 }
 
@@ -270,7 +271,7 @@ void PS4_SYSV_ABI OnApply(u64 object, u64 bones) {
     const Inverse from_before{root_steps ? root_steps->before : stepped};
     if (!root_steps || !from_stepped.Valid() || !from_before.Valid() ||
         (Read<u8>(object + nodes.flags) & 1) == 0) {
-        g_applies[Class](object, bones);
+        Core::Recompiled::Call(g_applies[Class], object, bones);
         return;
     }
     const Matrix world = ReadMatrix(root + RootWorld);
@@ -318,7 +319,7 @@ void PS4_SYSV_ABI OnApply(u64 object, u64 bones) {
         std::memcpy(reinterpret_cast<void*>(positions + i * RowStride), place.data(),
                     sizeof(place));
     }
-    g_applies[Class](object, bones);
+    Core::Recompiled::Call(g_applies[Class], object, bones);
     for (u32 i = 0; i < count; i++) {
         std::memcpy(reinterpret_cast<void*>(positions + i * RowStride), kept[i].data(),
                     sizeof(kept[i]));
@@ -351,7 +352,7 @@ Vec ModelToWorld(u64 model, const Vec& point) {
 bool PS4_SYSV_ABI OnPosture(u64 posture) {
     const u64 model = Read<u64>(posture + PostureModel);
     if (model == 0) {
-        return g_posture(posture);
+        return Core::Recompiled::Call(g_posture, posture);
     }
     std::array<Vec, PostureSides> now;
     for (u32 side = 0; side < PostureSides; side++) {
@@ -397,7 +398,7 @@ bool PS4_SYSV_ABI OnPosture(u64 posture) {
     if (calm) {
         std::memcpy(reinterpret_cast<void*>(posture + PostureSpeed), &ShakeSpeed, sizeof(speed));
     }
-    const bool bends = g_posture(posture);
+    const bool bends = Core::Recompiled::Call(g_posture, posture);
     if (calm) {
         std::memcpy(reinterpret_cast<void*>(posture + PostureSpeed), &speed, sizeof(speed));
     }
@@ -476,6 +477,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         u8* const site = At(read.address);
         const auto displacement = static_cast<s32>(frame_time - (site + read.bytes.size()));
         std::memcpy(site + DisplacementOffset, &displacement, sizeof(displacement));
+        Core::Recompiled::Rewritten(reinterpret_cast<VAddr>(site), read.bytes.size());
     }
     LOG_INFO(Render_Vulkan, "GRRport: sway steps at 60 Hz");
 }

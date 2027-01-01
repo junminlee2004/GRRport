@@ -20,6 +20,7 @@
 #include <xbyak/xbyak.h>
 
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/buttons.h"
 #include "graphics/grrport/grr/device.h"
 #include "graphics/grrport/grr/menu_mouse.h"
@@ -1796,6 +1797,7 @@ bool Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         const u64 distance = module_base + load.distance - ImageBase;
         if (Read<u32>(distance) == load.expected) {
             std::memcpy(reinterpret_cast<void*>(distance), &load.moved, sizeof(load.moved));
+            Core::Recompiled::Rewritten(distance, sizeof(load.moved));
         }
     }
     return true;

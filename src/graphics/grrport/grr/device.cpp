@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <SDL3/SDL_init.h>
 #include <SDL3/SDL_vulkan.h>
 #include <fmt/format.h>
 #ifdef _WIN32
@@ -32,6 +33,22 @@ namespace GrrPort::Grr {
 namespace {
 
 constexpr u32 ApiVersion = VK_API_VERSION_1_2;
+
+#ifdef __APPLE__
+// A window's surface to make, and whether it was made.
+struct SurfaceRequest {
+    SDL_Window* window;
+    VkInstance instance;
+    VkSurfaceKHR surface;
+    bool made;
+};
+
+void SDLCALL CreateSurfaceOnMainThread(void* data) {
+    auto* request = static_cast<SurfaceRequest*>(data);
+    request->made =
+        SDL_Vulkan_CreateSurface(request->window, request->instance, nullptr, &request->surface);
+}
+#endif
 
 #ifdef _WIN32
 // A number under Windows' settings for graphics drivers, for the log.
@@ -296,7 +313,17 @@ bool CreateDevice(SDL_Window* window, Device& d) {
         return false;
     }
     VkSurfaceKHR surface = VK_NULL_HANDLE;
-    if (!SDL_Vulkan_CreateSurface(window, d.instance, nullptr, &surface)) {
+#ifdef __APPLE__
+    // macOS shows the surface's Metal layer only when the main thread makes it: with one from a
+    // thread without a run loop the window stays black.
+    SurfaceRequest request{window, d.instance, VK_NULL_HANDLE, false};
+    const bool made =
+        SDL_RunOnMainThread(&CreateSurfaceOnMainThread, &request, true) && request.made;
+    surface = request.surface;
+#else
+    const bool made = SDL_Vulkan_CreateSurface(window, d.instance, nullptr, &surface);
+#endif
+    if (!made) {
         LOG_ERROR(Render_Vulkan, "GRRport: no surface: {}", SDL_GetError());
         return false;
     }

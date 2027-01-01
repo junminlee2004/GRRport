@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/scripts.h"
 #include "graphics/grrport/hooks.h"
 
@@ -78,7 +79,7 @@ s32 PS4_SYSV_ABI OnLoadBuffer(void* lua, const char* text, u64 size, const char*
     const auto script = std::ranges::find_if(
         g_scripts, [&](const Script& candidate) { return IsNamed(path, candidate.name); });
     if (script == g_scripts.end()) {
-        return g_load_buffer(lua, text, size, name);
+        return Core::Recompiled::Call(g_load_buffer, lua, text, size, name);
     }
     const std::optional<std::string> changed = Apply(*script, {text, size});
     script->changed = changed.has_value();
@@ -87,13 +88,14 @@ s32 PS4_SYSV_ABI OnLoadBuffer(void* lua, const char* text, u64 size, const char*
             LOG_WARNING(Loader, "GRRport: the script {} is not the expected one and stays as it is",
                         path);
         }
-        return g_load_buffer(lua, text, size, name);
+        return Core::Recompiled::Call(g_load_buffer, lua, text, size, name);
     }
     for (const Function& function : script->functions) {
-        Game<PushClosureFunction>(PushClosure)(lua, reinterpret_cast<const void*>(function.run), 0);
-        Game<SetFieldFunction>(SetField)(lua, Globals, function.name);
+        Core::Recompiled::Call(Game<PushClosureFunction>(PushClosure), lua,
+                               reinterpret_cast<const void*>(function.run), 0);
+        Core::Recompiled::Call(Game<SetFieldFunction>(SetField), lua, Globals, function.name);
     }
-    return g_load_buffer(lua, changed->data(), changed->size(), name);
+    return Core::Recompiled::Call(g_load_buffer, lua, changed->data(), changed->size(), name);
 }
 
 } // namespace
@@ -112,7 +114,7 @@ bool Changed(std::string_view script) {
 }
 
 void Push(void* lua, bool value) {
-    Game<PushBooleanFunction>(PushBoolean)(lua, value ? 1 : 0);
+    Core::Recompiled::Call(Game<PushBooleanFunction>(PushBoolean), lua, value ? 1 : 0);
 }
 
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {

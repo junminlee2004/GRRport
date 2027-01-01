@@ -59,12 +59,20 @@ constexpr Sint16 TriggerPressed = 16384;
 // X11 key symbols, which Qt reports as a key's native virtual key under X11 and Wayland.
 constexpr quint32 FirstKeypadSymbol = 0xff80;
 constexpr quint32 LastKeypadSymbol = 0xffbd;
-constexpr quint32 RightShiftSymbol = 0xffe2;
-constexpr quint32 RightControlSymbol = 0xffe4;
 constexpr quint32 LeftMetaSymbol = 0xffe7;
 constexpr quint32 RightMetaSymbol = 0xffe8;
+#ifdef __APPLE__
+// macOS's virtual key codes, which Qt reports as a key's native virtual key there.
+constexpr quint32 RightShiftSymbol = 0x3c;
+constexpr quint32 RightControlSymbol = 0x3e;
+constexpr quint32 RightAltSymbol = 0x3d;
+constexpr quint32 RightSuperSymbol = 0x36;
+#else
+constexpr quint32 RightShiftSymbol = 0xffe2;
+constexpr quint32 RightControlSymbol = 0xffe4;
 constexpr quint32 RightAltSymbol = 0xffea;
 constexpr quint32 RightSuperSymbol = 0xffec;
+#endif
 
 #ifdef __linux__
 // The US layout's names of the keys from the number row's 1 on, by X11 key code, which Qt reports

@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/loading_tip.h"
 #include "graphics/grrport/grr/screen.h"
 #include "graphics/grrport/grr/texts.h"
@@ -100,7 +101,7 @@ const u8* FindText(std::string_view key, u32 language) {
 }
 
 void PS4_SYSV_ABI OnOpenMenus() {
-    g_open_menus();
+    Core::Recompiled::Call(g_open_menus);
     if (!LoadsFromTitle()) {
         return;
     }
@@ -113,8 +114,8 @@ void PS4_SYSV_ABI OnOpenMenus() {
     // last, and it takes them while it is scrolled, here by nothing that shows.
     constexpr float Unmoved = 0.001f;
     Screen::ShowBoxes(Unmoved, {});
-    reinterpret_cast<DrawTextFunction>(g_base + DrawText - Hooks::CodeBase)(
-        TipX - Screen::OwnTextShift, TipY, style.data(), TipKey);
+    Core::Recompiled::Call(reinterpret_cast<DrawTextFunction>(g_base + DrawText - Hooks::CodeBase),
+                           TipX - Screen::OwnTextShift, TipY, style.data(), TipKey);
 }
 
 } // namespace

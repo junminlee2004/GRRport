@@ -24,7 +24,11 @@
 #include "core/game_check/start_report.h"
 #include "core/port_settings.h"
 #include "core/port_state.h"
+#include "core/recompiled/recompiled.h"
 #include "core/user_settings.h"
+#if defined(ENABLE_RECOMPILED_MODE) && !defined(ARCH_X86_64)
+#include "core/recompiled/build.h"
+#endif
 #include "graphics/grrport/settings.h"
 
 #ifdef _WIN32
@@ -34,6 +38,7 @@
 #include "launcher/launcher.h"
 #elif defined(__APPLE__)
 #include <sys/sysctl.h>
+#include "launcher/launcher.h"
 #endif
 
 int main(int argc, char* argv[]) {
@@ -58,6 +63,15 @@ int main(int argc, char* argv[]) {
             i--;
         }
     }
+
+#ifdef __APPLE__
+    // In a build folder the driver's manifest is beside the executable, where the Vulkan loader
+    // looks only when told. An app bundle keeps it in its resources, where the loader looks itself.
+    const std::filesystem::path beside = Common::FS::GetExecutableFile().parent_path();
+    if (std::filesystem::exists(beside / "kosmickrisp_mesa_icd.json")) {
+        setenv("VK_DRIVER_FILES", beside.string().c_str(), 1);
+    }
+#endif
 
 #if defined(__APPLE__) && defined(ARCH_X86_64)
     // KosmicKrisp only supports Apple Silicon. Check that we are not running on an Intel Mac.
@@ -161,6 +175,7 @@ int main(int argc, char* argv[]) {
     // Load configurations
     PortSettings.Load();
     UserSettings.Load();
+    Core::Recompiled::Configure();
 
     if (!GrrPort::GameCheck::HoldUserFolder()) {
         return 1;
@@ -195,9 +210,36 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(ENABLE_RECOMPILED_MODE) && !defined(ARCH_X86_64)
+    // The libraries of recompiled mode, made from the game on this machine: the first time, for
+    // another generator and for new hook code, after which the start goes on to the game.
+    noLauncher = Core::Recompiled::Build::RestartedForHookCode() || noLauncher;
+    if (const std::optional<Core::Recompiled::Build::Job> job = Core::Recompiled::Build::Needed()) {
+        if (!GrrPort::Launcher::Recompile(*job)) {
+            return 0;
+        }
+    }
+#endif
+
+#if (defined(_WIN32) || defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__)
     if (!noLauncher && !GrrPort::Launcher::Run(game->root)) {
         return 0;
+    }
+#endif
+
+#ifndef ARCH_X86_64
+    // Only an x86-64 CPU runs the game's own code. Any other needs the libraries made from it,
+    // which no release holds.
+    if (!Core::Recompiled::Enabled() || !std::filesystem::exists(Core::Recompiled::Library())) {
+        const char* const text =
+            "This build runs Gravity Rush Remastered from recompiled libraries made from your own "
+            "copy of the game, and none are set up. The app makes them itself, in the folder "
+            "recompiled beside it; a build without the app's generator needs recompiled_library in "
+            "the Debug section of userdata/config.json to name the file librecomp.so, with the "
+            "other libraries beside it.";
+        LOG_CRITICAL(Loader, "GRRport: {}", text);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Gravity Rush Remastered", text, nullptr);
+        return 1;
     }
 #endif
 

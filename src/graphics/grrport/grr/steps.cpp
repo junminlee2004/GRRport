@@ -15,6 +15,7 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/clock.h"
 #include "graphics/grrport/grr/steps.h"
 #include "graphics/grrport/hooks.h"
@@ -917,6 +918,16 @@ void PS4_SYSV_ABI OnFrameRate(u32, const Hooks::Arguments*, u64) {
     for (const ByTicks& place : TickBytes) {
         *At(place.address) = place.bytes[std::clamp(ticks, 1u, MaxTicks)];
     }
+    static const auto switched = [] {
+        const auto address = [](const auto& place) {
+            return reinterpret_cast<VAddr>(At(place.address));
+        };
+        std::array<VAddr, Counters.size() + TickBytes.size()> addresses;
+        const auto rest = std::ranges::transform(Counters, addresses.begin(), address);
+        std::ranges::transform(TickBytes, rest.out, address);
+        return addresses;
+    }();
+    Core::Recompiled::Switched(switched, std::min(ticks, MaxTicks));
     g_ticks = ticks;
 }
 
@@ -948,7 +959,8 @@ void PS4_SYSV_ABI OnCollectBlocks() {
     due -= static_cast<float>(blocks);
     // The game's function takes none for one.
     if (blocks != 0) {
-        reinterpret_cast<void PS4_SYSV_ABI (*)(u32)>(At(GiveBackBlocks))(blocks);
+        Core::Recompiled::Call(reinterpret_cast<void PS4_SYSV_ABI (*)(u32)>(At(GiveBackBlocks)),
+                               blocks);
     }
 }
 
@@ -973,7 +985,7 @@ void PS4_SYSV_ABI OnSpinnerStep(u64 object) {
         shares[i] = TurnShare(turns[i], t);
         std::memcpy(at(Kind.turn, i), shares[i].data(), sizeof(Turn));
     }
-    g_spinner_steps[Index](object);
+    Core::Recompiled::Call(g_spinner_steps[Index], object);
     for (u32 i = 0; i < Kind.records; i++) {
         if (states[i] == 0) {
             continue;
@@ -998,7 +1010,7 @@ HeldPlace PS4_SYSV_ABI OnHeldStep(u64 record, u64 field) {
     float& share = *reinterpret_cast<float*>(record + HeldShare);
     const float whole = share;
     share = (1.0f - std::pow(1.0f - part * whole, ReadAt<float>(FrameTicks))) / part;
-    const HeldPlace place = g_held_step(record, field);
+    const HeldPlace place = Core::Recompiled::Call(g_held_step, record, field);
     share = whole;
     return place;
 }
@@ -1102,7 +1114,7 @@ void PS4_SYSV_ABI OnPullKat(double pull, float height, float fall_limit, float s
                             u64 kat) {
     const auto& speed = *reinterpret_cast<const Speed*>(kat + LastingSpeed);
     const Speed before = speed;
-    g_pull_kat(pull, height, fall_limit, side_limit, kat);
+    Core::Recompiled::Call(g_pull_kat, pull, height, fall_limit, side_limit, kat);
     const auto [x, y] = std::bit_cast<std::array<float, 2>>(pull);
     const Speed change{speed[0] - before[0], speed[1] - before[1], speed[2] - before[2]};
     // A limit can take far more of the speed at once: that is no pull.
@@ -1114,7 +1126,7 @@ void PS4_SYSV_ABI OnPullKat(double pull, float height, float fall_limit, float s
 
 u32 PS4_SYSV_ABI OnSlowKat(float keep, float most, u64 kat, Speed& speed) {
     const Speed before = speed;
-    const u32 result = g_slow_kat(keep, most, kat, speed);
+    const u32 result = Core::Recompiled::Call(g_slow_kat, keep, most, kat, speed);
     const float fast = std::hypot(before[0], before[1], before[2]);
     const float t = ReadAt<float>(FrameTicks);
     // Its other caller slows the lasting speed, by a share that does not show.
@@ -1680,10 +1692,7 @@ void ScaleSites(Xbyak::CodeGenerator& c, size_t capacity) {
         c.call(At(StepCollectors));
         c.L(rest);
     });
-    replace(CollectBlocks, [&] {
-        c.mov(rax, reinterpret_cast<u64>(&OnCollectBlocks));
-        c.call(rax);
-    });
+    replace(CollectBlocks, [&] { Hooks::Call(c, Core::Recompiled::Host<&OnCollectBlocks>); });
     replace(FlightSpeed, view_speed);
     replace(SlideSpeed, view_speed);
     replace(SlideStart, [&] {
@@ -1800,6 +1809,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
             const auto displacement = static_cast<s32>(
                 reinterpret_cast<const u8*>(g_slots.back().values) - (site + ReadBytes));
             std::memcpy(site + DisplacementOffset, &displacement, sizeof(displacement));
+            Core::Recompiled::Rewritten(reinterpret_cast<VAddr>(site), ReadBytes);
         }
     };
     follow(Reads, false);
@@ -1811,6 +1821,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
         const u64 constant = LoadedAddress(address) == FrameRate ? Sixty : Sixtieth;
         const auto displacement = static_cast<s32>(constant - (address + LoadBytes));
         std::memcpy(At(address + LoadOperand), &displacement, sizeof(displacement));
+        Core::Recompiled::Rewritten(reinterpret_cast<VAddr>(At(address)), LoadBytes);
     }
     ScaleSites(c, capacity);
     for (const auto& [function, observer, id] : Movers) {

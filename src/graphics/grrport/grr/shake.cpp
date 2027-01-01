@@ -4,6 +4,7 @@
 #include <array>
 
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/shake.h"
 #include "graphics/grrport/hooks.h"
 #include "graphics/grrport/settings.h"
@@ -48,7 +49,7 @@ void PS4_SYSV_ABI OnSpeedCameraEnd(u32, const Hooks::Arguments*, u64) {
 
 void PS4_SYSV_ABI OnStart(float duration, float amplitude, float frequency, float rumble,
                           void* shaker, s32 slot) {
-    g_start(duration, amplitude * Share(), frequency, rumble, shaker, slot);
+    Core::Recompiled::Call(g_start, duration, amplitude * Share(), frequency, rumble, shaker, slot);
 }
 
 } // namespace

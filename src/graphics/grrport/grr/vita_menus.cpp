@@ -18,6 +18,7 @@
 #include "common/logging/log.h"
 #include "common/singleton.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/clock.h"
 #include "graphics/grrport/grr/comics.h"
 #include "graphics/grrport/grr/menu_mouse.h"
@@ -496,7 +497,8 @@ void Set(u64 at, u32 bits) {
 u64 Pad() {
     using Function = u64 PS4_SYSV_ABI (*)(u32);
     const u32 user = Load<u32>(PlayerUsers + Load<u32>(ActivePlayer) * PlayerBytes);
-    return reinterpret_cast<Function>(g_base + PadState - Hooks::CodeBase)(user);
+    return Core::Recompiled::Call(reinterpret_cast<Function>(g_base + PadState - Hooks::CodeBase),
+                                  user);
 }
 
 // Where the buttons are that were pressed since the last frame.
@@ -507,7 +509,8 @@ u64 Pressed() {
 template <typename Result, typename... Arguments>
 Result Call(u64 function, Arguments... arguments) {
     using Function = Result PS4_SYSV_ABI (*)(Arguments...);
-    return reinterpret_cast<Function>(g_base + function - Hooks::CodeBase)(arguments...);
+    return Core::Recompiled::Call(reinterpret_cast<Function>(g_base + function - Hooks::CodeBase),
+                                  arguments...);
 }
 
 u32 ConfirmBit() {
@@ -520,12 +523,14 @@ u32 CancelBit() {
 
 bool ComicOpen(const char* name) {
     using Function = u8 PS4_SYSV_ABI (*)(const char*);
-    return reinterpret_cast<Function>(g_base + IsOpen - Hooks::CodeBase)(name) != 0;
+    return Core::Recompiled::Call(reinterpret_cast<Function>(g_base + IsOpen - Hooks::CodeBase),
+                                  name) != 0;
 }
 
 bool Ask(u64 function) {
     using Function = u8 PS4_SYSV_ABI (*)();
-    return reinterpret_cast<Function>(g_base + function - Hooks::CodeBase)() != 0;
+    return Core::Recompiled::Call(
+               reinterpret_cast<Function>(g_base + function - Hooks::CodeBase)) != 0;
 }
 
 bool HelpOpen() {
@@ -1053,7 +1058,8 @@ void PS4_SYSV_ABI TouchBox(float x, float y, u64 listener, u8 finger) {
         x = y = -1000.0f;
     }
     using Touch = void PS4_SYSV_ABI (*)(float, float, u64, u8);
-    reinterpret_cast<Touch>(g_base + Function - Hooks::CodeBase)(x, y, listener + BoxTouch, finger);
+    Core::Recompiled::Call(reinterpret_cast<Touch>(g_base + Function - Hooks::CodeBase), x, y,
+                           listener + BoxTouch, finger);
 }
 
 void PS4_SYSV_ABI BeforeBox(u32, const Hooks::Registers*, u64) {
@@ -1091,7 +1097,8 @@ Rankings g_rankings;
 
 u64 CallPage(u64 page, u64 function, u64 first = 0, u64 second = 0) {
     using Function = u64 PS4_SYSV_ABI (*)(u64, u64, u64);
-    return reinterpret_cast<Function>(Read<u64>(Read<u64>(page) + function))(page, first, second);
+    return Core::Recompiled::Call(reinterpret_cast<Function>(Read<u64>(Read<u64>(page) + function)),
+                                  page, first, second);
 }
 
 template <typename T>
@@ -1213,7 +1220,7 @@ MenuFunction g_open_travel = nullptr;
 
 void PS4_SYSV_ABI OnOpenRankings(NoMenu* menu, u64 mission) {
     if (menu != &g_no_menu) {
-        g_open_rankings(menu, mission);
+        Core::Recompiled::Call(g_open_rankings, menu, mission);
         return;
     }
     const u64 page = Load<u64>(RankingsPage);
@@ -1231,13 +1238,15 @@ void PS4_SYSV_ABI OnOpenRankings(NoMenu* menu, u64 mission) {
 // The PS Vita's map still travels where it opens from there.
 void PS4_SYSV_ABI OnOpenTravel(NoMenu* menu, u64 id) {
     if (menu != &g_no_menu) {
-        g_open_travel(menu, id);
+        Core::Recompiled::Call(g_open_travel, menu, id);
         return;
     }
     using Ready = u8 PS4_SYSV_ABI (*)(const char*);
     using Open = void PS4_SYSV_ABI (*)(const char*, u32);
-    if (reinterpret_cast<Ready>(g_base + IsReady - Hooks::CodeBase)("select") != 0) {
-        reinterpret_cast<Open>(g_base + OpenComic - Hooks::CodeBase)("select", 0);
+    if (Core::Recompiled::Call(reinterpret_cast<Ready>(g_base + IsReady - Hooks::CodeBase),
+                               "select") != 0) {
+        Core::Recompiled::Call(reinterpret_cast<Open>(g_base + OpenComic - Hooks::CodeBase),
+                               "select", 0);
         g_travel_until = Clock::now() + std::chrono::seconds{1};
         menu->open = 1;
     }
@@ -1369,16 +1378,17 @@ void FollowSliders(u64 page) {
         if (g_slide && g_slide->first == i && steps > 1) {
             if (Read<u8>(slider + SliderMeasured) == 0) {
                 using Measure = void PS4_SYSV_ABI (*)(u64);
-                reinterpret_cast<Measure>(g_base + MeasureSlider - Hooks::CodeBase)(slider);
+                Core::Recompiled::Call(
+                    reinterpret_cast<Measure>(g_base + MeasureSlider - Hooks::CodeBase), slider);
             }
             const s32 step =
                 std::clamp(Read<s32>(slider + SliderStep) + g_slide->second, 0, steps - 1);
             const float value = static_cast<float>(step) / static_cast<float>(steps - 1);
             using Move = void PS4_SYSV_ABI (*)(float, u64);
-            reinterpret_cast<Move>(g_base + SetSlider - Hooks::CodeBase)(
-                std::lerp(Read<float>(slider + SliderLeft), Read<float>(slider + SliderRight),
-                          value),
-                slider);
+            Core::Recompiled::Call(reinterpret_cast<Move>(g_base + SetSlider - Hooks::CodeBase),
+                                   std::lerp(Read<float>(slider + SliderLeft),
+                                             Read<float>(slider + SliderRight), value),
+                                   slider);
         }
         const u64 comic = Read<u64>(slider + SliderComic);
         const u64 name = comic + ComicName;
@@ -1459,7 +1469,8 @@ void AddPins(u64 map, bool ring) {
     const auto add = [&](u64 pin) {
         using Shows = u8 PS4_SYSV_ABI (*)(u64);
         if ((Read<u32>(pin + PinType) & ~1u) == 8 ||
-            reinterpret_cast<Shows>(Read<u64>(Read<u64>(pin) + PinShows))(pin) == 0) {
+            Core::Recompiled::Call(reinterpret_cast<Shows>(Read<u64>(Read<u64>(pin) + PinShows)),
+                                   pin) == 0) {
             return;
         }
         const Floats place = Read<Floats>(pin + PinPlace);

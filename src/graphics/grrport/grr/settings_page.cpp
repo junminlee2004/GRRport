@@ -19,6 +19,7 @@
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/gpu_features.h"
 #include "graphics/grrport/grr/hud.h"
 #include "graphics/grrport/grr/menu_mouse.h"
@@ -160,7 +161,7 @@ u64 Data(u64 address) {
 template <typename Result, typename... Arguments>
 Result Call(u64 function, Arguments... arguments) {
     using Function = Result PS4_SYSV_ABI (*)(Arguments...);
-    return reinterpret_cast<Function>(Data(function))(arguments...);
+    return Core::Recompiled::Call(reinterpret_cast<Function>(Data(function)), arguments...);
 }
 
 s32& RowField(u32 row, u64 field) {
@@ -1074,7 +1075,7 @@ void FrameWithWish(u64 page) {
         g_wish.reset();
     }
     if (!g_wish || RowField(row, RowState) != StateSelected) {
-        g_page_frame(page, 0);
+        Core::Recompiled::Call(g_page_frame, page, 0);
         return;
     }
     const bool slider = RowField(row, RowType) != TypeSwitch;
@@ -1089,7 +1090,7 @@ void FrameWithWish(u64 page) {
     if (slider) {
         RowField(row, RowStep) = std::abs(way);
     }
-    g_page_frame(page, 0);
+    Core::Recompiled::Call(g_page_frame, page, 0);
     RowField(row, RowStep) = step;
     pad = read;
 }
@@ -1151,7 +1152,7 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
         g_stays = false;
         g_grabbed.reset();
         g_wish.reset();
-        g_page_frame(page, closing);
+        Core::Recompiled::Call(g_page_frame, page, closing);
     } else if (g_row) {
         // The game's rows get none of what moves through the port's.
         Pad& pad = ReadPad();
@@ -1159,7 +1160,7 @@ void PS4_SYSV_ABI OnPageFrame(u64 page, s32 closing) {
         pad.held &= ~Directions;
         pad.pressed &= ~(Directions | confirm);
         pad.x = pad.y = 0.0f;
-        g_page_frame(page, closing);
+        Core::Recompiled::Call(g_page_frame, page, closing);
         pad = read;
         if (takes_pad) {
             MoveRow(read, reset || (read.pressed & confirm) != 0, switched, now);
@@ -1330,7 +1331,7 @@ s32 Ask(AskQuestionFunction ask, u64 view, const char* key) {
     if (g_answered) {
         g_question = Question::Title;
     }
-    const s32 answer = ask(view, key);
+    const s32 answer = Core::Recompiled::Call(ask, view, key);
     if (answer != AnswerYes && answer != AnswerNo) {
         return answer;
     }
@@ -1366,7 +1367,7 @@ s32 PS4_SYSV_ABI Nothing() {
 // The notice has one answer.
 void PS4_SYSV_ABI OnDrawQuestion(u64 view) {
     if (g_question != Question::Notice) {
-        g_draw_question(view);
+        Core::Recompiled::Call(g_draw_question, view);
         return;
     }
     static const auto functions = [] {
@@ -1377,7 +1378,7 @@ void PS4_SYSV_ABI OnDrawQuestion(u64 view) {
     static const void* const hidden = functions.data();
     const u64 bubble = Load<u64>(view + NoBubble);
     *reinterpret_cast<const void**>(view + NoBubble) = &hidden;
-    g_draw_question(view);
+    Core::Recompiled::Call(g_draw_question, view);
     *reinterpret_cast<u64*>(view + NoBubble) = bubble;
 }
 
@@ -1719,7 +1720,8 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
     const bool reset = PauseMenu::Take(PauseMenu::Request::Default) && active;
     if (active && g_notice_shows) {
         const std::string key = std::string(MiddleText) + Say(RestartNotice, Texts::Shown());
-        const s32 answer = g_ask_vita_question(Data(OkQuestion), key.c_str());
+        const s32 answer =
+            Core::Recompiled::Call(g_ask_vita_question, Data(OkQuestion), key.c_str());
         if (answer == AnswerYes || answer == AnswerNo) {
             g_notice_shows = false;
             *reinterpret_cast<u32*>(page + Pressed) = PressedBack;
@@ -1765,7 +1767,7 @@ void PS4_SYSV_ABI OnFrame(u64 page) {
     if (std::abs(g_scroll_to - g_scroll) < 0.5f) {
         g_scroll = g_scroll_to;
     }
-    g_frame(page);
+    Core::Recompiled::Call(g_frame, page);
     if (active) {
         DrawOwn(Texts::Shown());
     }
@@ -1789,8 +1791,9 @@ void PS4_SYSV_ABI OnDraw(u64 page, u8 still) {
     if (g_notice_shows) {
         panels = {};
     }
-    g_draw(page,
-           still != 0 || !Active(page) || (g_scroll == 0.0f && !ShowsOwnRows()) ? still : u8{1});
+    Core::Recompiled::Call(
+        g_draw, page,
+        still != 0 || !Active(page) || (g_scroll == 0.0f && !ShowsOwnRows()) ? still : u8{1});
     panels = before;
 }
 

@@ -23,6 +23,7 @@
 
 #include "common/logging/log.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/grr/settings_page.h"
@@ -229,7 +230,7 @@ u64 Data(u64 address) {
 template <typename Result, typename... Arguments>
 Result Call(u64 function, Arguments... arguments) {
     using Function = Result PS4_SYSV_ABI (*)(Arguments...);
-    return reinterpret_cast<Function>(Data(function))(arguments...);
+    return Core::Recompiled::Call(reinterpret_cast<Function>(Data(function)), arguments...);
 }
 
 s64 Milliseconds() {
@@ -710,8 +711,9 @@ void SelectIcon(u64 page, u64 part, u64 icon) {
     Store(part + PartSelected, icon);
     Store(page + MapSince, s32{0});
     const u64 scene = Load<u64>(Load<u64>(page + MapCallout) + 8);
-    reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(
-        Load<u64>(Load<u64>(scene) + PlayAnimation))(scene, "callout");
+    Core::Recompiled::Call(reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(
+                               Load<u64>(Load<u64>(scene) + PlayAnimation)),
+                           scene, "callout");
     const u64 details = Load<u64>(page + MapDetails);
     if (Load<s32>(details) != DetailsClosed) {
         Call<void>(ShowDetails, details, Load<s32>(icon), Load<s32>(icon + IconStatus),
@@ -1103,8 +1105,9 @@ void PS4_SYSV_ABI BeforeGallery(u32, const Hooks::Registers* registers, u64) {
             Load<u64>(gallery + (categories ? GalleryCategories
                                             : GalleryRows + (end - path) - 2 * sizeof(u64)));
         const bool rests = Load<s32>(gallery + GallerySince) > GalleryRests &&
-                           !reinterpret_cast<bool PS4_SYSV_ABI (*)(u64)>(
-                               Load<u64>(Load<u64>(scene) + IsPlaying))(scene);
+                           !Core::Recompiled::Call(reinterpret_cast<bool PS4_SYSV_ABI (*)(u64)>(
+                                                       Load<u64>(Load<u64>(scene) + IsPlaying)),
+                                                   scene);
         const s32 arrow = g_now.pressed ? GalleryArrow() : 0;
         constexpr s32 MostSteps = 3;
         g_gallery_steps =

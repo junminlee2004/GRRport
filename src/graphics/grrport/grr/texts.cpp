@@ -19,6 +19,7 @@
 #include "common/logging/log.h"
 #include "core/language/language.h"
 #include "core/prompt_packs/prompt_packs.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/texts.h"
 #include "graphics/grrport/hooks.h"
 
@@ -350,7 +351,7 @@ const u8* PS4_SYSV_ABI OnFindText(u64 texts, const char* key, u32 language) {
             }
         }
     }
-    const u8* const own = g_find_text(texts, key, language);
+    const u8* const own = Core::Recompiled::Call(g_find_text, texts, key, language);
     if (own == nullptr || key == nullptr || prompts == nullptr) {
         return own;
     }
@@ -419,16 +420,18 @@ void PS4_SYSV_ABI OnDrawCaptions(u32, const Hooks::Registers*, u64) {
         }
         Mark(next, prompts->number);
         // An allocator: what its functions get first, and the functions.
-        const auto* const memory = reinterpret_cast<const u64*>(
-            reinterpret_cast<u64 PS4_SYSV_ABI (*)(u32)>(at(AllocatorOf))(CaptionMemory));
+        const auto* const memory = reinterpret_cast<const u64*>(Core::Recompiled::Call(
+            reinterpret_cast<u64 PS4_SYSV_ABI (*)(u32)>(at(AllocatorOf)), CaptionMemory));
         const u64 bytes = next.runs.size() * sizeof(Run);
-        const u64 room =
-            reinterpret_cast<u64 PS4_SYSV_ABI (*)(u64, u64)>(memory[1])(memory[0], bytes);
+        const u64 room = Core::Recompiled::Call(
+            reinterpret_cast<u64 PS4_SYSV_ABI (*)(u64, u64)>(memory[1]), memory[0], bytes);
         std::memcpy(reinterpret_cast<void*>(room), next.runs.data(), bytes);
         *reinterpret_cast<u64*>(caption + CaptionRuns) = room;
         *reinterpret_cast<u32*>(caption + CaptionRunCount) = static_cast<u32>(next.runs.size());
-        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, u64)>(memory[4])(memory[0], runs);
-        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(at(AssignString))(
+        Core::Recompiled::Call(reinterpret_cast<void PS4_SYSV_ABI (*)(u64, u64)>(memory[4]),
+                               memory[0], runs);
+        Core::Recompiled::Call(
+            reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(at(AssignString)),
             caption + CaptionText, next.text.c_str());
     }
 }
@@ -465,16 +468,19 @@ void PS4_SYSV_ABI OnDrawPageText(u32, const Hooks::Registers* registers, u64) {
         return;
     }
     const auto at = [](u64 address) { return g_base + address - Hooks::CodeBase; };
-    reinterpret_cast<void PS4_SYSV_ABI (*)(u64)>(at(FreePicture))(text + TextPicture);
+    Core::Recompiled::Call(reinterpret_cast<void PS4_SYSV_ABI (*)(u64)>(at(FreePicture)),
+                           text + TextPicture);
     if (style == 0) {
-        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(at(PictureOf))(text + TextPicture,
-                                                                                 key);
+        Core::Recompiled::Call(
+            reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*)>(at(PictureOf)),
+            text + TextPicture, key);
         return;
     }
     // As the game does it.
     float& margin = *reinterpret_cast<float*>(style + StyleOutline);
     const float before = std::exchange(margin, PageMargin);
-    reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*, u64)>(at(StyledPictureOf))(
+    Core::Recompiled::Call(
+        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const char*, u64)>(at(StyledPictureOf)),
         text + TextPicture, key, style);
     margin = before;
 }
@@ -496,7 +502,7 @@ u64 PS4_SYSV_ABI OnFindPicture(u64* text_picture, u64* found) {
         own_texts = drawn;
         left = Longest;
     }
-    u64 state = g_find_picture(text_picture, found);
+    u64 state = Core::Recompiled::Call(g_find_picture, text_picture, found);
     if (state != BeingMade || left <= Clock::duration::zero()) {
         return state;
     }
@@ -509,7 +515,7 @@ u64 PS4_SYSV_ABI OnFindPicture(u64* text_picture, u64* found) {
             std::this_thread::yield();
             continue;
         }
-        state = g_find_picture(text_picture, found);
+        state = Core::Recompiled::Call(g_find_picture, text_picture, found);
     }
     left -= Clock::now() - start;
     return state;
@@ -623,8 +629,8 @@ void Draw(float x, float y, float size, const std::array<float, 4>& colour, cons
         std::memcpy(style.data() + StyleOutlineStrength, &None, sizeof(None));
     }
     g_own_texts++;
-    reinterpret_cast<DrawTextFunction>(at(DrawTextAt))(x, y * 544.0f / 540.0f, style.data(),
-                                                       key.c_str());
+    Core::Recompiled::Call(reinterpret_cast<DrawTextFunction>(at(DrawTextAt)), x,
+                           y * 544.0f / 540.0f, style.data(), key.c_str());
 }
 
 void Add(Source source) {
@@ -632,7 +638,7 @@ void Add(Source source) {
 }
 
 const u8* Own(const char* key, u32 language) {
-    return WithPrompts(key, language, g_find_text(Bank(), key, language));
+    return WithPrompts(key, language, Core::Recompiled::Call(g_find_text, Bank(), key, language));
 }
 
 u32 Shown() {

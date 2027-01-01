@@ -10,14 +10,16 @@
 #include <cstring>
 #include <initializer_list>
 #include <numeric>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <thread>
 #include <utility>
-#include <immintrin.h>
 #include <xbyak/xbyak.h>
 
 #include "common/logging/log.h"
+#include "common/x86_vectors.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/field_of_view.h"
 #include "graphics/grrport/grr/game_work.h"
 #include "graphics/grrport/grr/scripts.h"
@@ -574,12 +576,14 @@ void ScaleDistances(u32 percent) {
         const float scale =
             static_cast<float>(distance.only_farther ? std::max(percent, 100u) : percent) / 100.0f;
         At<float>(Image(distance.address)) *= distance.squared ? scale * scale : scale;
+        Core::Recompiled::Rewritten(Image(distance.address), sizeof(float));
     }
 }
 
 template <typename... Args>
 void Call(u64 address, Args... args) {
-    reinterpret_cast<void PS4_SYSV_ABI (*)(Args...)>(Image(address))(args...);
+    Core::Recompiled::Call(reinterpret_cast<void PS4_SYSV_ABI (*)(Args...)>(Image(address)),
+                           args...);
 }
 
 // The last frame whose particles the draw thread has sorted: by where their effects are at that
@@ -671,8 +675,9 @@ u64 PS4_SYSV_ABI OnMakeItem(u64 packet, u64* key, u64* item, u32 category, u32 s
         !Take(maker.items, (size + 15) & ~15u, ItemsChunk, At<u32>(packet + ItemsUsed),
               At<u32>(packet + ItemsRoom), item_at)) {
         // Another thread's item, or no room, for which the game has its own ways.
-        return reinterpret_cast<decltype(&OnMakeItem)>(const_cast<void*>(g_make_item))(
-            packet, key, item, category, size, constants, constants_size, variant, id);
+        return Core::Recompiled::Call(
+            reinterpret_cast<decltype(&OnMakeItem)>(const_cast<void*>(g_make_item)), packet, key,
+            item, category, size, constants, constants_size, variant, id);
     }
     *constants = {At<u64>(packet + ConstantBlock),
                   static_cast<s32>(At<u32>(packet + ConstantBase) + constants_at), constants_size,
@@ -800,8 +805,9 @@ void PS4_SYSV_ABI OnMakeStandIn(const MakerContext& context, u8 culled, bool fad
     const u32 variant = (context.bone_bytes != 0 ? 1u : 0u) | static_cast<u32>(culled) << 2 |
                         (fades ? context.fade & 2 : 0u);
     if ((variant & 3) != 0) {
-        reinterpret_cast<decltype(&OnMakeStandIn)>(const_cast<void*>(g_make_stand_in))(
-            context, culled, fades);
+        Core::Recompiled::Call(
+            reinterpret_cast<decltype(&OnMakeStandIn)>(const_cast<void*>(g_make_stand_in)), context,
+            culled, fades);
         return;
     }
     AddInstance(t_maker, BackgroundItem::StandIn, context, variant, false, SharedStandIn,
@@ -832,8 +838,9 @@ u32* PS4_SYSV_ABI OnMakeWall(u32* result, const WallMaterial& material,
         (At<u8>(context.packet + PacketShadow) == 0 || context.lights != 0 ? PointLit : 0u);
     const bool plain = !(context.alpha < 1.0f) && !(material.cut > 1e-5f);
     if (!plain || (!context.distant && (variant & (Skinned | PointLit | Dither)) != 0)) {
-        return reinterpret_cast<decltype(&OnMakeWall)>(const_cast<void*>(g_make_wall))(
-            result, material, context);
+        return Core::Recompiled::Call(
+            reinterpret_cast<decltype(&OnMakeWall)>(const_cast<void*>(g_make_wall)), result,
+            material, context);
     }
     *result = At<u32>(Image(MakerResult));
     if (context.distant) {
@@ -1558,7 +1565,7 @@ float PS4_SYSV_ABI OnSwaySine(float argument) {
     Known& known = t_known[(bits ^ bits >> 8 ^ bits >> 16) % t_known.size()];
     if (known.argument != bits) {
         const auto sine = reinterpret_cast<float PS4_SYSV_ABI (*)(float, u32, u32)>(Image(Sine));
-        known = {bits, sine(argument, 0, 0)};
+        known = {bits, Core::Recompiled::Call(sine, argument, 0, 0)};
     }
     return known.sine;
 }
@@ -1591,31 +1598,35 @@ void Apply(std::span<const Patch> cut) {
 void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     using namespace Xbyak::util;
     g_module_base = module_base;
-    const auto replace = [&](const Hooks::Entry& entry, auto* target,
+    using Core::Recompiled::Host;
+    const auto replace = [&](const Hooks::Entry& entry, const Core::Recompiled::Replacement& target,
                              const void** original = nullptr) {
-        if (Hooks::Replace(module_base, entry, c, capacity, reinterpret_cast<const void*>(target),
-                           original) != Hooks::Result::Hooked) {
+        if (Hooks::Replace(module_base, entry, c, capacity, target, original) !=
+            Hooks::Result::Hooked) {
             LOG_ERROR(Render_Vulkan,
                       "GRRport: the game's drawing at {:#x} is not the expected code",
                       entry.address);
         }
     };
-    replace(DrawFrame, &OnDrawFrame);
-    replace(Draw, &OnDraw);
-    replace(DrawIndexed, &OnDraw);
-    replace(EndDevice, &OnEndDevice);
-    replace(StartJob, &OnStartJob);
-    replace(CullModels, &OnModels);
-    replace(DrawModels, &OnModels);
-    replace(MakeItem, &OnMakeItem, &g_make_item);
-    replace(MakeWall, &OnMakeWall, &g_make_wall);
-    replace(MakeStandIn, &OnMakeStandIn, &g_make_stand_in);
-    replace(PrepassItem, &OnPrepassItem);
-    replace(SortKeys, &OnSortKeys);
-    replace(CascadesOfBox, &OnCascadesOfBox);
-    replace(BoxInPlanes, &OnBoxInPlanes);
-    replace(PartInPlanes, &OnPartInPlanes);
+    replace(DrawFrame, Host<&OnDrawFrame>);
+    replace(Draw, Host<&OnDraw>);
+    replace(DrawIndexed, Host<&OnDraw>);
+    replace(EndDevice, Host<&OnEndDevice>);
+    replace(StartJob, Host<&OnStartJob>);
+    replace(CullModels, Host<&OnModels>);
+    replace(DrawModels, Host<&OnModels>);
+    replace(MakeItem, Host<&OnMakeItem>, &g_make_item);
+    replace(MakeWall, Host<&OnMakeWall>, &g_make_wall);
+    replace(MakeStandIn, Host<&OnMakeStandIn>, &g_make_stand_in);
+    replace(PrepassItem, Host<&OnPrepassItem>);
+    replace(SortKeys, Host<&OnSortKeys>);
+    replace(CascadesOfBox, Host<&OnCascadesOfBox>);
+    replace(BoxInPlanes, Host<&OnBoxInPlanes>);
+    replace(PartInPlanes, Host<&OnPartInPlanes>);
     std::ranges::for_each(Cuts, &Apply);
+    for (const Patch& patch : Cuts | std::views::join) {
+        Core::Recompiled::Rewritten(Image(patch.address), patch.bytes.size() / 2);
+    }
     ScaleDistances(Settings::Get().graphics.object_distance);
     Scripts::Change(CrowdScript,
                     {{RemoveCrowd, RemoveNamedCrowd}, {AwaitRemoval, AwaitRemovalOrEnd}});
@@ -1626,15 +1637,13 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const u8* const push = c.getCurr();
     c.mov(rdi, ptr[rbp - 0x78]);
     c.mov(rsi, ptr[rbp - 0x80]);
-    c.mov(rax, reinterpret_cast<u64>(&OnPushVisible));
-    c.call(rax);
+    Hooks::Call(c, Host<&OnPushVisible>);
     c.jmp(reinterpret_cast<const void*>(Image(VisiblePushed)), Xbyak::CodeGenerator::T_NEAR);
     replace(PushVisible, push);
     const u8* const under = c.getCurr();
     c.mov(rdi, ptr[rbp - 0x78]);
     c.mov(rsi, r13);
-    c.mov(rax, reinterpret_cast<u64>(&OnModelsUnder));
-    c.call(rax);
+    Hooks::Call(c, Host<&OnModelsUnder>);
     c.jmp(reinterpret_cast<const void*>(Image(ModelsUnderEnd)), Xbyak::CodeGenerator::T_NEAR);
     replace(ModelsUnder, under);
     const u8* const corners = c.getCurr();
@@ -1646,8 +1655,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     c.sub(rsp, 8);
     c.mov(rdi, rbp);
     c.mov(rdx, ptr[rbp - 0x190]);
-    c.mov(rax, reinterpret_cast<u64>(&OnPartMatrices));
-    c.call(rax);
+    Hooks::Call(c, Host<&OnPartMatrices>);
     c.vmovaps(xmm9, xmm0);
     c.add(rsp, 8);
     c.pop(rsi);
@@ -1656,16 +1664,14 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     const u8* const regions = c.getCurr();
     c.mov(rdi, ptr[rbp - 0x190]);
     c.lea(rsi, ptr[r13 + 0x30]);
-    c.mov(rax, reinterpret_cast<u64>(&OnNearRegions));
-    c.call(rax);
+    Hooks::Call(c, Host<&OnNearRegions>);
     c.mov(word[rbp - 0x3e], ax);
     c.mov(rsi, ptr[rbp - 0x198]);
     c.jmp(reinterpret_cast<const void*>(Image(NearRegionsEnd)), Xbyak::CodeGenerator::T_NEAR);
     replace(NearRegions, regions);
     for (const Hooks::Entry& sine : SwaySines) {
         const u8* const code = c.getCurr();
-        c.mov(rax, reinterpret_cast<u64>(&OnSwaySine));
-        c.call(rax);
+        Hooks::Call(c, Host<&OnSwaySine>);
         c.jmp(reinterpret_cast<const void*>(Image(sine.address + sine.size)),
               Xbyak::CodeGenerator::T_NEAR);
         replace(sine, code);
@@ -1683,8 +1689,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     };
     before(PartBoxes, [&] {
         c.mov(rdi, r12);
-        c.mov(rax, reinterpret_cast<u64>(&OnPartBoxes));
-        c.call(rax);
+        Hooks::Call(c, Host<&OnPartBoxes>);
     });
     before(DetailMultiplier, [&] {
         Xbyak::Label world;
@@ -1713,8 +1718,7 @@ void Install(VAddr module_base, Xbyak::CodeGenerator& c, size_t capacity) {
     }
     before(DistrictBox, [&] {
         c.mov(rdi, r14);
-        c.mov(rax, reinterpret_cast<u64>(&OnDistrictBox));
-        c.call(rax);
+        Hooks::Call(c, Host<&OnDistrictBox>);
     });
     before(SceneWalk, [&] { WriteWalk(c, g_walks[0], r15, {0x148, 0x190, 0x1c0}); });
     before(TaskWalk, [&] { WriteWalk(c, g_walks[1], rcx, {-0x48, -0x2c, 0x10, 0x20}); });

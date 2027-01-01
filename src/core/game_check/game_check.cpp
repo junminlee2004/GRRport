@@ -33,7 +33,7 @@
 #else
 #include <fcntl.h>
 #include <sys/file.h>
-#ifdef __linux__
+#ifndef __ANDROID__
 #include "launcher/launcher.h"
 #endif
 #endif
@@ -384,7 +384,7 @@ std::optional<Dump> FindDump(const std::filesystem::path& chosen) {
 
 // Tells that no game was found. The launcher's message lets the player choose another folder.
 std::optional<std::filesystem::path> AskFolder(const std::string& text) {
-#if defined(_WIN32) || defined(__linux__)
+#if (defined(_WIN32) || defined(__linux__) || defined(__APPLE__)) && !defined(__ANDROID__)
     LOG_ERROR(Loader, "GRRport: {}", text);
     return Launcher::AskGameFolder(text);
 #else

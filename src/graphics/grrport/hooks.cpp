@@ -6,6 +6,7 @@
 #include <xbyak/xbyak.h>
 
 #include "common/memory_patcher.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/hooks.h"
 
 namespace GrrPort::Hooks {
@@ -14,6 +15,7 @@ namespace {
 
 constexpr u32 JmpSize = 5;
 constexpr u8 ReturnOpcode = 0xc3;
+constexpr u8 JmpOpcode = 0xe9;
 // The longest stub and trampoline.
 constexpr size_t MaxStubBytes = 192;
 
@@ -23,19 +25,27 @@ struct Site {
     bool chained;
 };
 
+// The entry's bytes in the executable, or null when they lie outside it.
+u8* At(VAddr module_base, const Entry& entry) {
+    if (entry.address < CodeBase ||
+        entry.address - CodeBase + entry.size > MemoryPatcher::g_eboot_image_size) {
+        return nullptr;
+    }
+    return reinterpret_cast<u8*>(module_base + entry.address - CodeBase);
+}
+
 // Finds where a stub for entry continues: the earlier hook a jump at the entry leads to, or a
 // trampoline written to c that runs the covered instructions and jumps past them.
 Result Prepare(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, size_t capacity,
                Site& site) {
-    if (entry.address < CodeBase ||
-        entry.address - CodeBase + entry.size > MemoryPatcher::g_eboot_image_size) {
+    site.entry = At(module_base, entry);
+    if (site.entry == nullptr) {
         return Result::Mismatch;
     }
     if (capacity - c.getSize() < MaxStubBytes) {
         return Result::NoRoom;
     }
-    site.entry = reinterpret_cast<u8*>(module_base + entry.address - CodeBase);
-    site.chained = site.entry[0] == 0xe9;
+    site.chained = site.entry[0] == JmpOpcode;
     if (site.chained) {
         s32 displacement;
         std::memcpy(&displacement, site.entry + 1, sizeof(displacement));
@@ -55,28 +65,123 @@ Result Prepare(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, s
 
 // The function's entry, when it holds the instructions the entry expects.
 u8* Expected(VAddr module_base, const Entry& entry) {
-    if (entry.address < CodeBase ||
-        entry.address - CodeBase + entry.size > MemoryPatcher::g_eboot_image_size) {
-        return nullptr;
-    }
-    u8* const site = reinterpret_cast<u8*>(module_base + entry.address - CodeBase);
-    return std::memcmp(site, entry.bytes.data(), entry.size) == 0 ? site : nullptr;
+    u8* const site = At(module_base, entry);
+    return site != nullptr && std::memcmp(site, entry.bytes.data(), entry.size) == 0 ? site
+                                                                                     : nullptr;
 }
 
 void Patch(const Site& site, const Entry& entry, const u8* stub) {
     const auto displacement = static_cast<s32>(stub - (site.entry + JmpSize));
-    site.entry[0] = 0xe9;
+    Core::Recompiled::CheckWrite(reinterpret_cast<VAddr>(site.entry), entry.size);
+    site.entry[0] = JmpOpcode;
     std::memcpy(site.entry + 1, &displacement, sizeof(displacement));
     if (!site.chained) {
         std::memset(site.entry + JmpSize, 0xcc, entry.size - JmpSize);
     }
 }
 
+// Recompiled mode: hooks of a recompiled function's entry that observe or replace its calls
+// without a write to its code. The other hooks write the code, which the recompiled C runs from
+// its hook points.
+struct EntryHookData {
+    EntryObserver entry_observer;
+    ReturnObserver return_observer;
+    u32 id;
+};
+
+using Core::Recompiled::HookCpu;
+
+// The registers that guest code an observer calls may change: a call's arguments or results, kept
+// around the observer as the stubs of native mode keep them.
+class KeptRegisters {
+public:
+    explicit KeptRegisters(HookCpu* cpu_) : cpu{cpu_} {
+        std::memcpy(r, cpu->r, sizeof(r));
+        std::memcpy(v, cpu->v, sizeof(v));
+    }
+    ~KeptRegisters() {
+        std::memcpy(cpu->r, r, sizeof(r));
+        std::memcpy(cpu->v, v, sizeof(v));
+    }
+    KeptRegisters(const KeptRegisters&) = delete;
+    KeptRegisters& operator=(const KeptRegisters&) = delete;
+
+private:
+    HookCpu* cpu;
+    u64 r[16];
+    u8 v[8][32];
+};
+
+void RunEntryObserver(HookCpu* cpu, void* data, void (*function)(HookCpu* cpu)) {
+    const auto& hook = *static_cast<const EntryHookData*>(data);
+    Registers registers{};
+    std::memcpy(&registers.xmm0, cpu->v[0], sizeof(registers.xmm0));
+    registers.r11 = cpu->r[HookCpu::R11];
+    registers.r10 = cpu->r[HookCpu::R10];
+    registers.rax = cpu->r[HookCpu::Rax];
+    registers.r9 = cpu->r[HookCpu::R9];
+    registers.r8 = cpu->r[HookCpu::R8];
+    registers.rcx = cpu->r[HookCpu::Rcx];
+    registers.rdx = cpu->r[HookCpu::Rdx];
+    registers.rsi = cpu->r[HookCpu::Rsi];
+    registers.rdi = cpu->r[HookCpu::Rdi];
+    registers.ret =
+        Core::Recompiled::GuestReturn(*reinterpret_cast<const u64*>(cpu->r[HookCpu::Rsp]));
+    {
+        const KeptRegisters kept{cpu};
+        hook.entry_observer(hook.id, &registers, cpu->r[HookCpu::Rbp]);
+    }
+    function(cpu);
+}
+
+void RunReturnObserver(HookCpu* cpu, void* data, void (*function)(HookCpu* cpu)) {
+    const auto& hook = *static_cast<const EntryHookData*>(data);
+    const Arguments arguments{cpu->r[HookCpu::R9],  cpu->r[HookCpu::R8],  cpu->r[HookCpu::Rcx],
+                              cpu->r[HookCpu::Rdx], cpu->r[HookCpu::Rsi], cpu->r[HookCpu::Rdi]};
+    function(cpu);
+    const KeptRegisters kept{cpu};
+    hook.return_observer(hook.id, &arguments, cpu->r[HookCpu::Rax]);
+}
+
+void PS4_SYSV_ABI Nothing() {}
+
+// Whether hook runs at each call of the recompiled function at address. If unhooked is not null, a
+// call of it runs the function as it ran before.
+bool HookAt(VAddr address, Core::Recompiled::EntryHook hook, const EntryHookData& data,
+            const void* unhooked) {
+    auto* const kept = new EntryHookData{data};
+    if (!Core::Recompiled::HookEntry(address, hook, kept, reinterpret_cast<VAddr>(unhooked))) {
+        delete kept;
+        return false;
+    }
+    return true;
+}
+
+// HookAt for an entry that holds the instructions the entry expects or the jump of an earlier hook.
+bool HookRecompiled(VAddr module_base, const Entry& entry, Core::Recompiled::EntryHook hook,
+                    const EntryHookData& data, const void* unhooked) {
+    const u8* const site = At(module_base, entry);
+    return Core::Recompiled::Enabled() && site != nullptr &&
+           (site[0] == JmpOpcode || std::memcmp(site, entry.bytes.data(), entry.size) == 0) &&
+           HookAt(reinterpret_cast<VAddr>(site), hook, data, unhooked);
+}
+
 } // namespace
+
+void Call(Xbyak::CodeGenerator& c, const Core::Recompiled::Replacement& function) {
+    c.mov(c.rax, reinterpret_cast<u64>(function.code));
+    c.call(c.rax);
+    Core::Recompiled::NameHost(function);
+}
 
 Result ObserveEntry(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, size_t capacity,
                     EntryObserver observer, u32 id) {
     using namespace Xbyak::util;
+    if (HookRecompiled(module_base, entry, &RunEntryObserver,
+                       {.entry_observer = observer, .return_observer = nullptr, .id = id},
+                       nullptr)) {
+        return At(module_base, entry)[0] == JmpOpcode ? Result::Chained : Result::Hooked;
+    }
     Site site{};
     const Result result = Prepare(module_base, entry, c, capacity, site);
     if (result != Result::Hooked && result != Result::Chained) {
@@ -118,6 +223,11 @@ Result ObserveEntry(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator&
 Result ObserveReturn(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c,
                      size_t capacity, ReturnObserver observer, u32 id) {
     using namespace Xbyak::util;
+    if (HookRecompiled(module_base, entry, &RunReturnObserver,
+                       {.entry_observer = nullptr, .return_observer = observer, .id = id},
+                       nullptr)) {
+        return At(module_base, entry)[0] == JmpOpcode ? Result::Chained : Result::Hooked;
+    }
     Site site{};
     const Result result = Prepare(module_base, entry, c, capacity, site);
     if (result != Result::Hooked && result != Result::Chained) {
@@ -164,7 +274,7 @@ Result ObserveReturn(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator
 }
 
 Result Replace(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, size_t capacity,
-               const void* target, const void** original) {
+               const Core::Recompiled::Replacement& target, const void** original) {
     u8* const site = Expected(module_base, entry);
     if (site == nullptr || entry.size < JmpSize) {
         return Result::Mismatch;
@@ -179,20 +289,35 @@ Result Replace(VAddr module_base, const Entry& entry, Xbyak::CodeGenerator& c, s
         }
         c.jmp(site + entry.size);
     }
+    if (!Core::Recompiled::IsGuestCode(reinterpret_cast<VAddr>(target.code)) &&
+        ReplaceRecompiled(reinterpret_cast<VAddr>(site), target,
+                          original != nullptr ? *original : nullptr)) {
+        return Result::Hooked;
+    }
     // jmp [rip]: the target's address follows the instruction.
     const u8* stub = c.getCurr();
     c.db(0xff);
     c.db(0x25);
     c.dd(0);
-    c.dq(reinterpret_cast<u64>(target));
+    c.dq(reinterpret_cast<u64>(target.code));
     Patch({site, nullptr, false}, entry, stub);
     return Result::Hooked;
+}
+
+bool ReplaceRecompiled(VAddr address, const Core::Recompiled::Replacement& target,
+                       const void* unhooked) {
+    return Core::Recompiled::Enabled() &&
+           Core::Recompiled::HookHost(address, target, reinterpret_cast<VAddr>(unhooked));
 }
 
 Result Return(VAddr module_base, const Entry& entry) {
     u8* const site = Expected(module_base, entry);
     if (site == nullptr || entry.size == 0) {
         return Result::Mismatch;
+    }
+    if (ReplaceRecompiled(reinterpret_cast<VAddr>(site), reinterpret_cast<const void*>(&Nothing),
+                          nullptr)) {
+        return Result::Hooked;
     }
     site[0] = ReturnOpcode;
     return Result::Hooked;

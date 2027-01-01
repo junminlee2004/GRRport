@@ -123,11 +123,25 @@ void EnterFullscreen(SDL_DisplayID screen, const Settings::Display& display) {
 #endif
 }
 
+// Main thread: the settings ask for fullscreen, and the window has not had focus since it was
+// shown, so the fullscreen request waits for it.
+bool g_fullscreen_on_focus = false;
+
 void SDLCALL ShowOnMainThread(void*) {
     const Settings::Display display = Settings::Get().display;
     SDL_ShowWindow(g_window);
     if (display.fullscreen) {
+#ifdef __APPLE__
+        // macOS drops a fullscreen request from an app that is not active, without an error. The
+        // raise asks to make it active; when macOS refuses, the request waits for focus.
+        SDL_RaiseWindow(g_window);
+        g_fullscreen_on_focus = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS) == 0;
+        if (!g_fullscreen_on_focus) {
+            EnterFullscreen(ChosenDisplay(display), display);
+        }
+#else
         EnterFullscreen(ChosenDisplay(display), display);
+#endif
     }
     // The mouse turns the camera: while the window has focus, the cursor is hidden and held. Touch
     // pad swipes need a free cursor instead.
@@ -241,6 +255,17 @@ Size PixelSize() {
 
 u32 Id() {
     return g_window_id.load(std::memory_order_relaxed);
+}
+
+void OnFocusGained() {
+    if (!g_fullscreen_on_focus) {
+        return;
+    }
+    g_fullscreen_on_focus = false;
+    const Settings::Display display = Settings::Get().display;
+    if (display.fullscreen) {
+        EnterFullscreen(SDL_GetDisplayForWindow(g_window), display);
+    }
 }
 
 void ToggleFullscreen() {

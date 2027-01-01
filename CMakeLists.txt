@@ -38,6 +38,11 @@ include(CMakeDependentOption)
 cmake_dependent_option(ENABLE_SYSTEM_VULKAN "Enable the system Vulkan driver" OFF APPLE OFF)
 
 option(ENABLE_SYSTEM_LIBRARIES "Enable building against system libraries" OFF)
+# Recompiled mode runs the game from C made from its executable. The CPU runtime library in
+# CPU_RUNTIME_DIR executes every other guest instruction.
+option(ENABLE_RECOMPILED_MODE "Build recompiled mode (needs CPU_RUNTIME_DIR)" OFF)
+set(CPU_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cpu-runtime" CACHE PATH
+    "The CPU runtime library's checkout, for recompiled mode")
 
 # First, determine whether to use CMAKE_OSX_ARCHITECTURES or CMAKE_SYSTEM_PROCESSOR.
 if (APPLE AND CMAKE_OSX_ARCHITECTURES)
@@ -625,6 +630,8 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/memory.h
          src/core/module.cpp
          src/core/module.h
+         src/core/recompiled/recompiled.cpp
+         src/core/recompiled/recompiled.h
          src/core/signals.cpp
          src/core/signals.h
          src/core/thread.cpp
@@ -639,6 +646,7 @@ set(CORE src/core/aerolib/stubs.cpp
          src/core/user_manager.h
          src/core/user_settings.cpp
          src/core/user_settings.h
+         ${FIBER_LIB}
          ${NET_CORE}
          ${NET_LIB}
 )
@@ -646,8 +654,7 @@ set(CORE src/core/aerolib/stubs.cpp
 if (ARCHITECTURE STREQUAL "x86_64")
     set(CORE ${CORE}
              src/core/cpu_patches.cpp
-             src/core/cpu_patches.h
-             ${FIBER_LIB})
+             src/core/cpu_patches.h)
 endif()
 
 set(GRAPHICS src/graphics/amdgpu/pixel_format.cpp
@@ -773,6 +780,33 @@ target_link_libraries(grrport PRIVATE libprotobuf)
 target_link_libraries(grrport PRIVATE ZArchive::zarchive)
 target_link_libraries(grrport PRIVATE zstd::libzstd)
 target_include_directories(grrport PRIVATE "${SHADNET_PROTO_OUT}")
+
+if (ENABLE_RECOMPILED_MODE)
+    if (NOT EXISTS "${CPU_RUNTIME_DIR}/src/cpu/guest_cpu.h")
+        message(FATAL_ERROR "Recompiled mode: CPU_RUNTIME_DIR must name the CPU runtime library's checkout")
+    endif()
+    # The library's own build: C11 with GNU extensions, its x86-64 paths enabled on Linux too.
+    file(GLOB CPU_RUNTIME_SOURCES "${CPU_RUNTIME_DIR}/src/cpu/*.c")
+    add_library(cpu_runtime STATIC ${CPU_RUNTIME_SOURCES} "${CPU_RUNTIME_DIR}/src/cpu/hostcall.S")
+    target_include_directories(cpu_runtime PUBLIC "${CPU_RUNTIME_DIR}/src/cpu")
+    # GRRport's Zydis tells a displacement's presence by its size (Zydis 4.1: has_displacement).
+    target_compile_definitions(cpu_runtime PRIVATE HAVE_GUEST_CPU=1 _GNU_SOURCE has_displacement=size)
+    target_compile_options(cpu_runtime PRIVATE $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-parameter)
+    if (ARCHITECTURE STREQUAL "x86_64")
+        target_compile_options(cpu_runtime PRIVATE -mcx16)
+    endif()
+    target_link_libraries(cpu_runtime PRIVATE Zydis::Zydis ${CMAKE_DL_LIBS} m)
+    target_link_libraries(grrport PRIVATE cpu_runtime)
+    target_compile_definitions(grrport PRIVATE ENABLE_RECOMPILED_MODE)
+    # The libraries' build on the player's machine, which the app's generator makes.
+    target_sources(grrport PRIVATE src/core/recompiled/build.cpp src/core/recompiled/build.h)
+endif()
+
+if (NOT ARCHITECTURE STREQUAL "x86_64")
+    # The hooks' code is x86-64 on every host. Xbyak takes 32-bit mode on any other host CPU
+    # unless told.
+    target_compile_definitions(grrport PRIVATE XBYAK64)
+endif()
 
 if (${CMAKE_SYSTEM_NAME} STREQUAL "FreeBSD")
     target_link_libraries(grrport PRIVATE "/usr/local/lib/libuuid.so")

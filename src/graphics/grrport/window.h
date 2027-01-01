@@ -43,6 +43,10 @@ u32 Id();
 /// the monitor it is on.
 void ToggleFullscreen();
 
+/// Main thread, when the window gains focus: enters fullscreen if the settings ask for it and the
+/// window could not when it was shown, on macOS while the app was not yet active.
+void OnFocusGained();
+
 /// Any thread: whether the window fills the screen.
 bool IsFullscreen();
 

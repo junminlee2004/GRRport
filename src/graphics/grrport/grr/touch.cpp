@@ -18,6 +18,7 @@
 #include <SDL3/SDL_touch.h>
 
 #include "common/logging/log.h"
+#include "core/recompiled/recompiled.h"
 #include "graphics/grrport/grr/buttons.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/screen.h"
@@ -216,7 +217,9 @@ u64 Data(u64 address) {
 void Show(u32 reader, u32 button) {
     using PadOf = u8* PS4_SYSV_ABI (*)(u32 user);
     const u64 player = Data(PlayerUsers) + Load<u32>(Data(ActivePlayer)) * PlayerBytes;
-    u8* const pressed = reinterpret_cast<PadOf>(Data(PadState))(Load<u32>(player)) + PadPressed;
+    u8* const pressed =
+        Core::Recompiled::Call(reinterpret_cast<PadOf>(Data(PadState)), Load<u32>(player)) +
+        PadPressed;
     const u32 before = Load<u32>(reinterpret_cast<u64>(pressed));
     g_presses[reader] = {pressed, button & ~before};
     Store(reinterpret_cast<u64>(pressed), before | button);
@@ -251,7 +254,8 @@ s32 TakeTurn(bool keep = false) {
 
 void PS4_SYSV_ABI BeforeComics(u32 reader, const Hooks::Registers*, u64) {
     using IsOpenFunction = bool PS4_SYSV_ABI (*)(const char* name);
-    const bool open = reinterpret_cast<IsOpenFunction>(Data(ComicOpen))(nullptr);
+    const bool open =
+        Core::Recompiled::Call(reinterpret_cast<IsOpenFunction>(Data(ComicOpen)), nullptr);
     Buttons::InComic(open);
     if (!open) {
         return;
@@ -375,14 +379,16 @@ bool GoBack(u64 scene) {
          at += ReadyBytes) {
         const u64 object = Load<u64>(at + ReadyObject);
         if (Load<Does>(at) == Does::Create && object != 0) {
-            reinterpret_cast<void PS4_SYSV_ABI (*)(u64)>(
-                Load<u64>(Load<u64>(object) + sizeof(u64)))(object);
+            Core::Recompiled::Call(reinterpret_cast<void PS4_SYSV_ABI (*)(u64)>(
+                                       Load<u64>(Load<u64>(object) + sizeof(u64))),
+                                   object);
         }
     }
     const std::array page{u64{0}, reinterpret_cast<u64>(commands.data()),
                           reinterpret_cast<u64>(commands.data() + commands.size()), u64{0}};
-    reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const u64*)>(Data(MakePageReady))(scene,
-                                                                                  page.data());
+    Core::Recompiled::Call(
+        reinterpret_cast<void PS4_SYSV_ABI (*)(u64, const u64*)>(Data(MakePageReady)), scene,
+        page.data());
     Store(scene + TalkNext, first + static_cast<u64>(before + 1) * PageBytes);
     Store<s32>(scene + TalkWaits, 0);
     return true;
@@ -402,7 +408,7 @@ u64 PS4_SYSV_ABI OnNextPage(u64 scene) {
     if (WaitsForPage(scene) && TakeTurn() < 0 && GoBack(scene)) {
         return 0;
     }
-    return g_next_page(scene);
+    return Core::Recompiled::Call(g_next_page, scene);
 }
 
 // Shows the game R2 and the stick for this one look, and leaves both as they were.
@@ -414,14 +420,14 @@ void PS4_SYSV_ABI OnStartDodge(u64 controls, u64 inputs) {
     }
     // With the setting on, the swipe goes to the touch pad, where the game takes it.
     if (!way || Input::IsTouchpadSwipeEnabled()) {
-        return g_start_dodge(controls, inputs);
+        return Core::Recompiled::Call(g_start_dodge, controls, inputs);
     }
     using Direction = std::array<float, 3>;
     const auto stick = Load<Direction>(inputs);
     const u32 pressed = Load<u32>(inputs + InputsPressed);
     Store(inputs, Direction{(*way)[0], 0.0f, (*way)[1]});
     Store(inputs + InputsPressed, pressed | PressedDodge);
-    g_start_dodge(controls, inputs);
+    Core::Recompiled::Call(g_start_dodge, controls, inputs);
     Store(inputs, stick);
     Store(inputs + InputsPressed, pressed);
 }
