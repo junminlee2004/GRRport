@@ -225,11 +225,13 @@ jobs:
     - name: Run app packaging script
       run: ./.github/workflows/scripts/macos-app-sdl.sh
 
-    # An artifact keeps neither links nor file modes: a tar does.
+    # An artifact keeps neither links nor file modes: a tar does. macOS makes no folder for a zip
+    # that holds the app alone, so the zip brings one, for the app and its user folder.
     - name: Gather the release files
       run: |
-        mkdir -p dist
-        tar -cf dist/app.tar "Gravity Rush Remastered™.app"
+        mkdir -p dist GRRport/userdata
+        mv "Gravity Rush Remastered™.app" GRRport
+        tar -cf dist/app.tar GRRport
 
     - name: Upload macOS SDL artifact
       uses: actions/upload-artifact@v7
