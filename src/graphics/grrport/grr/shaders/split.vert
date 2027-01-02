@@ -8,20 +8,8 @@
 // each triangle in four: what mesh.vert and contour.geom make of them together, without a geometry
 // stage, whose corners AMD's hardware takes through memory. A vertex is a corner of the triangle
 // or the middle of an edge, and reads the corners it needs from the meshes' buffers
-// (Thread::DrawSplits).
-
-layout(push_constant) uniform Constants {
-    // As in mesh.vert.
-    mat4 clip_to_world;
-    vec4 eye;
-    uint kind;
-    // The first index of the draw, or of its whole mesh with Scene::Split::first_split; the draw's
-    // first vertex; and where the vertices' surfaces begin in the buffer, in words: behind the
-    // positions, 3 words each, and before the rest.
-    uint first_index;
-    int first_vertex;
-    uint surfaces;
-} pc;
+// (Thread::DrawSplits). With LISTED, for the characters the lists hold, one without the curve goes
+// through.
 
 // As in mesh.vert.
 #define OF_VERTEX
@@ -32,14 +20,7 @@ uvec4 draw = draws.records[gl_InstanceIndex].material;
 vec4 contour_plane = draws.records[gl_InstanceIndex].contour_plane;
 uvec4 contour = draws.records[gl_InstanceIndex].contour;
 
-layout(set = 2, binding = 0, std430) readonly buffer Vertices {
-    uint words[];
-} vertices;
-// 16 bits each.
-layout(set = 2, binding = 1, std430) readonly buffer Indices {
-    uint words[];
-} indices;
-
+#include "corners.glsl"
 #define FRAME_SET 1
 #define FRAME_BINDING 0
 #include "frame.glsl"
@@ -72,34 +53,19 @@ struct Corner {
     vec4 clip;
 };
 
-vec4 Halves(uint at) {
-    return vec4(unpackHalf2x16(vertices.words[at]), unpackHalf2x16(vertices.words[at + 1u]));
-}
-
-vec4 Floats(uint at) {
-    return uintBitsToFloat(uvec4(vertices.words[at], vertices.words[at + 1u],
-                                 vertices.words[at + 2u], vertices.words[at + 3u]));
-}
-
-// The vertex at an index from the first one on, a Meshes::Position, a Meshes::Surface and a
-// Meshes::Vertex.
+// The vertex at an index from the first one on.
 Corner Load(uint index) {
-    index += pc.first_index;
-    const uint vertex = uint(pc.first_vertex) +
-                        bitfieldExtract(indices.words[index >> 1], int(index & 1u) * 16, 16);
-    const uint place = vertex * 3u;
-    const uint surface = pc.surfaces + vertex * 6u;
-    const uint values = pc.surfaces * 3u + vertex * 10u;
-    vec3 posed = uintBitsToFloat(uvec3(vertices.words[place], vertices.words[place + 1u],
-                                       vertices.words[place + 2u]));
-    const uvec4 four_bones = (uvec4(vertices.words[values]) >> uvec4(0, 8, 16, 24)) & 0xffu;
+    const uint vertex = VertexAt(index);
+    const uint surface = SurfaceOf(vertex);
+    const uint values = ValuesOf(vertex);
+    vec3 posed = PositionOf(vertex);
     const vec4 vertex_normal = Halves(surface + 4u);
     vec3 normal = vertex_normal.xyz;
     vec3 tangent = Halves(values + 6u).xyz;
     vec3 binormal = Halves(values + 8u).xyz;
     if (draw.z != 0xffffffffu) {
-        SkinWithFrame(posed, normal, tangent, binormal, four_bones, Floats(values + 1u), draw.z,
-                      draw.w);
+        SkinWithFrame(posed, normal, tangent, binormal, BonesOf(values), Floats(values + 1u),
+                      draw.z, draw.w);
     }
     if ((draw.x & DrawOpaque) != 0u) {
         normal = Unit(normal);
@@ -123,7 +89,10 @@ void main() {
     const bool opaque = (draw.x & DrawOpaque) != 0u;
     // A triangle's six: its corners, then the middles from 0 to 1, from 1 to 2 and from 2 to 0.
     const uint first = uint(gl_VertexIndex) / 6u * 3u;
-    const uint which = uint(gl_VertexIndex) % 6u;
+    uint which = uint(gl_VertexIndex) % 6u;
+#ifdef LISTED
+    which = contour.w == 0u ? Unsplit(which) : which;
+#endif
     Corner c = Load(first + which % 3u);
     if (which >= 3u) {
         const Corner b = Load(first + (which + 1u) % 3u);

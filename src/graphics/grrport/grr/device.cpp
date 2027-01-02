@@ -454,6 +454,9 @@ bool CreateDevice(SDL_Window* window, Device& d) {
                 d.dispatch)
             .get<vk::PhysicalDeviceDriverProperties>();
     d.driver_id = driver.driverID;
+    // KosmicKrisp ends the render pass at each draw with a geometry stage and loads the whole
+    // picture again behind it.
+    d.vertex_splits = d.driver_id == vk::DriverId::eMesaKosmickrisp;
     LOG_INFO(Render_Vulkan,
              "GRRport: renderer device {} with Vulkan {}.{} (queue family {}), driver {} {}",
              properties.deviceName.data(), VK_API_VERSION_MAJOR(properties.apiVersion),

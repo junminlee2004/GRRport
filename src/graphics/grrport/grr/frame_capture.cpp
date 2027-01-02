@@ -1034,6 +1034,7 @@ struct Output {
     u8* pixel_rows;
     std::vector<u32>& first_draws;
     std::vector<Scene::Split>& splits;
+    std::vector<Scene::Split>& staged;
     std::vector<Scene::Shell>& shells;
     std::vector<u32>& large;
     std::vector<u8>& states;
@@ -1258,6 +1259,15 @@ Scene::DrawCommand WriteCommand(Output& out, const MeshRange& range, u32 first_d
     return command;
 }
 
+// WriteCommand for a pipeline with a geometry stage.
+Scene::DrawCommand WriteStaged(Output& out, const MeshRange& range, u32 first_draw) {
+    // shortcut: triangles past MaxSplitTriangles are left out; raise it if a mesh has more.
+    out.staged.push_back({out.header.commands,
+                          std::min(range.index_count, Scene::MaxSplitTriangles * 3),
+                          range.first_index, range.vertex_offset, 0, false});
+    return WriteCommand(out, range, first_draw);
+}
+
 // Whether the pixel program (mesh.frag) of a background draw with these flags cuts no pixel, and
 // its vertex program (mesh.vert) places a mesh without skin by its matrix alone, as it does not a
 // leaf in the wind.
@@ -1451,7 +1461,8 @@ void AddCommand(Output& out, const MeshRange& range, u32 first_draw, const Scene
          !Extend(header.contours, header.commands))) {
         header.scattered_commands++;
     }
-    Scene::DrawCommand command = WriteCommand(out, range, first_draw);
+    Scene::DrawCommand command = category == ContourCategory ? WriteStaged(out, range, first_draw)
+                                                             : WriteCommand(out, range, first_draw);
     if (command.instance_count > Scene::FewDraws) {
         out.large.push_back(header.commands - 1);
     }
@@ -3072,7 +3083,7 @@ bool CaptureBlended(Output& out, u64 item, u32 category, Scene::CommandRange& co
         AddDraw(out, world_view_proj, category, FindItemTexture(item, category, *item_class),
                 CaptureBones(out, item, range), extra, pixel);
     Extend(commands, header.commands);
-    WriteCommand(out, range, first_draw);
+    WriteStaged(out, range, first_draw);
     AddReceiver(out, 1, draw);
     return true;
 }
@@ -3154,7 +3165,7 @@ bool CaptureEnemy(Output& out, u64 item, u32 category, Scene::CommandRange& comm
     AddMover(out, item, range, draw);
     g_drawn[std::min<size_t>(category, Categories - 1)]++;
     Extend(commands, header.commands);
-    WriteCommand(out, range, first_draw);
+    WriteStaged(out, range, first_draw);
     return true;
 }
 
@@ -3572,6 +3583,7 @@ void Capture(u64 packet, u64 renderer) {
         .pixel_rows = slot + layout.pixels,
         .first_draws = SceneRing::NewLists().first_draws,
         .splits = SceneRing::NewLists().splits,
+        .staged = SceneRing::NewLists().staged,
         .shells = SceneRing::NewLists().shells,
         .large = SceneRing::NewLists().large,
         .states = SceneRing::NewLists().states,

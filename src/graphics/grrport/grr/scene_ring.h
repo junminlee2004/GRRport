@@ -55,6 +55,9 @@ struct Lists {
     std::vector<u32> first_draws;
     /// By their commands.
     std::vector<Scene::Split> splits;
+    /// The commands for a pipeline with a geometry stage, by their own indices
+    /// (Device::vertex_splits).
+    std::vector<Scene::Split> staged;
     std::vector<Scene::Shell> shells;
     /// The queue's commands of more than Scene::FewDraws draws.
     std::vector<u32> large;
