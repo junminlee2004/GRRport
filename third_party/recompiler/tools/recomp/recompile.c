@@ -409,7 +409,7 @@ static int write_op(uint64_t off, const GuestInsn *in, const GuestOp *op, const 
         Str a;
         int stack;
         if (!address(off, in, op, &a, &stack)) return 0;
-        *s = str("%s(%s, %d, (%s));", stack ? "rc_sts" : "rc_st", a.s, op->size, v);
+        *s = str("%s(%s, %d, (%s));", in->release ? "rc_st_release" : stack ? "rc_sts" : "rc_st", a.s, op->size, v);
         return 1;
     }
     return 0;

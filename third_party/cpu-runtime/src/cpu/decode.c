@@ -170,6 +170,7 @@ static GuestBlock *decode_block(uint64_t rip) {
         in->lock = (zi.attributes & ZYDIS_ATTRIB_HAS_LOCK) != 0;
         in->rep = (zi.attributes & (ZYDIS_ATTRIB_HAS_REP | ZYDIS_ATTRIB_HAS_REPE)) != 0;
         in->repne = (zi.attributes & ZYDIS_ATTRIB_HAS_REPNE) != 0;
+        in->release = (zi.attributes & ZYDIS_ATTRIB_HAS_XRELEASE) != 0;
         in->branch = (uint8_t)ends_block(&zi);
         if (zi.cpu_flags) {
             const uint32_t arith = 0x8d5; /* CF PF AF ZF SF OF */

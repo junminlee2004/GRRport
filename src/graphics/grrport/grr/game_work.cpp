@@ -436,8 +436,8 @@ constexpr std::array StackCounters{
           "8b064889f94829e14881f9000200007201f00fc1078902c3"},
 };
 // The locks of the materials' instance records: FUN_005f9510 pauses after a failed try, and a store
-// unlocks.
-constexpr std::string_view Unlock = "8b06890790";
+// unlocks, marked XRELEASE for the recompiled code to keep it behind those before it on ARM.
+constexpr std::string_view Unlock = "8b06f38907";
 constexpr std::array RecordLocks{
     Patch{0x5f9510, "8b028b16f00fb1178901c30f1f4400", "8b028b16f00fb1177402f3908901c3"},
     Patch{0x461fa8, "e853751900", Unlock},

@@ -103,6 +103,7 @@ typedef struct GuestInsn {
     uint8_t vex;          /* VEX/EVEX encoded */
     uint8_t vl;           /* vector length, bytes (VEX) */
     uint8_t lock, rep, repne;
+    uint8_t release;      /* XRELEASE: the store that releases a lock */
     uint8_t branch;       /* ends a block */
     uint16_t freads;      /* arithmetic flags read (RFLAGS bits) */
     uint16_t fwrites;     /* arithmetic flags written, defined or not */

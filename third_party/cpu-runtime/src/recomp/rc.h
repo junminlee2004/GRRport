@@ -416,6 +416,11 @@ static inline uint64_t rc_code(uint64_t address, int size) {
     return v;
 }
 static inline void rc_st(uint64_t address, int size, uint64_t value) { guest_store(address, size, value); }
+/* A store marked XRELEASE, which gives a lock back: what was written under it is seen first. */
+static inline void rc_st_release(uint64_t address, int size, uint64_t value) {
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    guest_store(address, size, value);
+}
 static inline uint64_t rc_lds(uint64_t address, int size) { return guest_load(address, size); }
 static inline void rc_sts(uint64_t address, int size, uint64_t value) { guest_store(address, size, value); }
 

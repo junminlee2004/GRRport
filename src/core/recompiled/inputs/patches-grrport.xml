@@ -25,9 +25,9 @@
             <Line Type="bytes" Address="0x41bdde" Value="0f1f440000"/>
             <Line Type="bytes" Address="0x443055" Value="e988000000"/>
             <Line Type="bytes" Address="0x4473c1" Value="e988000000"/>
-            <Line Type="bytes" Address="0x461fa8" Value="8b06890790"/>
+            <Line Type="bytes" Address="0x461fa8" Value="8b06f38907"/>
             <Line Type="bytes" Address="0x462010" Value="e9a9020000909090"/>
-            <Line Type="bytes" Address="0x4621df" Value="8b06890790"/>
+            <Line Type="bytes" Address="0x4621df" Value="8b06f38907"/>
             <Line Type="bytes" Address="0x5f94c0" Value="8b064889f94829e14881f9000200007201f00fc1078902c3"/>
             <Line Type="bytes" Address="0x5f9510" Value="8b028b16f00fb1177402f3908901c3"/>
             <Line Type="bytes" Address="0x66a03d" Value="ba00000001"/>
@@ -43,13 +43,13 @@
             <Line Type="bytes" Address="0x11cd551" Value="660f1f840000000000"/>
             <Line Type="bytes" Address="0x11cd56a" Value="0f1f440000"/>
             <Line Type="bytes" Address="0x11cd73e" Value="4a8974f580"/>
-            <Line Type="bytes" Address="0x12449f7" Value="8b06890790"/>
-            <Line Type="bytes" Address="0x1245100" Value="8b06890790"/>
-            <Line Type="bytes" Address="0x1246175" Value="8b06890790"/>
-            <Line Type="bytes" Address="0x1246325" Value="8b06890790"/>
-            <Line Type="bytes" Address="0x1247e85" Value="8b06890790"/>
-            <Line Type="bytes" Address="0x1258b7b" Value="8b06890790"/>
-            <Line Type="bytes" Address="0x1259129" Value="8b06890790"/>
+            <Line Type="bytes" Address="0x12449f7" Value="8b06f38907"/>
+            <Line Type="bytes" Address="0x1245100" Value="8b06f38907"/>
+            <Line Type="bytes" Address="0x1246175" Value="8b06f38907"/>
+            <Line Type="bytes" Address="0x1246325" Value="8b06f38907"/>
+            <Line Type="bytes" Address="0x1247e85" Value="8b06f38907"/>
+            <Line Type="bytes" Address="0x1258b7b" Value="8b06f38907"/>
+            <Line Type="bytes" Address="0x1259129" Value="8b06f38907"/>
         </PatchList>
     </Metadata>
     <Metadata Title="Gravity Rush Remastered (Gravity Daze)" Name="Operands" AppVer="01.00" AppElf="eboot.bin">
