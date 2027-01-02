@@ -25,6 +25,7 @@
 #include "sdl_window.h"
 #include "texture_manager.h"
 
+#include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/imgui_relay.h"
 
 // The font atlas grows to this size at most, which every GPU the renderer runs on can make.
@@ -266,6 +267,8 @@ ImGuiID NewFrame() {
     taken_events.clear();
 
     Sdl::NewFrame();
+    // The dialogs confirm and cancel with the buttons that do so in the game.
+    GetIO().ConfigNavSwapGamepadButtons = !GrrPort::Grr::PauseMenu::CrossConfirms();
     ImGui::NewFrame();
     SetKeyOwner(ImGuiKey_GamepadFaceUp, ImHashStr("grrport/pad"));
 

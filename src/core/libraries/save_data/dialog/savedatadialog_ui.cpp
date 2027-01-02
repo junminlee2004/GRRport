@@ -16,7 +16,6 @@
 #include "core/language/language.h"
 #include "core/libraries/save_data/save_instance.h"
 #include "core/prompt_packs/prompt_packs.h"
-#include "graphics/grrport/grr/pause_menu.h"
 #include "graphics/grrport/window.h"
 #include "imgui/imgui_std.h"
 #include "savedatadialog_ui.h"
@@ -460,7 +459,6 @@ void SaveDialogUi::Finish(ButtonId buttonId, Result r) {
         // The camera takes the mouse back from the dialog.
         if (*status == Status::RUNNING) {
             GrrPort::Window::FreeCursor(false);
-            GetIO().ConfigNavSwapGamepadButtons = false;
         }
         *status = Status::FINISHED;
     }
@@ -474,8 +472,7 @@ void SaveDialogUi::Draw() {
         return;
     }
 
-    auto& io = GetIO();
-    io.ConfigNavSwapGamepadButtons = !GrrPort::Grr::PauseMenu::CrossConfirms();
+    const auto& io = GetIO();
 
     ImVec2 window_size;
 
