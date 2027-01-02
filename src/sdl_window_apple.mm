@@ -3,7 +3,9 @@
 
 #include <filesystem>
 #include <Cocoa/Cocoa.h>
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
+#include <objc/runtime.h>
 
 #include "sdl_window.h"
 
@@ -43,6 +45,18 @@ void SetWindowIcon(SDL_Window* window, const std::vector<u8>& png) {
 
         [NSApp setApplicationIconImage:nativeIcon];
     }
+}
+
+// SDL's application class turns a quit, from Command-Q or the Dock, into SDL's quit event. The
+// launcher leaves an application of Qt's class, which ends the process under the game's threads.
+void SendQuitEvents() {
+    const auto send_quit = ^(id application, id sender) {
+      SDL_Event quit{.type = SDL_EVENT_QUIT};
+      SDL_PushEvent(&quit);
+    };
+    // Adds nothing to a class that has its own, as SDL's.
+    class_addMethod([NSApp class], @selector(terminate:), imp_implementationWithBlock(send_quit),
+                    "v@:@");
 }
 
 } // namespace Frontend

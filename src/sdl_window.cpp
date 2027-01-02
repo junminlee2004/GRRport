@@ -102,6 +102,9 @@ WindowSDL::WindowSDL(Input::GameControllers* controllers_) : controllers{*contro
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         UNREACHABLE_MSG("Failed to initialize SDL video subsystem: {}", SDL_GetError());
     }
+#ifdef __APPLE__
+    SendQuitEvents();
+#endif
     // On macOS, the future Intel compatibility environment does not include camera frameworks.
     // Just skip initializing it entirely, no point in splitting old vs new OS versions here.
 #ifndef __APPLE__

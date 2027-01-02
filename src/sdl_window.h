@@ -64,5 +64,9 @@ private:
 
 void SetWindowIcon(SDL_Window* window, const std::vector<u8>& png);
 void SetDefaultWindowIcon(SDL_Window* window);
+#ifdef __APPLE__
+/// A quit of the application closes the game's window.
+void SendQuitEvents();
+#endif
 
 } // namespace Frontend
