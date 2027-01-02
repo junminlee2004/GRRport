@@ -417,6 +417,19 @@
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "在游戏绘制的每两帧之间生成一帧，让动作更流畅，但输入延迟会稍微增加。",
     "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "尽可能推迟每帧的开始时间，让画面更快反映你的操作。“通用”适用于任何显卡。",
     "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "启用 Steam 输入时，请在 Steam 的游戏控制器设置中将陀螺仪设为“Joystick Camera”，以启用陀螺仪。",
-    "Don't show again": "不再显示"
+    "Don't show again": "不再显示",
+    "On this Mac, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Apple's Command Line Tools, which are not installed. Install them now?": "在这台 Mac 上，Gravity Rush Remastered 使用 GRRport 从您的游戏副本重新编译一次的代码来运行。这需要 Apple 的 Command Line Tools，但尚未安装。要现在安装吗？",
+    "Install": "安装",
+    "Waiting for the Command Line Tools to install. Apple's installer shows their download.": "正在等待 Command Line Tools 安装完成。Apple 的安装程序会显示下载进度。",
+    "Reading the game's files...": "正在读取游戏文件...",
+    "The game's files could not be read for the recompilation. The log in the userdata folder tells more.": "无法读取游戏文件以进行重新编译。详情请查看 userdata 文件夹中的日志。",
+    "Compiling: {0} of {1} files": "正在编译：{0} / {1} 个文件",
+    "Linking the libraries... (this step can take several minutes)": "正在链接库...（此步骤可能需要几分钟）",
+    "{0} could not start for the recompilation.": "无法启动重新编译所需的 {0}。",
+    "The recompilation failed. Its output is in\n{0}\n\nIts last lines:\n{1}": "重新编译失败。输出内容位于\n{0}\n\n最后几行：\n{1}",
+    "The recompiled libraries could not be put in place. The log in the userdata folder tells more.": "无法将重新编译的库放到相应位置。详情请查看 userdata 文件夹中的日志。",
+    "Recompiling Gravity Rush Remastered": "正在重新编译 Gravity Rush Remastered",
+    "Recompiling the hook code for these settings": "正在为这些设置重新编译挂钩代码",
+    "On this system, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Python 3 in /usr/bin, which is not installed. Install it with your system's package manager (the package is usually named python3) and start again.": "在此系统上，Gravity Rush Remastered 使用 GRRport 从您的游戏副本重新编译一次的代码来运行。这需要 /usr/bin 中的 Python 3，但尚未安装。请使用系统的软件包管理器安装（软件包名称通常是 python3），然后重新启动。"
   }
 }

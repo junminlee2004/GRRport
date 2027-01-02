@@ -417,6 +417,19 @@
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "Создает кадр между каждыми двумя, которые рисует игра, для более плавного движения ценой небольшой дополнительной задержки ввода.",
     "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "Начинает каждый кадр как можно позже, чтобы изображение быстрее показывало ваши действия. «Универсальный» работает на любой видеокарте.",
     "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Если включён Steam Input, выберите для гироскопа «Joystick Camera» в настройках контроллера для игры в Steam, чтобы он заработал.",
-    "Don't show again": "Больше не показывать"
+    "Don't show again": "Больше не показывать",
+    "On this Mac, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Apple's Command Line Tools, which are not installed. Install them now?": "На этом Mac Gravity Rush Remastered работает на коде, который GRRport один раз перекомпилирует из вашей копии игры. Для этого нужны Command Line Tools от Apple, а они не установлены. Установить их сейчас?",
+    "Install": "Установить",
+    "Waiting for the Command Line Tools to install. Apple's installer shows their download.": "Ожидание установки Command Line Tools. Ход загрузки показывает установщик Apple.",
+    "Reading the game's files...": "Чтение файлов игры...",
+    "The game's files could not be read for the recompilation. The log in the userdata folder tells more.": "Не удалось прочитать файлы игры для перекомпиляции. Подробности в журнале в папке userdata.",
+    "Compiling: {0} of {1} files": "Компиляция: файлов {0} из {1}",
+    "Linking the libraries... (this step can take several minutes)": "Компоновка библиотек... (этот шаг может занять несколько минут)",
+    "{0} could not start for the recompilation.": "Не удалось запустить {0} для перекомпиляции.",
+    "The recompilation failed. Its output is in\n{0}\n\nIts last lines:\n{1}": "Перекомпиляция не удалась. Её вывод находится в\n{0}\n\nПоследние строки:\n{1}",
+    "The recompiled libraries could not be put in place. The log in the userdata folder tells more.": "Не удалось разместить перекомпилированные библиотеки. Подробности в журнале в папке userdata.",
+    "Recompiling Gravity Rush Remastered": "Перекомпиляция Gravity Rush Remastered",
+    "Recompiling the hook code for these settings": "Перекомпиляция кода перехватов для этих настроек",
+    "On this system, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Python 3 in /usr/bin, which is not installed. Install it with your system's package manager (the package is usually named python3) and start again.": "В этой системе Gravity Rush Remastered работает на коде, который GRRport один раз перекомпилирует из вашей копии игры. Для этого нужен Python 3 в /usr/bin, а он не установлен. Установите его через менеджер пакетов вашей системы (пакет обычно называется python3) и запустите снова."
   }
 }

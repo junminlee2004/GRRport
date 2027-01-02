@@ -417,6 +417,19 @@
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "게임이 그리는 두 프레임 사이에 프레임을 하나씩 만들어 움직임을 부드럽게 합니다. 대신 입력 지연이 조금 늘어납니다.",
     "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "각 프레임을 최대한 늦게 시작해 입력이 화면에 더 빨리 반영되게 합니다. '범용'은 모든 그래픽 카드에서 작동합니다.",
     "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Steam 입력을 사용 중이면 Steam의 게임 컨트롤러 설정에서 자이로를 \"Joystick Camera\"로 설정해야 자이로가 작동합니다.",
-    "Don't show again": "다시 표시 안 함"
+    "Don't show again": "다시 표시 안 함",
+    "On this Mac, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Apple's Command Line Tools, which are not installed. Install them now?": "이 Mac에서 Gravity Rush Remastered는 GRRport가 사용자의 게임 사본에서 한 번 재컴파일한 코드로 실행됩니다. 이를 위해 Apple의 Command Line Tools가 필요하지만 설치되어 있지 않습니다. 지금 설치하시겠습니까?",
+    "Install": "설치",
+    "Waiting for the Command Line Tools to install. Apple's installer shows their download.": "Command Line Tools가 설치되기를 기다리는 중입니다. 다운로드 상황은 Apple 설치 프로그램에 표시됩니다.",
+    "Reading the game's files...": "게임 파일을 읽는 중...",
+    "The game's files could not be read for the recompilation. The log in the userdata folder tells more.": "재컴파일을 위해 게임 파일을 읽을 수 없었습니다. 자세한 내용은 userdata 폴더의 로그를 확인하세요.",
+    "Compiling: {0} of {1} files": "컴파일 중: 파일 {1}개 중 {0}개",
+    "Linking the libraries... (this step can take several minutes)": "라이브러리를 링크하는 중... (몇 분 정도 걸릴 수 있습니다)",
+    "{0} could not start for the recompilation.": "재컴파일에 필요한 {0}을(를) 시작할 수 없었습니다.",
+    "The recompilation failed. Its output is in\n{0}\n\nIts last lines:\n{1}": "재컴파일에 실패했습니다. 출력 위치:\n{0}\n\n마지막 줄:\n{1}",
+    "The recompiled libraries could not be put in place. The log in the userdata folder tells more.": "재컴파일한 라이브러리를 배치할 수 없었습니다. 자세한 내용은 userdata 폴더의 로그를 확인하세요.",
+    "Recompiling Gravity Rush Remastered": "Gravity Rush Remastered 재컴파일 중",
+    "Recompiling the hook code for these settings": "이 설정에 맞는 후크 코드 재컴파일 중",
+    "On this system, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Python 3 in /usr/bin, which is not installed. Install it with your system's package manager (the package is usually named python3) and start again.": "이 시스템에서 Gravity Rush Remastered는 GRRport가 사용자의 게임 사본에서 한 번 재컴파일한 코드로 실행됩니다. 이를 위해 /usr/bin에 Python 3가 필요하지만 설치되어 있지 않습니다. 시스템의 패키지 관리자로 설치한 뒤(패키지 이름은 보통 python3입니다) 다시 시작하세요."
   }
 }

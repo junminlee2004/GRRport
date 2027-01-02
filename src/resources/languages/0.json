@@ -417,6 +417,19 @@
     "Makes a frame between each two the game draws, for smoother motion, at the cost of a little more input delay.": "ゲームが描画するフレームの間に1枚ずつフレームを生成し、動きをなめらかにします。そのぶん入力遅延が少し増えます。",
     "Starts each frame as late as it can, so the picture shows your input sooner. Universal works on any graphics card.": "各フレームの開始をできるだけ遅らせ、入力が画面に早く反映されるようにします。「汎用」はどのグラフィックカードでも使えます。",
     "With Steam Input on, set the gyro to \"Joystick Camera\" in the game's controller settings in Steam to enable gyro.": "Steam入力が有効な場合、ジャイロを使うには、Steamのゲームのコントローラー設定でジャイロを「Joystick Camera」にしてください。",
-    "Don't show again": "今後表示しない"
+    "Don't show again": "今後表示しない",
+    "On this Mac, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Apple's Command Line Tools, which are not installed. Install them now?": "このMacでは、Gravity Rush Remasteredは、GRRportがお手持ちのゲームから一度だけ再コンパイルしたコードで動作します。これにはAppleのCommand Line Toolsが必要ですが、インストールされていません。今すぐインストールしますか？",
+    "Install": "インストール",
+    "Waiting for the Command Line Tools to install. Apple's installer shows their download.": "Command Line Toolsのインストールを待っています。ダウンロードの状況はAppleのインストーラーに表示されます。",
+    "Reading the game's files...": "ゲームのファイルを読み込んでいます...",
+    "The game's files could not be read for the recompilation. The log in the userdata folder tells more.": "再コンパイルのためにゲームのファイルを読み込めませんでした。詳しくはuserdataフォルダーのログをご覧ください。",
+    "Compiling: {0} of {1} files": "コンパイル中: {1}個中{0}個のファイル",
+    "Linking the libraries... (this step can take several minutes)": "ライブラリをリンクしています...（数分かかることがあります）",
+    "{0} could not start for the recompilation.": "再コンパイルのための{0}を起動できませんでした。",
+    "The recompilation failed. Its output is in\n{0}\n\nIts last lines:\n{1}": "再コンパイルに失敗しました。出力はこちらにあります:\n{0}\n\n最後の行:\n{1}",
+    "The recompiled libraries could not be put in place. The log in the userdata folder tells more.": "再コンパイルしたライブラリを配置できませんでした。詳しくはuserdataフォルダーのログをご覧ください。",
+    "Recompiling Gravity Rush Remastered": "Gravity Rush Remasteredを再コンパイルしています",
+    "Recompiling the hook code for these settings": "この設定用のフックコードを再コンパイルしています",
+    "On this system, Gravity Rush Remastered runs from code that GRRport recompiles from your copy of the game, once. That needs Python 3 in /usr/bin, which is not installed. Install it with your system's package manager (the package is usually named python3) and start again.": "このシステムでは、Gravity Rush Remasteredは、GRRportがお手持ちのゲームから一度だけ再コンパイルしたコードで動作します。これには/usr/binのPython 3が必要ですが、インストールされていません。システムのパッケージマネージャーでインストールし（パッケージ名は通常python3です）、もう一度起動してください。"
   }
 }
