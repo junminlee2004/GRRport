@@ -20,6 +20,7 @@
 #include "graphics/grrport/window.h"
 #include "input/controller.h"
 #include "input/input_mouse.h"
+#include "sdl_window.h"
 
 namespace GrrPort::Window {
 
@@ -283,6 +284,16 @@ void FreeCursor(bool free) {
 bool IsCursorFree() {
     return g_free_cursor != 0;
 }
+
+#ifdef __APPLE__
+void AllowExtendedRange() {
+    const auto allow = [](void*) { Frontend::AllowExtendedRange(g_window); };
+    if (!SDL_RunOnMainThread(allow, nullptr, false)) {
+        LOG_ERROR(Render_Vulkan, "GRRport: the main thread did not turn HDR on: {}",
+                  SDL_GetError());
+    }
+}
+#endif
 
 void Fail(std::string_view english) {
     LOG_ERROR(Render_Vulkan, "GRRport: {}", english);

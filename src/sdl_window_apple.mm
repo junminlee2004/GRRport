@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <Cocoa/Cocoa.h>
+#include <QuartzCore/CAMetalLayer.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
 #include <objc/runtime.h>
@@ -57,6 +58,17 @@ void SendQuitEvents() {
     // Adds nothing to a class that has its own, as SDL's.
     class_addMethod([NSApp class], @selector(terminate:), imp_implementationWithBlock(send_quit),
                     "v@:@");
+}
+
+void AllowExtendedRange(SDL_Window* window) {
+    const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    NSWindow* cocoa_window = static_cast<NSWindow*>(
+        SDL_GetPointerProperty(props, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr));
+    const NSInteger tag =
+        SDL_GetNumberProperty(props, SDL_PROP_WINDOW_COCOA_METAL_VIEW_TAG_NUMBER, 0);
+    CAMetalLayer* layer =
+        static_cast<CAMetalLayer*>([cocoa_window.contentView viewWithTag:tag].layer);
+    layer.wantsExtendedDynamicRangeContent = YES;
 }
 
 } // namespace Frontend

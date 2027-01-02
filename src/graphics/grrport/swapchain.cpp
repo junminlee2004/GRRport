@@ -11,6 +11,7 @@
 #include "graphics/grrport/settings.h"
 #include "graphics/grrport/swapchain.h"
 #include "graphics/grrport/vblank.h"
+#include "graphics/grrport/window.h"
 
 namespace GrrPort {
 
@@ -152,6 +153,11 @@ bool Swapchain::Create(u32 width, u32 height) {
     Grr::LowLatency::SwapchainMade(swapchain);
     format = surface_format.format;
     hdr = surface_format.colorSpace == vk::ColorSpaceKHR::eHdr10St2084EXT;
+#ifdef __APPLE__
+    if (hdr) {
+        Window::AllowExtendedRange();
+    }
+#endif
     if (hdr && d.hdr_metadata) {
         const Settings::Display display = Settings::Get().display;
         const vk::HdrMetadataEXT metadata{

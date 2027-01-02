@@ -67,6 +67,8 @@ void SetDefaultWindowIcon(SDL_Window* window);
 #ifdef __APPLE__
 /// A quit of the application closes the game's window.
 void SendQuitEvents();
+/// Main thread: lets the window's picture go brighter than white.
+void AllowExtendedRange(SDL_Window* window);
 #endif
 
 } // namespace Frontend

@@ -56,6 +56,12 @@ bool IsFullscreen();
 void FreeCursor(bool free);
 bool IsCursorFree();
 
+#ifdef __APPLE__
+/// Any thread, after each HDR10 swapchain: lets the picture go brighter than white. The driver
+/// asks macOS for that with float formats alone, which HDR10's is not.
+void AllowExtendedRange();
+#endif
+
 /// Any thread: shows an error, in the player's language, and then ends the game.
 void Fail(std::string_view english);
 
