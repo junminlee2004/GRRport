@@ -139,18 +139,29 @@ float LabelScale() {
     return std::min(1.0f, ButtonWidth / static_cast<float>(std::max(width, 1u)));
 }
 
+// The game's Japanese title has its buttons in English, in a font with Latin letters only. The font
+// of the menus has all characters.
+constexpr u32 Japanese = 0;
+constexpr u8 MenuFont = 0;
+
 const u8* FindText(std::string_view key, u32 language) {
     const bool label = key == LabelKey;
     if (!label && key != QuestionKey) {
         return nullptr;
     }
     const u8* const like = Texts::Own("title_credits", language);
-    return like != nullptr
-               ? Texts::Keep(Texts::Plain(
-                     label ? Label(language)
-                           : Texts::Say("Are you sure you want to quit to desktop?", language),
-                     Texts::Decode(like)))
-               : nullptr;
+    if (like == nullptr) {
+        return nullptr;
+    }
+    const std::string text =
+        label ? Label(language) : Texts::Say("Are you sure you want to quit to desktop?", language);
+    Texts::Record record = Texts::Plain(text, Texts::Decode(like));
+    if (language == Japanese) {
+        for (Texts::Run& run : record.runs) {
+            run.look[1] = MenuFont;
+        }
+    }
+    return Texts::Keep(record);
 }
 
 s32 PS4_SYSV_ABI ExitShown(void* lua) {
