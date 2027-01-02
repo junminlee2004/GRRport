@@ -3237,6 +3237,31 @@ static int table_like(const Insn *list, size_t n) {
     return 0;
 }
 
+/* Whether the code of `cave` at `off` jumps into `fn`, on any path of its jumps. `seen`: the
+ * instructions of the cave read so far. */
+static int jumps_back(Function fn, const Range *cave, uint8_t *seen, uint64_t off) {
+    int back = 0, ended = 0;
+    while (!back && !ended && off >= cave->start && off < cave->end) {
+        GuestBlock *block = guest_cpu_block_uncached(base + off);
+        ended = !block || !block->count;
+        for (uint32_t i = 0; !back && !ended && i < block->count && off < cave->end; ++i) {
+            const GuestInsn *in = &block->insn[i];
+            const int m = in->mnemonic, cc = cc_of(m);
+            uint8_t *mark = &seen[off - cave->start];
+            if (*mark) { ended = 1; break; }
+            *mark = 1;
+            if ((m == M(JMP) || (cc >= 0 && cc < 16)) && in->op[0].type == OP_IMM) {
+                const uint64_t t = off + (uint64_t)in->op[0].disp;
+                back = (t >= fn.offset && t < fn.offset + fn.size) || jumps_back(fn, cave, seen, t);
+            }
+            ended = !falls_through(off, in);
+            off += in->length;
+        }
+        free(block);
+    }
+    return back;
+}
+
 /* The cave at `t`, the entry of a function the patches wrote code over, when that code jumps back
  * into `fn`: a patch's detour out of `fn` and back, placed in a function the game leaves unused
  * (the frame rate patches' at 0x10c700, from 0x7db931), code of `fn` as any other cave. NULL
@@ -3251,22 +3276,11 @@ static const Range *detour_cave_at(Function fn, uint64_t t) {
         else if (t >= caves[mid].end) lo = mid + 1;
         else cave = &caves[mid];
     }
-    for (uint64_t off = t; cave && off >= cave->start && off < cave->end;) {
-        GuestBlock *block = guest_cpu_block_uncached(base + off);
-        int back = block && block->count ? -1 : 0; /* 1: a jump into fn; 0: the code ends another way */
-        for (uint32_t i = 0; back < 0 && i < block->count; ++i) {
-            const GuestInsn *in = &block->insn[i];
-            const int m = in->mnemonic, cc = cc_of(m);
-            if ((m == M(JMP) || (cc >= 0 && cc < 16)) && in->op[0].type == OP_IMM &&
-                off + (uint64_t)in->op[0].disp >= fn.offset && off + (uint64_t)in->op[0].disp < fn.offset + fn.size)
-                back = 1;
-            else if (!falls_through(off, in)) back = 0;
-            off += in->length;
-        }
-        free(block);
-        if (back >= 0) return back ? cave : NULL;
-    }
-    return NULL;
+    if (!cave) return NULL;
+    uint8_t *seen = calloc(cave->end - cave->start, 1);
+    const int back = jumps_back(fn, cave, seen, t);
+    free(seen);
+    return back ? cave : NULL;
 }
 
 /* The decoded mark of `off` in the function being decoded (its own bytes, `seen`) or in a cave of
