@@ -24,7 +24,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 <b>
 
-GRRport executes the x86-64 instructions in the Gravity Rush Remastered game executable natively on PC (for CPUs that don't support SSE4a, BMI1, LZCNT, F16C, MOVBE, those instructions are patched AOT with equivalent instructions compatible for that CPU by using trampolines - this is NOT CPU emulation since the executable is still x86-64 and is executed natively on your x86-64 CPU on PC.)
+GRRport executes the x86-64 instructions in the Gravity Rush Remastered game executable natively on PC (for CPUs that don't support SSE4a, BMI1, LZCNT, F16C, MOVBE, those instructions are patched AOT with equivalent instructions compatible for that CPU by using trampolines - this is NOT CPU emulation since the executable is still x86-64 and is executed natively on your x86-64 CPU on PC.) The exceptions are the ARM64 builds such as macOS, which statically recompile the game's x86-64 executable and modules to ARM64 libraries, which are then natively executed by the GRRport runtime. 
 
 <b>
 
@@ -73,7 +73,13 @@ For NVIDIA GPUs, a GPU architecture equivalent to or newer than Kepler is requir
 
 **For Linux**, an x86-64 system as new as Ubuntu 24.04 is required to run the AppImage. 
 
-maCOS and Android releases are planned in the near future, stay tuned!
+<b>
+
+**For macOS**, only Apple silicon devices are supported. The minimum hardware requirements for Apple Silicon Macs are an M1 Air base model or a MacBook Neo.
+
+<b>
+
+Android release is planned. Stay tuned!
 
 At least 4 GB of RAM is recommended. At least 1.5 GB of VRAM is required.
 
@@ -249,3 +255,5 @@ If you want to contribute, please feel free to do so by reporting issues or subm
 # Special Thanks
 
 - [**ShadPS4**](https://github.com/shadps4-emu/shadps4): An open source PS4 emulator written in C++. ShadPS4 along with my fork, GR2fork, provided the basic structure for this codebase, tooling necessary for research and development, and served as reference for this project's native execution of x64 code of PS4 binaries and graphical output.
+- [**bloodborne-recomp**](https://github.com/bloodborne-native/bloodborne-recomp): A static recompiler for Bloodborne. For ARM64 devices, the static recompiler was used to read GRR's x86-64 executable and modules and write its functions out as C, which a compiler turns into native libraries the game loads. 
+- [**bbcpu**](https://github.com/bloodborne-native/bbcpu): A custom runtime was developed from bbcpu to run the recompiled libraries natively on ARM64 devices without relying on an interpreter (0 interpreted instructions).
