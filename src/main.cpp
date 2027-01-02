@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 GRRport
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <algorithm>
 #include <clocale>
 #include <filesystem>
 #include <iostream>
@@ -53,16 +52,19 @@ int main(int argc, char* argv[]) {
     argv = app.ensure_utf8(argv);
     GrrPort::GameCheck::RememberStart(argc, argv);
 
-    // -nolauncher starts the game at once. CLI11 takes no long names after a single dash.
+    // -nolauncher starts the game at once. CLI11 takes no long names after a single dash. It goes
+    // from a copy of the arguments: a restart of the executable reads the process's own on macOS.
     [[maybe_unused]] bool noLauncher = false;
-    for (int i = 1; i < argc && std::string(argv[i]) != "--"; i++) {
-        if (std::string(argv[i]) == "-nolauncher") {
+    std::vector<char*> arguments(argv, argv + argc);
+    for (int i = 1; i < argc && std::string(arguments[i]) != "--"; i++) {
+        if (std::string(arguments[i]) == "-nolauncher") {
             noLauncher = true;
-            std::copy(argv + i + 1, argv + argc, argv + i);
+            arguments.erase(arguments.begin() + i);
             argc--;
             i--;
         }
     }
+    argv = arguments.data();
 
 #ifdef __APPLE__
     // In a build folder the driver's manifest is beside the executable, where the Vulkan loader

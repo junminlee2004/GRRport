@@ -183,9 +183,64 @@ jobs:
         path: ${{github.workspace}}/dist
         retention-days: 7
 
+  macos-sdl:
+    runs-on: macos-26
+    needs: get-info
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        submodules: recursive
+
+    - name: Setup latest Xcode
+      uses: maxim-lobanov/setup-xcode@v1
+      with:
+        xcode-version: latest
+
+    # KosmicKrisp's build needs Meson, LLVM and the SPIR-V tools, and the launcher needs Qt.
+    - name: Install dependencies
+      run: |
+        brew install cmake meson ninja pkgconf llvm spirv-tools spirv-llvm-translator qtbase
+        pip3 install --break-system-packages mako packaging pyyaml
+
+    # Only ccache carries over between runs: Meson's build folders hold Homebrew paths, which a
+    # newer runner image changes.
+    - name: Cache CMake Build
+      uses: hendrikmuhs/ccache-action@v1.2.21
+      env:
+          cache-name: ${{ runner.os }}-sdl-cache-cmake-build
+      with:
+        append-timestamp: false
+        key: ${{ env.cache-name }}-${{ hashFiles('**/CMakeLists.txt', 'cmake/**') }}
+
+    - name: Print CPU Info
+      run: sysctl hw machdep.cpu
+
+    # An Apple silicon Mac runs the game in recompiled mode alone.
+    - name: Configure CMake
+      run: cmake --fresh -G Ninja -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)" -DENABLE_RECOMPILED_MODE=ON -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+    - name: Build
+      run: cmake --build ${{github.workspace}}/build --config ${{env.BUILD_TYPE}} --parallel $(sysctl -n hw.ncpu)
+
+    - name: Run app packaging script
+      run: ./.github/workflows/scripts/macos-app-sdl.sh
+
+    # An artifact keeps neither links nor file modes: a tar does.
+    - name: Gather the release files
+      run: |
+        mkdir -p dist
+        tar -cf dist/app.tar "Gravity Rush Remastered™.app"
+
+    - name: Upload macOS SDL artifact
+      uses: actions/upload-artifact@v7
+      with:
+        name: GRRport.build.${{ needs.get-info.outputs.shorthash }}.macOS
+        path: ${{github.workspace}}/dist
+        retention-days: 7
+
   pre-release:
     if: github.ref == 'refs/heads/main' && github.repository == 'junminlee2004/GRRport'
-    needs: [get-info, windows-sdl, linux-sdl]
+    needs: [get-info, windows-sdl, linux-sdl, macos-sdl]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -200,12 +255,17 @@ jobs:
       with:
         path: ./artifacts
 
-    # An artifact keeps no file modes, so the AppImage would not start.
+    # An artifact keeps no file modes, so the AppImage would not start. The Mac's app comes in a tar,
+    # and its zip keeps the links in it.
     - name: Make the zips
       run: |
         chmod a+x ./artifacts/*.Linux/*.AppImage
+        for dir in ./artifacts/*.macOS/; do
+          tar -xf "$dir/app.tar" -C "$dir"
+          rm "$dir/app.tar"
+        done
         for dir in ./artifacts/*/; do
-          (cd "$dir" && zip -r "$GITHUB_WORKSPACE/$(basename "$dir").zip" .)
+          (cd "$dir" && zip -ry "$GITHUB_WORKSPACE/$(basename "$dir").zip" .)
         done
 
     # A run that is started again leaves the release it made as it is. One that was stopped while it
