@@ -18,6 +18,7 @@
 #include "core/libraries/error_codes.h"
 #include "core/memory.h"
 #include "core/recompiled/recompiled.h"
+#include "graphics/grrport/grr/back_prompts.h"
 #include "graphics/grrport/grr/clock.h"
 #include "graphics/grrport/grr/comics.h"
 #include "graphics/grrport/grr/costumes.h"
@@ -255,6 +256,7 @@ void Install(VAddr module_base, std::string_view name) {
     Grr::PauseMenu::Install(module_base, c, StubAreaSize);
     if (Grr::Texts::Install(module_base, c, StubAreaSize)) {
         Grr::LoadingTip::Install(module_base, c, StubAreaSize);
+        Grr::BackPrompts::Install();
         Grr::SettingsPage::Install(module_base, c, StubAreaSize);
         // They ask for changes to scripts, so they come before the scripts.
         if (Grr::Comics::Install(module_base, c, StubAreaSize)) {

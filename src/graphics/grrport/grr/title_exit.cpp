@@ -12,6 +12,7 @@
 #include <SDL3/SDL_events.h>
 
 #include "common/logging/log.h"
+#include "graphics/grrport/grr/back_prompts.h"
 #include "graphics/grrport/grr/comics.h"
 #include "graphics/grrport/grr/menu_mouse.h"
 #include "graphics/grrport/grr/scripts.h"
@@ -82,7 +83,8 @@ constexpr std::string_view GuardUp =
 constexpr std::string_view Step = "action(cutno)";
 constexpr std::string_view StepMouse = "action(cutno) gcd.MouseStep()";
 constexpr std::string_view Credits = R"(if not TextViewer:show("staff") then)";
-constexpr std::string_view CreditsSkip = R"(if gcd.skip or not TextViewer:show("staff") then)";
+constexpr std::string_view CreditsSkip =
+    R"(grrportCreditsBack() if gcd.skip or not TextViewer:show("staff") then)";
 constexpr std::string_view Left = "OnNavLeft = function()";
 constexpr std::string_view GuardLeft =
     "OnNavLeft = function() if gcd.ExitGuard(-1) then return 0 end";
@@ -208,25 +210,29 @@ void Install() {
                        return TitleComic::AddExit(table, read, LabelKey, LabelScale());
                    });
     Texts::Add(&FindText);
-    Scripts::Change(
-        TitleScript,
-        {
-            {PlayIn, PlayInExit, 3},
-            {PlayOut, PlayOutExit},
-            {PlayActiveOut, PlayActiveOutExit},
-            {LastButton, LastButtons},
-            {Up, GuardUp},
-            {Left, GuardLeft},
-            {Right, GuardRight},
-            {Forward, GuardForward},
-            {Press, PressExit},
-            {Execute, ExecuteExit},
-            {Wait, WaitExit},
-            {Step, StepMouse},
-            {Credits, CreditsSkip},
-            {Prompt, PromptExit},
-        },
-        {{"grrportExitShown", &ExitShown}, {"grrportExit", &Exit}, {"grrportTitleMouse", &Mouse}});
+    Scripts::Change(TitleScript,
+                    {
+                        {PlayIn, PlayInExit, 3},
+                        {PlayOut, PlayOutExit},
+                        {PlayActiveOut, PlayActiveOutExit},
+                        {LastButton, LastButtons},
+                        {Up, GuardUp},
+                        {Left, GuardLeft},
+                        {Right, GuardRight},
+                        {Forward, GuardForward},
+                        {Press, PressExit},
+                        {Execute, ExecuteExit},
+                        {Wait, WaitExit},
+                        {Step, StepMouse},
+                        {Credits, CreditsSkip},
+                        {Prompt, PromptExit},
+                    },
+                    {
+                        {"grrportExitShown", &ExitShown},
+                        {"grrportExit", &Exit},
+                        {"grrportTitleMouse", &Mouse},
+                        {"grrportCreditsBack", &BackPrompts::DrawInCredits},
+                    });
 }
 
 } // namespace GrrPort::Grr::TitleExit

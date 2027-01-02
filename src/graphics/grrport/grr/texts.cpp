@@ -57,6 +57,9 @@ constexpr size_t StyleSize = 0x28;
 // The width of the outline, which the pictures of the characters keep free around them.
 constexpr size_t StyleOutline = 0x3c;
 constexpr size_t StyleOutlineStrength = 0x4c;
+// The layer, by the numbers the scripts have for them: kLayerNormal is 0, kLayerFront this.
+constexpr size_t StyleLayer = 0x50;
+constexpr u32 LayerFront = 2;
 
 // void FUN_0125c4a0(picture, text, style, flags): makes the picture of a text's characters. The
 // byte at PictureMark is unused.
@@ -617,7 +620,7 @@ std::string LabelOf(const char* key, std::string_view icon, u32 language) {
 }
 
 void Draw(float x, float y, float size, const std::array<float, 4>& colour, const std::string& key,
-          bool outlined) {
+          bool outlined, bool front) {
     const auto at = [](u64 address) { return g_base + address - Hooks::CodeBase; };
     std::array<u8, StyleBytes> style;
     std::memcpy(style.data(), reinterpret_cast<const void*>(at(DefaultStyle)), style.size());
@@ -627,6 +630,9 @@ void Draw(float x, float y, float size, const std::array<float, 4>& colour, cons
         constexpr float None = 0.0f;
         std::memcpy(style.data() + StyleOutline, &None, sizeof(None));
         std::memcpy(style.data() + StyleOutlineStrength, &None, sizeof(None));
+    }
+    if (front) {
+        std::memcpy(style.data() + StyleLayer, &LayerFront, sizeof(LayerFront));
     }
     g_own_texts++;
     Core::Recompiled::Call(reinterpret_cast<DrawTextFunction>(at(DrawTextAt)), x,

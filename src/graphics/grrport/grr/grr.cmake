@@ -4,6 +4,8 @@
 # Gravity Rush Remastered's renderer: its sources, and its shaders, which target Vulkan 1.2 and
 # use no 64-bit integers.
 target_sources(grrport PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/back_prompts.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/back_prompts.h
     ${CMAKE_CURRENT_LIST_DIR}/clock.cpp
     ${CMAKE_CURRENT_LIST_DIR}/clock.h
     ${CMAKE_CURRENT_LIST_DIR}/casters.cpp
