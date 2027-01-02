@@ -145,11 +145,21 @@ void ShowGyroNotice(QWidget* owner) {
     }
 }
 
+// The update windows' typeface. macOS's Tahoma is a little wider than the one the dialogs' fixed
+// places are measured for, and these windows make room for it.
+QFont UpdateFont() {
+    QFont font = DialogFont();
+#ifdef __APPLE__
+    font.setStretch(QFont::AnyStretch);
+#endif
+    return font;
+}
+
 // Shows a release's name and notes, and returns whether the player wants the update.
 bool AskUpdate(QWidget* owner, const Updater::Release& release) {
     QDialog dialog{owner};
     dialog.setWindowTitle(Tr("Update Available"));
-    dialog.setFont(DialogFont());
+    dialog.setFont(UpdateFont());
     dialog.resize(UpdateWidth, UpdateHeight);
     auto* const name = new QLabel{QString::fromStdString(release.name), &dialog};
     name->setTextFormat(Qt::PlainText);
@@ -184,7 +194,7 @@ bool AskUpdate(QWidget* owner, const Updater::Release& release) {
 bool InstallUpdate(QWidget* owner, const Updater::Release& release) {
     QProgressDialog progress{Tr("Downloading the update..."), Tr("Cancel"), 0, 0, owner};
     progress.setWindowTitle(Tr("Update Available"));
-    progress.setFont(DialogFont());
+    progress.setFont(UpdateFont());
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
     progress.setAutoClose(false);
