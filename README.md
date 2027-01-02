@@ -77,6 +77,8 @@ For NVIDIA GPUs, a GPU architecture equivalent to or newer than Kepler is requir
 
 **For macOS**, only Apple silicon devices are supported. The minimum hardware requirements for Apple Silicon Macs are an M1 Air base model or a MacBook Neo.
 
+On a Mac, macOS blocks the app the first time: open System Settings > Privacy & Security and click Open Anyway. On its first start the app recompiles the game from your dump for your Mac, which takes a few minutes and needs Apple's Command Line Tools (the app offers to install them); the result goes in the folder "recompiled" beside the app.
+
 <b>
 
 Android release is planned. Stay tuned!
