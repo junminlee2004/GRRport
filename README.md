@@ -75,7 +75,7 @@ For NVIDIA GPUs, a GPU architecture equivalent to or newer than Kepler is requir
 
 <b>
 
-**For macOS**, only Apple silicon devices are supported. The minimum hardware requirements for Apple Silicon Macs are an M1 Air base model or a MacBook Neo.
+**For macOS**, only Apple silicon devices are supported. macOS 26 or newer is required. The minimum hardware requirements for Apple Silicon Macs are an M1 Air base model or a MacBook Neo.
 
 On a Mac, macOS blocks the app the first time: open System Settings > Privacy & Security and click Open Anyway. On its first start the app recompiles the game from your dump for your Mac, which takes a few minutes and needs Apple's Command Line Tools (the app offers to install them); the result goes in the folder "recompiled" beside the app.
 
@@ -94,7 +94,7 @@ At least 4 GB of RAM is recommended. At least 1.5 GB of VRAM is required.
 
 > [!NOTE]
 > Upscaling and/or frame generation is NOT considered for these fps numbers but may be used to optionally improve fps further.
-> Currently, Windows and Linux are supported.
+> Currently, Windows, Linux and macOS are supported.
 
 # **Included Features**
 
