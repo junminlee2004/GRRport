@@ -17,6 +17,9 @@
 // httplib brings zlib, whose names miniz would define again.
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include <miniz.h>
+#ifdef __APPLE__
+#include <sys/stat.h>
+#endif
 
 #include "common/arch.h"
 #include "common/logging/log.h"
@@ -31,10 +34,14 @@ namespace {
 constexpr const char* GitHub = "https://api.github.com";
 constexpr std::string_view Repository = "/repos/junminlee2004/GRRport";
 // A release holds a zip for each system, which its name's ending tells, and each zip holds the
-// executable, files for the user folder in userdata, and files that go beside the executable.
+// executable, files for the user folder in userdata, and files that go beside the executable. The
+// one for macOS holds a folder with the app bundle and an empty userdata.
 #ifdef _WIN32
 constexpr std::string_view ZipEnding = "Windows.zip";
 constexpr std::string_view ExecutableEnding = ".exe";
+#elif defined(__APPLE__)
+constexpr std::string_view ZipEnding = "macOS.zip";
+constexpr std::string_view BundleEnding = ".app/";
 #elif defined(__linux__) && defined(ARCH_ARM64)
 constexpr std::string_view ZipEnding = "Linux.ARM64.zip";
 constexpr std::string_view ExecutableEnding = ".AppImage";
@@ -42,7 +49,9 @@ constexpr std::string_view ExecutableEnding = ".AppImage";
 constexpr std::string_view ZipEnding = "Linux.zip";
 constexpr std::string_view ExecutableEnding = ".AppImage";
 #endif
+#ifndef __APPLE__
 constexpr std::string_view UserFolder = "userdata/";
+#endif
 // What a replaced file is called while it is still in use.
 constexpr std::string_view ReplacedEnding = ".grrport-old";
 
@@ -54,16 +63,16 @@ const httplib::Headers Headers{{"User-Agent", "GRRport"}};
 constexpr size_t LargestZip = size_t{2} << 30;
 
 #ifndef _WIN32
-// Linux systems' certificate authorities. The TLS library looks in a folder that no system has.
+// The system's certificate authorities. The TLS library looks in a folder that no system has.
 constexpr std::array AuthorityFiles{
     "/etc/ssl/certs/ca-certificates.crt",                // Debian, Ubuntu, Arch
     "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", // Fedora
     "/etc/ssl/ca-bundle.pem",                            // openSUSE
-    "/etc/ssl/cert.pem",                                 // Alpine
+    "/etc/ssl/cert.pem",                                 // Alpine, macOS
 };
 #endif
 
-// Sets the timeouts and, on Linux, the certificate authorities that vouch for GitHub.
+// Sets the timeouts and, except on Windows, the certificate authorities that vouch for GitHub.
 void Prepare(httplib::Client& client) {
     client.set_connection_timeout(5, 0);
     client.set_read_timeout(10, 0);
@@ -115,6 +124,11 @@ std::optional<Release> FindRelease() {
         if (entry.path().native().ends_with(L".grrport-old")) {
             std::filesystem::remove(entry.path(), error);
         }
+    }
+#elif defined(__APPLE__)
+    // An update is an app bundle, which can replace only another.
+    if (Common::FS::GetAppBundle().empty()) {
+        return std::nullopt;
     }
 #else
     // An update is an AppImage, which can replace only another.
@@ -177,10 +191,62 @@ bool Place(const std::filesystem::path& fresh, const std::filesystem::path& targ
         std::filesystem::rename(replaced, target, ignored);
         return false;
     }
-    std::filesystem::remove(replaced, ignored);
+    std::filesystem::remove_all(replaced, ignored);
     return true;
 }
 
+#ifdef __APPLE__
+// Unpacks the zip's app beside this one, then puts it in this one's place. The app that runs keeps
+// its replaced files until it ends.
+bool Extract(const std::string& zip) {
+    mz_zip_archive archive{};
+    if (!mz_zip_reader_init_mem(&archive, zip.data(), zip.size(), 0)) {
+        return false;
+    }
+    const std::filesystem::path app = Common::FS::GetAppBundle();
+    const std::filesystem::path fresh = Beside(app, ".new");
+    std::error_code error;
+    // An update that was cut short leaves these.
+    std::filesystem::remove_all(fresh, error);
+    std::filesystem::remove_all(Beside(app, ReplacedEnding), error);
+    bool written = true;
+    for (mz_uint i = 0; written && i < mz_zip_reader_get_num_files(&archive); ++i) {
+        mz_zip_archive_file_stat entry;
+        if (!mz_zip_reader_file_stat(&archive, i, &entry) || entry.m_is_directory) {
+            continue;
+        }
+        const std::string_view name{entry.m_filename};
+        const size_t bundle = name.find(BundleEnding);
+        if (bundle == std::string_view::npos) {
+            continue;
+        }
+        // No file may leave the app.
+        if (name.find("..") != std::string_view::npos) {
+            written = false;
+            break;
+        }
+        const std::filesystem::path target = fresh / name.substr(bundle + BundleEnding.size());
+        std::filesystem::create_directories(target.parent_path(), error);
+        // The upper half of the attributes is the file's mode. A link's contents are its target.
+        const mode_t mode = entry.m_external_attr >> 16;
+        if (S_ISLNK(mode)) {
+            std::string link(entry.m_uncomp_size, '\0');
+            written = mz_zip_reader_extract_to_mem(&archive, i, link.data(), link.size(), 0);
+            std::filesystem::create_symlink(link, target, error);
+        } else {
+            std::ofstream file{target, std::ios::binary};
+            written = mz_zip_reader_extract_to_callback(&archive, i, Write, &file, 0) &&
+                      !file.flush().fail();
+            std::filesystem::permissions(target, std::filesystem::perms{mode & 0777u}, error);
+        }
+        written = written && !error;
+    }
+    mz_zip_reader_end(&archive);
+    const bool placed = written && Place(fresh, app);
+    std::filesystem::remove_all(fresh, error);
+    return placed;
+}
+#else
 // Writes the zip's files beside their places, then puts them there, the new executable last.
 bool Extract(const std::string& zip) {
     mz_zip_archive archive{};
@@ -239,6 +305,7 @@ bool Extract(const std::string& zip) {
     }
     return placed;
 }
+#endif
 
 bool InstallNow(const Release& release, Download& download) {
     // The zip's address is https://, the host and the path.

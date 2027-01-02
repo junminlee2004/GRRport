@@ -93,6 +93,15 @@ static std::optional<std::filesystem::path> GetBundleDirectory() {
     }
     return std::nullopt;
 }
+
+const fs::path& GetAppBundle() {
+    // Found once: macOS cannot tell the app's own folder after an update replaced the app.
+    static const fs::path app = [] {
+        const auto bundle = GetBundleDirectory();
+        return bundle && bundle->extension() == ".app" ? *bundle : fs::path{};
+    }();
+    return app;
+}
 #endif
 
 fs::path GetExecutableFile() {
@@ -373,6 +382,10 @@ bool RestartExecutable() {
         arguments.push_back((*_NSGetArgv())[i]);
     }
     arguments.push_back(nullptr);
+    execv(executable.c_str(), arguments.data());
+    // macOS runs a downloaded app from a copy, which an update takes away.
+    executable = GetAppBundle() / "Contents" / "MacOS" / GetExecutableFile().filename();
+    arguments[0] = executable.data();
     execv(executable.c_str(), arguments.data());
     return false;
 #else

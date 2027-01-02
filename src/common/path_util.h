@@ -95,6 +95,11 @@ bool WriteWholeFile(const std::filesystem::path& path, std::string_view text);
 /// The folder that holds the executable, on macOS the one that holds its app bundle.
 [[nodiscard]] std::filesystem::path GetExecutableDirectory();
 
+#ifdef __APPLE__
+/// The app bundle that holds the executable, where the player keeps it. Empty when none does.
+[[nodiscard]] const std::filesystem::path& GetAppBundle();
+#endif
+
 /// The user folder of the global mode. Empty when the account has no application data folder.
 [[nodiscard]] std::filesystem::path GetGlobalUserFolder();
 
